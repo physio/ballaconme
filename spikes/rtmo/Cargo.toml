@@ -1,0 +1,19 @@
+[package]
+name = "rtmo-spike"
+description = "Spike for issue #3: RTMO pose estimation accuracy and speed on target videos"
+version = "0.1.0"
+edition = "2024"
+license = "MIT"
+publish = false
+
+# Standalone: not part of the main workspace and not built in CI.
+[workspace]
+
+[dependencies]
+anyhow = "1"
+clap = { version = "4", features = ["derive"] }
+image = { version = "0.25", default-features = false, features = ["png"] }
+imageproc = { version = "0.25", default-features = false }
+ort = { version = "=2.0.0-rc.15", features = ["directml"] }
+serde = { version = "1", features = ["derive"] }
+serde_json = "1"
