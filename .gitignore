@@ -1,0 +1,28 @@
+# Python
+__pycache__/
+*.py[cod]
+*.egg-info/
+.venv/
+venv/
+build/
+dist/
+*.spec
+
+# Video, cache e modelli scaricati: mai nel repo
+cache/
+videos/
+*.mp4
+*.webm
+*.mkv
+*.m4a
+models/
+*.onnx
+
+# Coreografie locali (possono derivare da video protetti)
+choreographies/
+
+# Editor / OS
+.vscode/
+.idea/
+Thumbs.db
+.DS_Store
