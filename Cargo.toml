@@ -13,6 +13,7 @@ publish = false
 
 [workspace.dependencies]
 # Internal crates are added here when a crate starts depending on them.
+body = { path = "crates/core/body" }
 choreography = { path = "crates/core/choreography" }
 
 [workspace.lints.rust]
