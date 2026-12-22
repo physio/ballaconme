@@ -21,6 +21,12 @@ Code, issues and discussions use these terms. Add a term here before using it in
 | **Video URL** | The web address (http or https) the teacher pastes to identify a reference video. |
 | **Video source** | Where the app gets a local, temporary copy of a reference video from a video URL. The copy is deleted once processing is done, or at the end of the round when the teacher keeps the video to play it. |
 | **Download progress** | How many bytes of the current file a video source has received, and the total when it is known. A video may arrive as several files (picture and sound), so the progress can start again from zero. |
+| **Frame** | One RGB image from a reference video or the camera, held in memory only. Camera frames show minors and are never written to disk or sent over the network. |
+| **Pose estimator** | What finds the pose of every person visible in a frame. It serves both reference videos and the live camera, and never keeps the frame. |
+| **Timestamp** | A position on the timeline of a reference video, measured from its start. It is never negative. |
+| **Frame rate** | How many frames per second a video has (its native frame rate), or how often frames are sampled from it (the sampling rate). Always finite and positive. |
+| **Video info** | What is known about a reference video before decoding it: its duration and its native frame rate. |
+| **Frame decoder** | What reads a local copy of a reference video and streams its frames at a sampling rate, in strictly increasing timestamp order. The consumer may stop it early. |
 | **Reference dancer** | The person in the reference video whom the players copy. The teacher chooses one when several people appear. |
 | **Choreography** | The time-ordered sequence of poses of a reference dancer, with timestamps on the video timeline. It is the persisted result of processing a reference video. |
 | **Dance segment** | A time interval of the choreography in which the reference dancer is visible and dancing. Intros, outros, title cards and pauses fall outside dance segments and are never scored. |
@@ -38,7 +44,8 @@ Code, issues and discussions use these terms. Add a term here before using it in
 
 ```
                  ┌──────────────────────┐
-                 │  body (shared kernel)│  Keypoint, Pose, JointAngles, Mirroring
+                 │  body (shared kernel)│  Keypoint, Pose, JointAngles, Mirroring,
+                 │                      │  Frame, PoseEstimator port
                  └──────────┬───────────┘
           ┌─────────────────┼──────────────────┐
           ▼                 ▼                  ▼
@@ -58,8 +65,8 @@ Code, issues and discussions use these terms. Add a term here before using it in
 └─────────────────────────────────────────────────────────┘
 ```
 
-- **body** is a shared kernel: small, stable and pure. Changing it affects every context.
-- **choreography** turns a reference video into a choreography. It depends on the `VideoSource`, `FrameDecoder` and `PoseEstimator` ports.
+- **body** is a shared kernel: small, stable and pure. Changing it affects every context. It also holds frames and the `PoseEstimator` port, because reference videos (choreography) and the live camera (session) both need them.
+- **choreography** turns a reference video into a choreography. It defines the `VideoSource` and `FrameDecoder` ports and uses the `PoseEstimator` port of the shared kernel.
 - **scoring** is pure domain logic. It knows nothing about cameras or videos.
 - **session** coordinates a round: it feeds live poses and the playback time into scoring and emits events to the UI.
 - **media** holds the adapters that implement the ports. Only this layer talks to ONNX Runtime, ffmpeg, yt-dlp and the camera.

@@ -9,6 +9,9 @@ version = "0.1.0"
 [[package]]
 name = "choreography"
 version = "0.1.0"
+dependencies = [
+ "body",
+]
 
 [[package]]
 name = "media"
