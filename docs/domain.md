@@ -18,6 +18,9 @@ Code, issues and discussions use these terms. Add a term here before using it in
 | **Unknown angle** | A joint angle or limb orientation that cannot be measured, because a keypoint it needs is not reliable or a segment has zero length. It is never guessed. |
 | **Mirroring** | Swapping left and right, and flipping horizontally about the pose's own vertical centre line, so that the mirrored pose stays where it was in the frame. Joint angles keep their values but change sides, and limb orientations change sides and sign. Mirroring twice gives back the original. It is applied to a reference when players are expected to copy it like a mirror. |
 | **Reference video** | The video the teacher provides. It is identified by its source (URL or local recording). The app never keeps it once processing is done. |
+| **Video URL** | The web address (http or https) the teacher pastes to identify a reference video. |
+| **Video source** | Where the app gets a local, temporary copy of a reference video from a video URL. The copy is deleted once processing is done, or at the end of the round when the teacher keeps the video to play it. |
+| **Download progress** | How many bytes of the current file a video source has received, and the total when it is known. A video may arrive as several files (picture and sound), so the progress can start again from zero. |
 | **Reference dancer** | The person in the reference video whom the players copy. The teacher chooses one when several people appear. |
 | **Choreography** | The time-ordered sequence of poses of a reference dancer, with timestamps on the video timeline. It is the persisted result of processing a reference video. |
 | **Dance segment** | A time interval of the choreography in which the reference dancer is visible and dancing. Intros, outros, title cards and pauses fall outside dance segments and are never scored. |
@@ -56,7 +59,7 @@ Code, issues and discussions use these terms. Add a term here before using it in
 ```
 
 - **body** is a shared kernel: small, stable and pure. Changing it affects every context.
-- **choreography** turns a reference video into a choreography. It depends on the `PoseEstimator` and `FrameDecoder` ports.
+- **choreography** turns a reference video into a choreography. It depends on the `VideoSource`, `FrameDecoder` and `PoseEstimator` ports.
 - **scoring** is pure domain logic. It knows nothing about cameras or videos.
 - **session** coordinates a round: it feeds live poses and the playback time into scoring and emits events to the UI.
 - **media** holds the adapters that implement the ports. Only this layer talks to ONNX Runtime, ffmpeg, yt-dlp and the camera.
