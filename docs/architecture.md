@@ -1,0 +1,61 @@
+# Architecture
+
+See [ADR 0001](adr/0001-language-and-stack.md) for the stack and [domain.md](domain.md) for the domain model.
+
+## Overview
+
+```
+┌────────────────────────────── Rust engine ──────────────────────────────┐
+│                                                                          │
+│  URL ──► yt-dlp ──► local video (temporary cache)                        │
+│                          │                                               │
+│                          ▼  ffmpeg (raw frames)                          │
+│               PoseEstimator (RTMO) ──► Choreography (+ dance segments)   │
+│                                              │  persisted as JSON        │
+│                                              ▼                           │
+│  Camera ──► PoseEstimator (RTMO) ──► player slots ──► scoring            │
+│                                                          │               │
+└──────────────────────────────────────────────────────────┼───────────────┘
+                                                           │ events (Tauri IPC)
+                                                           ▼
+┌──────────────────────── UI (TypeScript, WebView2) ───────────────────────┐
+│ <video> full screen + overlays: judgements, scores, streaks,             │
+│ player skeletons (no camera image), progress, results screen             │
+└──────────────────────────────────────────────────────────────────────────┘
+```
+
+- **Time sync:** the UI owns playback. It reports `currentTime` to the engine, and the engine compares each
+  live pose with the choreography around that time, within the lag tolerance.
+- **Privacy:** camera frames never leave the engine's memory. The UI shows only skeletons drawn from keypoints.
+
+## Planned workspace layout
+
+```
+crates/
+  body/            shared kernel (pure)
+  choreography/    domain + application services (pure, ports as traits)
+  scoring/         domain (pure)
+  session/         application layer (round lifecycle, ports)
+  media/           adapters: yt-dlp, ffmpeg, camera, ONNX Runtime pose estimator
+apps/
+  desktop/         Tauri app (Rust side + TypeScript UI)
+docs/
+```
+
+## Pose comparison (first approach)
+
+1. Compute joint angles for both poses. Low-confidence keypoints get a low or zero weight.
+2. Optionally mirror the reference.
+3. For each player sample at time *t*, look at the reference samples in [*t* − lag tolerance, *t*] and
+   keep the best similarity.
+4. Aggregate the per-sample similarities over a move and map the result to a judgement with thresholds.
+
+## Dance segment detection (first approach)
+
+Score only where the reference dancer is visible and moving:
+
+- *visible*: the reference dancer is detected with enough confident keypoints;
+- *moving*: keypoint motion energy over a short window is above a threshold;
+- smooth the result (minimum segment length, gap filling), and let the teacher adjust the start and end by hand.
+
+Before the first dance segment the UI shows a "get ready" countdown instead of scoring.
