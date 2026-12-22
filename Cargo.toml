@@ -1,0 +1,22 @@
+[workspace]
+resolver = "3"
+members = ["crates/core/*", "crates/adapters/*"]
+
+[workspace.package]
+version = "0.1.0"
+edition = "2024"
+rust-version = "1.100"
+license = "MIT"
+repository = "https://github.com/physio/ballaconme"
+publish = false
+
+[workspace.dependencies]
+# Internal crates are added here when a crate starts depending on them.
+
+[workspace.lints.rust]
+unsafe_code = "forbid"
+missing_docs = "warn"
+
+[workspace.lints.clippy]
+pedantic = { level = "warn", priority = -1 }
+module_name_repetitions = "allow"
