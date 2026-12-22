@@ -1,6 +1,6 @@
 # ADR 0001 — Language and technology stack
 
-- **Status:** Accepted
+- **Status:** Accepted. The pose model and execution provider choices are superseded by [ADR 0002](0002-pose-estimation-pipeline.md)
 - **Date:** 2026-12-22
 
 ## Context
@@ -38,9 +38,9 @@ So the language mostly affects:
 
 - **Rust** for the domain, the application layer and the infrastructure, in a Cargo workspace.
 - **ONNX Runtime** through `ort`, with `usls` as a possible shortcut for model pipelines. Use the CPU provider by default
-  and the **DirectML** provider when it is available.
+  and the **DirectML** provider when it is available. *Superseded by ADR 0002: CPU only for now.*
 - The pose model is **RTMO** (one-stage, multi-person, 17 COCO keypoints, Apache-2.0). RTMPose is the fallback if
-  accuracy requires a top-down approach.
+  accuracy requires a top-down approach. *Superseded by ADR 0002: top-down YOLOX + RTMPose.*
 - **ffmpeg** and **yt-dlp** run as sidecar executables. We spawn processes instead of linking native libraries.
 - **Tauri v2** for the desktop app. The UI is TypeScript/HTML/CSS: `<video>` keeps audio and video in sync
   and HTML/CSS makes the overlays easy. The engine sends the UI small events only (poses, judgements, scores).

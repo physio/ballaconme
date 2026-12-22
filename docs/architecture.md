@@ -1,6 +1,7 @@
 # Architecture
 
-See [ADR 0001](adr/0001-language-and-stack.md) for the stack and [domain.md](domain.md) for the domain model.
+See [ADR 0001](adr/0001-language-and-stack.md) for the stack, [ADR 0002](adr/0002-pose-estimation-pipeline.md)
+for the pose estimation pipeline and [domain.md](domain.md) for the domain model.
 
 ## Overview
 
@@ -10,10 +11,10 @@ See [ADR 0001](adr/0001-language-and-stack.md) for the stack and [domain.md](dom
 │  URL ──► yt-dlp ──► local video (temporary cache)                        │
 │                          │                                               │
 │                          ▼  ffmpeg (raw frames)                          │
-│               PoseEstimator (RTMO) ──► Choreography (+ dance segments)   │
+│      PoseEstimator (YOLOX + RTMPose) ──► Choreography (+ dance segments) │
 │                                              │  persisted as JSON        │
 │                                              ▼                           │
-│  Camera ──► PoseEstimator (RTMO) ──► player slots ──► scoring            │
+│  Camera ──► PoseEstimator (YOLOX + RTMPose) ──► player slots ──► scoring │
 │                                                          │               │
 └──────────────────────────────────────────────────────────┼───────────────┘
                                                            │ events (Tauri IPC)

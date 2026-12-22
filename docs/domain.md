@@ -45,7 +45,7 @@ Code, issues and discussions use these terms. Add a term here before using it in
 ┌─────────────────────────────────────────────────────────┐
 │ media (infrastructure adapters)                         │
 │ VideoSource (yt-dlp), FrameDecoder (ffmpeg),            │
-│ Camera, PoseEstimator (ONNX Runtime / RTMO)             │
+│ Camera, PoseEstimator (ONNX Runtime, YOLOX + RTMPose)   │
 └─────────────────────────────────────────────────────────┘
 ```
 
