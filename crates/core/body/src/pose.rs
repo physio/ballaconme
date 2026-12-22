@@ -43,12 +43,44 @@ impl Pose {
         let keypoint = self.keypoint(landmark);
         keypoint.is_reliable(threshold).then(|| keypoint.position())
     }
+
+    /// The mirror image of the pose: left and right swap, and the pose flips horizontally about
+    /// its own vertical centre line, so it stays where it was in the frame.
+    ///
+    /// The centre line lies halfway between the leftmost and the rightmost detected keypoints
+    /// (those with a positive confidence). Undetected keypoints have no meaningful position, so
+    /// they do not move the line; when nothing was detected, every keypoint is used. Each
+    /// confidence travels with its keypoint. Mirroring twice gives back the original pose, up to
+    /// rounding.
+    #[must_use]
+    pub fn mirrored(&self) -> Self {
+        let axis = self.mirror_axis();
+        Self::from_fn(|landmark| {
+            let source = self.keypoint(landmark.mirrored());
+            Keypoint::new(source.position().mirrored_about(axis), source.confidence())
+        })
+    }
+
+    /// The x coordinate of the vertical line the pose is mirrored about.
+    fn mirror_axis(&self) -> f32 {
+        let is_detected = |keypoint: &&Keypoint| keypoint.confidence() > Confidence::ZERO;
+        let any_detected = self.keypoints.iter().any(|keypoint| is_detected(&keypoint));
+        let (leftmost, rightmost) = self
+            .keypoints
+            .iter()
+            .filter(|keypoint| !any_detected || is_detected(keypoint))
+            .map(|keypoint| keypoint.position().x())
+            .fold((f32::INFINITY, f32::NEG_INFINITY), |(low, high), x| {
+                (low.min(x), high.max(x))
+            });
+        leftmost / 2.0 + rightmost / 2.0
+    }
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::test_support::{t_pose, threshold};
+    use crate::test_support::{t_pose, t_pose_position, t_pose_with, threshold};
 
     fn numbered(landmark: Landmark) -> Keypoint {
         #[allow(clippy::cast_precision_loss)] // Indices are below 17.
@@ -112,6 +144,141 @@ mod tests {
         let pose = Pose::from_fn(|_| Keypoint::new(Position::ORIGIN, Confidence::ZERO));
         for landmark in Landmark::ALL {
             assert_eq!(pose.reliable_position(landmark, Confidence::ZERO), None);
+        }
+    }
+
+    fn assert_near(actual: Keypoint, expected: Keypoint) {
+        let (a, e) = (actual.position(), expected.position());
+        assert!(
+            (a.x() - e.x()).abs() < 1e-6 && (a.y() - e.y()).abs() < 1e-6,
+            "expected {e:?}, got {a:?}"
+        );
+        assert_eq!(actual.confidence(), expected.confidence());
+    }
+
+    fn keypoint(x: f32, y: f32, confidence: f32) -> Keypoint {
+        Keypoint::from_raw(x, y, confidence).unwrap()
+    }
+
+    /// A T-pose with the left wrist raised and less confidently detected.
+    fn waving_left_hand() -> Pose {
+        t_pose_with(|landmark| (landmark == Landmark::LeftWrist).then_some((0.90, 0.15, 0.7)))
+    }
+
+    #[test]
+    fn mirrors_an_asymmetric_pose_onto_the_other_side() {
+        let mirrored = waving_left_hand().mirrored();
+        assert_near(
+            mirrored.keypoint(Landmark::RightWrist),
+            keypoint(0.10, 0.15, 0.7),
+        );
+        assert_near(
+            mirrored.keypoint(Landmark::LeftWrist),
+            keypoint(0.90, 0.30, 0.9),
+        );
+        assert_near(
+            mirrored.keypoint(Landmark::RightElbow),
+            keypoint(0.25, 0.30, 0.9),
+        );
+    }
+
+    #[test]
+    fn keeps_the_mirrored_pose_where_it_was_in_the_frame() {
+        let pose = t_pose_with(|landmark| {
+            let (x, y) = t_pose_position(landmark);
+            Some((x + 0.3, y, 0.9))
+        });
+        let mirrored = pose.mirrored();
+        assert_near(
+            mirrored.keypoint(Landmark::LeftWrist),
+            keypoint(1.20, 0.30, 0.9),
+        );
+        assert_near(
+            mirrored.keypoint(Landmark::RightWrist),
+            keypoint(0.40, 0.30, 0.9),
+        );
+    }
+
+    #[test]
+    fn mirroring_twice_gives_the_pose_back() {
+        let pose = waving_left_hand();
+        let twice = pose.mirrored().mirrored();
+        for landmark in Landmark::ALL {
+            assert_near(twice.keypoint(landmark), pose.keypoint(landmark));
+        }
+    }
+
+    #[test]
+    fn moves_undetected_keypoints_to_the_other_side_without_using_them_as_reference() {
+        let pose =
+            t_pose_with(|landmark| (landmark == Landmark::RightWrist).then_some((5.0, 5.0, 0.0)));
+        let mirrored = pose.mirrored();
+        assert_eq!(
+            mirrored.keypoint(Landmark::LeftWrist).confidence(),
+            Confidence::ZERO
+        );
+        // Without the undetected wrist the pose spans 0.25..0.90, so the centre line is 0.575.
+        assert_near(
+            mirrored.keypoint(Landmark::RightWrist),
+            keypoint(0.25, 0.30, 0.9),
+        );
+        assert_near(mirrored.keypoint(Landmark::Nose), keypoint(0.65, 0.20, 0.9));
+    }
+
+    #[test]
+    fn mirrors_a_pose_where_nothing_was_detected_about_all_its_keypoints() {
+        let pose = Pose::from_fn(|landmark| {
+            let (x, y) = t_pose_position(landmark);
+            keypoint(x, y, 0.0)
+        });
+        let mirrored = pose.mirrored();
+        assert_near(
+            mirrored.keypoint(Landmark::RightWrist),
+            keypoint(0.10, 0.30, 0.0),
+        );
+        assert_near(
+            mirrored.keypoint(Landmark::LeftWrist),
+            keypoint(0.90, 0.30, 0.0),
+        );
+    }
+
+    #[test]
+    fn keeps_keypoints_on_the_centre_line_in_place() {
+        let pose = t_pose();
+        let mirrored = pose.mirrored();
+        assert_eq!(
+            mirrored.keypoint(Landmark::Nose),
+            pose.keypoint(Landmark::Nose)
+        );
+    }
+
+    #[test]
+    fn keeps_a_single_detected_keypoint_in_place() {
+        let pose = Pose::from_fn(|landmark| {
+            if landmark == Landmark::LeftWrist {
+                keypoint(0.8, 0.4, 0.9)
+            } else {
+                keypoint(0.0, 0.0, 0.0)
+            }
+        });
+        assert_eq!(
+            pose.mirrored().keypoint(Landmark::RightWrist),
+            keypoint(0.8, 0.4, 0.9)
+        );
+    }
+
+    #[test]
+    fn mirroring_extreme_coordinates_stays_finite() {
+        let pose = Pose::from_fn(|landmark| {
+            let x = if landmark.index() % 2 == 0 {
+                f32::MAX
+            } else {
+                f32::MIN
+            };
+            keypoint(x, 0.0, 0.9)
+        });
+        for (_, keypoint) in pose.mirrored().keypoints() {
+            assert!(keypoint.position().x().is_finite());
         }
     }
 }

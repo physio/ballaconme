@@ -53,6 +53,18 @@ impl Position {
             y: self.y / 2.0 + other.y / 2.0,
         }
     }
+
+    /// The mirror image of the position across the vertical line `x = axis`.
+    ///
+    /// The axis must be finite. The result saturates at the largest finite coordinates, so it
+    /// stays finite even for extreme positions.
+    pub(crate) fn mirrored_about(self, axis: f32) -> Self {
+        debug_assert!(axis.is_finite(), "the mirror axis must be finite");
+        Self {
+            x: (axis - (self.x - axis)).clamp(f32::MIN, f32::MAX),
+            y: self.y,
+        }
+    }
 }
 
 #[cfg(test)]
@@ -130,5 +142,32 @@ mod tests {
         let mid = a.midpoint(a);
         assert!(mid.x().is_finite() && mid.y().is_finite());
         assert_eq!(mid, a);
+    }
+
+    #[test]
+    fn mirrors_across_a_vertical_line() {
+        let mirrored = Position::new(0.7, 0.3).unwrap().mirrored_about(0.5);
+        assert_close(mirrored.x(), 0.3);
+        assert_close(mirrored.y(), 0.3);
+    }
+
+    #[test]
+    fn keeps_a_position_on_the_axis_in_place() {
+        let position = Position::new(0.5, 0.8).unwrap();
+        assert_eq!(position.mirrored_about(0.5), position);
+    }
+
+    #[test]
+    fn mirrors_across_an_axis_outside_the_frame() {
+        let mirrored = Position::new(0.2, 0.4).unwrap().mirrored_about(-1.0);
+        assert_close(mirrored.x(), -2.2);
+    }
+
+    #[test]
+    fn mirroring_extreme_positions_stays_finite() {
+        let far_right = Position::new(f32::MAX, 0.0).unwrap();
+        let far_left = Position::new(f32::MIN, 0.0).unwrap();
+        assert_eq!(far_right.mirrored_about(f32::MIN).x(), f32::MIN);
+        assert_eq!(far_left.mirrored_about(f32::MAX).x(), f32::MAX);
     }
 }
