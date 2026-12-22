@@ -1,0 +1,826 @@
+//! The yt-dlp video source: downloads a reference video into the temporary cache.
+
+use std::ffi::OsString;
+use std::path::PathBuf;
+
+use choreography::{Cancellation, DownloadProgress, VideoSource, VideoSourceError, VideoUrl};
+
+use crate::cache::{CachedVideo, VideoCache};
+use crate::process::{CommandSpec, ProcessRunner, RunError, SystemProcessRunner};
+
+/// The highest resolution downloaded. More is not needed for pose estimation, and it keeps
+/// downloads and decoding fast on a school laptop.
+pub const MAX_HEIGHT: u32 = 720;
+
+/// The name of the video file inside its download folder, without the extension.
+const FILE_STEM: &str = "video";
+/// Marks the progress lines printed by yt-dlp for this adapter.
+const PROGRESS_MARKER: &str = "ballaconme-progress";
+/// Marks the line that gives the extension of the final file.
+const FILE_MARKER: &str = "ballaconme-file";
+
+/// Downloads reference videos with the yt-dlp executable, at most [`MAX_HEIGHT`] pixels high.
+///
+/// Every download goes into its own folder of the [`VideoCache`], which is deleted when the
+/// download fails or is cancelled, or when the returned [`CachedVideo`] is dropped.
+#[derive(Debug, Clone)]
+pub struct YtDlpVideoSource<R = SystemProcessRunner> {
+    executable: PathBuf,
+    ffmpeg_location: Option<PathBuf>,
+    cache: VideoCache,
+    runner: R,
+}
+
+impl YtDlpVideoSource {
+    /// A source that runs the yt-dlp `executable` (a path, or a name looked up on the
+    /// `PATH`) and downloads into `cache`.
+    #[must_use]
+    pub fn new(executable: impl Into<PathBuf>, cache: VideoCache) -> Self {
+        Self::with_runner(executable, cache, SystemProcessRunner)
+    }
+}
+
+impl<R> YtDlpVideoSource<R> {
+    /// Like [`YtDlpVideoSource::new`], with a custom process runner.
+    #[must_use]
+    pub fn with_runner(executable: impl Into<PathBuf>, cache: VideoCache, runner: R) -> Self {
+        Self {
+            executable: executable.into(),
+            ffmpeg_location: None,
+            cache,
+            runner,
+        }
+    }
+
+    /// Tells yt-dlp where ffmpeg is (its executable or the folder that holds it), which it
+    /// needs to merge picture and sound. Without it, yt-dlp looks for ffmpeg on the `PATH`.
+    #[must_use]
+    pub fn with_ffmpeg_location(mut self, location: impl Into<PathBuf>) -> Self {
+        self.ffmpeg_location = Some(location.into());
+        self
+    }
+
+    /// The yt-dlp command line that downloads `url` into `folder`.
+    fn command(&self, url: &VideoUrl, folder: &std::path::Path) -> CommandSpec {
+        let format = format!(
+            "bv*[height<={MAX_HEIGHT}][ext=mp4]+ba[ext=m4a]/b[height<={MAX_HEIGHT}][ext=mp4]/b[height<={MAX_HEIGHT}]"
+        );
+        let mut args: Vec<OsString> = [
+            "--ignore-config",
+            "--no-playlist",
+            "--quiet",
+            "--no-warnings",
+            "--progress",
+            "--newline",
+            "--no-mtime",
+            "--progress-template",
+            &format!(
+                "download:{PROGRESS_MARKER} %(progress.downloaded_bytes)s \
+                 %(progress.total_bytes,progress.total_bytes_estimate)s"
+            ),
+            "--print",
+            &format!("after_move:{FILE_MARKER} %(ext)s"),
+            "--format",
+            &format,
+            "--merge-output-format",
+            "mp4",
+        ]
+        .into_iter()
+        .map(OsString::from)
+        .collect();
+        if let Some(location) = &self.ffmpeg_location {
+            args.push("--ffmpeg-location".into());
+            args.push(location.into());
+        }
+        args.push("--paths".into());
+        args.push(folder.into());
+        args.push("--output".into());
+        args.push(format!("{FILE_STEM}.%(ext)s").into());
+        // Everything after `--` is a URL, never an option.
+        args.push("--".into());
+        args.push(url.as_str().into());
+        CommandSpec {
+            program: self.executable.clone(),
+            args,
+            env: vec![("PYTHONIOENCODING".into(), "utf-8".into())],
+        }
+    }
+}
+
+impl<R: ProcessRunner> VideoSource for YtDlpVideoSource<R> {
+    type Video = CachedVideo;
+
+    fn fetch(
+        &self,
+        url: &VideoUrl,
+        on_progress: &mut dyn FnMut(DownloadProgress),
+        cancellation: &Cancellation,
+    ) -> Result<CachedVideo, VideoSourceError> {
+        if cancellation.is_cancelled() {
+            return Err(VideoSourceError::Cancelled);
+        }
+        let folder = self.cache.new_download_folder().map_err(|error| {
+            VideoSourceError::Failed(format!("cannot create the download folder: {error}"))
+        })?;
+        let command = self.command(url, folder.path());
+
+        let mut extension = None;
+        let output = self
+            .runner
+            .run(
+                &command,
+                &mut |line| match parse_line(line) {
+                    Some(Line::Progress(progress)) => on_progress(progress),
+                    Some(Line::File(ext)) => extension = Some(ext),
+                    None => {}
+                },
+                cancellation,
+            )
+            .map_err(|error| match error {
+                RunError::NotFound => VideoSourceError::ToolMissing,
+                RunError::Cancelled => VideoSourceError::Cancelled,
+                RunError::Io(error) => {
+                    VideoSourceError::Failed(format!("cannot run yt-dlp: {error}"))
+                }
+            })?;
+        if !output.succeeded {
+            return Err(classify_failure(&output.stderr));
+        }
+
+        let extension = extension.ok_or_else(|| {
+            VideoSourceError::Failed("yt-dlp did not report the downloaded file".into())
+        })?;
+        let video = CachedVideo::new(folder, &format!("{FILE_STEM}.{extension}"));
+        if !video.path().is_file() {
+            return Err(VideoSourceError::Failed(format!(
+                "yt-dlp reported a file that does not exist: {}",
+                video.path().display()
+            )));
+        }
+        Ok(video)
+    }
+}
+
+/// A line of yt-dlp output meant for this adapter.
+#[derive(Debug, PartialEq, Eq)]
+enum Line {
+    Progress(DownloadProgress),
+    /// The extension of the final file.
+    File(String),
+}
+
+/// Reads one line printed through the progress and print templates. Any other line is
+/// ignored.
+fn parse_line(line: &str) -> Option<Line> {
+    let mut words = line.split_whitespace();
+    let marker = words.next()?;
+    let line = match marker {
+        PROGRESS_MARKER => {
+            let downloaded = parse_byte_count(words.next()?)?;
+            let total = words.next().and_then(parse_byte_count);
+            Line::Progress(DownloadProgress::new(downloaded, total))
+        }
+        FILE_MARKER => {
+            let extension = words.next()?;
+            // Only a plain extension: never a path that could leave the download folder.
+            let plain = !extension.is_empty()
+                && extension.len() <= 10
+                && extension.chars().all(|c| c.is_ascii_alphanumeric());
+            if !plain {
+                return None;
+            }
+            Line::File(extension.to_owned())
+        }
+        _ => return None,
+    };
+    words.next().is_none().then_some(line)
+}
+
+/// Reads a byte count printed by yt-dlp: a whole number, or a decimal estimate. `NA` and
+/// anything else that is not a non-negative number give `None`.
+fn parse_byte_count(text: &str) -> Option<u64> {
+    if let Ok(count) = text.parse::<u64>() {
+        return Some(count);
+    }
+    let estimate = text.parse::<f64>().ok()?;
+    if !estimate.is_finite() || estimate < 0.0 {
+        return None;
+    }
+    #[expect(
+        clippy::cast_possible_truncation,
+        clippy::cast_sign_loss,
+        reason = "the estimate is finite and non-negative, and saturates at u64::MAX"
+    )]
+    Some(estimate.round() as u64)
+}
+
+/// Phrases in yt-dlp errors that mean the address is not a video yt-dlp can handle.
+const UNSUPPORTED: &[&str] = &["unsupported url", "is not a valid url"];
+
+/// Phrases in yt-dlp errors that mean the network failed.
+const NETWORK: &[&str] = &[
+    "failed to resolve",
+    "getaddrinfo",
+    "name resolution",
+    "name or service not known",
+    "timed out",
+    "connection refused",
+    "connection reset",
+    "connection aborted",
+    "network is unreachable",
+    "unable to connect",
+    "transporterror",
+    "urlopen error",
+];
+
+/// Phrases in yt-dlp errors that mean the video exists but cannot be obtained.
+const UNAVAILABLE: &[&str] = &[
+    "video unavailable",
+    "video is unavailable",
+    "private video",
+    "has been removed",
+    "not available in your country",
+    "sign in to confirm your age",
+    "members-only",
+    "join this channel",
+    "live event will begin",
+    "http error 404",
+    "http error 410",
+];
+
+/// Turns what yt-dlp wrote to standard error when it failed into a domain error.
+fn classify_failure(stderr: &str) -> VideoSourceError {
+    let lines: Vec<&str> = stderr
+        .lines()
+        .map(str::trim)
+        .filter(|line| !line.is_empty())
+        .collect();
+    let detail = lines
+        .iter()
+        .rev()
+        .find_map(|line| line.strip_prefix("ERROR:"))
+        .or_else(|| lines.last().copied())
+        .map_or_else(
+            || "yt-dlp exited with an error".to_owned(),
+            |line| line.trim().to_owned(),
+        );
+    let lower = detail.to_lowercase();
+    let mentions = |phrases: &[&str]| phrases.iter().any(|phrase| lower.contains(phrase));
+    if mentions(UNSUPPORTED) {
+        VideoSourceError::Unsupported
+    } else if mentions(NETWORK) {
+        VideoSourceError::Network(detail)
+    } else if mentions(UNAVAILABLE) {
+        VideoSourceError::Unavailable(detail)
+    } else {
+        VideoSourceError::Failed(detail)
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::cache::test_support::TestCache;
+    use crate::process::ProcessOutput;
+    use std::cell::RefCell;
+    use std::fs;
+    use std::path::Path;
+
+    /// How the fake yt-dlp process ends.
+    enum Ending {
+        Exits {
+            succeeded: bool,
+            stderr: &'static str,
+        },
+        Fails(fn() -> RunError),
+    }
+
+    /// Plays the part of yt-dlp: writes files into the download folder, prints lines and
+    /// ends as scripted. Records the commands it was asked to run.
+    struct FakeYtDlp {
+        files: Vec<&'static str>,
+        lines: Vec<&'static str>,
+        ending: Ending,
+        commands: RefCell<Vec<CommandSpec>>,
+    }
+
+    impl FakeYtDlp {
+        fn new(files: &[&'static str], lines: &[&'static str], ending: Ending) -> Self {
+            Self {
+                files: files.to_vec(),
+                lines: lines.to_vec(),
+                ending,
+                commands: RefCell::new(Vec::new()),
+            }
+        }
+
+        /// A successful download of `video.mp4`, picture then sound.
+        fn success() -> Self {
+            Self::new(
+                &["video.mp4"],
+                &[
+                    "ballaconme-progress 0 1000",
+                    "ballaconme-progress 1000 1000",
+                    "ballaconme-progress 100 NA",
+                    "ballaconme-file mp4",
+                ],
+                Ending::Exits {
+                    succeeded: true,
+                    stderr: "",
+                },
+            )
+        }
+
+        fn failure(stderr: &'static str) -> Self {
+            Self::new(
+                &["video.mp4.part"],
+                &["ballaconme-progress 10 1000"],
+                Ending::Exits {
+                    succeeded: false,
+                    stderr,
+                },
+            )
+        }
+
+        fn last_args(&self) -> Vec<String> {
+            let commands = self.commands.borrow();
+            let command = commands.last().expect("yt-dlp was run");
+            command
+                .args
+                .iter()
+                .map(|arg| arg.to_string_lossy().into_owned())
+                .collect()
+        }
+    }
+
+    impl ProcessRunner for FakeYtDlp {
+        fn run(
+            &self,
+            command: &CommandSpec,
+            on_stdout_line: &mut dyn FnMut(&str),
+            _cancellation: &Cancellation,
+        ) -> Result<ProcessOutput, RunError> {
+            self.commands.borrow_mut().push(command.clone());
+            let paths = command
+                .args
+                .iter()
+                .position(|arg| arg == "--paths")
+                .unwrap();
+            let folder = Path::new(&command.args[paths + 1]);
+            for file in &self.files {
+                fs::write(folder.join(file), b"data").unwrap();
+            }
+            for line in &self.lines {
+                on_stdout_line(line);
+            }
+            match &self.ending {
+                Ending::Exits { succeeded, stderr } => Ok(ProcessOutput {
+                    succeeded: *succeeded,
+                    stderr: (*stderr).to_owned(),
+                }),
+                Ending::Fails(error) => Err(error()),
+            }
+        }
+    }
+
+    fn url() -> VideoUrl {
+        VideoUrl::parse("https://www.youtube.com/watch?v=cK-nxKOJUY8").unwrap()
+    }
+
+    fn fetch(
+        test: &TestCache,
+        fake: FakeYtDlp,
+    ) -> (
+        Result<CachedVideo, VideoSourceError>,
+        Vec<DownloadProgress>,
+        YtDlpVideoSource<FakeYtDlp>,
+    ) {
+        let source = YtDlpVideoSource::with_runner("yt-dlp", test.cache.clone(), fake);
+        let mut progress = Vec::new();
+        let result = source.fetch(&url(), &mut |p| progress.push(p), &Cancellation::new());
+        (result, progress, source)
+    }
+
+    #[test]
+    fn downloads_the_video_into_its_own_cache_folder() {
+        let test = TestCache::new();
+        let (result, _, _) = fetch(&test, FakeYtDlp::success());
+        let video = result.unwrap();
+        assert!(video.path().is_file());
+        assert!(video.path().starts_with(test.cache.root()));
+        assert_eq!(video.path().file_name().unwrap(), "video.mp4");
+    }
+
+    #[test]
+    fn reports_progress_for_each_file_received() {
+        let test = TestCache::new();
+        let (_, progress, _) = fetch(&test, FakeYtDlp::success());
+        assert_eq!(
+            progress,
+            [
+                DownloadProgress::new(0, Some(1000)),
+                DownloadProgress::new(1000, Some(1000)),
+                DownloadProgress::new(100, None),
+            ]
+        );
+    }
+
+    #[test]
+    fn deletes_the_video_when_it_is_dropped() {
+        let test = TestCache::new();
+        let (result, _, _) = fetch(&test, FakeYtDlp::success());
+        drop(result.unwrap());
+        test.assert_empty();
+    }
+
+    #[test]
+    fn keeps_the_extension_yt_dlp_reports() {
+        let test = TestCache::new();
+        let fake = FakeYtDlp::new(
+            &["video.webm"],
+            &["ballaconme-file webm"],
+            Ending::Exits {
+                succeeded: true,
+                stderr: "",
+            },
+        );
+        let (result, _, _) = fetch(&test, fake);
+        assert_eq!(result.unwrap().path().file_name().unwrap(), "video.webm");
+    }
+
+    #[test]
+    fn runs_the_configured_executable_with_utf8_output() {
+        let test = TestCache::new();
+        let (_, _, source) = fetch(&test, FakeYtDlp::success());
+        let commands = source.runner.commands.borrow();
+        assert_eq!(commands[0].program, PathBuf::from("yt-dlp"));
+        assert_eq!(
+            commands[0].env,
+            [(OsString::from("PYTHONIOENCODING"), OsString::from("utf-8"))]
+        );
+    }
+
+    #[test]
+    fn passes_the_url_last_after_the_end_of_options() {
+        let test = TestCache::new();
+        let (_, _, source) = fetch(&test, FakeYtDlp::success());
+        let args = source.runner.last_args();
+        assert_eq!(
+            args[args.len() - 2..],
+            ["--", "https://www.youtube.com/watch?v=cK-nxKOJUY8"]
+        );
+    }
+
+    #[test]
+    fn asks_for_a_single_video_of_at_most_720p_ignoring_user_configuration() {
+        let test = TestCache::new();
+        let (_, _, source) = fetch(&test, FakeYtDlp::success());
+        let args = source.runner.last_args();
+        for flag in ["--ignore-config", "--no-playlist", "--newline"] {
+            assert!(args.iter().any(|arg| arg == flag), "missing {flag}");
+        }
+        let format = &args[args.iter().position(|arg| arg == "--format").unwrap() + 1];
+        assert_eq!(format.matches("[height<=720]").count(), 3, "{format}");
+    }
+
+    #[test]
+    fn tells_yt_dlp_where_ffmpeg_is_when_configured() {
+        let test = TestCache::new();
+        let source =
+            YtDlpVideoSource::with_runner("yt-dlp", test.cache.clone(), FakeYtDlp::success())
+                .with_ffmpeg_location("C:/tools/ffmpeg/bin");
+        source
+            .fetch(&url(), &mut |_| {}, &Cancellation::new())
+            .unwrap();
+        let args = source.runner.last_args();
+        let flag = args
+            .iter()
+            .position(|arg| arg == "--ffmpeg-location")
+            .unwrap();
+        assert_eq!(args[flag + 1], "C:/tools/ffmpeg/bin");
+    }
+
+    #[test]
+    fn lets_yt_dlp_find_ffmpeg_on_the_path_by_default() {
+        let test = TestCache::new();
+        let (_, _, source) = fetch(&test, FakeYtDlp::success());
+        assert!(
+            !source
+                .runner
+                .last_args()
+                .iter()
+                .any(|arg| arg == "--ffmpeg-location")
+        );
+    }
+
+    #[test]
+    fn reports_a_missing_yt_dlp_and_leaves_nothing_behind() {
+        let test = TestCache::new();
+        let fake = FakeYtDlp::new(&[], &[], Ending::Fails(|| RunError::NotFound));
+        let (result, _, _) = fetch(&test, fake);
+        assert_eq!(result.unwrap_err(), VideoSourceError::ToolMissing);
+        test.assert_empty();
+    }
+
+    #[test]
+    fn reports_a_process_that_cannot_be_started() {
+        let test = TestCache::new();
+        let fake = FakeYtDlp::new(
+            &[],
+            &[],
+            Ending::Fails(|| RunError::Io(std::io::Error::other("access denied"))),
+        );
+        let (result, _, _) = fetch(&test, fake);
+        assert_eq!(
+            result.unwrap_err(),
+            VideoSourceError::Failed("cannot run yt-dlp: access denied".into())
+        );
+    }
+
+    #[test]
+    fn reports_an_unavailable_video_and_deletes_partial_files() {
+        let test = TestCache::new();
+        let (result, progress, _) = fetch(
+            &test,
+            FakeYtDlp::failure("ERROR: [youtube] xxxxxxxxxxx: This video is unavailable\n"),
+        );
+        assert_eq!(
+            result.unwrap_err(),
+            VideoSourceError::Unavailable(
+                "[youtube] xxxxxxxxxxx: This video is unavailable".into()
+            )
+        );
+        assert_eq!(progress.len(), 1);
+        test.assert_empty();
+    }
+
+    #[test]
+    fn reports_an_unsupported_address() {
+        let test = TestCache::new();
+        let (result, _, _) = fetch(
+            &test,
+            FakeYtDlp::failure("ERROR: Unsupported URL: https://example.com/\n"),
+        );
+        assert_eq!(result.unwrap_err(), VideoSourceError::Unsupported);
+    }
+
+    #[test]
+    fn reports_a_network_failure() {
+        let test = TestCache::new();
+        let (result, _, _) = fetch(
+            &test,
+            FakeYtDlp::failure(
+                "ERROR: [generic] v: Unable to download webpage: Failed to resolve 'x.invalid' \
+                 ([Errno 11001] getaddrinfo failed)\n",
+            ),
+        );
+        assert!(matches!(
+            result.unwrap_err(),
+            VideoSourceError::Network(detail) if detail.contains("getaddrinfo")
+        ));
+    }
+
+    #[test]
+    fn reports_other_failures_with_the_last_error_line() {
+        let test = TestCache::new();
+        let (result, _, _) = fetch(
+            &test,
+            FakeYtDlp::failure(
+                "ERROR: first problem\nERROR: Postprocessing: ffmpeg not found\nmore text\n",
+            ),
+        );
+        assert_eq!(
+            result.unwrap_err(),
+            VideoSourceError::Failed("Postprocessing: ffmpeg not found".into())
+        );
+    }
+
+    #[test]
+    fn stops_when_cancelled_before_starting() {
+        let test = TestCache::new();
+        let source =
+            YtDlpVideoSource::with_runner("yt-dlp", test.cache.clone(), FakeYtDlp::success());
+        let cancellation = Cancellation::new();
+        cancellation.cancel();
+        let result = source.fetch(&url(), &mut |_| {}, &cancellation);
+        assert_eq!(result.unwrap_err(), VideoSourceError::Cancelled);
+        assert_eq!(*source.runner.commands.borrow(), Vec::<CommandSpec>::new());
+        test.assert_empty();
+    }
+
+    #[test]
+    fn reports_a_cancelled_download_and_deletes_partial_files() {
+        let test = TestCache::new();
+        let fake = FakeYtDlp::new(
+            &["video.f137.mp4.part"],
+            &["ballaconme-progress 10 1000"],
+            Ending::Fails(|| RunError::Cancelled),
+        );
+        let (result, progress, _) = fetch(&test, fake);
+        assert_eq!(result.unwrap_err(), VideoSourceError::Cancelled);
+        assert_eq!(progress.len(), 1);
+        test.assert_empty();
+    }
+
+    #[test]
+    fn fails_when_yt_dlp_does_not_report_the_file() {
+        let test = TestCache::new();
+        let fake = FakeYtDlp::new(
+            &["video.mp4"],
+            &["ballaconme-progress 1000 1000"],
+            Ending::Exits {
+                succeeded: true,
+                stderr: "",
+            },
+        );
+        let (result, _, _) = fetch(&test, fake);
+        assert_eq!(
+            result.unwrap_err(),
+            VideoSourceError::Failed("yt-dlp did not report the downloaded file".into())
+        );
+        test.assert_empty();
+    }
+
+    #[test]
+    fn fails_when_the_reported_file_does_not_exist() {
+        let test = TestCache::new();
+        let fake = FakeYtDlp::new(
+            &[],
+            &["ballaconme-file mp4"],
+            Ending::Exits {
+                succeeded: true,
+                stderr: "",
+            },
+        );
+        let (result, _, _) = fetch(&test, fake);
+        assert!(matches!(
+            result.unwrap_err(),
+            VideoSourceError::Failed(detail) if detail.starts_with("yt-dlp reported a file that does not exist")
+        ));
+        test.assert_empty();
+    }
+
+    #[test]
+    fn reports_a_cache_that_cannot_be_created() {
+        let test = TestCache::new();
+        fs::create_dir_all(test.cache.root()).unwrap();
+        let blocked = VideoCache::new(test.cache.root().join("file"));
+        fs::write(blocked.root(), b"not a folder").unwrap();
+        let source = YtDlpVideoSource::with_runner("yt-dlp", blocked, FakeYtDlp::success());
+        let result = source.fetch(&url(), &mut |_| {}, &Cancellation::new());
+        assert!(matches!(
+            result.unwrap_err(),
+            VideoSourceError::Failed(detail) if detail.starts_with("cannot create the download folder")
+        ));
+        assert_eq!(*source.runner.commands.borrow(), Vec::<CommandSpec>::new());
+    }
+
+    #[test]
+    fn parses_progress_with_a_known_total() {
+        assert_eq!(
+            parse_line("ballaconme-progress 1024 9176268"),
+            Some(Line::Progress(DownloadProgress::new(1024, Some(9_176_268))))
+        );
+    }
+
+    #[test]
+    fn parses_progress_with_an_unknown_or_estimated_total() {
+        assert_eq!(
+            parse_line("ballaconme-progress 1024 NA"),
+            Some(Line::Progress(DownloadProgress::new(1024, None)))
+        );
+        assert_eq!(
+            parse_line("ballaconme-progress 1024 2048.6"),
+            Some(Line::Progress(DownloadProgress::new(1024, Some(2049))))
+        );
+        assert_eq!(
+            parse_line("ballaconme-progress 1024"),
+            Some(Line::Progress(DownloadProgress::new(1024, None)))
+        );
+    }
+
+    #[test]
+    fn ignores_progress_without_a_received_byte_count() {
+        assert_eq!(parse_line("ballaconme-progress NA 2048"), None);
+        assert_eq!(parse_line("ballaconme-progress"), None);
+        assert_eq!(parse_line("ballaconme-progress -5 2048"), None);
+    }
+
+    #[test]
+    fn treats_a_negative_or_infinite_total_as_unknown() {
+        assert_eq!(
+            parse_line("ballaconme-progress 5 -1"),
+            Some(Line::Progress(DownloadProgress::new(5, None)))
+        );
+        assert_eq!(
+            parse_line("ballaconme-progress 5 inf"),
+            Some(Line::Progress(DownloadProgress::new(5, None)))
+        );
+    }
+
+    #[test]
+    fn parses_the_final_file_extension() {
+        assert_eq!(
+            parse_line("ballaconme-file mp4"),
+            Some(Line::File("mp4".into()))
+        );
+        assert_eq!(
+            parse_line("ballaconme-file mp4\r"),
+            Some(Line::File("mp4".into()))
+        );
+    }
+
+    #[test]
+    fn rejects_an_extension_that_is_not_a_plain_word() {
+        for line in [
+            "ballaconme-file",
+            "ballaconme-file ../../evil",
+            "ballaconme-file mp4 extra",
+            "ballaconme-file m.p4",
+            "ballaconme-file averyveryverylongextension",
+        ] {
+            assert_eq!(parse_line(line), None, "{line}");
+        }
+    }
+
+    #[test]
+    fn ignores_unrelated_lines() {
+        for line in ["", "   ", "[download] 10% of 9MiB", "ballaconme-other 1 2"] {
+            assert_eq!(parse_line(line), None, "{line:?}");
+        }
+    }
+
+    #[test]
+    fn parses_whole_and_decimal_byte_counts() {
+        assert_eq!(parse_byte_count("0"), Some(0));
+        assert_eq!(parse_byte_count("18446744073709551615"), Some(u64::MAX));
+        assert_eq!(parse_byte_count("1e3"), Some(1000));
+        assert_eq!(parse_byte_count("1e30"), Some(u64::MAX));
+        for text in ["NA", "", "NaN", "-1", "-0.5", "inf", "12abc"] {
+            assert_eq!(parse_byte_count(text), None, "{text}");
+        }
+    }
+
+    #[test]
+    fn classifies_unsupported_addresses() {
+        assert_eq!(
+            classify_failure("ERROR: [generic] 'notaurl' is not a valid URL"),
+            VideoSourceError::Unsupported
+        );
+        assert_eq!(
+            classify_failure("ERROR: Unsupported URL: https://example.com/"),
+            VideoSourceError::Unsupported
+        );
+    }
+
+    #[test]
+    fn classifies_unavailable_videos() {
+        for message in [
+            "ERROR: [youtube] x: Private video. Sign in if you've been granted access",
+            "ERROR: [youtube] x: Video unavailable. This video has been removed by the uploader",
+            "ERROR: [youtube] x: Sign in to confirm your age",
+            "ERROR: [generic] x: HTTP Error 404: Not Found",
+        ] {
+            assert!(
+                matches!(classify_failure(message), VideoSourceError::Unavailable(_)),
+                "{message}"
+            );
+        }
+    }
+
+    #[test]
+    fn classifies_network_failures_before_unavailable_videos() {
+        assert!(matches!(
+            classify_failure(
+                "ERROR: [youtube] x: Unable to download webpage: The read operation timed out (video unavailable)"
+            ),
+            VideoSourceError::Network(_)
+        ));
+    }
+
+    #[test]
+    fn uses_the_last_line_when_there_is_no_error_line() {
+        assert_eq!(
+            classify_failure("Traceback (most recent call last):\n  KeyError: 'x'\n\n"),
+            VideoSourceError::Failed("KeyError: 'x'".into())
+        );
+    }
+
+    #[test]
+    fn explains_a_failure_without_any_message() {
+        for stderr in ["", "\n  \r\n"] {
+            assert_eq!(
+                classify_failure(stderr),
+                VideoSourceError::Failed("yt-dlp exited with an error".into())
+            );
+        }
+    }
+
+    #[test]
+    fn handles_windows_line_breaks_in_errors() {
+        assert_eq!(
+            classify_failure("WARNING: slow\r\nERROR: something odd\r\n"),
+            VideoSourceError::Failed("something odd".into())
+        );
+    }
+}
