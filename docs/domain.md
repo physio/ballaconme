@@ -7,9 +7,15 @@ Code, issues and discussions use these terms. Add a term here before using it in
 
 | Term | Meaning |
 |---|---|
-| **Keypoint** | A body landmark (e.g. left wrist) with a 2D position in normalized image coordinates and a confidence in [0, 1]. We use the 17 COCO keypoints. |
-| **Pose** | The set of keypoints of one person at one instant. |
-| **Joint angle** | The angle at a joint (elbow, shoulder, hip, knee) or a limb's orientation relative to the torso. It does not depend on body size, distance or position in the frame. |
+| **Landmark** | One of the 17 COCO body points: nose, eyes, ears, shoulders, elbows, wrists, hips, knees and ankles. Left and right are the person's own sides, not the image's. |
+| **Keypoint** | A landmark's 2D position in normalized image coordinates, with a confidence in [0, 1]. Normalized image coordinates divide *both* axes by the frame height, with the origin at the top-left and y pointing down, so that angles are not distorted. A keypoint may lie slightly outside the frame. |
+| **Confidence threshold** | The minimum confidence for a keypoint to be **reliable**. It belongs to the pose model (see ADR 0002). A keypoint with zero confidence is never reliable. |
+| **Pose** | The keypoints of all 17 landmarks of one person at one instant. |
+| **Joint angle** | The angle at a joint (shoulder, elbow, hip, knee) between the two body segments that meet there, in [0°, 180°]. 180° is a straight limb. |
+| **Torso axis** | The direction from the midpoint of the shoulders to the midpoint of the hips. |
+| **Limb orientation** | The signed angle of a limb segment (upper arm, forearm, thigh, shin) relative to the torso axis, in (−180°, 180°], positive clockwise as seen in the image. A limb hanging along the torso is at 0°. |
+| **Joint angles** | All joint angles and limb orientations of a pose. They do not depend on body size, distance or position in the frame. |
+| **Unknown angle** | A joint angle or limb orientation that cannot be measured, because a keypoint it needs is not reliable or a segment has zero length. It is never guessed. |
 | **Mirroring** | Swapping left and right, and flipping horizontally. It is applied to a reference when players are expected to copy it like a mirror. |
 | **Reference video** | The video the teacher provides. It is identified by its source (URL or local recording). The app never keeps it once processing is done. |
 | **Reference dancer** | The person in the reference video whom the players copy. The teacher chooses one when several people appear. |
@@ -58,6 +64,8 @@ Code, issues and discussions use these terms. Add a term here before using it in
 ## Invariants (initial list)
 
 - Keypoint coordinates are finite, and confidence lies in [0, 1].
+- A pose has exactly one keypoint per landmark.
+- Angles are finite and lie in (−180°, 180°].
 - A choreography's timestamps strictly increase.
 - Dance segments do not overlap and lie inside the video duration.
 - A move belongs to exactly one dance segment.
