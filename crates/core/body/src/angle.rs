@@ -69,6 +69,12 @@ impl Angle {
     pub fn difference(self, other: Self) -> Self {
         Self(wrap(self.0 - other.0))
     }
+
+    /// The same turn in the opposite direction. Half a turn stays half a turn (180°).
+    #[must_use]
+    pub fn negated(self) -> Self {
+        Self(wrap(-self.0))
+    }
 }
 
 /// Segments shorter than this, in frame heights, have no direction.
@@ -222,5 +228,29 @@ mod tests {
         let down = Angle::from_radians(FRAC_PI_2).unwrap();
         assert_eq!(down.difference(up), Angle::STRAIGHT);
         assert_eq!(up.difference(down), Angle::STRAIGHT);
+    }
+
+    #[test]
+    fn negating_turns_the_other_way() {
+        assert_degrees(degrees(30.0).negated(), -30.0);
+        assert_degrees(degrees(-135.0).negated(), 135.0);
+    }
+
+    #[test]
+    fn negating_zero_gives_zero() {
+        assert_eq!(Angle::ZERO.negated(), Angle::ZERO);
+    }
+
+    #[test]
+    fn negating_half_a_turn_keeps_it_positive() {
+        assert_eq!(Angle::STRAIGHT.negated(), Angle::STRAIGHT);
+    }
+
+    #[test]
+    fn negating_twice_gives_the_angle_back_exactly() {
+        for value in [0.5, -2.0, 3.0, -FRAC_PI_2, PI] {
+            let angle = Angle::from_radians(value).unwrap();
+            assert_eq!(angle.negated().negated(), angle);
+        }
     }
 }

@@ -58,6 +58,30 @@ impl Landmark {
         self as usize
     }
 
+    /// The same landmark on the other side of the body. The nose is its own mirror image.
+    #[must_use]
+    pub const fn mirrored(self) -> Self {
+        match self {
+            Self::Nose => Self::Nose,
+            Self::LeftEye => Self::RightEye,
+            Self::RightEye => Self::LeftEye,
+            Self::LeftEar => Self::RightEar,
+            Self::RightEar => Self::LeftEar,
+            Self::LeftShoulder => Self::RightShoulder,
+            Self::RightShoulder => Self::LeftShoulder,
+            Self::LeftElbow => Self::RightElbow,
+            Self::RightElbow => Self::LeftElbow,
+            Self::LeftWrist => Self::RightWrist,
+            Self::RightWrist => Self::LeftWrist,
+            Self::LeftHip => Self::RightHip,
+            Self::RightHip => Self::LeftHip,
+            Self::LeftKnee => Self::RightKnee,
+            Self::RightKnee => Self::LeftKnee,
+            Self::LeftAnkle => Self::RightAnkle,
+            Self::RightAnkle => Self::LeftAnkle,
+        }
+    }
+
     /// The landmark at a COCO index, or `None` when the index is not below [`Landmark::COUNT`].
     #[must_use]
     pub const fn from_index(index: usize) -> Option<Self> {
@@ -106,5 +130,33 @@ mod tests {
     fn has_no_landmark_past_the_last_index() {
         assert_eq!(Landmark::from_index(Landmark::COUNT), None);
         assert_eq!(Landmark::from_index(usize::MAX), None);
+    }
+
+    #[test]
+    fn mirrors_a_left_landmark_to_the_right_one() {
+        assert_eq!(Landmark::LeftWrist.mirrored(), Landmark::RightWrist);
+        assert_eq!(Landmark::LeftEye.mirrored(), Landmark::RightEye);
+    }
+
+    #[test]
+    fn mirrors_a_right_landmark_to_the_left_one() {
+        assert_eq!(Landmark::RightAnkle.mirrored(), Landmark::LeftAnkle);
+        assert_eq!(Landmark::RightShoulder.mirrored(), Landmark::LeftShoulder);
+    }
+
+    #[test]
+    fn keeps_the_nose_as_the_only_landmark_on_the_middle_line() {
+        let unchanged: Vec<_> = Landmark::ALL
+            .into_iter()
+            .filter(|landmark| landmark.mirrored() == *landmark)
+            .collect();
+        assert_eq!(unchanged, vec![Landmark::Nose]);
+    }
+
+    #[test]
+    fn mirroring_a_landmark_twice_gives_it_back() {
+        for landmark in Landmark::ALL {
+            assert_eq!(landmark.mirrored().mirrored(), landmark);
+        }
     }
 }

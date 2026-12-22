@@ -49,6 +49,21 @@ impl Joint {
         }
     }
 
+    /// The same joint on the other side of the body.
+    #[must_use]
+    pub const fn mirrored(self) -> Self {
+        match self {
+            Self::LeftShoulder => Self::RightShoulder,
+            Self::RightShoulder => Self::LeftShoulder,
+            Self::LeftElbow => Self::RightElbow,
+            Self::RightElbow => Self::LeftElbow,
+            Self::LeftHip => Self::RightHip,
+            Self::RightHip => Self::LeftHip,
+            Self::LeftKnee => Self::RightKnee,
+            Self::RightKnee => Self::LeftKnee,
+        }
+    }
+
     const fn index(self) -> usize {
         self as usize
     }
@@ -100,6 +115,21 @@ impl Limb {
         }
     }
 
+    /// The same limb segment on the other side of the body.
+    #[must_use]
+    pub const fn mirrored(self) -> Self {
+        match self {
+            Self::LeftUpperArm => Self::RightUpperArm,
+            Self::RightUpperArm => Self::LeftUpperArm,
+            Self::LeftForearm => Self::RightForearm,
+            Self::RightForearm => Self::LeftForearm,
+            Self::LeftThigh => Self::RightThigh,
+            Self::RightThigh => Self::LeftThigh,
+            Self::LeftShin => Self::RightShin,
+            Self::RightShin => Self::LeftShin,
+        }
+    }
+
     const fn index(self) -> usize {
         self as usize
     }
@@ -146,6 +176,19 @@ impl JointAngles {
     #[must_use]
     pub const fn limb_orientation(&self, limb: Limb) -> Option<Angle> {
         self.limbs[limb.index()]
+    }
+
+    /// The joint angles of the mirrored pose: joint angles change sides, and limb orientations
+    /// change sides and sign. Unknown angles stay unknown.
+    ///
+    /// It gives the same result as measuring [`Pose::mirrored`], up to rounding, without
+    /// measuring again. Mirroring twice gives back the original exactly.
+    #[must_use]
+    pub fn mirrored(&self) -> Self {
+        Self {
+            joints: Joint::ALL.map(|joint| self.joint(joint.mirrored())),
+            limbs: Limb::ALL.map(|limb| self.limb_orientation(limb.mirrored()).map(Angle::negated)),
+        }
     }
 }
 
@@ -488,5 +531,111 @@ mod tests {
     fn torso_axis_is_unknown_without_a_reliable_shoulder() {
         let pose = t_pose_with_confidence(&[(Landmark::RightShoulder, 0.0)]);
         assert_eq!(torso_axis(&pose, threshold()), None);
+    }
+
+    #[test]
+    fn mirrors_each_joint_to_the_other_side() {
+        assert_eq!(Joint::LeftElbow.mirrored(), Joint::RightElbow);
+        assert_eq!(Joint::RightKnee.mirrored(), Joint::LeftKnee);
+        for joint in Joint::ALL {
+            assert_ne!(joint.mirrored(), joint);
+            assert_eq!(joint.mirrored().mirrored(), joint);
+        }
+    }
+
+    #[test]
+    fn mirrored_joints_sit_on_mirrored_landmarks() {
+        for joint in Joint::ALL {
+            assert_eq!(
+                joint.mirrored().landmarks(),
+                joint.landmarks().map(Landmark::mirrored)
+            );
+        }
+    }
+
+    #[test]
+    fn mirrors_each_limb_to_the_other_side() {
+        assert_eq!(Limb::LeftForearm.mirrored(), Limb::RightForearm);
+        assert_eq!(Limb::RightThigh.mirrored(), Limb::LeftThigh);
+        for limb in Limb::ALL {
+            assert_ne!(limb.mirrored(), limb);
+            assert_eq!(limb.mirrored().mirrored(), limb);
+            assert_eq!(
+                limb.mirrored().landmarks(),
+                limb.landmarks().map(Landmark::mirrored)
+            );
+        }
+    }
+
+    #[test]
+    fn mirroring_swaps_joint_angles_and_negates_limb_orientations() {
+        let pose = t_pose_moving(&[(Landmark::LeftWrist, 0.90, 0.15)]);
+        let mirrored = angles(&pose).mirrored();
+        assert_known_degrees(mirrored.joint(Joint::RightElbow), 135.0);
+        assert_known_degrees(mirrored.joint(Joint::LeftElbow), 180.0);
+        assert_known_degrees(mirrored.limb_orientation(Limb::RightForearm), 135.0);
+        assert_known_degrees(mirrored.limb_orientation(Limb::LeftForearm), -90.0);
+        assert_known_degrees(mirrored.limb_orientation(Limb::RightUpperArm), 90.0);
+    }
+
+    #[test]
+    fn mirroring_the_angles_matches_measuring_the_mirrored_pose() {
+        let pose = t_pose_moving(&[
+            (Landmark::LeftWrist, 0.90, 0.15),
+            (Landmark::RightKnee, 0.30, 0.75),
+            (Landmark::LeftHip, 0.65, 0.60),
+        ]);
+        let expected = angles(&pose.mirrored());
+        let actual = angles(&pose).mirrored();
+        for joint in Joint::ALL {
+            let gap = actual
+                .joint(joint)
+                .unwrap()
+                .difference(expected.joint(joint).unwrap());
+            assert!(gap.degrees().abs() < 1e-3, "{joint:?}");
+        }
+        for limb in Limb::ALL {
+            let gap = actual
+                .limb_orientation(limb)
+                .unwrap()
+                .difference(expected.limb_orientation(limb).unwrap());
+            assert!(gap.degrees().abs() < 1e-3, "{limb:?}");
+        }
+    }
+
+    #[test]
+    fn mirroring_moves_unknown_angles_to_the_other_side() {
+        let pose = t_pose_with_confidence(&[(Landmark::LeftWrist, 0.1)]);
+        let mirrored = angles(&pose).mirrored();
+        assert_eq!(mirrored.joint(Joint::RightElbow), None);
+        assert_eq!(mirrored.limb_orientation(Limb::RightForearm), None);
+        assert_known_degrees(mirrored.joint(Joint::LeftElbow), 180.0);
+    }
+
+    #[test]
+    fn mirroring_keeps_everything_unknown_when_nothing_is_known() {
+        let pose = Pose::from_fn(|_| Keypoint::new(Position::ORIGIN, Confidence::ZERO));
+        let angles = JointAngles::from_pose(&pose, Confidence::ZERO);
+        assert_eq!(angles.mirrored(), angles);
+    }
+
+    #[test]
+    fn mirroring_keeps_a_limb_pointing_straight_up_at_half_a_turn() {
+        let pose = t_pose_moving(&[(Landmark::LeftWrist, 0.75, 0.15)]);
+        let mirrored = angles(&pose).mirrored();
+        assert_eq!(
+            mirrored.limb_orientation(Limb::RightForearm),
+            Some(Angle::STRAIGHT)
+        );
+    }
+
+    #[test]
+    fn mirroring_the_angles_twice_gives_them_back_exactly() {
+        let pose = t_pose_moving(&[
+            (Landmark::LeftWrist, 0.90, 0.15),
+            (Landmark::RightKnee, 0.30, 0.75),
+        ]);
+        let angles = angles(&pose);
+        assert_eq!(angles.mirrored().mirrored(), angles);
     }
 }

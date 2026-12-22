@@ -16,7 +16,7 @@ Code, issues and discussions use these terms. Add a term here before using it in
 | **Limb orientation** | The signed angle of a limb segment (upper arm, forearm, thigh, shin) relative to the torso axis, in (−180°, 180°], positive clockwise as seen in the image. A limb hanging along the torso is at 0°. |
 | **Joint angles** | All joint angles and limb orientations of a pose. They do not depend on body size, distance or position in the frame. |
 | **Unknown angle** | A joint angle or limb orientation that cannot be measured, because a keypoint it needs is not reliable or a segment has zero length. It is never guessed. |
-| **Mirroring** | Swapping left and right, and flipping horizontally. It is applied to a reference when players are expected to copy it like a mirror. |
+| **Mirroring** | Swapping left and right, and flipping horizontally about the pose's own vertical centre line, so that the mirrored pose stays where it was in the frame. Joint angles keep their values but change sides, and limb orientations change sides and sign. Mirroring twice gives back the original. It is applied to a reference when players are expected to copy it like a mirror. |
 | **Reference video** | The video the teacher provides. It is identified by its source (URL or local recording). The app never keeps it once processing is done. |
 | **Reference dancer** | The person in the reference video whom the players copy. The teacher chooses one when several people appear. |
 | **Choreography** | The time-ordered sequence of poses of a reference dancer, with timestamps on the video timeline. It is the persisted result of processing a reference video. |
