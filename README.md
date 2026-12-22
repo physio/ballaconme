@@ -7,7 +7,15 @@ Paste the URL of a video with at least one dancer: the app learns the choreograp
 then a webcam tracks the players (2, up to 4 at a time) and scores them in real time,
 with feedback overlaid on the video (*PERFECT!*, *GOOD!*, *OK*, *MISS*).
 
-> Early stage: the project is being designed. See the issues and milestones for progress.
+> Early stage: the project is being designed. See the [issues](https://github.com/physio/ballaconme/issues)
+> and [milestones](https://github.com/physio/ballaconme/milestones) for progress.
+
+## Documentation
+
+- [Architecture](docs/architecture.md): how the pieces fit together
+- [Domain model](docs/domain.md): ubiquitous language and bounded contexts
+- [ADR 0001](docs/adr/0001-language-and-stack.md): why Rust, ONNX Runtime and Tauri
+- [Contributing](CONTRIBUTING.md): workflow, commit conventions, testing rules
 
 ## Principles
 
