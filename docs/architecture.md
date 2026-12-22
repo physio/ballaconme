@@ -28,19 +28,28 @@ See [ADR 0001](adr/0001-language-and-stack.md) for the stack and [domain.md](dom
   live pose with the choreography around that time, within the lag tolerance.
 - **Privacy:** camera frames never leave the engine's memory. The UI shows only skeletons drawn from keypoints.
 
-## Planned workspace layout
+## Workspace layout
 
 ```
 crates/
-  body/            shared kernel (pure)
-  choreography/    domain + application services (pure, ports as traits)
-  scoring/         domain (pure)
-  session/         application layer (round lifecycle, ports)
-  media/           adapters: yt-dlp, ffmpeg, camera, ONNX Runtime pose estimator
+  core/              pure crates: domain and application layers
+    clippy.toml      purity rules: no I/O, no processes, no clock, no stdout
+    body/            shared kernel
+    choreography/    domain + application services (ports as traits)
+    scoring/         domain
+    session/         application layer (round lifecycle, ports)
+  adapters/          infrastructure
+    media/           yt-dlp, ffmpeg, camera, ONNX Runtime pose estimator
 apps/
-  desktop/         Tauri app (Rust side + TypeScript UI)
+  desktop/           Tauri app (Rust side + TypeScript UI), planned
 docs/
 ```
+
+Dependencies point inwards: `adapters` → `core`; inside `core`, `session` → `choreography`, `scoring` → `body`.
+Internal dependencies are declared only once they are used.
+
+The purity of `crates/core` is enforced by Clippy (`crates/core/clippy.toml`). Using file, network, process
+or clock APIs there fails CI. Time is always passed in, never read.
 
 ## Pose comparison (first approach)
 

@@ -1,0 +1,26 @@
+# Purity rules for the core crates (domain and application layers).
+# Core code must not perform I/O or read the clock: infrastructure is reached
+# through ports (traits) implemented in crates/adapters, and time is passed in.
+disallowed-types = [
+  { path = "std::fs::File", reason = "core crates must not do I/O: use a port" },
+  { path = "std::fs::OpenOptions", reason = "core crates must not do I/O: use a port" },
+  { path = "std::net::TcpStream", reason = "core crates must not do I/O: use a port" },
+  { path = "std::net::TcpListener", reason = "core crates must not do I/O: use a port" },
+  { path = "std::net::UdpSocket", reason = "core crates must not do I/O: use a port" },
+  { path = "std::process::Command", reason = "core crates must not spawn processes: use a port" },
+  { path = "std::time::Instant", reason = "core crates must not read the clock: pass time in" },
+  { path = "std::time::SystemTime", reason = "core crates must not read the clock: pass time in" },
+]
+disallowed-methods = [
+  { path = "std::fs::read", reason = "core crates must not do I/O: use a port" },
+  { path = "std::fs::read_to_string", reason = "core crates must not do I/O: use a port" },
+  { path = "std::fs::write", reason = "core crates must not do I/O: use a port" },
+  { path = "std::fs::create_dir_all", reason = "core crates must not do I/O: use a port" },
+  { path = "std::fs::remove_file", reason = "core crates must not do I/O: use a port" },
+  { path = "std::env::var", reason = "core crates must not read the environment: pass configuration in" },
+  { path = "std::thread::sleep", reason = "core crates must not block on time" },
+]
+disallowed-macros = [
+  { path = "std::println", reason = "core crates must not write to stdout: emit events" },
+  { path = "std::eprintln", reason = "core crates must not write to stderr: emit events" },
+]

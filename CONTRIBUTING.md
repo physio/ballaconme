@@ -13,8 +13,19 @@
 ## Design rules
 
 - Follow the domain model in [docs/domain.md](docs/domain.md) and use its ubiquitous language.
-- Domain crates are pure: no I/O and no dependencies on ONNX Runtime, ffmpeg, yt-dlp or Tauri.
-  Infrastructure is reached through ports (traits) implemented by adapters.
+- Crates under `crates/core` are pure: no I/O, no clock and no dependencies on ONNX Runtime, ffmpeg,
+  yt-dlp or Tauri. Infrastructure is reached through ports (traits) implemented in `crates/adapters`.
+  Clippy enforces this via `crates/core/clippy.toml`.
+
+## Local checks
+
+Run the same checks as CI before pushing:
+
+```sh
+cargo fmt --all --check
+cargo clippy --workspace --all-targets --locked -- -D warnings
+cargo test --workspace --locked
+```
 - Prefer validated, immutable value objects over raw primitives.
 - Record significant decisions as ADRs in [docs/adr](docs/adr).
 
