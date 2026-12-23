@@ -3,7 +3,7 @@ use choreography::{DanceSegment, FrameRate, PoseSample, VideoInfo};
 use scoring::{Judgement, PoseComparison, ReferenceMirroring, Score, Streak};
 
 use super::*;
-use crate::CountdownDuration;
+use crate::{CountdownDuration, Player, PlayerCount, Scorecards};
 
 // Fixtures.
 
@@ -134,7 +134,8 @@ fn playing_round_with(
     ranges: &[(u64, u64)],
     settings: RoundSettings,
 ) -> Round {
-    let mut round = Round::new(choreography, &segments(ranges), settings).unwrap();
+    let mut round =
+        Round::new(choreography, &segments(ranges), settings, PlayerCount::ONE).unwrap();
     assert_eq!(
         round.advance_countdown(Duration::ZERO),
         [RoundEvent::CountdownFinished]
@@ -153,7 +154,7 @@ fn dance(round: &mut Round, from_ms: u64, to_ms: u64, pose: &Pose) -> Vec<RoundE
     (from_ms..=to_ms)
         .step_by(100)
         .flat_map(|millis| {
-            round.add_player_pose(PlayerPose::new(at(millis), pose.clone()));
+            round.add_player_pose(Player::FIRST, PlayerPose::new(at(millis), pose.clone()));
             round.playback_at(at(millis))
         })
         .collect()
@@ -200,6 +201,11 @@ fn skipped_moves(events: &[RoundEvent]) -> Vec<Move> {
         .collect()
 }
 
+/// The scorecard of the one player of `round`.
+fn card_of(round: &Round) -> Scorecard {
+    round.scorecard(Player::FIRST).unwrap()
+}
+
 fn finished_count(events: &[RoundEvent]) -> usize {
     events
         .iter()
@@ -214,6 +220,7 @@ fn round_in(phase: RoundPhase) -> Round {
             arms_up_all_along(),
             &segments(&[(2_000, 5_000)]),
             settings().with_countdown(CountdownDuration::DEFAULT),
+            PlayerCount::ONE,
         )
         .unwrap()
     };
@@ -250,10 +257,11 @@ fn starts_counting_down_with_an_empty_scorecard() {
         arms_up_all_along(),
         &segments(&[(2_000, 5_000)]),
         settings(),
+        PlayerCount::ONE,
     )
     .unwrap();
     assert_eq!(round.phase(), RoundPhase::Countdown);
-    assert_eq!(round.scorecard(), Scorecard::new());
+    assert_eq!(card_of(&round), Scorecard::new());
     assert_eq!(round.settings(), &settings());
 }
 
@@ -263,6 +271,7 @@ fn splits_the_dance_segments_into_moves() {
         arms_up_all_along(),
         &segments(&[(1_000, 3_000), (6_000, 7_000)]),
         settings(),
+        PlayerCount::ONE,
     )
     .unwrap();
     let starts: Vec<Timestamp> = round.moves().iter().map(|m| m.start()).collect();
@@ -273,7 +282,12 @@ fn splits_the_dance_segments_into_moves() {
 fn refuses_a_round_with_no_dance_segment() {
     let nothing_danced = DanceSegments::none(ten_second_video());
     assert_eq!(
-        Round::new(arms_up_all_along(), &nothing_danced, settings()),
+        Round::new(
+            arms_up_all_along(),
+            &nothing_danced,
+            settings(),
+            PlayerCount::ONE
+        ),
         Err(RoundError::NoDanceSegment)
     );
 }
@@ -287,7 +301,12 @@ fn refuses_dance_segments_of_another_video() {
     )
     .unwrap();
     assert_eq!(
-        Round::new(arms_up_all_along(), &other_segments, settings()),
+        Round::new(
+            arms_up_all_along(),
+            &other_segments,
+            settings(),
+            PlayerCount::ONE
+        ),
         Err(RoundError::SegmentsOfAnotherVideo {
             segments: Duration::from_secs(20),
             choreography: Duration::from_secs(10),
@@ -302,7 +321,8 @@ fn checks_the_video_before_the_dance_segments() {
         Round::new(
             arms_up_all_along(),
             &DanceSegments::none(other_video),
-            settings()
+            settings(),
+            PlayerCount::ONE,
         ),
         Err(RoundError::SegmentsOfAnotherVideo { .. })
     ));
@@ -373,6 +393,7 @@ fn starts_playing_at_once_without_a_countdown() {
         arms_up_all_along(),
         &segments(&[(2_000, 5_000)]),
         settings(),
+        PlayerCount::ONE,
     )
     .unwrap();
     assert_eq!(
@@ -401,7 +422,7 @@ fn ignores_the_countdown_once_playing() {
 #[test]
 fn ignores_playback_and_poses_during_the_countdown() {
     let mut round = round_in(RoundPhase::Countdown);
-    round.add_player_pose(PlayerPose::new(at(2_000), arms_up()));
+    round.add_player_pose(Player::FIRST, PlayerPose::new(at(2_000), arms_up()));
     assert_eq!(round.playback_at(at(9_000)), []);
     assert_eq!(round.buffered_pose_count(), 0);
     assert_eq!(round.phase(), RoundPhase::Countdown);
@@ -416,7 +437,7 @@ fn judges_every_move_of_a_full_round() {
     assert_eq!(judgements(&events), [Judgement::Perfect; 3]);
     assert_eq!(judged_moves(&events), round.moves());
     assert_eq!(round.phase(), RoundPhase::Finished);
-    let card = round.scorecard();
+    let card = card_of(&round);
     assert_eq!(card.score().points(), 300);
     assert_eq!(card.streak().moves(), 3);
     assert_eq!(card.best_streak().moves(), 3);
@@ -446,17 +467,18 @@ fn emits_round_finished_after_the_last_move() {
     assert_eq!(finished_count(&before), 0);
     let last = round.moves()[2];
     let after = round.playback_at(at(5_600));
-    let expected_card = round.scorecard();
+    let expected_card = card_of(&round);
     assert_eq!(
         after,
         [
             RoundEvent::MoveJudged {
                 dance_move: last,
+                player: Player::FIRST,
                 judgement: Judgement::Perfect,
                 scorecard: expected_card,
             },
             RoundEvent::Finished {
-                scorecard: expected_card,
+                scorecards: round.scorecards(),
             },
         ]
     );
@@ -486,8 +508,8 @@ fn judges_a_miss_when_the_player_does_the_opposite() {
     let mut round = three_move_round();
     let events = dance(&mut round, 0, 6_000, &opposite_of_arms_up());
     assert_eq!(judgements(&events), [Judgement::Miss; 3]);
-    assert_eq!(round.scorecard().score(), Score::ZERO);
-    assert_eq!(round.scorecard().best_streak(), Streak::ZERO);
+    assert_eq!(card_of(&round).score(), Score::ZERO);
+    assert_eq!(card_of(&round).best_streak(), Streak::ZERO);
 }
 
 #[test]
@@ -540,7 +562,7 @@ fn finishes_with_an_empty_scorecard_when_no_move_has_a_reference_pose() {
     assert_eq!(
         events,
         [RoundEvent::Finished {
-            scorecard: Scorecard::new()
+            scorecards: Scorecards::new(PlayerCount::ONE)
         }]
     );
 }
@@ -550,7 +572,7 @@ fn keeps_a_streak_across_dance_segments() {
     let mut round = playing_round(arms_up_all_along(), &[(1_000, 2_000), (6_000, 7_000)]);
     let events = dance(&mut round, 0, 8_000, &arms_up());
     assert_eq!(judgements(&events), [Judgement::Perfect; 2]);
-    assert_eq!(round.scorecard().streak().moves(), 2);
+    assert_eq!(card_of(&round).streak().moves(), 2);
 }
 
 #[test]
@@ -580,7 +602,7 @@ fn counts_poses_that_arrive_late_within_the_lag_tolerance() {
     // The playback has passed the first move, but its lag-tolerance window is still open.
     assert_eq!(play(&mut round, 0, 3_400), []);
     for millis in (2_000..3_000).step_by(100) {
-        round.add_player_pose(PlayerPose::new(at(millis), arms_up()));
+        round.add_player_pose(Player::FIRST, PlayerPose::new(at(millis), arms_up()));
     }
     assert_eq!(
         judgements(&round.playback_at(at(3_600))),
@@ -593,7 +615,7 @@ fn counts_poses_that_arrive_out_of_order() {
     let mut round = three_move_round();
     play(&mut round, 0, 3_000);
     for millis in (20..30).rev().map(|tenth: u64| tenth * 100) {
-        round.add_player_pose(PlayerPose::new(at(millis), arms_up()));
+        round.add_player_pose(Player::FIRST, PlayerPose::new(at(millis), arms_up()));
     }
     assert_eq!(
         judgements(&round.playback_at(at(3_600))),
@@ -605,21 +627,21 @@ fn counts_poses_that_arrive_out_of_order() {
 fn drops_poses_that_arrive_after_their_move_was_judged() {
     let mut round = three_move_round();
     assert_eq!(judgements(&play(&mut round, 0, 3_600)), [Judgement::Miss]);
-    round.add_player_pose(PlayerPose::new(at(2_500), arms_up()));
+    round.add_player_pose(Player::FIRST, PlayerPose::new(at(2_500), arms_up()));
     assert_eq!(round.buffered_pose_count(), 0);
-    round.add_player_pose(PlayerPose::new(at(3_000), arms_up()));
+    round.add_player_pose(Player::FIRST, PlayerPose::new(at(3_000), arms_up()));
     assert_eq!(round.buffered_pose_count(), 1);
 }
 
 #[test]
 fn drops_poses_before_the_first_move_and_after_the_last_window() {
     let mut round = three_move_round();
-    round.add_player_pose(PlayerPose::new(at(1_999), arms_up()));
+    round.add_player_pose(Player::FIRST, PlayerPose::new(at(1_999), arms_up()));
     // The last move ends at 5 s, and its lag-tolerance window at 5.5 s.
-    round.add_player_pose(PlayerPose::new(at(5_501), arms_up()));
+    round.add_player_pose(Player::FIRST, PlayerPose::new(at(5_501), arms_up()));
     assert_eq!(round.buffered_pose_count(), 0);
-    round.add_player_pose(PlayerPose::new(at(2_000), arms_up()));
-    round.add_player_pose(PlayerPose::new(at(5_500), arms_up()));
+    round.add_player_pose(Player::FIRST, PlayerPose::new(at(2_000), arms_up()));
+    round.add_player_pose(Player::FIRST, PlayerPose::new(at(5_500), arms_up()));
     assert_eq!(round.buffered_pose_count(), 2);
 }
 
@@ -628,14 +650,14 @@ fn keeps_the_pose_buffer_as_short_as_a_move_and_its_lag_window() {
     let mut round = playing_round(arms_up_all_along(), &[(1_000, 9_000)]);
     let mut longest = 0;
     for millis in (0..=10_000).step_by(100) {
-        round.add_player_pose(PlayerPose::new(at(millis), arms_up()));
+        round.add_player_pose(Player::FIRST, PlayerPose::new(at(millis), arms_up()));
         round.playback_at(at(millis));
         longest = longest.max(round.buffered_pose_count());
     }
     // One move of 1 s and a lag tolerance of 0.5 s, at 10 poses per second.
     assert!(longest <= 16, "the buffer held {longest} poses");
     assert_eq!(round.phase(), RoundPhase::Finished);
-    assert_eq!(round.scorecard().score().points(), 800);
+    assert_eq!(card_of(&round).score().points(), 800);
 }
 
 // Pause and resume.
@@ -659,7 +681,7 @@ fn ignores_playback_and_poses_while_paused() {
     dance(&mut round, 0, 2_400, &arms_up());
     let buffered = round.buffered_pose_count();
     round.pause().unwrap();
-    round.add_player_pose(PlayerPose::new(at(2_400), arms_up()));
+    round.add_player_pose(Player::FIRST, PlayerPose::new(at(2_400), arms_up()));
     assert_eq!(round.playback_at(at(9_000)), []);
     assert_eq!(round.buffered_pose_count(), buffered);
     assert_eq!(round.phase(), RoundPhase::Paused);
@@ -674,15 +696,17 @@ fn stops_mid_round_with_the_scorecard_so_far() {
         judgements(&dance(&mut round, 0, 3_600, &arms_up())),
         [Judgement::Perfect]
     );
-    let card = round.scorecard();
+    let card = card_of(&round);
     assert_eq!(card.score().points(), 100);
     assert_eq!(
         round.stop(),
-        Ok(vec![RoundEvent::Stopped { scorecard: card }])
+        Ok(vec![RoundEvent::Stopped {
+            scorecards: round.scorecards()
+        }])
     );
     assert_eq!(round.phase(), RoundPhase::Stopped);
     assert_eq!(dance(&mut round, 3_700, 9_000, &arms_up()), []);
-    assert_eq!(round.scorecard(), card);
+    assert_eq!(card_of(&round), card);
 }
 
 #[test]
@@ -692,7 +716,7 @@ fn stops_during_the_countdown_and_while_paused() {
         assert_eq!(
             round.stop(),
             Ok(vec![RoundEvent::Stopped {
-                scorecard: Scorecard::new()
+                scorecards: Scorecards::new(PlayerCount::ONE)
             }])
         );
         assert_eq!(round.phase(), RoundPhase::Stopped);
@@ -712,8 +736,8 @@ fn never_judges_a_move_twice_after_seeking_back() {
     let events = dance(&mut round, 1_000, 6_000, &opposite_of_arms_up());
     assert_eq!(judged_moves(&events), round.moves()[1..]);
     assert_eq!(judgements(&events), [Judgement::Miss; 2]);
-    assert_eq!(round.scorecard().score().points(), 100);
-    assert_eq!(round.scorecard().best_streak().moves(), 1);
+    assert_eq!(card_of(&round).score().points(), 100);
+    assert_eq!(card_of(&round).best_streak().moves(), 1);
 }
 
 #[test]
@@ -735,7 +759,7 @@ fn skips_the_move_a_seek_back_jumps_into() {
     assert_eq!(skipped_moves(&events), [round.moves()[1]]);
     let rest = dance(&mut round, 3_200, 6_000, &arms_up());
     assert_eq!(judged_moves(&rest), [round.moves()[2]]);
-    assert_eq!(round.scorecard().streak().moves(), 2);
+    assert_eq!(card_of(&round).streak().moves(), 2);
 }
 
 #[test]
@@ -760,8 +784,8 @@ fn skips_the_moves_a_seek_forward_jumps_over_or_into() {
     let rest = dance(&mut round, 5_000, 9_000, &arms_up());
     assert_eq!(judged_moves(&rest), round.moves()[3..]);
     // Skipped moves leave the streak as it is.
-    assert_eq!(round.scorecard().streak().moves(), 4);
-    assert_eq!(round.scorecard().score().points(), 400);
+    assert_eq!(card_of(&round).streak().moves(), 4);
+    assert_eq!(card_of(&round).score().points(), 400);
 }
 
 #[test]
@@ -789,12 +813,13 @@ fn finishes_when_a_seek_jumps_past_the_last_move() {
     let mut round = three_move_round();
     dance(&mut round, 0, 3_200, &arms_up());
     let events = round.seek(at(9_000)).unwrap();
-    let card = round.scorecard();
     assert_eq!(judgements(&events), [Judgement::Perfect]);
     assert_eq!(skipped_moves(&events), round.moves()[1..]);
     assert_eq!(
         events.last(),
-        Some(&RoundEvent::Finished { scorecard: card })
+        Some(&RoundEvent::Finished {
+            scorecards: round.scorecards()
+        })
     );
     assert_eq!(round.phase(), RoundPhase::Finished);
 }
@@ -863,7 +888,7 @@ fn rejects_commands_the_phase_does_not_accept_and_stays_in_it() {
     for (phase, commands_rejected) in rejected {
         for &command in commands_rejected {
             let mut round = round_in(phase);
-            let scorecard = round.scorecard();
+            let scorecard = card_of(&round);
             let run = commands
                 .iter()
                 .find(|(candidate, _)| *candidate == command)
@@ -875,7 +900,7 @@ fn rejects_commands_the_phase_does_not_accept_and_stays_in_it() {
                 "{command} should be rejected while {phase}"
             );
             assert_eq!(round.phase(), phase);
-            assert_eq!(round.scorecard(), scorecard);
+            assert_eq!(card_of(&round), scorecard);
         }
     }
 }
@@ -884,7 +909,7 @@ fn rejects_commands_the_phase_does_not_accept_and_stays_in_it() {
 fn ignores_reports_once_finished_or_stopped() {
     for phase in [RoundPhase::Finished, RoundPhase::Stopped] {
         let mut round = round_in(phase);
-        round.add_player_pose(PlayerPose::new(at(2_000), arms_up()));
+        round.add_player_pose(Player::FIRST, PlayerPose::new(at(2_000), arms_up()));
         assert_eq!(round.playback_at(at(2_000)), []);
         assert_eq!(round.advance_countdown(Duration::ZERO), []);
         assert_eq!(round.buffered_pose_count(), 0);
@@ -942,4 +967,272 @@ fn names_every_phase_and_command() {
         commands,
         ["pause", "resume", "seek", "end the playback of", "stop"]
     );
+}
+
+// Several players.
+
+fn players(count: u8) -> PlayerCount {
+    PlayerCount::new(count).unwrap()
+}
+
+fn player(index: u8) -> Player {
+    PlayerCount::MAX.player(index).unwrap()
+}
+
+/// A playing round of `count` players over moves [2, 3), [3, 4) and [4, 5), with both arms up
+/// all along.
+fn round_of(count: u8) -> Round {
+    let mut round = Round::new(
+        arms_up_all_along(),
+        &segments(&[(2_000, 5_000)]),
+        settings(),
+        players(count),
+    )
+    .unwrap();
+    round.advance_countdown(Duration::ZERO);
+    round
+}
+
+/// A player and the pose they strike at each time, if any.
+type Dancer<'a> = (Player, &'a dyn Fn(u64) -> Option<Pose>);
+
+/// Every 100 ms from `from_ms` to `to_ms` included, each player of `dancers` strikes the pose
+/// that `pose_at` gives them at that time, if any, then the playback reaches that time.
+fn dance_together(
+    round: &mut Round,
+    from_ms: u64,
+    to_ms: u64,
+    dancers: &[Dancer<'_>],
+) -> Vec<RoundEvent> {
+    (from_ms..=to_ms)
+        .step_by(100)
+        .flat_map(|millis| {
+            for (dancer, pose_at) in dancers {
+                if let Some(pose) = pose_at(millis) {
+                    round.add_player_pose(*dancer, PlayerPose::new(at(millis), pose));
+                }
+            }
+            round.playback_at(at(millis))
+        })
+        .collect()
+}
+
+/// The judged player and judgement of each move judged among `events`, in order.
+fn judged(events: &[RoundEvent]) -> Vec<(u64, u8, Judgement)> {
+    events
+        .iter()
+        .filter_map(|event| match event {
+            RoundEvent::MoveJudged {
+                dance_move,
+                player,
+                judgement,
+                ..
+            } => Some((
+                dance_move.start().offset().as_secs(),
+                player.number(),
+                *judgement,
+            )),
+            _ => None,
+        })
+        .collect()
+}
+
+fn always(pose: fn() -> Pose) -> impl Fn(u64) -> Option<Pose> {
+    move |_| Some(pose())
+}
+
+#[test]
+fn starts_with_an_empty_scorecard_for_every_player() {
+    let round = round_of(4);
+    assert_eq!(round.players(), players(4));
+    assert_eq!(round.scorecards(), Scorecards::new(players(4)));
+    assert_eq!(round.scorecard(player(3)), Some(Scorecard::new()));
+    assert_eq!(round_of(2).scorecard(player(2)), None);
+}
+
+#[test]
+fn judges_every_player_on_every_move_from_their_own_poses() {
+    use Judgement::{Miss, Perfect};
+    let mut round = round_of(2);
+    let copying = always(arms_up);
+    let opposite = always(opposite_of_arms_up);
+    let events = dance_together(
+        &mut round,
+        0,
+        6_000,
+        &[(player(0), &copying), (player(1), &opposite)],
+    );
+    assert_eq!(
+        judged(&events),
+        [
+            (2, 1, Perfect),
+            (2, 2, Miss),
+            (3, 1, Perfect),
+            (3, 2, Miss),
+            (4, 1, Perfect),
+            (4, 2, Miss),
+        ]
+    );
+    assert_eq!(round.scorecard(player(0)).unwrap().score().points(), 300);
+    assert_eq!(round.scorecard(player(1)).unwrap().score(), Score::ZERO);
+    assert_eq!(finished_count(&events), 1);
+}
+
+#[test]
+fn reports_each_players_own_scorecard_with_their_judgement() {
+    let mut round = round_of(2);
+    let copying = always(arms_up);
+    let events = dance_together(&mut round, 0, 3_600, &[(player(1), &copying)]);
+    let cards: Vec<_> = events
+        .iter()
+        .filter_map(|event| match event {
+            RoundEvent::MoveJudged {
+                player, scorecard, ..
+            } => Some((player.number(), scorecard.score().points())),
+            _ => None,
+        })
+        .collect();
+    assert_eq!(cards, [(1, 0), (2, 100)]);
+}
+
+#[test]
+fn judges_every_move_of_a_player_out_of_view_as_a_miss() {
+    let mut round = round_of(3);
+    let copying = always(arms_up);
+    let events = dance_together(
+        &mut round,
+        0,
+        6_000,
+        &[(player(0), &copying), (player(2), &copying)],
+    );
+    let second: Vec<_> = judged(&events)
+        .into_iter()
+        .filter(|(_, number, _)| *number == 2)
+        .map(|(_, _, judgement)| judgement)
+        .collect();
+    assert_eq!(second, [Judgement::Miss; 3]);
+    assert_eq!(judged(&events).len(), 9);
+}
+
+#[test]
+fn judges_a_player_who_comes_back_from_the_moves_they_dance_again() {
+    let mut round = round_of(2);
+    let copying = always(arms_up);
+    // Player 2 leaves the frame during the first move and is back for the others.
+    let back = |millis: u64| (millis >= 3_500).then(arms_up);
+    let events = dance_together(
+        &mut round,
+        0,
+        6_000,
+        &[(player(0), &copying), (player(1), &back)],
+    );
+    let second: Vec<_> = judged(&events)
+        .into_iter()
+        .filter(|(_, number, _)| *number == 2)
+        .map(|(_, _, judgement)| judgement)
+        .collect();
+    assert_eq!(
+        second,
+        [Judgement::Miss, Judgement::Perfect, Judgement::Perfect]
+    );
+}
+
+#[test]
+fn ignores_the_poses_of_someone_who_does_not_dance_the_round() {
+    let mut round = round_of(2);
+    round.playback_at(at(2_000));
+    round.add_player_pose(player(2), PlayerPose::new(at(2_000), arms_up()));
+    round.add_player_pose(player(3), PlayerPose::new(at(2_000), arms_up()));
+    assert_eq!(round.buffered_pose_count(), 0);
+    round.add_player_pose(player(1), PlayerPose::new(at(2_000), arms_up()));
+    assert_eq!(round.buffered_pose_count(), 1);
+}
+
+#[test]
+fn keeps_a_pose_buffer_per_player() {
+    let mut round = round_of(4);
+    round.playback_at(at(2_000));
+    for index in 0..4 {
+        for millis in [2_000, 2_100] {
+            round.add_player_pose(player(index), PlayerPose::new(at(millis), arms_up()));
+        }
+    }
+    assert_eq!(round.buffered_pose_count(), 8);
+    // Once the first move is judged, the poses that can only match it are dropped for all.
+    round.playback_at(at(3_600));
+    assert_eq!(round.buffered_pose_count(), 0);
+}
+
+#[test]
+fn judges_nobody_on_a_move_without_a_reference_pose() {
+    let choreography = choreography_of(|millis| (millis == 0).then(arms_up));
+    let mut round = Round::new(
+        choreography,
+        &segments(&[(2_000, 5_000)]),
+        settings(),
+        players(3),
+    )
+    .unwrap();
+    round.advance_countdown(Duration::ZERO);
+    let copying = always(arms_up);
+    let events = dance_together(&mut round, 0, 6_000, &[(player(0), &copying)]);
+    assert_eq!(
+        events,
+        [RoundEvent::Finished {
+            scorecards: Scorecards::new(players(3))
+        }]
+    );
+}
+
+#[test]
+fn skips_a_move_once_for_every_player() {
+    let mut round = round_of(2);
+    let events = round.seek(at(3_500)).unwrap();
+    assert_eq!(skipped_moves(&events), round.moves()[..2]);
+    assert_eq!(judged(&events), []);
+}
+
+#[test]
+fn never_judges_a_player_twice_on_a_move_after_seeking_back() {
+    let mut round = round_of(2);
+    let copying = always(arms_up);
+    let both: [Dancer<'_>; 2] = [(player(0), &copying), (player(1), &copying)];
+    let first = dance_together(&mut round, 0, 3_600, &both);
+    assert_eq!(judged(&first).len(), 2);
+    round.seek(at(1_000)).unwrap();
+    let again = dance_together(&mut round, 1_000, 6_000, &both);
+    let moves: Vec<_> = judged(&again).iter().map(|(start, _, _)| *start).collect();
+    assert_eq!(moves, [3, 3, 4, 4]);
+    for index in 0..2 {
+        assert_eq!(
+            round.scorecard(player(index)).unwrap().score().points(),
+            300
+        );
+    }
+}
+
+#[test]
+fn finishes_and_stops_with_the_scorecard_of_every_player() {
+    let mut round = round_of(2);
+    let copying = always(arms_up);
+    let events = dance_together(&mut round, 0, 6_000, &[(player(1), &copying)]);
+    let Some(RoundEvent::Finished { scorecards }) = events.last() else {
+        panic!("{events:?}");
+    };
+    let scores: Vec<_> = scorecards
+        .iter()
+        .map(|(player, card)| (player.number(), card.score().points()))
+        .collect();
+    assert_eq!(scores, [(1, 0), (2, 300)]);
+
+    let mut stopped = round_of(3);
+    dance_together(&mut stopped, 0, 3_600, &[(player(2), &copying)]);
+    let Ok(events) = stopped.stop() else {
+        panic!("the round should stop");
+    };
+    let [RoundEvent::Stopped { scorecards }] = events[..] else {
+        panic!("{events:?}");
+    };
+    assert_eq!(scorecards.players(), players(3));
+    assert_eq!(scorecards.get(player(2)).unwrap().score().points(), 100);
 }

@@ -1,6 +1,9 @@
 /**
  * The players' skeletons, drawn from their keypoints on a canvas. The camera image is never
  * shown: only lines between keypoints.
+ *
+ * Skeletons are drawn mirrored, as the players see themselves in a mirror: this is the
+ * players' view, in which the zones of the players run from left to right, player 1 first.
  */
 
 import { LANDMARKS, type CameraFormat, type Landmark, type Person } from "../ipc/contract";
@@ -192,8 +195,23 @@ export function drawSkeleton(
 }
 
 /**
- * Clears the canvas and draws `people`: players in their colour, anyone else faintly behind
- * them.
+ * Where the boundaries between the zones of `players` players lie in the players' view, in
+ * units of the frame height from its left edge: none for one player, one in the middle for
+ * two, and so on. The zones are equal columns of the mirrored frame.
+ */
+export function zoneBoundaries(players: number, frameAspect: number): number[] {
+  if (!Number.isInteger(players) || players < 2 || !(frameAspect > 0)) {
+    return [];
+  }
+  return Array.from({ length: players - 1 }, (_, index) => (frameAspect * (index + 1)) / players);
+}
+
+/** How strongly the zone boundaries are drawn behind the skeletons. */
+export const ZONE_BOUNDARY_ALPHA = 0.35;
+
+/**
+ * Clears the canvas and draws the boundaries between the zones of `players` players, then
+ * `people`: players in their colour, anyone else faintly behind them.
  */
 export function drawSkeletons(
   context: SkeletonCanvas,
@@ -201,6 +219,7 @@ export function drawSkeletons(
   width: number,
   height: number,
   frameAspect: number,
+  players = 1,
 ): void {
   context.clearRect(0, 0, width, height);
   const { scale, offsetX, offsetY } = canvasMapping(width, height, frameAspect);
@@ -208,6 +227,18 @@ export function drawSkeletons(
     return;
   }
   const at = (point: DisplayPoint) => [offsetX + point.x * scale, offsetY + point.y * scale] as const;
+  const boundaries = zoneBoundaries(players, frameAspect);
+  if (boundaries.length > 0) {
+    context.globalAlpha = ZONE_BOUNDARY_ALPHA;
+    context.strokeStyle = BYSTANDER_COLOR;
+    context.lineWidth = Math.max(1, scale * 0.006);
+    context.beginPath();
+    for (const x of boundaries) {
+      context.moveTo(...at({ x, y: 0 }));
+      context.lineTo(...at({ x, y: 1 }));
+    }
+    context.stroke();
+  }
   const ordered = [...people].sort((a, b) => Number(a.player !== null) - Number(b.player !== null));
   for (const person of ordered) {
     const color = personColor(person.player);

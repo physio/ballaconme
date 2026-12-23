@@ -311,7 +311,7 @@ export class AppFlow {
       name: "round",
       setup,
       started: null,
-      round: initialRoundState(),
+      round: initialRoundState(request.players),
       needsTap: false,
       stopping: false,
     });

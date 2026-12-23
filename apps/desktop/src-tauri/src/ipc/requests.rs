@@ -9,7 +9,7 @@ use core::time::Duration;
 use choreography::{DanceTrim, MoveLength, Timestamp, TrackId, VideoUrl};
 use scoring::{LagTolerance, MoveJudge, ReferenceMirroring};
 use serde::{Deserialize, Serialize};
-use session::{CountdownDuration, RoundSettings};
+use session::{CountdownDuration, PlayerCount, RoundSettings};
 
 use super::{ErrorCode, IpcError};
 
@@ -175,13 +175,17 @@ fn invalid_settings(error: impl std::error::Error) -> IpcError {
     IpcError::new(ErrorCode::InvalidSettings, error.to_string())
 }
 
-/// `start_round`: the camera, the dance trim and the round settings. Every field is optional.
+/// `start_round`: the camera, the number of players, the dance trim and the round settings.
+/// Every field is optional.
 #[derive(Debug, Clone, Copy, PartialEq, Default, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase", deny_unknown_fields)]
 pub struct StartRoundRequest {
     /// The index of the camera, from `list_cameras`. The first camera when left out.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub camera_index: Option<u32>,
+    /// How many players dance, from 1 to 4, each in their own zone. One when left out.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub players: Option<u8>,
     /// The dance trim. Dance segment detection alone decides when left out.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub trim: Option<DanceTrimRequest>,
@@ -195,6 +199,18 @@ impl StartRoundRequest {
     #[must_use]
     pub fn camera_index(self) -> u32 {
         self.camera_index.unwrap_or(0)
+    }
+
+    /// How many players dance: one unless the request says otherwise.
+    ///
+    /// # Errors
+    ///
+    /// Returns [`ErrorCode::InvalidSettings`] when the request asks for no player or more
+    /// than four.
+    pub fn player_count(self) -> Result<PlayerCount, IpcError> {
+        Ok(self
+            .players
+            .map_or(Ok(PlayerCount::ONE), PlayerCount::new)?)
     }
 
     /// The dance trim: none unless the request sets one.
@@ -445,6 +461,7 @@ mod tests {
     fn starts_a_round_with_defaults_from_an_empty_request() {
         let request: StartRoundRequest = serde_json::from_value(json!({})).unwrap();
         assert_eq!(request.camera_index(), 0);
+        assert_eq!(request.player_count().unwrap(), PlayerCount::ONE);
         assert_eq!(request.dance_trim().unwrap(), DanceTrim::NONE);
         assert_eq!(
             request.round_settings(base_settings()).unwrap(),
@@ -456,14 +473,48 @@ mod tests {
     fn starts_a_round_with_everything_set() {
         let request: StartRoundRequest = serde_json::from_value(json!({
             "cameraIndex": 1,
+            "players": 4,
             "trim": { "startSecs": 2.0 },
             "settings": { "countdownSecs": 0 }
         }))
         .unwrap();
         assert_eq!(request.camera_index(), 1);
+        assert_eq!(request.player_count().unwrap(), PlayerCount::MAX);
         assert_eq!(request.dance_trim().unwrap().start(), Some(secs(2.0)));
         let settings = request.round_settings(base_settings()).unwrap();
         assert_eq!(settings.countdown(), CountdownDuration::NONE);
+    }
+
+    #[test]
+    fn accepts_one_to_four_players() {
+        for players in 1..=4 {
+            let request = StartRoundRequest {
+                players: Some(players),
+                ..StartRoundRequest::default()
+            };
+            assert_eq!(request.player_count().unwrap().get(), players);
+        }
+    }
+
+    #[test]
+    fn rejects_no_player_or_more_than_four_as_invalid_settings() {
+        for players in [0, 5, 255] {
+            let request = StartRoundRequest {
+                players: Some(players),
+                ..StartRoundRequest::default()
+            };
+            let error = request.player_count().unwrap_err();
+            assert_eq!(error.code, ErrorCode::InvalidSettings, "{players}");
+        }
+    }
+
+    #[test]
+    fn rejects_a_number_of_players_that_is_not_a_small_whole_number() {
+        for players in [json!(-1), json!(1.5), json!(300), json!("2")] {
+            let request =
+                serde_json::from_value::<StartRoundRequest>(json!({ "players": players }));
+            assert!(request.is_err(), "{players}");
+        }
     }
 
     #[test]

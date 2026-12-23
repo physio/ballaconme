@@ -9,7 +9,7 @@ use choreography::{
 };
 use media::LiveError;
 use serde::{Deserialize, Serialize};
-use session::{CameraError, RoundError};
+use session::{CameraError, PlayerCountError, RoundError};
 
 /// Why a command failed, as a stable code the UI can switch on.
 ///
@@ -258,6 +258,12 @@ impl From<RoundError> for IpcError {
     }
 }
 
+impl From<PlayerCountError> for IpcError {
+    fn from(error: PlayerCountError) -> Self {
+        Self::new(ErrorCode::InvalidSettings, error.to_string())
+    }
+}
+
 impl From<CameraError> for IpcError {
     fn from(error: CameraError) -> Self {
         let code = match error {
@@ -456,6 +462,13 @@ mod tests {
             choreography: Duration::from_secs(2),
         };
         assert_eq!(code_of(mismatch), ErrorCode::Internal);
+    }
+
+    #[test]
+    fn maps_a_player_count_error_to_invalid_settings() {
+        let error = IpcError::from(PlayerCountError(5));
+        assert_eq!(error.code, ErrorCode::InvalidSettings);
+        assert_eq!(error.message, "a round has from 1 to 4 players, got 5");
     }
 
     #[test]

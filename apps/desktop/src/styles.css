@@ -300,8 +300,67 @@ button:disabled {
 
 .field,
 .trim,
+.players,
 .check {
   width: min(90vw, 50rem);
+}
+
+/* The number of players: four big toggles. */
+
+.players {
+  border: none;
+  margin: 0;
+  padding: 0;
+}
+
+.players legend {
+  width: 100%;
+  padding: 0;
+}
+
+.player-counts {
+  display: flex;
+  gap: 1rem;
+  justify-content: center;
+}
+
+.player-count {
+  position: relative;
+  cursor: pointer;
+}
+
+.player-count input {
+  position: absolute;
+  opacity: 0;
+  pointer-events: none;
+}
+
+.player-count span {
+  display: grid;
+  place-items: center;
+  width: clamp(3rem, 8vh, 4.5rem);
+  height: clamp(3rem, 8vh, 4.5rem);
+  border-radius: 1rem;
+  background: rgba(255, 255, 255, 0.08);
+  border: 3px solid rgba(255, 255, 255, 0.2);
+  font-size: clamp(1.4rem, 4vh, 2.2rem);
+  font-weight: 900;
+}
+
+.player-count input:checked + span {
+  border-color: var(--accent);
+  background: rgba(255, 79, 163, 0.18);
+}
+
+.player-count input:focus-visible + span {
+  outline: 3px solid var(--accent-2);
+  outline-offset: 2px;
+}
+
+.players .hint {
+  margin: 1vh 0 0;
+  color: var(--muted);
+  font-size: clamp(0.95rem, 2.2vh, 1.3rem);
 }
 
 .trim {
@@ -438,12 +497,46 @@ button:disabled {
   pointer-events: auto;
 }
 
-.hud {
+/*
+ * One lane per player, side by side, from left to right as the players see it: each holds the
+ * player's HUD at the top and their emoji above the skeleton panel. With one player the HUD
+ * sits top left and the emoji on the right, out of the dancer's way.
+ */
+.lanes {
+  position: absolute;
+  inset: 0;
+  display: grid;
+  grid-template-columns: repeat(var(--players, 1), 1fr);
+}
+
+.player-lane {
+  position: relative;
+  min-width: 0;
+}
+
+.player-lane .player-hud {
   position: absolute;
   top: 2.5vh;
+  left: 50%;
+  transform: translateX(-50%);
+}
+
+.player-lane .feedback-slot {
+  position: absolute;
+  bottom: 38vh;
+  left: 50%;
+  transform: translateX(-50%);
+}
+
+.lanes[data-players="1"] .player-hud {
   left: 2vw;
-  display: flex;
-  gap: 1.5vw;
+  transform: none;
+}
+
+.lanes[data-players="1"] .feedback-slot {
+  left: auto;
+  right: 2vw;
+  transform: none;
 }
 
 .player-hud {
@@ -453,6 +546,41 @@ button:disabled {
   background: var(--panel);
   border-left: 1vh solid var(--player-color, var(--accent));
   text-align: left;
+}
+
+.hud-name {
+  font-size: 2.8vh;
+  font-weight: 800;
+  color: var(--player-color, var(--accent));
+  white-space: nowrap;
+}
+
+.lanes[data-players="1"] .hud-name {
+  display: none;
+}
+
+/* The zones of the players during the countdown, so that each one finds their place. */
+.zone-guides {
+  position: absolute;
+  inset: 0;
+  display: grid;
+  grid-template-columns: repeat(var(--players, 1), 1fr);
+  /* Above the countdown's dark background. */
+  z-index: 1;
+  pointer-events: none;
+}
+
+.zone-guides[hidden] {
+  display: none;
+}
+
+.zone-guide {
+  border-bottom: 1.2vh solid var(--player-color);
+  background: linear-gradient(to top, color-mix(in srgb, var(--player-color) 22%, transparent), transparent 40%);
+}
+
+.zone-guide + .zone-guide {
+  border-left: 0.6vh dashed rgba(255, 255, 255, 0.6);
 }
 
 .score {
@@ -480,19 +608,8 @@ button:disabled {
   color: var(--accent-2);
 }
 
-.feedback-zone {
-  position: absolute;
-  right: 2vw;
-  bottom: 38vh;
-  height: 30vh;
-  display: flex;
-  gap: 2vw;
-  justify-content: flex-end;
-  align-items: flex-end;
-}
-
 .feedback-slot {
-  width: 30vh;
+  width: min(30vh, 24vw);
   height: 30vh;
   display: grid;
   place-items: center;
@@ -758,11 +875,11 @@ button:disabled {
 
 .round-controls {
   position: absolute;
-  top: 2.5vh;
-  right: 2vw;
+  bottom: 2.5vh;
+  left: 2vw;
   display: flex;
-  flex-direction: column;
-  align-items: flex-end;
+  flex-direction: column-reverse;
+  align-items: flex-start;
   gap: 0.6vh;
   opacity: 0.55;
   transition: opacity 200ms ease;
@@ -808,8 +925,22 @@ button:disabled {
 
 .player-name {
   margin: 0 0 1vh;
+  display: flex;
+  gap: 1.5vh;
+  justify-content: center;
+  align-items: baseline;
   font-size: 4vh;
   color: var(--player-color, var(--accent));
+}
+
+.place {
+  font-size: 5vh;
+  font-weight: 900;
+  color: var(--text);
+}
+
+.result-card.first-place {
+  box-shadow: 0 0 4vh color-mix(in srgb, var(--player-color) 55%, transparent);
 }
 
 .final-score {

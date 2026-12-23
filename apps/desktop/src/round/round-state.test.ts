@@ -31,6 +31,23 @@ function judged(judgement: Judgement, player = 0, score = 0): RoundEvent {
 }
 
 describe("initialRoundState", () => {
+  it("starts each of two to four players at zero, in order", () => {
+    for (const count of [2, 3, 4]) {
+      const state = initialRoundState(count);
+      expect(state.players.map((player) => player.scorecard.player)).toEqual(
+        Array.from({ length: count }, (_, index) => index),
+      );
+      expect(state.players.every((player) => player.scorecard.score === 0)).toBe(true);
+    }
+  });
+
+  it("starts one player for a number of players that makes no sense", () => {
+    expect(initialRoundState(0).players).toHaveLength(1);
+    expect(initialRoundState(Number.NaN).players).toHaveLength(1);
+    expect(initialRoundState(2.5).players).toHaveLength(1);
+    expect(initialRoundState(9).players).toHaveLength(4);
+  });
+
   it("starts with one player at zero and nothing on screen", () => {
     const state = initialRoundState();
     expect(state.phase).toBe("starting");
@@ -56,6 +73,15 @@ describe("withRoundStarted", () => {
     expect(state.secondsLeft).toBe(2);
     const finished = reduceAll([{ type: "countdownFinished" }]);
     expect(withRoundStarted(finished, sampleRoundStarted()).phase).toBe("playing");
+  });
+
+  it("adds the players the engine announces, keeping those already shown", () => {
+    const early = reduceAll([judged("good", 0)]);
+    const state = withRoundStarted(early, { ...sampleRoundStarted(), players: 3 });
+    expect(state.players).toHaveLength(3);
+    expect(state.players[0]).toBe(early.players[0]);
+    const same = withRoundStarted(initialRoundState(2), { ...sampleRoundStarted(), players: 2 });
+    expect(same.players).toHaveLength(2);
   });
 
   it("waits for the end of countdown when there is no countdown", () => {
@@ -90,6 +116,30 @@ describe("reduceRound", () => {
     expect(player.feedback?.judgement).toBe("miss");
     expect(JUDGEMENT_EMOJI.miss).toContain(player.feedback?.emoji);
     expect(state.movesDone).toBe(4);
+  });
+
+  it("judges each player on the same move and counts the move once", () => {
+    const move = { index: 0, startSecs: 1, endSecs: 2 };
+    const events: RoundEvent[] = [0, 1, 2].map((player) => ({
+      type: "moveJudged",
+      move,
+      judgement: player === 1 ? "miss" : "perfect",
+      points: player === 1 ? 0 : 100,
+      scorecard: { player, score: player === 1 ? 0 : 100, streak: 0, bestStreak: 0 },
+    }));
+    const state = reduceAll(events, initialRoundState(3));
+    expect(state.movesDone).toBe(1);
+    expect(state.players.map((player) => player.scorecard.score)).toEqual([100, 0, 100]);
+    expect(state.players.map((player) => player.feedback?.judgement)).toEqual(["perfect", "miss", "perfect"]);
+    const ids = state.players.map((player) => player.feedback?.id);
+    expect(new Set(ids).size).toBe(3);
+    const skipped = reduceRound(state, { type: "moveSkipped", move: { index: 1, startSecs: 2, endSecs: 3 } }, random);
+    expect(skipped.movesDone).toBe(2);
+  });
+
+  it("ignores a scorecard of a player beyond the fourth", () => {
+    const state = reduceAll([judged("perfect", 4)], initialRoundState(2));
+    expect(state.players).toHaveLength(2);
   });
 
   it("gives every judgement a new feedback id, so that it animates again", () => {
@@ -139,6 +189,9 @@ describe("reduceRound", () => {
     expect(isRoundOver(state)).toBe(true);
     expect(state.players[0]!.scorecard).toEqual(finished!.scorecards[0]);
     expect(state.players[0]!.counts.perfect).toBe(1);
+    const both = roundEventSamples.finished[1]!;
+    const pair = reduceAll([both], initialRoundState(2));
+    expect(pair.players.map((player) => player.scorecard)).toEqual(both.scorecards);
     const [stopped] = roundEventSamples.stopped;
     expect(reduceAll([stopped!]).phase).toBe("stopped");
   });

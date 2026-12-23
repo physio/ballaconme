@@ -8,8 +8,9 @@ import { JUDGEMENT_LEVELS, LEVEL_EMOJI, STREAK_EMOJI } from "../feedback/emoji";
 import { formatClock, formatSegments, progressView } from "../i18n/format";
 import type { Strings } from "../i18n/strings";
 import type { Screen } from "../flow/app-flow";
-import type { RoundChoice } from "../flow/round-choice";
+import { PLAYER_COUNTS, playerCount, type RoundChoice } from "../flow/round-choice";
 import { personColor } from "../overlay/skeleton";
+import { rankPlayers } from "../round/ranking";
 import { CandidatePicker, type Repeat } from "./candidate-picker";
 import { button, el, setMessage } from "./dom";
 
@@ -116,14 +117,15 @@ export interface ReadyActions {
 }
 
 /**
- * The ready screen: what was prepared, whom to follow when the video shows several people, the
- * camera, the dance trim and mirroring.
+ * The ready screen: what was prepared, whom to follow when the video shows several people, how
+ * many players dance, the camera, the dance trim and mirroring.
  */
 export class ReadyView {
   readonly root = el("section", "screen ready-screen");
   private readonly info = el("ul", "video-info");
   private readonly candidates: CandidatePicker;
   private shownPrepared: PreparedChoreography | undefined;
+  private readonly playerInputs: HTMLInputElement[];
   private readonly cameraSelect = el("select", "camera-select");
   private readonly cameraMessage = el("p", "camera-message");
   private readonly trimStart = el("input", "time-input");
@@ -146,6 +148,23 @@ export class ReadyView {
       (trackId) => actions.selectReferenceDancer(trackId),
       repeat,
     );
+
+    const players = el("fieldset", "players");
+    players.append(el("legend", "field-label", strings.playersLegend));
+    const options = el("div", "player-counts");
+    this.playerInputs = PLAYER_COUNTS.map((count) => {
+      const option = el("label", "player-count");
+      const input = el("input");
+      input.type = "radio";
+      input.name = "players";
+      input.value = String(count);
+      input.checked = count === playerCount(choice.players);
+      option.title = strings.playerCount(count);
+      option.append(input, el("span", "", String(count)));
+      options.append(option);
+      return input;
+    });
+    players.append(options, el("p", "hint", strings.playersHint));
 
     const cameraField = el("div", "field");
     const cameraLabel = el("label", "field-label", strings.cameraLabel);
@@ -186,6 +205,7 @@ export class ReadyView {
       el("h2", "screen-title", strings.readyTitle),
       this.info,
       this.candidates.root,
+      players,
       cameraField,
       trim,
       mirroredLabel,
@@ -199,8 +219,10 @@ export class ReadyView {
   /** The choices as they stand in the form. */
   choice(): RoundChoice {
     const index = Number.parseInt(this.cameraSelect.value, 10);
+    const players = this.playerInputs.find((input) => input.checked)?.value ?? "1";
     return {
       cameraIndex: Number.isInteger(index) ? index : null,
+      players: playerCount(Number(players)),
       trimStart: this.trimStart.value,
       trimEnd: this.trimEnd.value,
       mirrored: this.mirrored.checked,
@@ -257,7 +279,10 @@ export class ReadyView {
   }
 }
 
-/** The results screen: score, best streak and moves per level for each player. */
+/**
+ * The results screen: score, best streak and moves per level for each player, ranked by score
+ * when several players danced.
+ */
 export class ResultsView {
   readonly root = el("section", "screen results-screen");
 
@@ -267,11 +292,18 @@ export class ResultsView {
     actions: { playAgain(): void; settings(): void; newVideo(): void },
   ) {
     const cards = el("div", "result-cards");
-    screen.players.forEach((player, index) => {
+    const several = screen.players.length > 1;
+    for (const { place, index, player } of rankPlayers(screen.players)) {
       const card = el("article", "result-card");
       card.style.setProperty("--player-color", personColor(index));
-      if (screen.players.length > 1) {
-        card.append(el("h3", "player-name", strings.player(index + 1)));
+      if (several) {
+        card.classList.toggle("first-place", place === 1);
+        const heading = el("h3", "player-name");
+        heading.append(
+          el("span", "place", strings.place(place)),
+          el("span", "", strings.player(index + 1)),
+        );
+        card.append(heading);
       }
       const counts = el("ul", "judgement-counts");
       for (const level of JUDGEMENT_LEVELS) {
@@ -289,7 +321,7 @@ export class ResultsView {
         counts,
       );
       cards.append(card);
-    });
+    }
     const buttons = el("div", "button-row");
     buttons.append(
       button("primary big", strings.playAgain, () => actions.playAgain()),

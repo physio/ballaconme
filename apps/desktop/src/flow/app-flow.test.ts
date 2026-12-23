@@ -360,13 +360,25 @@ describe("choosing the reference dancer", () => {
 describe("a round", () => {
   it("starts with the chosen settings and rewinds the video", async () => {
     await prepared();
-    await flow.startRound({ cameraIndex: 1, trimStart: "0:05", trimEnd: "", mirrored: true });
+    await flow.startRound({
+      cameraIndex: 1,
+      players: 2,
+      trimStart: "0:05",
+      trimEnd: "",
+      mirrored: true,
+    });
     expect(engine.calls.at(-1)).toEqual({
       command: "start_round",
-      request: { cameraIndex: 1, trim: { startSecs: 5 }, settings: { mirroring: "mirrored" } },
+      request: {
+        cameraIndex: 1,
+        players: 2,
+        trim: { startSecs: 5 },
+        settings: { mirroring: "mirrored" },
+      },
     });
     const round = screen("round");
-    expect(round.started).toEqual(engine.roundStarted);
+    expect(round.started).toEqual({ ...engine.roundStarted, players: 2 });
+    expect(round.round.players).toHaveLength(2);
     expect(round.round.phase).toBe("countdown");
     expect(video.calls.at(-1)).toBe("rewind");
   });
@@ -446,6 +458,20 @@ describe("a round", () => {
     expect(results.players[0]!.scorecard).toEqual(roundEventSamples.finished[0]!.scorecards[0]);
     expect(results.players[0]!.counts).toEqual({ perfect: 1, good: 1, ok: 1, miss: 1 });
     expect(video.calls.at(-1)).toBe("pause");
+  });
+
+  it("shows a view for every player from the start and ranks them all in the results", async () => {
+    await prepared();
+    const starting = flow.startRound({ ...DEFAULT_ROUND_CHOICE, players: 2 });
+    expect(screen("round").round.players).toHaveLength(2);
+    await starting;
+    engine.emitRoundEvents([{ type: "countdownFinished" }, ...roundEventSamples.moveJudged]);
+    engine.emitRoundEvent(roundEventSamples.finished[1]!);
+    const results = screen("results");
+    expect(results.players.map((player) => player.scorecard)).toEqual(
+      roundEventSamples.finished[1]!.scorecards,
+    );
+    expect(results.setup.choice.players).toBe(2);
   });
 
   it("goes back to the ready screen when stopped", async () => {

@@ -2,6 +2,10 @@
  * The round screen, drawn over the video on the projector: countdown, judgement emoji, score
  * and streak, and the players' skeletons in a corner, so that the dancer stays visible.
  *
+ * With several players the screen is split into as many lanes as players, from left to right
+ * as the players see it: each player's score, streak and emoji stand in the lane above where
+ * they dance. During the countdown the lanes are marked, so that players can take their places.
+ *
  * It updates only what changed: live poses arrive many times a second.
  */
 
@@ -24,16 +28,16 @@ export interface RoundActions {
 /** Schedules `draw` before the next repaint, like `requestAnimationFrame`. */
 export type FrameScheduler = (draw: () => void) => void;
 
-/** One player's score and streak. */
+/** One player's name, score and streak. The name shows only with several players. */
 class PlayerHud {
   readonly root = el("div", "player-hud");
   private readonly score = el("div", "score", "0");
   private readonly streak = el("div", "streak");
   private shown: PlayerView | undefined;
 
-  constructor(index: number) {
+  constructor(index: number, strings: Strings) {
     this.root.style.setProperty("--player-color", personColor(index));
-    this.root.append(this.score, this.streak);
+    this.root.append(el("div", "hud-name", strings.player(index + 1)), this.score, this.streak);
   }
 
   update(player: PlayerView): void {
@@ -80,11 +84,29 @@ class FeedbackSlot {
   }
 }
 
+/** One player's lane: their HUD at the top and their emoji below it. */
+class PlayerLane {
+  readonly root = el("div", "player-lane");
+  private readonly hud: PlayerHud;
+  private readonly feedback: FeedbackSlot;
+
+  constructor(index: number, strings: Strings) {
+    this.hud = new PlayerHud(index, strings);
+    this.feedback = new FeedbackSlot(index);
+    this.root.append(this.hud.root, this.feedback.root);
+  }
+
+  update(player: PlayerView): void {
+    this.hud.update(player);
+    this.feedback.update(player);
+  }
+}
+
 /** The round screen. */
 export class RoundView {
   readonly root = el("section", "screen round-screen");
-  private readonly hud = el("div", "hud");
-  private readonly feedbackZone = el("div", "feedback-zone");
+  private readonly lanes = el("div", "lanes");
+  private readonly zoneGuides = el("div", "zone-guides");
   private readonly skeletonPanel = el("div", "skeleton-panel");
   private readonly canvas = el("canvas", "skeleton-canvas");
   private readonly countdown = el("div", "countdown");
@@ -92,8 +114,7 @@ export class RoundView {
   private readonly pausedBadge = el("div", "paused-badge");
   private readonly tapButton: HTMLButtonElement;
   private readonly stopButton: HTMLButtonElement;
-  private readonly huds: PlayerHud[] = [];
-  private readonly slots: FeedbackSlot[] = [];
+  private readonly playerLanes: PlayerLane[] = [];
   private shown: RoundState | undefined;
   private shownStarted: RoundStarted | null = null;
   private frameAspect = frameAspectOf(null);
@@ -111,9 +132,9 @@ export class RoundView {
     this.pausedBadge.textContent = `⏸ ${strings.roundPaused}`;
     this.skeletonPanel.append(this.canvas);
     this.root.append(
+      this.zoneGuides,
       this.skeletonPanel,
-      this.feedbackZone,
-      this.hud,
+      this.lanes,
       this.countdown,
       this.pausedBadge,
       this.banner,
@@ -121,6 +142,7 @@ export class RoundView {
       controls,
     );
     this.countdown.hidden = true;
+    this.zoneGuides.hidden = true;
     this.pausedBadge.hidden = true;
     this.banner.hidden = true;
     this.tapButton.hidden = true;
@@ -141,6 +163,8 @@ export class RoundView {
     if (round.phase !== previous?.phase || round.secondsLeft !== previous.secondsLeft) {
       this.updateCountdown(round, previous);
     }
+    this.zoneGuides.hidden =
+      round.players.length < 2 || (round.phase !== "starting" && round.phase !== "countdown");
     if (round.goCount !== (previous?.goCount ?? 0)) {
       this.showGo();
     }
@@ -156,19 +180,26 @@ export class RoundView {
   }
 
   private updatePlayers(players: readonly PlayerView[]): void {
-    while (this.huds.length < players.length) {
-      const index = this.huds.length;
-      const hud = new PlayerHud(index);
-      const slot = new FeedbackSlot(index);
-      this.huds.push(hud);
-      this.slots.push(slot);
-      this.hud.append(hud.root);
-      this.feedbackZone.append(slot.root);
+    if (this.playerLanes.length < players.length) {
+      while (this.playerLanes.length < players.length) {
+        const lane = new PlayerLane(this.playerLanes.length, this.strings);
+        this.playerLanes.push(lane);
+        this.lanes.append(lane.root);
+      }
+      const count = String(this.playerLanes.length);
+      this.lanes.dataset.players = count;
+      this.lanes.style.setProperty("--players", count);
+      this.zoneGuides.style.setProperty("--players", count);
+      this.zoneGuides.replaceChildren(
+        ...this.playerLanes.map((_, index) => {
+          const guide = el("div", "zone-guide");
+          guide.style.setProperty("--player-color", personColor(index));
+          return guide;
+        }),
+      );
+      this.requestDraw();
     }
-    players.forEach((player, index) => {
-      this.huds[index]?.update(player);
-      this.slots[index]?.update(player);
-    });
+    players.forEach((player, index) => this.playerLanes[index]?.update(player));
   }
 
   private updateCountdown(round: RoundState, previous: RoundState | undefined): void {
@@ -244,6 +275,13 @@ export class RoundView {
       this.canvas.width = width;
       this.canvas.height = height;
     }
-    drawSkeletons(context, this.shown.people, width, height, this.frameAspect);
+    drawSkeletons(
+      context,
+      this.shown.people,
+      width,
+      height,
+      this.frameAspect,
+      this.shown.players.length,
+    );
   }
 }

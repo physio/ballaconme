@@ -87,6 +87,22 @@ describe("FakeEngine round", () => {
     expect(engine.isRoundRunning).toBe(false);
   });
 
+  it("starts as many players as asked and stops with each of their scorecards", async () => {
+    const engine = new FakeEngine();
+    const events: RoundEvent[] = [];
+    const started = await engine.startRound({ players: 3 }, (event) => events.push(event));
+    expect(started.players).toBe(3);
+    const second = roundEventSamples.moveJudged.find((event) => event.scorecard.player === 1)!;
+    engine.emitRoundEvent(second);
+    await engine.stopRound();
+    const stopped = events.at(-1);
+    expect(stopped?.type === "stopped" && stopped.scorecards.map((card) => card.score)).toEqual([
+      0,
+      second.scorecard.score,
+      0,
+    ]);
+  });
+
   it("stops nothing when no round is running", async () => {
     const engine = new FakeEngine();
     await expect(engine.stopRound()).resolves.toBeUndefined();

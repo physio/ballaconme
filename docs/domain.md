@@ -61,8 +61,14 @@ Code, issues and discussions use these terms. Add a term here before using it in
 | **Dance trim** | The start and end of dancing as the teacher sets them by hand, both optional. It overrides dance segment detection: nothing before the start or after the end is danced, the first dance segment begins exactly at the start and the last ends exactly at the end. Dance pauses detected between them are kept. |
 | **Move** | A short scoring unit inside a dance segment, about one beat or 0.5–1 s long. Each move is judged once per player. It includes its start and excludes its end. |
 | **Move length** | How long the moves are when a dance segment is split at a fixed pace (1 s by default, from 0.1 s to 5 s). The segment is cut into consecutive moves of the move length from its start. A remainder of at least half the move length becomes a shorter last move; a shorter one is added to the last move. A segment shorter than the move length is a single move. Splitting on the beat of the music comes later. |
-| **Player** | A student taking part in a round. |
-| **Player slot** | How a player is identified in the camera frame: a zone (left or right) or a bib colour. |
+| **Player** | A student taking part in a round. A round has 1 to 4 players, numbered from player 1. |
+| **Player count** | How many players a round has: from 1 to 4, as the teacher chooses before the round. One webcam films at most four students side by side. |
+| **Player slot** | How a player is identified in the camera frame. For now it is a zone; bib colours may come later. Each player has their own player slot. |
+| **Players' view** | The camera image mirrored left to right: what the players see of themselves on the projector. The camera faces the players, so a player's left is the left of the players' view and the right of the camera image. Positions in the players' view are measured as a share of the frame width from the players' left. |
+| **Frame aspect** | The width of the camera frames over their height. Keypoint x runs from 0 to it. |
+| **Zone** | The player slot of a player identified by where they stand: one of as many equal vertical columns of the players' view as there are players, numbered from the players' left. Player *n* dances in zone *n*: with two players the zones are left and right, with three left, centre and right, with four four columns. With one player the whole frame is the zone. The outer zones reach beyond the edges of the frame, so that everyone in view is in a zone. A zone includes its left edge and excludes its right edge. |
+| **Body centre** | Where a person stands, for zones: the mean of their reliable shoulders and hips, which move less than the arms and legs while dancing, or the centre of their body box when none of them is reliable. |
+| **Zone margin** | How far past the boundary between two zones a player's body centre may go before they change zone, as a share of the frame width (0.04 by default, at most 0.1). It keeps a player who dances on a boundary from flickering between two player slots. |
 | **Camera** | The webcam that films the players. It delivers frames one after another, as fast as it can, at its **capture format** (720p at 30 fps when it can, otherwise the closest it offers). A frame that is not taken in time is gone: the camera never waits for the app. |
 | **Monotonic instant** | A point on a clock that never goes backwards, measured from that clock's start. It is not the time of day. Camera frames and the playback reports of the UI are stamped on the same monotonic clock, so that they can be compared. |
 | **Capture instant** | The monotonic instant at which a camera frame reached the app. |
@@ -71,7 +77,7 @@ Code, issues and discussions use these terms. Add a term here before using it in
 | **Playback clock** | Tells the timestamp of the reference video that was playing at a monotonic instant. The UI owns playback and reports its position when the video starts, pauses or seeks, and regularly while it plays; each report pairs a timestamp with the monotonic instant it reached the app. Between reports the video advances in real time. |
 | **Playback span** | A stretch of uninterrupted playback, from a play or a seek to the next pause, seek or stop. The playback clock knows timestamps only inside the current span: a camera frame taken before a seek or after a pause has no timestamp, and is never scored. |
 | **Live poses** | The poses the pose estimator found in one camera frame, with its capture instant and, when it falls inside the playback span, the timestamp at that instant. They are not yet assigned to players. |
-| **Player assignment** | Which person in the live poses is which player. With one player, the most prominent person is the player; everyone else in view is no player. Their poses are drawn but never scored. |
+| **Player assignment** | Which person in the live poses is which player, frame by frame, by zone. A person whose body box has an area is in the zone of their body centre. Within the zone margin of a boundary, a person goes to the zone, of the two, whose player was last seen nearest them, if that player was last seen within the zone margin of them: a player dancing on a boundary keeps their zone until they cross it by more than the margin, and someone near a boundary is not pulled in by a player last seen far away. Where a player was last seen is forgotten once another player is seen within the zone margin of it, since the player walked into the other zone. Among the people in a zone, the most prominent person is the player. Everyone else in view is no player: drawn, never scored. A player with nobody in their zone has no pose in that frame, so their moves are judged without it and end up as a MISS while they are away. With one player, the player is the most prominent person in view. |
 | **Player pose** | A player's pose seen by the camera, with the timestamp of the reference video that was playing when the camera frame was taken. |
 | **Lag tolerance** | The time window during which a player's pose may still match the reference, because imitating always comes slightly late. A reference pose at timestamp *r* may be matched by a player pose at any timestamp from *r* to *r* + lag tolerance, both included. It lasts 500 ms by default, and at most 2 s. |
 | **Comparable angle** | A joint angle or limb orientation known in both the reference pose and the player's pose. Only comparable angles are compared. |
@@ -85,8 +91,8 @@ Code, issues and discussions use these terms. Add a term here before using it in
 | **Points** | What a judgement adds to the score: 100 for PERFECT, 70 for GOOD, 40 for OK and 0 for MISS. |
 | **Score** | The points a player has accumulated in a round. |
 | **Streak** | The number of consecutive moves judged GOOD or better. An OK or a MISS breaks it; a move that is not judged leaves it as it is. |
-| **Scorecard** | A player's score, current streak and best streak in a round. Moves are recorded on it in timeline order, each at most once. |
-| **Round** | One play-through of a choreography by a set of players, from countdown to results. A round needs at least one dance segment: with nothing to dance, it refuses to start. |
+| **Scorecard** | A player's score, current streak and best streak in a round. Moves are recorded on it in timeline order, each at most once. Each player of a round has their own. |
+| **Round** | One play-through of a choreography by its players, from countdown to results. Each player has their own pose buffer and scorecard, and every move is judged for each player, from player 1 on. A round needs at least one dance segment: with nothing to dance, it refuses to start. |
 | **Round settings** | How a round judges: the countdown duration, the move length, the lag tolerance and judgement thresholds, how poses are compared, and the reference mirroring. |
 | **Reference mirroring** | Whether players copy the reference as it is or like a mirror. Mirrored, the reference is mirrored before comparing. It is a round setting for now. |
 | **Countdown** | The seconds before playback starts, announced one by one, so that players can get into position. It lasts the **countdown duration** (3 s by default, from 0 to 10 s). |
@@ -94,9 +100,10 @@ Code, issues and discussions use these terms. Add a term here before using it in
 | **Playback time** | The timestamp of the reference video that the UI is playing, as it reports it. The UI owns playback; the round follows the playback time and never reads a clock. |
 | **Round phase** | Where a round is in its lifecycle: countdown, playing, paused, finished or stopped. Only a playing round takes player poses and the playback time into account. |
 | **Seek** | A jump of the playback time made by the teacher, backwards or forwards. Moves fully played before the seek are judged at once. Moves it jumps over or into are skipped. Moves already judged stay judged and are never judged again, even when played again. |
-| **Skipped move** | A move that a seek jumped over or into before it was fully played. It is not judged, so it leaves the score and the streak as they are. |
-| **Results** | The final scorecard of a finished round, shown once every move has been judged or skipped. A stopped round has a scorecard but no results. |
-| **Round event** | What a round tells the UI: countdown ticks, the end of the countdown, each judged or skipped move with the updated scorecard, pause and resume, and the end of the round. |
+| **Skipped move** | A move that a seek jumped over or into before it was fully played. It is not judged for any player, so it leaves the scores and the streaks as they are. |
+| **Results** | The final scorecards of a finished round, one per player, shown once every move has been judged or skipped. A stopped round has scorecards but no results. |
+| **Ranking** | The players of the results ordered by score, best first. Equal scores share a place (1, 1, 3), player 1 first among them. |
+| **Round event** | What a round tells the UI: countdown ticks, the end of the countdown, each move judged for each player with that player's updated scorecard, each skipped move, pause and resume, and the end of the round with every player's scorecard. |
 | **Judgement emoji** | How the UI shows a judgement on the projector: a big emoji picked at random among those of its level, never the same one twice in a row for a player. A MISS is shown with gentle irony about the move, never about the player. The emoji of each level are listed in one module of the UI (`src/feedback/emoji.ts`). |
 | **Miss run** | The moves a player missed in a row, counted by the UI. Any other judgement ends it; a skipped move leaves it as it is. When it reaches the **miss run length** (3 by default), the UI shows the miss run emoji 💩 instead of a miss emoji, and the miss run starts again from zero. |
 
@@ -112,7 +119,7 @@ Code, issues and discussions use these terms. Add a term here before using it in
 ┌──────────────────┐ ┌──────────────┐ ┌──────────────────┐
 │  choreography    │ │   scoring    │ │     session      │
 │ ReferenceVideo   │ │ PoseSimilar. │ │ Round, Player,   │
-│ PersonTrack, Cast│ │ LagTolerance │ │ PlayerSlot,      │
+│ PersonTrack, Cast│ │ LagTolerance │ │ Zone (slot),     │
 │ ReferenceDancer  │ │ Judgement    │ │ lifecycle        │
 │ Choreography     │ │              │ │                  │
 │ DanceSegment,Move│ │ Score,Streak │ │                  │
@@ -151,4 +158,5 @@ Code, issues and discussions use these terms. Add a term here before using it in
 - A player is judged at most once per move.
 - A round has at least one dance segment of its own choreography's video.
 - A round finishes or is stopped at most once, and then takes no more input.
-- A round has 1 to 4 players, and their player slots are distinct.
+- A round has 1 to 4 players, and their player slots are distinct: player *n* has zone *n*.
+- A player assignment gives each player at most one person, and each person at most one player.

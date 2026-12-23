@@ -4,7 +4,7 @@ use body::{Keypoint, Landmark, Pose};
 use choreography::{DownloadProgress, ExtractionProgress, Move, Timestamp};
 use scoring::{Judgement, Scorecard};
 use serde::{Deserialize, Serialize};
-use session::RoundEvent;
+use session::{Player, RoundEvent, Scorecards};
 
 use super::{IpcError, MoveDto};
 
@@ -85,7 +85,7 @@ impl From<Judgement> for JudgementDto {
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase", deny_unknown_fields)]
 pub struct ScorecardDto {
-    /// The player's index in the round, from 0. Always 0 while a round has one player.
+    /// The player's index in the round, from 0: player 1 is 0.
     pub player: u8,
     /// The points accumulated so far.
     pub score: u32,
@@ -96,15 +96,24 @@ pub struct ScorecardDto {
 }
 
 impl ScorecardDto {
-    /// The scorecard of the player at index `player`.
+    /// The scorecard of `player`.
     #[must_use]
-    pub const fn of_player(player: u8, scorecard: &Scorecard) -> Self {
+    pub const fn of_player(player: Player, scorecard: &Scorecard) -> Self {
         Self {
-            player,
+            player: player.index(),
             score: scorecard.score().points(),
             streak: scorecard.streak().moves(),
             best_streak: scorecard.best_streak().moves(),
         }
+    }
+
+    /// The scorecard of every player, from player 1 on.
+    #[must_use]
+    pub fn all(scorecards: &Scorecards) -> Vec<Self> {
+        scorecards
+            .iter()
+            .map(|(player, scorecard)| Self::of_player(player, &scorecard))
+            .collect()
     }
 }
 
@@ -135,7 +144,8 @@ impl From<Keypoint> for KeypointDto {
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase", deny_unknown_fields)]
 pub struct PersonDto {
-    /// The index of the player this person was assigned to, or `None` for anyone else in view.
+    /// The index of the player this person was assigned to, from 0, or `None` for anyone else
+    /// in view.
     pub player: Option<u8>,
     /// The 17 keypoints, in COCO landmark order (nose first, right ankle last).
     pub keypoints: Vec<KeypointDto>,
@@ -144,12 +154,15 @@ pub struct PersonDto {
 impl PersonDto {
     /// The person whose pose is `pose`, assigned to `player` if any.
     #[must_use]
-    pub fn new(pose: &Pose, player: Option<u8>) -> Self {
+    pub fn new(pose: &Pose, player: Option<Player>) -> Self {
         let keypoints = pose
             .keypoints()
             .map(|(_, keypoint)| keypoint.into())
             .collect();
-        Self { player, keypoints }
+        Self {
+            player: player.map(Player::index),
+            keypoints,
+        }
     }
 }
 
@@ -171,7 +184,8 @@ pub enum RoundEventDto {
     },
     /// The countdown is over: the UI plays the reference video from its start.
     CountdownFinished,
-    /// A player's move was judged.
+    /// A move was judged for one player. Every player is judged on the same move, one event
+    /// each, from player 1 on.
     MoveJudged {
         /// The judged move.
         #[serde(rename = "move")]
@@ -225,33 +239,33 @@ pub enum RoundEventDto {
 }
 
 impl RoundEventDto {
-    /// The event of the one-player round whose moves are `moves` for the round `event`.
+    /// The event for the round `event` of a round whose moves are `moves`.
     #[must_use]
     pub fn from_round_event(event: RoundEvent, moves: &[Move]) -> Self {
-        const PLAYER: u8 = 0;
         match event {
             RoundEvent::CountdownTick { seconds_left } => Self::CountdownTick { seconds_left },
             RoundEvent::CountdownFinished => Self::CountdownFinished,
             RoundEvent::MoveJudged {
                 dance_move,
+                player,
                 judgement,
                 scorecard,
             } => Self::MoveJudged {
                 dance_move: MoveDto::in_round(dance_move, moves),
                 judgement: judgement.into(),
                 points: judgement.points(),
-                scorecard: ScorecardDto::of_player(PLAYER, &scorecard),
+                scorecard: ScorecardDto::of_player(player, &scorecard),
             },
             RoundEvent::MoveSkipped { dance_move } => Self::MoveSkipped {
                 dance_move: MoveDto::in_round(dance_move, moves),
             },
             RoundEvent::Paused => Self::Paused,
             RoundEvent::Resumed => Self::Resumed,
-            RoundEvent::Finished { scorecard } => Self::Finished {
-                scorecards: vec![ScorecardDto::of_player(PLAYER, &scorecard)],
+            RoundEvent::Finished { scorecards } => Self::Finished {
+                scorecards: ScorecardDto::all(&scorecards),
             },
-            RoundEvent::Stopped { scorecard } => Self::Stopped {
-                scorecards: vec![ScorecardDto::of_player(PLAYER, &scorecard)],
+            RoundEvent::Stopped { scorecards } => Self::Stopped {
+                scorecards: ScorecardDto::all(&scorecards),
             },
         }
     }
@@ -283,8 +297,14 @@ mod tests {
     use choreography::{DanceSegment, DanceSegments, FrameRate, MoveLength, VideoInfo};
     use serde_json::json;
 
+    use session::PlayerCount;
+
     use super::*;
     use crate::ipc::{ErrorCode, ScorecardDto};
+
+    fn player(index: u8) -> Player {
+        PlayerCount::MAX.player(index).unwrap()
+    }
 
     fn secs(seconds: f64) -> Timestamp {
         Timestamp::from_secs_f64(seconds).unwrap()
@@ -365,7 +385,7 @@ mod tests {
             .record(all[1], Judgement::Miss)
             .unwrap();
         assert_eq!(
-            ScorecardDto::of_player(2, &scorecard),
+            ScorecardDto::of_player(player(2), &scorecard),
             ScorecardDto {
                 player: 2,
                 score: 100,
@@ -381,6 +401,7 @@ mod tests {
         let scorecard = Scorecard::new().record(all[1], Judgement::Good).unwrap();
         let event = RoundEvent::MoveJudged {
             dance_move: all[1],
+            player: player(3),
             judgement: Judgement::Good,
             scorecard,
         };
@@ -391,7 +412,7 @@ mod tests {
                 "move": { "index": 1, "startSecs": 2.0, "endSecs": 3.0 },
                 "judgement": "good",
                 "points": 70,
-                "scorecard": { "player": 0, "score": 70, "streak": 1, "bestStreak": 1 }
+                "scorecard": { "player": 3, "score": 70, "streak": 1, "bestStreak": 1 }
             })
         );
     }
@@ -399,8 +420,8 @@ mod tests {
     #[test]
     fn maps_every_other_round_event() {
         let all = moves();
-        let scorecard = Scorecard::new();
-        let zero = vec![ScorecardDto::of_player(0, &scorecard)];
+        let scorecards = Scorecards::new(PlayerCount::ONE);
+        let zero = vec![ScorecardDto::of_player(Player::FIRST, &Scorecard::new())];
         let cases = [
             (
                 RoundEvent::CountdownTick { seconds_left: 3 },
@@ -419,19 +440,33 @@ mod tests {
             (RoundEvent::Paused, RoundEventDto::Paused),
             (RoundEvent::Resumed, RoundEventDto::Resumed),
             (
-                RoundEvent::Finished { scorecard },
+                RoundEvent::Finished { scorecards },
                 RoundEventDto::Finished {
                     scorecards: zero.clone(),
                 },
             ),
             (
-                RoundEvent::Stopped { scorecard },
+                RoundEvent::Stopped { scorecards },
                 RoundEventDto::Stopped { scorecards: zero },
             ),
         ];
         for (event, expected) in cases {
             assert_eq!(RoundEventDto::from_round_event(event, &all), expected);
         }
+    }
+
+    #[test]
+    fn lists_the_scorecard_of_every_player_in_order() {
+        let scorecards = Scorecards::new(PlayerCount::MAX);
+        let players: Vec<_> = ScorecardDto::all(&scorecards)
+            .iter()
+            .map(|card| card.player)
+            .collect();
+        assert_eq!(players, [0, 1, 2, 3]);
+        let finished = RoundEventDto::from_round_event(RoundEvent::Finished { scorecards }, &[]);
+        assert!(
+            matches!(finished, RoundEventDto::Finished { scorecards } if scorecards.len() == 4)
+        );
     }
 
     #[test]
@@ -444,8 +479,8 @@ mod tests {
 
     #[test]
     fn sends_the_seventeen_keypoints_of_a_person_in_coco_order() {
-        let person = PersonDto::new(&pose(), Some(0));
-        assert_eq!(person.player, Some(0));
+        let person = PersonDto::new(&pose(), Some(player(2)));
+        assert_eq!(person.player, Some(2));
         assert_eq!(person.keypoints.len(), KEYPOINTS_PER_PERSON);
         assert_eq!(
             person.keypoints[Landmark::RightAnkle.index()],

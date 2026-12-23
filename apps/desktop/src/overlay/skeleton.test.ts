@@ -14,6 +14,8 @@ import {
   headCircle,
   personColor,
   skeletonSegments,
+  zoneBoundaries,
+  ZONE_BOUNDARY_ALPHA,
   type SkeletonCanvas,
 } from "./skeleton";
 
@@ -179,6 +181,28 @@ describe("drawSkeletons", () => {
     expect(canvas.lines[0]![1]).toBeCloseTo(0.28125 * 900);
   });
 
+  it("draws the zone boundaries of several players behind everyone", () => {
+    const canvas = new RecordingCanvas();
+    drawSkeletons(canvas, [player], 1600, 900, 16 / 9, 2);
+    expect(canvas.log).toEqual([
+      "clear",
+      `stroke ${BYSTANDER_COLOR} ${ZONE_BOUNDARY_ALPHA}`,
+      `stroke ${PLAYER_COLORS[0]} 1`,
+      `head ${PLAYER_COLORS[0]}`,
+    ]);
+    // One vertical line down the middle of the frame.
+    expect(canvas.lines.slice(0, 2)).toEqual([
+      [800, 0],
+      [800, 900],
+    ]);
+  });
+
+  it("draws no zone boundary for a single player", () => {
+    const canvas = new RecordingCanvas();
+    drawSkeletons(canvas, [], 1600, 900, 16 / 9, 1);
+    expect(canvas.log).toEqual(["clear"]);
+  });
+
   it("only clears an empty or unsized canvas", () => {
     const empty = new RecordingCanvas();
     drawSkeletons(empty, [], 1600, 900, 16 / 9);
@@ -186,5 +210,24 @@ describe("drawSkeletons", () => {
     const unsized = new RecordingCanvas();
     drawSkeletons(unsized, [player], 0, 0, 16 / 9);
     expect(unsized.log).toEqual(["clear"]);
+  });
+});
+
+describe("zoneBoundaries", () => {
+  it("splits the frame into equal columns, one per player", () => {
+    expect(zoneBoundaries(2, 2)).toEqual([1]);
+    expect(zoneBoundaries(4, 2)).toEqual([0.5, 1, 1.5]);
+    const thirds = zoneBoundaries(3, 16 / 9);
+    expect(thirds).toHaveLength(2);
+    expect(thirds[0]).toBeCloseTo(16 / 27);
+    expect(thirds[1]).toBeCloseTo(32 / 27);
+  });
+
+  it("has no boundary for one player or a number of players that makes no sense", () => {
+    expect(zoneBoundaries(1, 16 / 9)).toEqual([]);
+    expect(zoneBoundaries(0, 16 / 9)).toEqual([]);
+    expect(zoneBoundaries(2.5, 16 / 9)).toEqual([]);
+    expect(zoneBoundaries(2, 0)).toEqual([]);
+    expect(zoneBoundaries(2, Number.NaN)).toEqual([]);
   });
 });

@@ -274,6 +274,9 @@ pub struct RoundStarted {
     pub moves: Vec<MoveDto>,
     /// How long the countdown lasts, in seconds.
     pub countdown_secs: f64,
+    /// How many players dance, from 1 to 4. Player `n` dances in the `n`-th zone from the
+    /// left of the players' view, the camera image mirrored.
+    pub players: u8,
     /// The format the camera films at. Keypoints are in normalized image coordinates: x runs
     /// from 0 to `width / height` and y from 0 to 1.
     pub camera: CameraFormatDto,
@@ -471,6 +474,7 @@ mod tests {
             dance_segments: vec![],
             moves: vec![],
             countdown_secs: 3.0,
+            players: 2,
             camera: CameraFormatDto {
                 width: 1280,
                 height: 720,
@@ -483,6 +487,7 @@ mod tests {
                 "danceSegments": [],
                 "moves": [],
                 "countdownSecs": 3.0,
+                "players": 2,
                 "camera": { "width": 1280, "height": 720, "framesPerSecond": 30 }
             })
         );

@@ -726,6 +726,7 @@ export const commandSamples = {
       {
         "request": {
           "cameraIndex": 1,
+          "players": 2,
           "settings": {
             "countdownSecs": 5.0,
             "lagToleranceSecs": 0.5,
@@ -778,7 +779,39 @@ export const commandSamples = {
             "index": 1,
             "startSecs": 5.5
           }
-        ]
+        ],
+        "players": 1
+      },
+      {
+        "camera": {
+          "framesPerSecond": 30,
+          "height": 720,
+          "width": 1280
+        },
+        "countdownSecs": 3.0,
+        "danceSegments": [
+          {
+            "endSecs": 92.0,
+            "startSecs": 4.5
+          },
+          {
+            "endSecs": 171.5,
+            "startSecs": 96.0
+          }
+        ],
+        "moves": [
+          {
+            "endSecs": 5.5,
+            "index": 0,
+            "startSecs": 4.5
+          },
+          {
+            "endSecs": 6.5,
+            "index": 1,
+            "startSecs": 5.5
+          }
+        ],
+        "players": 2
       }
     ]
   },
@@ -858,6 +891,23 @@ export const roundEventSamples = {
           "player": 0,
           "score": 210,
           "streak": 0
+        }
+      ],
+      "type": "finished"
+    },
+    {
+      "scorecards": [
+        {
+          "bestStreak": 2,
+          "player": 0,
+          "score": 210,
+          "streak": 0
+        },
+        {
+          "bestStreak": 3,
+          "player": 1,
+          "score": 340,
+          "streak": 3
         }
       ],
       "type": "finished"
@@ -1054,6 +1104,282 @@ export const roundEventSamples = {
       "people": [],
       "timestampSecs": null,
       "type": "livePoses"
+    },
+    {
+      "people": [
+        {
+          "keypoints": [
+            {
+              "confidence": 0.875,
+              "x": 0.4375,
+              "y": 0.1875
+            },
+            {
+              "confidence": 0.875,
+              "x": 0.453125,
+              "y": 0.171875
+            },
+            {
+              "confidence": 0.875,
+              "x": 0.421875,
+              "y": 0.171875
+            },
+            {
+              "confidence": 0.25,
+              "x": 0.46875,
+              "y": 0.1875
+            },
+            {
+              "confidence": 0.0,
+              "x": 0.40625,
+              "y": 0.1875
+            },
+            {
+              "confidence": 0.875,
+              "x": 0.5,
+              "y": 0.28125
+            },
+            {
+              "confidence": 0.875,
+              "x": 0.375,
+              "y": 0.28125
+            },
+            {
+              "confidence": 0.875,
+              "x": 0.53125,
+              "y": 0.375
+            },
+            {
+              "confidence": 0.875,
+              "x": 0.34375,
+              "y": 0.375
+            },
+            {
+              "confidence": 0.875,
+              "x": 0.546875,
+              "y": 0.46875
+            },
+            {
+              "confidence": 0.875,
+              "x": 0.328125,
+              "y": 0.46875
+            },
+            {
+              "confidence": 0.875,
+              "x": 0.484375,
+              "y": 0.5
+            },
+            {
+              "confidence": 0.875,
+              "x": 0.390625,
+              "y": 0.5
+            },
+            {
+              "confidence": 0.875,
+              "x": 0.484375,
+              "y": 0.65625
+            },
+            {
+              "confidence": 0.875,
+              "x": 0.390625,
+              "y": 0.65625
+            },
+            {
+              "confidence": 0.875,
+              "x": 0.484375,
+              "y": 0.8125
+            },
+            {
+              "confidence": 0.875,
+              "x": 0.390625,
+              "y": 0.8125
+            }
+          ],
+          "player": 1
+        },
+        {
+          "keypoints": [
+            {
+              "confidence": 0.875,
+              "x": 1.3125,
+              "y": 0.1875
+            },
+            {
+              "confidence": 0.875,
+              "x": 1.328125,
+              "y": 0.171875
+            },
+            {
+              "confidence": 0.875,
+              "x": 1.296875,
+              "y": 0.171875
+            },
+            {
+              "confidence": 0.25,
+              "x": 1.34375,
+              "y": 0.1875
+            },
+            {
+              "confidence": 0.0,
+              "x": 1.28125,
+              "y": 0.1875
+            },
+            {
+              "confidence": 0.875,
+              "x": 1.375,
+              "y": 0.28125
+            },
+            {
+              "confidence": 0.875,
+              "x": 1.25,
+              "y": 0.28125
+            },
+            {
+              "confidence": 0.875,
+              "x": 1.40625,
+              "y": 0.375
+            },
+            {
+              "confidence": 0.875,
+              "x": 1.21875,
+              "y": 0.375
+            },
+            {
+              "confidence": 0.875,
+              "x": 1.421875,
+              "y": 0.46875
+            },
+            {
+              "confidence": 0.875,
+              "x": 1.203125,
+              "y": 0.46875
+            },
+            {
+              "confidence": 0.875,
+              "x": 1.359375,
+              "y": 0.5
+            },
+            {
+              "confidence": 0.875,
+              "x": 1.265625,
+              "y": 0.5
+            },
+            {
+              "confidence": 0.875,
+              "x": 1.359375,
+              "y": 0.65625
+            },
+            {
+              "confidence": 0.875,
+              "x": 1.265625,
+              "y": 0.65625
+            },
+            {
+              "confidence": 0.875,
+              "x": 1.359375,
+              "y": 0.8125
+            },
+            {
+              "confidence": 0.875,
+              "x": 1.265625,
+              "y": 0.8125
+            }
+          ],
+          "player": 0
+        },
+        {
+          "keypoints": [
+            {
+              "confidence": 0.875,
+              "x": 1.625,
+              "y": 0.1875
+            },
+            {
+              "confidence": 0.875,
+              "x": 1.640625,
+              "y": 0.171875
+            },
+            {
+              "confidence": 0.875,
+              "x": 1.609375,
+              "y": 0.171875
+            },
+            {
+              "confidence": 0.25,
+              "x": 1.65625,
+              "y": 0.1875
+            },
+            {
+              "confidence": 0.0,
+              "x": 1.59375,
+              "y": 0.1875
+            },
+            {
+              "confidence": 0.875,
+              "x": 1.6875,
+              "y": 0.28125
+            },
+            {
+              "confidence": 0.875,
+              "x": 1.5625,
+              "y": 0.28125
+            },
+            {
+              "confidence": 0.875,
+              "x": 1.71875,
+              "y": 0.375
+            },
+            {
+              "confidence": 0.875,
+              "x": 1.53125,
+              "y": 0.375
+            },
+            {
+              "confidence": 0.875,
+              "x": 1.734375,
+              "y": 0.46875
+            },
+            {
+              "confidence": 0.875,
+              "x": 1.515625,
+              "y": 0.46875
+            },
+            {
+              "confidence": 0.875,
+              "x": 1.671875,
+              "y": 0.5
+            },
+            {
+              "confidence": 0.875,
+              "x": 1.578125,
+              "y": 0.5
+            },
+            {
+              "confidence": 0.875,
+              "x": 1.671875,
+              "y": 0.65625
+            },
+            {
+              "confidence": 0.875,
+              "x": 1.578125,
+              "y": 0.65625
+            },
+            {
+              "confidence": 0.875,
+              "x": 1.671875,
+              "y": 0.8125
+            },
+            {
+              "confidence": 0.875,
+              "x": 1.578125,
+              "y": 0.8125
+            }
+          ],
+          "player": null
+        }
+      ],
+      "timestampSecs": 7.0,
+      "type": "livePoses"
     }
   ],
   "moveJudged": [
@@ -1118,6 +1444,22 @@ export const roundEventSamples = {
         "player": 0,
         "score": 210,
         "streak": 0
+      },
+      "type": "moveJudged"
+    },
+    {
+      "judgement": "perfect",
+      "move": {
+        "endSecs": 8.5,
+        "index": 3,
+        "startSecs": 7.5
+      },
+      "points": 100,
+      "scorecard": {
+        "bestStreak": 3,
+        "player": 1,
+        "score": 340,
+        "streak": 3
       },
       "type": "moveJudged"
     }

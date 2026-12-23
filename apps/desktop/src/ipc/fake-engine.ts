@@ -69,7 +69,7 @@ export class FakeEngine implements Engine {
   readonly calls: EngineCall[] = [];
   /** What `listCameras` answers. */
   cameras: CameraInfo[] = sample(commandSamples.list_cameras.results[0]);
-  /** What `startRound` answers. */
+  /** What `startRound` answers, with as many players as the request asks for (one by default). */
   roundStarted: RoundStarted = sampleRoundStarted();
   /**
    * What `selectReferenceDancer` answers, with the requested track id as the reference
@@ -215,8 +215,14 @@ export class FakeEngine implements Engine {
       return Promise.reject(new EngineError("busy", "fake engine is busy"));
     }
     this.roundListener = onEvent;
-    this.scorecards = [{ player: 0, score: 0, streak: 0, bestStreak: 0 }];
-    return Promise.resolve(structuredClone(this.roundStarted));
+    const started = { ...structuredClone(this.roundStarted), players: request.players ?? 1 };
+    this.scorecards = Array.from({ length: started.players }, (_, player) => ({
+      player,
+      score: 0,
+      streak: 0,
+      bestStreak: 0,
+    }));
+    return Promise.resolve(started);
   }
 
   /** Sends `event` to the running round. `finished` and `stopped` end it. */

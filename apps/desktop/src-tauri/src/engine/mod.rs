@@ -31,7 +31,9 @@ use choreography::{
 };
 use media::{CaptureFormat, LivePosePipeline, LiveSettings, SharedPlaybackClock};
 use scoring::PoseComparison;
-use session::{Camera, CameraError, MonotonicClock, Round, RoundSettings};
+use session::{
+    Camera, CameraError, FrameAspect, MonotonicClock, PlayerZones, Round, RoundSettings,
+};
 
 pub use preparation::{LocalVideo, Prepared};
 use round_runner::{RoundRunner, SharedSession, lock};
@@ -376,7 +378,8 @@ impl<P: EnginePorts> Engine<P> {
     ///
     /// # Errors
     ///
-    /// Returns `invalidTrim` or `invalidSettings` for a bad request, `busy` while a
+    /// Returns `invalidTrim` or `invalidSettings` (including a number of players other than
+    /// 1 to 4) for a bad request, `busy` while a
     /// preparation or another round runs, `noChoreography`, `noDanceSegment`, or the camera
     /// or pose model error. Nothing is left running then.
     pub fn start_round(
@@ -390,6 +393,7 @@ impl<P: EnginePorts> Engine<P> {
             Err(TryLockError::WouldBlock) => return Err(IpcError::busy()),
         };
         let trim = request.dance_trim()?;
+        let players = request.player_count()?;
         let base = RoundSettings::new(PoseComparison::new(self.settings.confidence_threshold));
         let settings = request.round_settings(base)?;
         let (round, segments, ended_round) = {
@@ -403,7 +407,7 @@ impl<P: EnginePorts> Engine<P> {
                 .as_ref()
                 .ok_or_else(IpcError::no_choreography)?;
             let segments = prepared.segments.trimmed(trim)?;
-            let round = Round::new(prepared.choreography.clone(), &segments, settings)?;
+            let round = Round::new(prepared.choreography.clone(), &segments, settings, players)?;
             state.activity = Activity::StartingRound;
             (round, segments, ended_round)
         };
@@ -460,17 +464,21 @@ impl<P: EnginePorts> Engine<P> {
             .unwrap_or_else(PoisonError::into_inner)
             .take()
             .ok_or_else(|| IpcError::internal("the camera opened without a capture format"))?;
+        let aspect = FrameAspect::of(format.width(), format.height())
+            .map_err(|error| IpcError::internal(error.to_string()))?;
+        let zones = PlayerZones::new(round.players(), aspect, self.settings.assignment());
         let answer = RoundStarted {
             dance_segments: Vec::new(),
             moves: MoveDto::all(round.moves()),
             countdown_secs: round.settings().countdown().duration().as_secs_f64(),
+            players: round.players().get(),
             camera: CameraFormatDto::from(format),
         };
         let session = Arc::new(Mutex::new(RoundSession::new(
             round,
             clock.clone(),
             events,
-            self.settings.assignment(),
+            zones,
             self.settings.live_poses_interval,
         )));
         let runner = RoundRunner::start(Arc::clone(&session), pipeline, clock, self.settings.tick)?;

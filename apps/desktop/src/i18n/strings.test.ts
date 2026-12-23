@@ -46,6 +46,32 @@ describe("stringsFor", () => {
   });
 });
 
+describe("players and places", () => {
+  it("counts players in both languages", () => {
+    expect(stringsFor("it").playerCount(1)).toBe("1 giocatore");
+    expect(stringsFor("it").playerCount(4)).toBe("4 giocatori");
+    expect(stringsFor("en").playerCount(1)).toBe("1 player");
+    expect(stringsFor("en").playerCount(3)).toBe("3 players");
+  });
+
+  it("names the places of the ranking", () => {
+    expect([1, 2, 3, 4].map(stringsFor("it").place)).toEqual(["1°", "2°", "3°", "4°"]);
+    expect([1, 2, 3, 4].map(stringsFor("en").place)).toEqual(["1st", "2nd", "3rd", "4th"]);
+  });
+
+  it("names unusual places the English way", () => {
+    expect([11, 12, 13, 21, 22, 101, 0].map(stringsFor("en").place)).toEqual([
+      "11th",
+      "12th",
+      "13th",
+      "21st",
+      "22nd",
+      "101st",
+      "0th",
+    ]);
+  });
+});
+
 describe("chooseLanguage", () => {
   it("keeps the language chosen last time", () => {
     expect(chooseLanguage("en", ["it-IT"])).toBe("en");
