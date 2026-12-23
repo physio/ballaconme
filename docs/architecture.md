@@ -87,4 +87,9 @@ Score only where the reference dancer is visible and moving:
 - *moving*: keypoint motion energy over a short window is above a threshold;
 - smooth the result (minimum segment length, gap filling), and let the teacher adjust the start and end by hand.
 
+Motion is measured in body sizes per second, so it does not depend on how far the dancer stands
+from the camera. Short dance pauses are filled in, so that a frozen pose that belongs to the
+choreography does not split a segment. The teacher's dance trim overrides detection. The default
+settings are a first estimate, to be tuned on real videos. See `docs/domain.md` for the terms.
+
 Before the first dance segment the UI shows a "get ready" countdown instead of scoring.

@@ -41,7 +41,14 @@ Code, issues and discussions use these terms. Add a term here before using it in
 | **Choreography extraction** | Processing a reference video into a choreography: decoding its frames at the sampling rate, estimating the poses in each frame and picking the reference dancer. It can be cancelled. |
 | **Extraction progress** | How far along the video timeline choreography extraction has got: the timestamp of the last processed frame, out of the video duration. |
 | **Choreography store** | Where choreographies are kept between runs, keyed by video source id, so that a reference video is processed only once. An entry made with another sampling rate, damaged, or written by another version of the app is processed again and replaced. |
-| **Dance segment** | A time interval of the choreography in which the reference dancer is visible and dancing. Intros, outros, title cards and pauses fall outside dance segments and are never scored. |
+| **Dance segment** | A time interval of the choreography in which the reference dancer is visible and dancing. It starts before it ends, includes its start and excludes its end. Intros, outros, title cards and long pauses fall outside dance segments and are never scored. |
+| **Visible** | A pose sample shows the reference dancer when it has a pose with at least the **minimum reliable keypoints** (10 of 17 by default): a face alone, or a gap, is not enough. |
+| **Body size** | The diagonal of the box spanned by a pose's reliable keypoints. Motion measured in body sizes does not depend on how far the dancer stands from the camera. |
+| **Motion energy** | How much the reference dancer moves around a pose sample: the mean distance travelled by the keypoints reliable in two consecutive visible samples, in body sizes per second, averaged over the **motion window** (1 s by default) centred on the sample. It is unknown where no such pair of samples falls in the window. |
+| **Dancing** | A pose sample is dancing when it is visible and its motion energy reaches the **motion threshold** (0.2 body sizes per second by default). |
+| **Dance pause** | A stretch of time between two dancing stretches. A pause no longer than the **maximum pause** (3 s by default) is filled in, so that a lost frame, a short pause or a frozen pose that belongs to the choreography does not split a dance segment. |
+| **Dance segment detection** | Finding the dance segments of a choreography: its dancing stretches, with short dance pauses filled in, keeping only those that last at least the **minimum segment length** (3 s by default). |
+| **Dance trim** | The start and end of dancing as the teacher sets them by hand, both optional. It overrides dance segment detection: nothing before the start or after the end is danced, the first dance segment begins exactly at the start and the last ends exactly at the end. Dance pauses detected between them are kept. |
 | **Move** | A short scoring unit inside a dance segment, about one beat or 0.5–1 s long. Each move is judged once per player. |
 | **Player** | A student taking part in a round. |
 | **Player slot** | How a player is identified in the camera frame: a zone (left or right) or a bib colour. |
@@ -94,7 +101,8 @@ Code, issues and discussions use these terms. Add a term here before using it in
 - Angles are finite and lie in (−180°, 180°].
 - A choreography's timestamps strictly increase and lie within the video duration.
 - A choreography holds at least one pose.
-- Dance segments do not overlap and lie inside the video duration.
+- Dance segments are in timeline order, do not overlap or touch, and lie inside the video duration.
+- A dance trim's start comes before its end.
 - A move belongs to exactly one dance segment.
 - A player is judged at most once per move.
 - A round has 1 to 4 players, and their player slots are distinct.
