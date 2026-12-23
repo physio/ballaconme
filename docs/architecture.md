@@ -25,8 +25,9 @@ for the pose estimation pipeline and [domain.md](domain.md) for the domain model
 └──────────────────────────────────────────────────────────────────────────┘
 ```
 
-- **Time sync:** the UI owns playback. It reports `currentTime` to the engine, and the engine compares each
-  live pose with the choreography around that time, within the lag tolerance.
+- **Time sync:** the UI owns playback. It reports `currentTime` to the engine, which turns the capture instant
+  of each camera frame into a video timestamp with the playback clock (see below), and compares the live poses
+  with the choreography around that time, within the lag tolerance.
 - **Privacy:** camera frames never leave the engine's memory. The UI shows only skeletons drawn from keypoints.
 
 ## Workspace layout
@@ -70,6 +71,57 @@ or clock APIs there fails CI. Time is always passed in, never read.
   crates: the JSON shape lives in DTOs in the adapter. The file carries a `format_version`; a file with an
   unknown version or that breaks the choreography's invariants is rejected with a clear error, and the use case
   then extracts the choreography again and replaces the file. Files hold pose data only.
+
+## Live camera and playback clock
+
+```
+ camera ──► capture thread ──► one-slot mailbox ──► estimation thread ──► LiveEvent channel ──► session
+ (Webcam)   stamps the capture   newest frame only;    PoseEstimator, then      Poses / CameraStalled
+            instant (monotonic)  older one dropped     PlaybackClock lookup     / Stopped(error)
+```
+
+- **Ports.** The `session` crate defines the `Camera` port (`next_frame`, which blocks until the camera's next
+  frame, with `CameraError`: not found, unavailable, disconnected, stalled, failed) and the `MonotonicClock`
+  port. The pure `PlaybackClock` and `LivePoses` value objects live there too.
+- **Webcam adapter.** `media::Webcam` reads the camera through Windows Media Foundation with the `nokhwa`
+  crate. It asks for 720p at 30 fps and otherwise takes the closest format it can read, preferring a smooth
+  frame rate (at least 20 fps) over a larger picture. It converts NV12, YUYV, BGR and grey frames to RGB in
+  memory. Motion JPEG is not read yet: every webcam tried so far also offers an uncompressed format, and a JPEG
+  decoder can be added when one does not.
+- **Frame dropping.** `media::LivePosePipeline` runs two worker threads. The capture thread reads the camera as
+  fast as it delivers frames and leaves each one in a one-slot mailbox, replacing the frame still waiting
+  there. The estimation thread always takes the newest frame, so the pose estimator never works through a
+  backlog: when it is slower than the camera, frames are dropped, and the latency stays about one capture
+  interval plus one estimation. Counters of captured, estimated and dropped frames are available.
+- **Stalls and failures.** When no frame arrives for the stall timeout (1 s by default), the pipeline reports
+  `CameraStalled` once, and poses arriving again mean that the camera recovered. A disconnected camera, or a
+  failing pose estimator, stops the pipeline with `Stopped(error)`, after the last captured frame has been
+  estimated. Stopping the pipeline waits for the current estimation; a camera blocked on a frame gets a short
+  grace period, then its thread is left to end after the camera's next frame or failure.
+- **Clocks.** The camera knows only when a frame arrived; the playback position comes from the UI. Both are
+  stamped with the same monotonic clock (`SystemMonotonicClock`, behind the `MonotonicClock` port), so the
+  core never reads the clock. `SharedPlaybackClock` is the handle the desktop app and the pipeline share: the
+  app calls `play`, `seek`, `pause`, `stop` on the matching `<video>` events, and `resync` on regular
+  `timeupdate` reports, each stamped with the current instant. The pure `PlaybackClock` behind it maps a
+  capture instant to a timestamp:
+  - while playing, `timestamp = reported position + (capture instant − report instant)`, from the latest
+    report, so a resync corrects drift between the video and the monotonic clock;
+  - only inside the current **playback span**, from the last play or seek to the next pause, seek or stop.
+    A frame captured before a seek or after a pause has no timestamp, even if its poses are estimated after
+    the change, so it can never be scored at the wrong position. A frame captured just before a pause keeps
+    its timestamp.
+  Poses without a timestamp are still reported, so that the UI can draw skeletons while the players take
+  their places, but they are never scored. IPC delay between the `<video>` event and the report, and the
+  camera's own delay before a frame arrives, shift timestamps by a roughly constant few tens of milliseconds,
+  well inside the lag tolerance.
+- **Privacy.** Frames exist only inside the two worker threads and are dropped as soon as their poses are
+  known. `Frame`'s debug output shows only its size; errors and events carry no pixels.
+- **Measured** on the development laptop (i7-1185G7, CPU only, YOLOX-nano + RTMPose-s, release build): the
+  webcam opens in about 0.1 s at 1280×720 NV12; in a dim room it delivered 20 fps (auto-exposure lowers the
+  frame rate), every frame was estimated (none dropped) and the time from a frame's arrival to its poses was
+  17 ms on average, 19 ms at worst. What the camera filmed was not inspected; with 1–2 people in view,
+  ADR 0002 measured about 31 ms per estimation. The real-webcam checks are in `crates/adapters/media/tests/live_webcam.rs`
+  behind the `real-webcam` feature, and are not run in CI.
 
 ## Pose comparison (first approach)
 

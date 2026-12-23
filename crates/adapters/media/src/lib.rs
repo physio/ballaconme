@@ -8,14 +8,20 @@
 
 mod cache;
 mod ffmpeg;
+mod live;
 mod model_store;
 mod pose;
 mod ppm;
 mod process;
+mod webcam;
 mod yt_dlp;
 
 pub use cache::{CachedVideo, DownloadFolder, VideoCache};
 pub use ffmpeg::FfmpegFrameDecoder;
+pub use live::{
+    InvalidStallTimeout, LiveError, LiveEvent, LivePosePipeline, LiveSettings, LiveStats,
+    SharedPlaybackClock, SystemMonotonicClock,
+};
 pub use model_store::{
     HttpClient, ModelArchive, ModelStore, ModelStoreError, UreqHttpClient, hex_sha256,
 };
@@ -26,4 +32,7 @@ pub use pose::{
 pub use process::{
     CommandSpec, ProcessExit, ProcessOutput, ProcessRunner, RunError, SystemProcessRunner,
 };
+#[cfg(windows)]
+pub use webcam::Webcam;
+pub use webcam::{CaptureFormat, InvalidCaptureFormat};
 pub use yt_dlp::{MAX_HEIGHT, YtDlpVideoSource};

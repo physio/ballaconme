@@ -53,6 +53,14 @@ Code, issues and discussions use these terms. Add a term here before using it in
 | **Move length** | How long the moves are when a dance segment is split at a fixed pace (1 s by default, from 0.1 s to 5 s). The segment is cut into consecutive moves of the move length from its start. A remainder of at least half the move length becomes a shorter last move; a shorter one is added to the last move. A segment shorter than the move length is a single move. Splitting on the beat of the music comes later. |
 | **Player** | A student taking part in a round. |
 | **Player slot** | How a player is identified in the camera frame: a zone (left or right) or a bib colour. |
+| **Camera** | The webcam that films the players. It delivers frames one after another, as fast as it can, at its **capture format** (720p at 30 fps when it can, otherwise the closest it offers). A frame that is not taken in time is gone: the camera never waits for the app. |
+| **Monotonic instant** | A point on a clock that never goes backwards, measured from that clock's start. It is not the time of day. Camera frames and the playback reports of the UI are stamped on the same monotonic clock, so that they can be compared. |
+| **Capture instant** | The monotonic instant at which a camera frame reached the app. |
+| **Camera stall** | The camera has delivered no frame for longer than the **stall timeout** (1 s by default). A stalled camera may recover; a disconnected one does not. |
+| **Frame dropping** | While the pose estimator is busy, each new camera frame replaces the one waiting for it, which is dropped and never queued. The pose estimator always gets the newest frame: latency matters more than completeness. |
+| **Playback clock** | Tells the timestamp of the reference video that was playing at a monotonic instant. The UI owns playback and reports its position when the video starts, pauses or seeks, and regularly while it plays; each report pairs a timestamp with the monotonic instant it reached the app. Between reports the video advances in real time. |
+| **Playback span** | A stretch of uninterrupted playback, from a play or a seek to the next pause, seek or stop. The playback clock knows timestamps only inside the current span: a camera frame taken before a seek or after a pause has no timestamp, and is never scored. |
+| **Live poses** | The poses the pose estimator found in one camera frame, with its capture instant and, when it falls inside the playback span, the timestamp at that instant. They are not yet assigned to players. |
 | **Player pose** | A player's pose seen by the camera, with the timestamp of the reference video that was playing when the camera frame was taken. |
 | **Lag tolerance** | The time window during which a player's pose may still match the reference, because imitating always comes slightly late. A reference pose at timestamp *r* may be matched by a player pose at any timestamp from *r* to *r* + lag tolerance, both included. It lasts 500 ms by default, and at most 2 s. |
 | **Comparable angle** | A joint angle or limb orientation known in both the reference pose and the player's pose. Only comparable angles are compared. |
@@ -109,7 +117,7 @@ Code, issues and discussions use these terms. Add a term here before using it in
 - **body** is a shared kernel: small, stable and pure. Changing it affects every context. It also holds frames and the `PoseEstimator` port, because reference videos (choreography) and the live camera (session) both need them.
 - **choreography** turns a reference video into a choreography. It defines the `VideoSource`, `FrameDecoder` and `ChoreographyStore` ports and uses the `PoseEstimator` port of the shared kernel.
 - **scoring** is pure domain logic. It knows nothing about cameras or videos. It reads the choreography and its moves (the timeline of what must be danced) and judges player poses against them. The similarity of two poses is passed in, so that judging does not depend on how it is computed.
-- **session** coordinates a round: it feeds live poses and the playback time into scoring and emits events to the UI.
+- **session** coordinates a round: it feeds live poses and the playback time into scoring and emits events to the UI. It defines the `Camera` and `MonotonicClock` ports, and the playback clock that gives live poses their timestamps.
 - **media** holds the adapters that implement the ports. Only this layer talks to ONNX Runtime, ffmpeg, yt-dlp and the camera.
 - **storage** holds the adapter of the choreography store. Only this layer reads and writes choreography files.
 
