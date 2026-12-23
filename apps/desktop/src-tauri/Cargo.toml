@@ -18,11 +18,17 @@ tauri-build = { version = "2.8.1", features = [] }
 [dependencies]
 body.workspace = true
 choreography.workspace = true
+media.workspace = true
 scoring.workspace = true
 session.workspace = true
+storage.workspace = true
 serde.workspace = true
 serde_json.workspace = true
 tauri = { version = "2.13.1", features = ["protocol-asset"] }
+
+[dev-dependencies]
+# The mock runtime, to invoke the commands through IPC in tests.
+tauri = { version = "2.13.1", features = ["protocol-asset", "test"] }
 
 [lints]
 workspace = true

@@ -64,6 +64,15 @@ impl<E: Clone> RecordingSink<E> {
         self.events.lock().unwrap().clone()
     }
 
+    /// The events sent since the last call, in order, forgetting them.
+    ///
+    /// # Panics
+    ///
+    /// Panics when a thread panicked while sending an event.
+    pub fn take(&self) -> Vec<E> {
+        std::mem::take(&mut *self.events.lock().unwrap())
+    }
+
     /// From now on, refuses events as a closed window would.
     pub fn close(&self) {
         self.closed.store(true, std::sync::atomic::Ordering::SeqCst);
@@ -96,6 +105,17 @@ mod tests {
         sink.send(1).unwrap();
         sink.send(2).unwrap();
         assert_eq!(sink.events(), [1, 2]);
+    }
+
+    #[test]
+    fn hands_over_the_events_sent_since_the_last_take() {
+        let sink = RecordingSink::new();
+        sink.send(1).unwrap();
+        assert_eq!(sink.take(), [1]);
+        sink.send(2).unwrap();
+        assert_eq!(sink.take(), [2]);
+        assert_eq!(sink.take(), Vec::<i32>::new());
+        assert_eq!(sink.events(), Vec::<i32>::new());
     }
 
     #[test]

@@ -15,7 +15,7 @@ use core::num::NonZeroUsize;
 use std::path::Path;
 use std::sync::OnceLock;
 
-use body::{Frame, Pose, PoseEstimator, PoseEstimatorError};
+use body::{Confidence, Frame, Pose, PoseEstimator, PoseEstimatorError};
 use ort::environment::Environment;
 use ort::session::builder::GraphOptimizationLevel;
 use ort::session::{Session, SessionOutputs};
@@ -33,6 +33,19 @@ use simcc::decode_poses;
 
 /// The pose model shared by reference videos and the live camera (ADR 0002).
 pub const POSE_MODEL: ModelArchive = ModelArchive::RTMPOSE_S;
+
+/// The confidence threshold of [`POSE_MODEL`], as a number: a keypoint is reliable from this
+/// confidence up. RTMPose-s gives 0.6 to 0.8 to the keypoints of a clearly visible person
+/// (ADR 0002) and much less to hidden or guessed ones; 0.3 is also the threshold `MMPose`
+/// draws its keypoints with.
+const CONFIDENCE_THRESHOLD: f32 = 0.3;
+
+/// The confidence threshold of the pose model: the minimum confidence for a keypoint to be
+/// reliable. It belongs to [`POSE_MODEL`] and changes with it.
+#[must_use]
+pub fn confidence_threshold() -> Confidence {
+    Confidence::new(CONFIDENCE_THRESHOLD).unwrap_or(Confidence::FULL)
+}
 
 /// Estimates poses with a YOLOX person detector and RTMPose, on ONNX Runtime's CPU provider.
 ///
@@ -279,5 +292,12 @@ mod tests {
     #[test]
     fn uses_rtmpose_s_as_the_pose_model() {
         assert_eq!(POSE_MODEL, ModelArchive::RTMPOSE_S);
+    }
+
+    #[test]
+    fn trusts_keypoints_from_the_pose_model_confidence_threshold_up() {
+        let threshold = confidence_threshold();
+        assert!((threshold.value() - 0.3).abs() < f32::EPSILON);
+        assert!(threshold > Confidence::ZERO && threshold < Confidence::FULL);
     }
 }

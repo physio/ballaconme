@@ -1,0 +1,272 @@
+//! The real ports of the engine: yt-dlp, ffmpeg, the JSON choreography store, the ONNX pose
+//! estimator and the webcam, in the app's folders.
+
+use std::io;
+use std::path::{Path, PathBuf};
+
+use body::PoseEstimatorError;
+use choreography::{
+    Cancellation, ChoreographyStore, DownloadProgress, FrameDecoder, VideoSource, VideoSourceError,
+    VideoUrl,
+};
+use media::{
+    CachedVideo, CaptureFormat, FfmpegFrameDecoder, ModelStore, OnnxPoseEstimator,
+    PoseEstimatorConfig, VideoCache, YtDlpVideoSource,
+};
+use session::CameraError;
+use storage::JsonChoreographyStore;
+
+use crate::engine::EnginePorts;
+use crate::tools::ToolSearch;
+
+/// Where the app keeps its files.
+///
+/// On Windows the app cache and app local data folders are the same folder, so the three
+/// folders are distinct subfolders: the asset protocol serves only the video folder to the
+/// UI, which must therefore hold nothing but reference videos.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct AppFolders {
+    /// The reference videos, while they are prepared or played: `<app cache>/videos`.
+    pub videos: PathBuf,
+    /// The model store: `<app local data>/models`.
+    pub models: PathBuf,
+    /// The choreography store: `<app local data>/choreographies`.
+    pub choreographies: PathBuf,
+}
+
+impl AppFolders {
+    /// The folders inside the app's `cache` and `local_data` folders.
+    #[must_use]
+    pub fn new(cache: &Path, local_data: &Path) -> Self {
+        Self {
+            videos: cache.join("videos"),
+            models: local_data.join("models"),
+            choreographies: local_data.join("choreographies"),
+        }
+    }
+}
+
+/// The real ports of the engine.
+#[derive(Debug)]
+pub struct SystemPorts {
+    videos: VideoCache,
+    store: JsonChoreographyStore,
+    models: ModelStore,
+    tools: ToolSearch,
+}
+
+impl SystemPorts {
+    /// Ports keeping their files in `folders`, running the tools `tools` finds.
+    #[must_use]
+    pub fn new(folders: &AppFolders, tools: ToolSearch) -> Self {
+        Self {
+            videos: VideoCache::new(&folders.videos),
+            store: JsonChoreographyStore::new(&folders.choreographies),
+            models: ModelStore::new(&folders.models),
+            tools,
+        }
+    }
+
+    /// Deletes every reference video in the video cache: the ones left by a run that did not
+    /// end cleanly at start, and any left at exit.
+    ///
+    /// # Errors
+    ///
+    /// Returns the first operating system error.
+    pub fn purge_videos(&self) -> io::Result<()> {
+        self.videos.purge()
+    }
+}
+
+impl EnginePorts for SystemPorts {
+    type Video = CachedVideo;
+    type Estimator = OnnxPoseEstimator;
+    type Camera = camera::Webcam;
+
+    fn fetch_video(
+        &self,
+        url: &VideoUrl,
+        on_progress: &mut dyn FnMut(DownloadProgress),
+        cancellation: &Cancellation,
+    ) -> Result<CachedVideo, VideoSourceError> {
+        let tools = self.tools.locate();
+        let mut source = YtDlpVideoSource::new(&tools.yt_dlp, self.videos.clone());
+        if tools.ffmpeg_found {
+            source = source.with_ffmpeg_location(&tools.ffmpeg);
+        }
+        source.fetch(url, on_progress, cancellation)
+    }
+
+    fn choreography_store(&self) -> &dyn ChoreographyStore {
+        &self.store
+    }
+
+    fn frame_decoder(&self) -> Box<dyn FrameDecoder<Video = Path> + '_> {
+        let tools = self.tools.locate();
+        Box::new(FfmpegFrameDecoder::new(tools.ffmpeg, tools.ffprobe))
+    }
+
+    fn reference_pose_estimator(&self) -> Result<OnnxPoseEstimator, PoseEstimatorError> {
+        OnnxPoseEstimator::load(&self.models, PoseEstimatorConfig::reference_video())
+    }
+
+    fn live_pose_estimator(&self) -> Result<OnnxPoseEstimator, PoseEstimatorError> {
+        OnnxPoseEstimator::load(&self.models, PoseEstimatorConfig::live())
+    }
+
+    fn camera_names(&self) -> Result<Vec<String>, CameraError> {
+        camera::names()
+    }
+
+    fn open_camera(&self, index: u32) -> Result<(camera::Webcam, CaptureFormat), CameraError> {
+        camera::open(index)
+    }
+}
+
+/// The webcam, through Media Foundation on Windows.
+#[cfg(windows)]
+mod camera {
+    use media::CaptureFormat;
+    use session::CameraError;
+
+    pub use media::Webcam;
+
+    pub fn names() -> Result<Vec<String>, CameraError> {
+        Webcam::names()
+    }
+
+    pub fn open(index: u32) -> Result<(Webcam, CaptureFormat), CameraError> {
+        let webcam = Webcam::open(index)?;
+        let format = webcam.format();
+        Ok((webcam, format))
+    }
+}
+
+/// No webcam adapter exists for other systems yet: there is no camera.
+#[cfg(not(windows))]
+mod camera {
+    use body::Frame;
+    use media::CaptureFormat;
+    use session::{Camera, CameraError};
+
+    /// A camera that cannot exist.
+    pub enum Webcam {}
+
+    impl Camera for Webcam {
+        fn next_frame(&mut self) -> Result<Frame, CameraError> {
+            match *self {}
+        }
+    }
+
+    pub fn names() -> Result<Vec<String>, CameraError> {
+        Ok(Vec::new())
+    }
+
+    pub fn open(_index: u32) -> Result<(Webcam, CaptureFormat), CameraError> {
+        Err(CameraError::NotFound)
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use std::fs;
+
+    use choreography::VideoSourceId;
+
+    use super::*;
+    use crate::test_support::TempFolder;
+    use crate::tools::ToolEnvironment;
+
+    fn ports(root: &Path) -> (SystemPorts, AppFolders) {
+        let folders = AppFolders::new(&root.join("app"), &root.join("app"));
+        let tools = ToolSearch::new(ToolEnvironment::default());
+        (SystemPorts::new(&folders, tools), folders)
+    }
+
+    #[test]
+    fn keeps_videos_apart_from_models_and_choreographies_in_a_shared_folder() {
+        let shared = Path::new("C:/Users/teacher/AppData/Local/app");
+        let folders = AppFolders::new(shared, shared);
+        assert_eq!(folders.videos, shared.join("videos"));
+        assert_eq!(folders.models, shared.join("models"));
+        assert_eq!(folders.choreographies, shared.join("choreographies"));
+        assert!(!folders.models.starts_with(&folders.videos));
+        assert!(!folders.choreographies.starts_with(&folders.videos));
+    }
+
+    #[test]
+    fn puts_each_folder_in_the_app_folder_it_belongs_to() {
+        let folders = AppFolders::new(Path::new("cache"), Path::new("data"));
+        assert!(folders.videos.starts_with("cache"));
+        assert!(folders.models.starts_with("data"));
+        assert!(folders.choreographies.starts_with("data"));
+    }
+
+    #[test]
+    fn purges_leftover_videos_but_nothing_else() {
+        let root = TempFolder::new();
+        let (ports, folders) = ports(root.path());
+        fs::create_dir_all(folders.videos.join("download-1-0")).unwrap();
+        fs::write(folders.videos.join("download-1-0").join("video.mp4"), b"x").unwrap();
+        fs::create_dir_all(&folders.models).unwrap();
+        ports.purge_videos().unwrap();
+        assert!(!folders.videos.join("download-1-0").exists());
+        assert!(folders.models.exists());
+    }
+
+    #[test]
+    fn purging_without_a_video_folder_succeeds() {
+        let root = TempFolder::new();
+        let (ports, _folders) = ports(root.path());
+        ports.purge_videos().unwrap();
+    }
+
+    #[test]
+    fn stores_choreographies_in_their_own_folder() {
+        let root = TempFolder::new();
+        let (ports, folders) = ports(root.path());
+        let url = VideoUrl::parse("https://youtu.be/abcdefghijk").unwrap();
+        assert_eq!(
+            ports
+                .choreography_store()
+                .load(&VideoSourceId::from_url(&url))
+                .unwrap(),
+            None
+        );
+        assert_eq!(ports.store.folder(), folders.choreographies);
+    }
+
+    #[test]
+    fn reports_a_missing_yt_dlp_as_a_missing_tool() {
+        let root = TempFolder::new();
+        let folders = AppFolders::new(&root.path().join("app"), &root.path().join("app"));
+        let nowhere = ToolEnvironment {
+            path: Some(root.path().join("empty").into_os_string()),
+            ..ToolEnvironment::default()
+        };
+        let ports = SystemPorts::new(&folders, ToolSearch::new(nowhere));
+        let url = VideoUrl::parse("https://youtu.be/abcdefghijk").unwrap();
+        // The bare name is still looked up on the real PATH by the operating system.
+        if ToolSearch::of_this_process()
+            .find(crate::tools::Tool::YtDlp)
+            .is_some()
+        {
+            return;
+        }
+        let result = ports.fetch_video(&url, &mut |_| {}, &Cancellation::new());
+        assert!(matches!(result, Err(VideoSourceError::ToolMissing)));
+    }
+
+    #[test]
+    fn reports_missing_pose_models_without_the_network() {
+        let root = TempFolder::new();
+        let (ports, folders) = ports(root.path());
+        // A model folder that cannot be created makes the store fail before any download.
+        fs::create_dir_all(folders.models.parent().unwrap()).unwrap();
+        fs::write(&folders.models, b"not a folder").unwrap();
+        assert!(matches!(
+            ports.live_pose_estimator(),
+            Err(PoseEstimatorError::ModelUnavailable(_))
+        ));
+    }
+}

@@ -7,6 +7,7 @@ use choreography::{
     DanceTrimError, ExtractionError, FrameDecoderError, TimelineError, VideoSourceError,
     VideoUrlError,
 };
+use media::LiveError;
 use serde::{Deserialize, Serialize};
 use session::{CameraError, RoundError};
 
@@ -126,6 +127,36 @@ impl IpcError {
         )
     }
 
+    /// Another preparation or round is in progress.
+    #[must_use]
+    pub fn busy() -> Self {
+        Self::new(
+            ErrorCode::Busy,
+            "another preparation or round is in progress",
+        )
+    }
+
+    /// The preparation was cancelled.
+    #[must_use]
+    pub fn cancelled() -> Self {
+        Self::new(ErrorCode::Cancelled, "the preparation was cancelled")
+    }
+
+    /// No choreography is prepared.
+    #[must_use]
+    pub fn no_choreography() -> Self {
+        Self::new(
+            ErrorCode::NoChoreography,
+            "no choreography is prepared: prepare a video first",
+        )
+    }
+
+    /// A bug or an unexpected failure, explained by `message`.
+    #[must_use]
+    pub fn internal(message: impl Into<String>) -> Self {
+        Self::new(ErrorCode::Internal, message)
+    }
+
     /// A playback report or another request carried an invalid timestamp.
     #[must_use]
     pub fn invalid_timestamp(error: TimelineError) -> Self {
@@ -227,6 +258,15 @@ impl From<CameraError> for IpcError {
             }
         };
         Self::new(code, error.to_string())
+    }
+}
+
+impl From<LiveError> for IpcError {
+    fn from(error: LiveError) -> Self {
+        match error {
+            LiveError::Camera(error) => error.into(),
+            LiveError::Estimator(error) => error.into(),
+        }
     }
 }
 
@@ -409,5 +449,33 @@ mod tests {
         for (error, code) in cases {
             assert_eq!(code_of(error), code);
         }
+    }
+
+    #[test]
+    fn maps_a_live_failure_through_its_cause() {
+        assert_eq!(
+            code_of(LiveError::Camera(CameraError::Disconnected)),
+            ErrorCode::CameraFailed
+        );
+        assert_eq!(
+            code_of(LiveError::Estimator(PoseEstimatorError::Failed("x".into()))),
+            ErrorCode::PoseEstimationFailed
+        );
+        assert_eq!(
+            code_of(LiveError::Estimator(PoseEstimatorError::ModelUnavailable(
+                "x".into()
+            ))),
+            ErrorCode::PoseModelUnavailable
+        );
+    }
+
+    #[test]
+    fn names_the_engine_errors_by_their_codes() {
+        assert_eq!(IpcError::busy().code, ErrorCode::Busy);
+        assert_eq!(IpcError::cancelled().code, ErrorCode::Cancelled);
+        assert_eq!(IpcError::no_choreography().code, ErrorCode::NoChoreography);
+        let internal = IpcError::internal("the round thread panicked");
+        assert_eq!(internal.code, ErrorCode::Internal);
+        assert_eq!(internal.message, "the round thread panicked");
     }
 }

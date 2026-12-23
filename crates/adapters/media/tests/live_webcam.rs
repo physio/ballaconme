@@ -32,6 +32,14 @@ fn models_dir() -> PathBuf {
 }
 
 #[test]
+fn names_every_camera() {
+    let names = Webcam::names().unwrap();
+    assert_eq!(names.len(), Webcam::count().unwrap());
+    assert!(names.iter().all(|name| !name.trim().is_empty()));
+    eprintln!("{} camera(s)", names.len());
+}
+
+#[test]
 fn films_frames_at_the_chosen_format() {
     assert!(Webcam::count().unwrap() > 0, "no webcam is connected");
     let opened = Instant::now();

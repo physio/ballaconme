@@ -11,7 +11,7 @@ use nokhwa::utils::{
 use nokhwa::{Buffer, NokhwaError};
 use session::{Camera, CameraError};
 
-use super::format::{CaptureFormat, FormatOffer, PixelEncoding, choose_format};
+use super::format::{CaptureFormat, FormatOffer, PixelEncoding, camera_name, choose_format};
 
 /// Media Foundation errors that mean the camera went away: the video recording device is no
 /// longer present (`MF_E_VIDEO_RECORDING_DEVICE_INVALIDATED`), the device is not connected
@@ -40,6 +40,25 @@ impl Webcam {
     pub fn count() -> Result<usize, CameraError> {
         nokhwa::query(ApiBackend::MediaFoundation)
             .map(|cameras| cameras.len())
+            .map_err(|error| CameraError::Failed(error.to_string()))
+    }
+
+    /// The names of the cameras Media Foundation knows, in index order: the name at position
+    /// `i` is the name of the camera that [`open`](Self::open) opens with index `i`. A camera
+    /// without a name is called "Camera 1", "Camera 2"…
+    ///
+    /// # Errors
+    ///
+    /// Returns [`CameraError::Failed`] when Media Foundation cannot list them.
+    pub fn names() -> Result<Vec<String>, CameraError> {
+        nokhwa::query(ApiBackend::MediaFoundation)
+            .map(|cameras| {
+                cameras
+                    .iter()
+                    .enumerate()
+                    .map(|(index, camera)| camera_name(&camera.human_name(), index))
+                    .collect()
+            })
             .map_err(|error| CameraError::Failed(error.to_string()))
     }
 

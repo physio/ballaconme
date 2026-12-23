@@ -1,20 +1,40 @@
 //! The IPC commands the UI invokes. See `docs/ipc.md` for the contract.
 //!
-//! The engine side is not wired yet (#51): every command rejects with `notImplemented`. The
-//! signatures are the contract and must not change without updating `docs/ipc.md`, the
-//! TypeScript types in `apps/desktop/src/ipc/contract.ts` and the fixtures.
+//! Each command only hands its arguments to the [`Engine`](crate::engine::Engine), managed by
+//! Tauri as [`AppEngine`]. The signatures, apart from the managed engine, are the contract and
+//! must not change without updating `docs/ipc.md`, the TypeScript types in
+//! `apps/desktop/src/ipc/contract.ts` and the fixtures.
 //!
-//! The long commands (`prepare_choreography`, `start_round`, `list_cameras`, `stop_round`) are
-//! `async`, so that Tauri runs them off the main thread. The quick ones run on the main thread.
-//! Separate invokes may be handled out of order, so the UI client sends playback reports one at
-//! a time.
+//! The commands that wait (`prepare_choreography`, `discard_choreography`, `list_cameras`,
+//! `start_round`, `stop_round`) are `async` and run their work on Tauri's blocking thread
+//! pool, never on the main thread. The quick ones (`cancel_preparation`, `report_playback`)
+//! run on the main thread. Separate invokes may be handled out of order, so the UI client
+//! sends playback reports one at a time.
 
+use std::sync::Arc;
+
+use tauri::State;
 use tauri::ipc::Channel;
 
+use crate::engine::Engine;
 use crate::ipc::{
     CameraInfo, IpcError, PlaybackReport, PreparationProgress, PrepareChoreographyRequest,
     PreparedChoreography, RoundEventDto, RoundStarted, StartRoundRequest,
 };
+use crate::system::SystemPorts;
+
+/// The engine, as Tauri manages it.
+pub type AppEngine = Arc<Engine<SystemPorts>>;
+
+/// Runs `work` on the blocking thread pool and waits for it without blocking the caller's
+/// thread.
+async fn blocking<T: Send + 'static>(
+    work: impl FnOnce() -> Result<T, IpcError> + Send + 'static,
+) -> Result<T, IpcError> {
+    tauri::async_runtime::spawn_blocking(work)
+        .await
+        .map_err(|error| IpcError::internal(format!("the engine failed: {error}")))?
+}
 
 /// Downloads the reference video at the request's URL, obtains its choreography (from the
 /// choreography store, or by extraction) and detects its dance segments. Progress goes to
@@ -22,15 +42,15 @@ use crate::ipc::{
 ///
 /// # Errors
 ///
-/// Rejects with the error codes listed for it in `docs/ipc.md`; with `notImplemented` until
-/// the engine is wired (#51).
+/// Rejects with the error codes listed for it in `docs/ipc.md`.
 #[tauri::command]
 pub async fn prepare_choreography(
     request: PrepareChoreographyRequest,
     on_progress: Channel<PreparationProgress>,
+    engine: State<'_, AppEngine>,
 ) -> Result<PreparedChoreography, IpcError> {
-    let _ = (request, on_progress);
-    Err(IpcError::not_implemented("prepare_choreography"))
+    let engine = Arc::clone(&engine);
+    blocking(move || engine.prepare(&request, &on_progress)).await
 }
 
 /// Cancels the preparation in progress, if any. Its `prepare_choreography` rejects with
@@ -38,33 +58,37 @@ pub async fn prepare_choreography(
 ///
 /// # Errors
 ///
-/// Rejects with the error codes listed for it in `docs/ipc.md`; with `notImplemented` until
-/// the engine is wired (#51).
+/// Never fails.
 #[tauri::command]
-pub fn cancel_preparation() -> Result<(), IpcError> {
-    Err(IpcError::not_implemented("cancel_preparation"))
+#[expect(
+    clippy::needless_pass_by_value,
+    reason = "Tauri hands managed state over by value"
+)]
+pub fn cancel_preparation(engine: State<'_, AppEngine>) -> Result<(), IpcError> {
+    engine.cancel_preparation();
+    Ok(())
 }
 
 /// Forgets the prepared choreography and deletes the local copy of its reference video.
 ///
 /// # Errors
 ///
-/// Rejects with the error codes listed for it in `docs/ipc.md`; with `notImplemented` until
-/// the engine is wired (#51).
+/// Rejects with the error codes listed for it in `docs/ipc.md`.
 #[tauri::command]
-pub fn discard_choreography() -> Result<(), IpcError> {
-    Err(IpcError::not_implemented("discard_choreography"))
+pub async fn discard_choreography(engine: State<'_, AppEngine>) -> Result<(), IpcError> {
+    let engine = Arc::clone(&engine);
+    blocking(move || engine.discard()).await
 }
 
 /// The cameras the players can be filmed with.
 ///
 /// # Errors
 ///
-/// Rejects with the error codes listed for it in `docs/ipc.md`; with `notImplemented` until
-/// the engine is wired (#51).
+/// Rejects with the error codes listed for it in `docs/ipc.md`.
 #[tauri::command]
-pub async fn list_cameras() -> Result<Vec<CameraInfo>, IpcError> {
-    Err(IpcError::not_implemented("list_cameras"))
+pub async fn list_cameras(engine: State<'_, AppEngine>) -> Result<Vec<CameraInfo>, IpcError> {
+    let engine = Arc::clone(&engine);
+    blocking(move || engine.list_cameras()).await
 }
 
 /// Opens the camera, starts the live pose pipeline and the round of the prepared
@@ -72,76 +96,183 @@ pub async fn list_cameras() -> Result<Vec<CameraInfo>, IpcError> {
 ///
 /// # Errors
 ///
-/// Rejects with the error codes listed for it in `docs/ipc.md`; with `notImplemented` until
-/// the engine is wired (#51).
+/// Rejects with the error codes listed for it in `docs/ipc.md`.
 #[tauri::command]
 pub async fn start_round(
     request: StartRoundRequest,
     on_event: Channel<RoundEventDto>,
+    engine: State<'_, AppEngine>,
 ) -> Result<RoundStarted, IpcError> {
-    let _ = (request, on_event);
-    Err(IpcError::not_implemented("start_round"))
+    let engine = Arc::clone(&engine);
+    blocking(move || engine.start_round(request, Arc::new(on_event))).await
 }
 
 /// Tells the engine what the `<video>` element just did. Ignored when no round is running.
 ///
 /// # Errors
 ///
-/// Rejects with the error codes listed for it in `docs/ipc.md`; with `notImplemented` until
-/// the engine is wired (#51).
+/// Rejects with the error codes listed for it in `docs/ipc.md`.
 #[tauri::command]
-pub fn report_playback(report: PlaybackReport) -> Result<(), IpcError> {
-    let _ = report;
-    Err(IpcError::not_implemented("report_playback"))
+#[expect(
+    clippy::needless_pass_by_value,
+    reason = "Tauri hands managed state over by value"
+)]
+pub fn report_playback(
+    report: PlaybackReport,
+    engine: State<'_, AppEngine>,
+) -> Result<(), IpcError> {
+    engine.report_playback(report)
 }
 
-/// Stops the round, if any: its channel receives `stopped`, and the camera is released.
+/// Stops the round, if any: its channel receives `stopped`, and the camera is released before
+/// this resolves.
 ///
 /// # Errors
 ///
-/// Rejects with the error codes listed for it in `docs/ipc.md`; with `notImplemented` until
-/// the engine is wired (#51).
+/// Never fails.
 #[tauri::command]
-pub async fn stop_round() -> Result<(), IpcError> {
-    Err(IpcError::not_implemented("stop_round"))
+pub async fn stop_round(engine: State<'_, AppEngine>) -> Result<(), IpcError> {
+    let engine = Arc::clone(&engine);
+    blocking(move || {
+        engine.stop_round();
+        Ok(())
+    })
+    .await
 }
 
 #[cfg(test)]
 mod tests {
-    use tauri::async_runtime::block_on;
+    use body::Confidence;
+    use media::SystemMonotonicClock;
+    use serde_json::{Value, json};
+    use tauri::test::{
+        INVOKE_KEY, MockRuntime, get_ipc_response, mock_builder, mock_context, noop_assets,
+    };
+    use tauri::webview::InvokeRequest;
+    use tauri::{WebviewWindow, WebviewWindowBuilder};
 
     use super::*;
-    use crate::ipc::{ErrorCode, StartRoundRequest};
+    use crate::engine::EngineSettings;
+    use crate::system::AppFolders;
+    use crate::test_support::TempFolder;
+    use crate::tools::{ToolEnvironment, ToolSearch};
 
-    fn assert_not_implemented<T: core::fmt::Debug>(result: Result<T, IpcError>, command: &str) {
-        let error = result.unwrap_err();
-        assert_eq!(error.code, ErrorCode::NotImplemented);
-        assert!(error.message.contains(command), "{error}");
+    /// A mock app serving the commands with an engine whose files live in `root`, and its
+    /// window.
+    fn app(root: &TempFolder) -> (tauri::App<MockRuntime>, WebviewWindow<MockRuntime>) {
+        let folders = AppFolders::new(root.path(), root.path());
+        let ports = SystemPorts::new(&folders, ToolSearch::new(ToolEnvironment::default()));
+        let engine: AppEngine = Arc::new(Engine::new(
+            ports,
+            EngineSettings::new(Confidence::new(0.3).unwrap()),
+            Arc::new(SystemMonotonicClock::new()),
+        ));
+        let app = mock_builder()
+            .manage(engine)
+            .invoke_handler(tauri::generate_handler![
+                prepare_choreography,
+                cancel_preparation,
+                discard_choreography,
+                list_cameras,
+                start_round,
+                report_playback,
+                stop_round,
+            ])
+            .build(mock_context(noop_assets()))
+            .unwrap();
+        let window = WebviewWindowBuilder::new(&app, "main", tauri::WebviewUrl::default())
+            .build()
+            .unwrap();
+        (app, window)
+    }
+
+    /// Invokes `command` with `body` through IPC, as the UI does.
+    fn invoke(
+        window: &WebviewWindow<MockRuntime>,
+        command: &str,
+        body: Value,
+    ) -> Result<Value, Value> {
+        get_ipc_response(
+            window,
+            InvokeRequest {
+                cmd: command.into(),
+                callback: tauri::ipc::CallbackFn(0),
+                error: tauri::ipc::CallbackFn(1),
+                url: "http://tauri.localhost".parse().unwrap(),
+                body: body.into(),
+                headers: tauri::http::HeaderMap::default(),
+                invoke_key: INVOKE_KEY.to_string(),
+            },
+        )
+        .map(|response| response.deserialize::<Value>().unwrap())
     }
 
     #[test]
-    fn every_stub_rejects_as_not_implemented() {
-        let request = PrepareChoreographyRequest {
-            url: "https://youtu.be/abc".into(),
-        };
-        assert_not_implemented(
-            block_on(prepare_choreography(request, Channel::new(|_| Ok(())))),
-            "prepare_choreography",
+    fn answers_the_commands_without_a_preparation_or_a_round() {
+        let root = TempFolder::new();
+        let (_app, window) = app(&root);
+        assert_eq!(
+            invoke(&window, "cancel_preparation", json!({})),
+            Ok(Value::Null)
         );
-        assert_not_implemented(cancel_preparation(), "cancel_preparation");
-        assert_not_implemented(discard_choreography(), "discard_choreography");
-        assert_not_implemented(block_on(list_cameras()), "list_cameras");
-        assert_not_implemented(
-            block_on(start_round(
-                StartRoundRequest::default(),
-                Channel::new(|_| Ok(())),
-            )),
-            "start_round",
+        assert_eq!(
+            invoke(&window, "discard_choreography", json!({})),
+            Ok(Value::Null)
         );
-        assert_not_implemented(
-            report_playback(PlaybackReport::Playing { position_secs: 0.0 }),
-            "report_playback",
-        );
-        assert_not_implemented(block_on(stop_round()), "stop_round");
+        assert_eq!(invoke(&window, "stop_round", json!({})), Ok(Value::Null));
+        let report = json!({ "report": { "type": "playing", "positionSecs": 1.5 } });
+        assert_eq!(invoke(&window, "report_playback", report), Ok(Value::Null));
+    }
+
+    #[test]
+    fn rejects_a_playback_report_with_a_negative_position() {
+        let root = TempFolder::new();
+        let (_app, window) = app(&root);
+        let report = json!({ "report": { "type": "seeked", "positionSecs": -2 } });
+        let error = invoke(&window, "report_playback", report).unwrap_err();
+        assert_eq!(error["code"], "invalidRequest");
+    }
+
+    #[test]
+    fn rejects_malformed_arguments() {
+        let root = TempFolder::new();
+        let (_app, window) = app(&root);
+        let report = json!({ "report": { "type": "rewound", "positionSecs": 1 } });
+        assert!(invoke(&window, "report_playback", report).is_err());
+    }
+
+    #[test]
+    fn refuses_a_round_without_a_prepared_choreography() {
+        let root = TempFolder::new();
+        let (_app, window) = app(&root);
+        let body = json!({ "request": {}, "onEvent": "__CHANNEL__:7" });
+        let error = invoke(&window, "start_round", body).unwrap_err();
+        assert_eq!(error["code"], "noChoreography");
+    }
+
+    #[test]
+    fn rejects_an_invalid_video_url_before_downloading() {
+        let root = TempFolder::new();
+        let (_app, window) = app(&root);
+        let body =
+            json!({ "request": { "url": "file:///C:/video.mp4" }, "onProgress": "__CHANNEL__:8" });
+        let error = invoke(&window, "prepare_choreography", body).unwrap_err();
+        assert_eq!(error["code"], "invalidUrl");
+    }
+
+    #[test]
+    fn runs_blocking_work_and_returns_its_result() {
+        use tauri::async_runtime::block_on;
+        assert_eq!(block_on(blocking(|| Ok(7))), Ok(7));
+        let error = block_on(blocking(|| Err::<(), _>(IpcError::busy()))).unwrap_err();
+        assert_eq!(error, IpcError::busy());
+    }
+
+    #[test]
+    fn reports_blocking_work_that_panicked_as_internal() {
+        let result = tauri::async_runtime::block_on(blocking(|| -> Result<(), IpcError> {
+            panic!("a bug")
+        }));
+        assert_eq!(result.unwrap_err().code, crate::ipc::ErrorCode::Internal);
     }
 }

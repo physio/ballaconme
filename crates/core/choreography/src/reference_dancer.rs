@@ -60,23 +60,29 @@ impl MostProminentPerson {
         }
         (right - left) * (bottom - top)
     }
+
+    /// The index of the most prominent person among `people`, or `None` when nobody's
+    /// reliable keypoints span an area. Ties go to the first person.
+    #[must_use]
+    pub fn most_prominent(self, people: &[Pose]) -> Option<usize> {
+        let mut best: Option<(f32, usize)> = None;
+        for (index, person) in people.iter().enumerate() {
+            let prominence = self.prominence(person);
+            // NaN, from an absurd keypoint far outside the frame, is never above zero.
+            let is_candidate = prominence > 0.0;
+            let beats_best = best.is_none_or(|(best_prominence, _)| prominence > best_prominence);
+            if is_candidate && beats_best {
+                best = Some((prominence, index));
+            }
+        }
+        best.map(|(_, index)| index)
+    }
 }
 
 impl ReferenceDancerSelector for MostProminentPerson {
-    fn select(&mut self, _timestamp: Timestamp, people: Vec<Pose>) -> Option<Pose> {
-        let mut best: Option<(f32, Pose)> = None;
-        for person in people {
-            let prominence = self.prominence(&person);
-            // NaN, from an absurd keypoint far outside the frame, is never above zero.
-            let is_candidate = prominence > 0.0;
-            let beats_best = best
-                .as_ref()
-                .is_none_or(|(best_prominence, _)| prominence > *best_prominence);
-            if is_candidate && beats_best {
-                best = Some((prominence, person));
-            }
-        }
-        best.map(|(_, person)| person)
+    fn select(&mut self, _timestamp: Timestamp, mut people: Vec<Pose>) -> Option<Pose> {
+        let index = self.most_prominent(&people)?;
+        Some(people.swap_remove(index))
     }
 }
 
@@ -179,5 +185,30 @@ mod tests {
         let pose = pose_reliable_at(&[(0.1, 0.2), (0.5, 0.2), (0.3, 1.2)]);
         assert!((policy.prominence(&pose) - 0.4).abs() < 1e-6);
         assert_eq!(policy.threshold(), threshold());
+    }
+
+    #[test]
+    fn tells_the_index_of_the_most_prominent_person() {
+        let policy = MostProminentPerson::new(threshold());
+        let people = [pose_at(0.2, 0.2), pose_at(0.9, 0.9), pose_at(1.5, 0.3)];
+        assert_eq!(policy.most_prominent(&people), Some(1));
+        assert_eq!(policy.most_prominent(&[pose_at(0.5, 0.8)]), Some(0));
+    }
+
+    #[test]
+    fn tells_no_index_when_nobody_is_prominent() {
+        let policy = MostProminentPerson::new(threshold());
+        assert_eq!(policy.most_prominent(&[]), None);
+        assert_eq!(
+            policy.most_prominent(&[pose_with_confidence(0.5, 1.0, 0.1)]),
+            None
+        );
+    }
+
+    #[test]
+    fn tells_the_first_index_on_a_tie() {
+        let policy = MostProminentPerson::new(threshold());
+        let people = [pose_at(0.5, 0.5), pose_at(0.5, 0.5)];
+        assert_eq!(policy.most_prominent(&people), Some(0));
     }
 }

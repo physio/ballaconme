@@ -3,6 +3,7 @@
 use std::path::Path;
 
 use choreography::{DanceSegment, DanceSegments, Move, ObtainedChoreography, VideoSourceId};
+use media::CaptureFormat;
 use serde::{Deserialize, Serialize};
 
 /// A dance segment, in seconds on the video timeline. It includes its start and excludes its
@@ -142,6 +143,27 @@ pub struct CameraFormatDto {
     pub height: u32,
     /// The frames per second the camera was asked for.
     pub frames_per_second: u32,
+}
+
+impl From<CaptureFormat> for CameraFormatDto {
+    fn from(format: CaptureFormat) -> Self {
+        Self {
+            width: format.width(),
+            height: format.height(),
+            frames_per_second: format.frame_rate(),
+        }
+    }
+}
+
+impl CameraInfo {
+    /// The cameras whose names are `names`, in index order.
+    #[must_use]
+    pub fn all(names: Vec<String>) -> Vec<Self> {
+        (0..)
+            .zip(names)
+            .map(|(index, name)| Self { index, name })
+            .collect()
+    }
 }
 
 /// `start_round`: the round is set up and counting down.
@@ -293,5 +315,37 @@ mod tests {
                 "camera": { "width": 1280, "height": 720, "framesPerSecond": 30 }
             })
         );
+    }
+
+    #[test]
+    fn describes_the_capture_format_of_the_camera() {
+        let format = CaptureFormat::new(640, 480, 15).unwrap();
+        assert_eq!(
+            CameraFormatDto::from(format),
+            CameraFormatDto {
+                width: 640,
+                height: 480,
+                frames_per_second: 15
+            }
+        );
+    }
+
+    #[test]
+    fn numbers_the_cameras_in_order() {
+        let cameras = CameraInfo::all(vec!["Front".into(), "USB".into()]);
+        assert_eq!(
+            cameras,
+            [
+                CameraInfo {
+                    index: 0,
+                    name: "Front".into()
+                },
+                CameraInfo {
+                    index: 1,
+                    name: "USB".into()
+                }
+            ]
+        );
+        assert_eq!(CameraInfo::all(Vec::new()), []);
     }
 }

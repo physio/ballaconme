@@ -27,12 +27,12 @@ pub use model_store::{
 };
 pub use pose::{
     DetectionThreshold, InvalidDetectionThreshold, OnnxPoseEstimator, POSE_MODEL, PersonDetector,
-    PoseEstimatorConfig,
+    PoseEstimatorConfig, confidence_threshold,
 };
 pub use process::{
     CommandSpec, ProcessExit, ProcessOutput, ProcessRunner, RunError, SystemProcessRunner,
 };
 #[cfg(windows)]
 pub use webcam::Webcam;
-pub use webcam::{CaptureFormat, InvalidCaptureFormat};
+pub use webcam::{CaptureFormat, InvalidCaptureFormat, camera_name};
 pub use yt_dlp::{MAX_HEIGHT, YtDlpVideoSource};

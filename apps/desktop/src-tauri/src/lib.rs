@@ -6,7 +6,50 @@
 //! camera image.
 
 pub mod commands;
+pub mod engine;
 pub mod ipc;
+pub mod system;
+#[cfg(test)]
+mod test_support;
+pub mod tools;
+
+use std::sync::Arc;
+
+use media::SystemMonotonicClock;
+use tauri::{App, Manager, RunEvent};
+
+use crate::commands::AppEngine;
+use crate::engine::{Engine, EngineSettings};
+use crate::system::{AppFolders, SystemPorts};
+use crate::tools::ToolSearch;
+
+/// Builds the engine in the app's folders and manages it. Reference videos left behind by a
+/// run that did not end cleanly are deleted first.
+fn set_up(app: &mut App) -> Result<(), Box<dyn std::error::Error>> {
+    let paths = app.path();
+    let folders = AppFolders::new(&paths.app_cache_dir()?, &paths.app_local_data_dir()?);
+    let ports = SystemPorts::new(&folders, ToolSearch::of_this_process());
+    if let Err(error) = ports.purge_videos() {
+        // Not fatal: the videos are purged again at exit and at the next start.
+        eprintln!("cannot delete the reference videos left behind: {error}");
+    }
+    let engine: AppEngine = Arc::new(Engine::new(
+        ports,
+        EngineSettings::new(media::confidence_threshold()),
+        Arc::new(SystemMonotonicClock::new()),
+    ));
+    app.manage(engine);
+    Ok(())
+}
+
+/// Stops everything when the app exits: the preparation, the round and the camera, and
+/// deletes the reference videos.
+fn shut_down(engine: &AppEngine) {
+    engine.shut_down();
+    if let Err(error) = engine.ports().purge_videos() {
+        eprintln!("cannot delete the reference videos: {error}");
+    }
+}
 
 /// Opens the main window and serves the IPC commands until the window closes.
 ///
@@ -14,7 +57,8 @@ pub mod ipc;
 ///
 /// Panics when the window cannot be created, for example when `WebView2` is missing.
 pub fn run() {
-    tauri::Builder::default()
+    let app = tauri::Builder::default()
+        .setup(set_up)
         .invoke_handler(tauri::generate_handler![
             commands::prepare_choreography,
             commands::cancel_preparation,
@@ -24,8 +68,15 @@ pub fn run() {
             commands::report_playback,
             commands::stop_round,
         ])
-        .run(tauri::generate_context!())
+        .build(tauri::generate_context!())
         .expect("the app could not start");
+    app.run(|app, event| {
+        if let RunEvent::Exit = event
+            && let Some(engine) = app.try_state::<AppEngine>()
+        {
+            shut_down(&engine);
+        }
+    });
 }
 
 #[cfg(test)]

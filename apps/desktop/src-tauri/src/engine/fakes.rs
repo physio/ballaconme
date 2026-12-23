@@ -1,0 +1,367 @@
+//! Fake ports for the engine's tests: no network, no tools, no models, no camera.
+
+use core::ops::ControlFlow;
+use core::time::Duration;
+use std::collections::HashMap;
+use std::path::{Path, PathBuf};
+use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
+use std::sync::{Arc, Mutex};
+
+use body::{Frame, Keypoint, Landmark, Pose, PoseEstimator, PoseEstimatorError};
+use choreography::{
+    Cancellation, Choreography, ChoreographyStore, ChoreographyStoreError, DecodedFrame,
+    DownloadProgress, FrameDecoder, FrameDecoderError, FrameRate, Timestamp, VideoInfo,
+    VideoSourceError, VideoSourceId, VideoUrl,
+};
+use media::CaptureFormat;
+use session::{Camera, CameraError};
+
+use super::{EnginePorts, LocalVideo};
+
+/// The capture format of the fake camera.
+pub const CAMERA_FORMAT: (u32, u32, u32) = (640, 480, 30);
+
+/// A downloaded video that counts how many copies exist.
+#[derive(Debug)]
+pub struct FakeVideo {
+    path: PathBuf,
+    alive: Arc<AtomicUsize>,
+}
+
+impl LocalVideo for FakeVideo {
+    fn path(&self) -> &Path {
+        &self.path
+    }
+}
+
+impl Drop for FakeVideo {
+    fn drop(&mut self) {
+        self.alive.fetch_sub(1, Ordering::SeqCst);
+    }
+}
+
+/// How the fake download goes.
+#[derive(Debug, Clone)]
+pub enum Download {
+    /// Reports half, then all of 100 bytes, and succeeds.
+    Succeeds,
+    /// Fails at once.
+    Fails(VideoSourceError),
+    /// Reports progress until it is cancelled.
+    UntilCancelled,
+}
+
+/// What the reference dancer does in the fake reference video.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Dancer {
+    /// Swings their arms in every sampled frame: the whole video is danced.
+    Dancing,
+    /// Stands still: nothing is danced.
+    Still,
+    /// Is never found.
+    Absent,
+}
+
+/// How the fake camera behaves.
+#[derive(Debug, Clone)]
+pub struct CameraScript {
+    /// Why opening fails, if it does.
+    pub open_error: Option<CameraError>,
+    /// The time between two frames.
+    pub frame_interval: Duration,
+    /// After this many frames, the camera sends nothing for the given time, once.
+    pub stall: Option<(u64, Duration)>,
+    /// After this many frames, the camera is disconnected.
+    pub disconnect_after: Option<u64>,
+}
+
+impl Default for CameraScript {
+    fn default() -> Self {
+        Self {
+            open_error: None,
+            frame_interval: Duration::from_millis(5),
+            stall: None,
+            disconnect_after: None,
+        }
+    }
+}
+
+/// Fake ports, scripted by the tests, which also count what is alive.
+pub struct FakePorts {
+    /// How the next downloads go.
+    pub download: Mutex<Download>,
+    /// Set while a download reports progress.
+    pub downloading: AtomicBool,
+    /// How many downloaded videos exist.
+    pub videos_alive: Arc<AtomicUsize>,
+    downloads: AtomicUsize,
+    /// The choreographies stored.
+    pub store: Mutex<HashMap<VideoSourceId, Choreography>>,
+    /// How long the reference video lasts, in seconds.
+    pub video_secs: u64,
+    /// What the reference dancer does.
+    pub dancer: Mutex<Dancer>,
+    /// Why loading the reference pose estimator fails, if it does.
+    pub reference_models_error: Mutex<Option<PoseEstimatorError>>,
+    /// Why loading the live pose estimator fails, if it does.
+    pub live_models_error: Mutex<Option<PoseEstimatorError>>,
+    /// The camera names, or why they cannot be listed.
+    pub cameras: Mutex<Result<Vec<String>, CameraError>>,
+    /// How the camera behaves.
+    pub camera: Mutex<CameraScript>,
+    /// How many cameras are open.
+    pub cameras_open: Arc<AtomicUsize>,
+}
+
+impl FakePorts {
+    /// Ports whose downloads succeed, with a 10 s video danced from start to end and one
+    /// camera.
+    pub fn new() -> Self {
+        Self {
+            download: Mutex::new(Download::Succeeds),
+            downloading: AtomicBool::new(false),
+            videos_alive: Arc::new(AtomicUsize::new(0)),
+            downloads: AtomicUsize::new(0),
+            store: Mutex::new(HashMap::new()),
+            video_secs: 10,
+            dancer: Mutex::new(Dancer::Dancing),
+            reference_models_error: Mutex::new(None),
+            live_models_error: Mutex::new(None),
+            cameras: Mutex::new(Ok(vec!["Front camera".into()])),
+            camera: Mutex::new(CameraScript::default()),
+            cameras_open: Arc::new(AtomicUsize::new(0)),
+        }
+    }
+
+    /// How many downloaded videos exist.
+    pub fn videos(&self) -> usize {
+        self.videos_alive.load(Ordering::SeqCst)
+    }
+
+    /// How many cameras are open.
+    pub fn open_cameras(&self) -> usize {
+        self.cameras_open.load(Ordering::SeqCst)
+    }
+}
+
+impl EnginePorts for FakePorts {
+    type Video = FakeVideo;
+    type Estimator = FakeEstimator;
+    type Camera = FakeCamera;
+
+    fn fetch_video(
+        &self,
+        _url: &VideoUrl,
+        on_progress: &mut dyn FnMut(DownloadProgress),
+        cancellation: &Cancellation,
+    ) -> Result<FakeVideo, VideoSourceError> {
+        let download = self.download.lock().unwrap().clone();
+        match download {
+            Download::Succeeds => {
+                on_progress(DownloadProgress::new(50, Some(100)));
+                on_progress(DownloadProgress::new(100, Some(100)));
+            }
+            Download::Fails(error) => return Err(error),
+            Download::UntilCancelled => {
+                self.downloading.store(true, Ordering::SeqCst);
+                while !cancellation.is_cancelled() {
+                    on_progress(DownloadProgress::new(1, None));
+                    std::thread::sleep(Duration::from_millis(2));
+                }
+                self.downloading.store(false, Ordering::SeqCst);
+                return Err(VideoSourceError::Cancelled);
+            }
+        }
+        let number = self.downloads.fetch_add(1, Ordering::SeqCst);
+        self.videos_alive.fetch_add(1, Ordering::SeqCst);
+        Ok(FakeVideo {
+            path: PathBuf::from(format!("C:/cache/videos/download-{number}/video.mp4")),
+            alive: Arc::clone(&self.videos_alive),
+        })
+    }
+
+    fn choreography_store(&self) -> &dyn ChoreographyStore {
+        self
+    }
+
+    fn frame_decoder(&self) -> Box<dyn FrameDecoder<Video = Path> + '_> {
+        Box::new(FakeDecoder {
+            duration: Duration::from_secs(self.video_secs),
+        })
+    }
+
+    fn reference_pose_estimator(&self) -> Result<FakeEstimator, PoseEstimatorError> {
+        if let Some(error) = self.reference_models_error.lock().unwrap().clone() {
+            return Err(error);
+        }
+        Ok(FakeEstimator::Reference {
+            dancer: *self.dancer.lock().unwrap(),
+            frames: 0,
+        })
+    }
+
+    fn live_pose_estimator(&self) -> Result<FakeEstimator, PoseEstimatorError> {
+        if let Some(error) = self.live_models_error.lock().unwrap().clone() {
+            return Err(error);
+        }
+        Ok(FakeEstimator::Live)
+    }
+
+    fn camera_names(&self) -> Result<Vec<String>, CameraError> {
+        self.cameras.lock().unwrap().clone()
+    }
+
+    fn open_camera(&self, index: u32) -> Result<(FakeCamera, CaptureFormat), CameraError> {
+        let script = self.camera.lock().unwrap().clone();
+        if let Some(error) = script.open_error.clone() {
+            return Err(error);
+        }
+        let count = self.camera_names()?.len();
+        if usize::try_from(index).map_or(true, |index| index >= count) {
+            return Err(CameraError::NotFound);
+        }
+        self.cameras_open.fetch_add(1, Ordering::SeqCst);
+        let (width, height, frame_rate) = CAMERA_FORMAT;
+        let camera = FakeCamera {
+            script,
+            frames: 0,
+            open: Arc::clone(&self.cameras_open),
+        };
+        Ok((
+            camera,
+            CaptureFormat::new(width, height, frame_rate).unwrap(),
+        ))
+    }
+}
+
+impl ChoreographyStore for FakePorts {
+    fn load(&self, source: &VideoSourceId) -> Result<Option<Choreography>, ChoreographyStoreError> {
+        Ok(self.store.lock().unwrap().get(source).cloned())
+    }
+
+    fn save(
+        &self,
+        source: &VideoSourceId,
+        choreography: &Choreography,
+    ) -> Result<(), ChoreographyStoreError> {
+        self.store
+            .lock()
+            .unwrap()
+            .insert(source.clone(), choreography.clone());
+        Ok(())
+    }
+}
+
+/// Decodes a video of `duration` into blank 1×1 frames at the sampling rate.
+struct FakeDecoder {
+    duration: Duration,
+}
+
+impl FrameDecoder for FakeDecoder {
+    type Video = Path;
+
+    fn probe(&self, _video: &Path) -> Result<VideoInfo, FrameDecoderError> {
+        Ok(VideoInfo::new(self.duration, FrameRate::new(30.0).unwrap()))
+    }
+
+    fn decode(
+        &self,
+        _video: &Path,
+        sampling: FrameRate,
+        on_frame: &mut dyn FnMut(DecodedFrame) -> ControlFlow<()>,
+        cancellation: &Cancellation,
+    ) -> Result<(), FrameDecoderError> {
+        let mut index = 0_u32;
+        loop {
+            let seconds = f64::from(index) / sampling.frames_per_second();
+            if seconds >= self.duration.as_secs_f64() {
+                return Ok(());
+            }
+            if cancellation.is_cancelled() {
+                return Err(FrameDecoderError::Cancelled);
+            }
+            let frame = Frame::new(1, 1, vec![0; 3]).unwrap();
+            let decoded = DecodedFrame::new(Timestamp::from_secs_f64(seconds).unwrap(), frame);
+            if on_frame(decoded).is_break() {
+                return Ok(());
+            }
+            index += 1;
+        }
+    }
+}
+
+/// A person standing at the centre, with their wrists `raised` or not.
+pub fn person(raised: bool) -> Pose {
+    Pose::from_fn(|landmark| {
+        #[expect(clippy::cast_precision_loss, reason = "a landmark index is below 17")]
+        let y = 0.1 + landmark.index() as f32 * 0.05;
+        let side = if landmark.index() % 2 == 0 { 0.1 } else { -0.1 };
+        let y = match landmark {
+            Landmark::LeftWrist | Landmark::RightWrist if raised => 0.0,
+            _ => y,
+        };
+        Keypoint::from_raw(0.6 + side, y, 0.9).unwrap()
+    })
+}
+
+/// The fake pose estimator.
+pub enum FakeEstimator {
+    /// Finds the reference dancer in each frame of the reference video.
+    Reference {
+        /// What the dancer does.
+        dancer: Dancer,
+        /// The frames estimated so far.
+        frames: u64,
+    },
+    /// Finds one person standing in front of the camera.
+    Live,
+}
+
+impl PoseEstimator for FakeEstimator {
+    fn estimate(&mut self, _frame: &Frame) -> Result<Vec<Pose>, PoseEstimatorError> {
+        match self {
+            Self::Reference { dancer, frames } => {
+                *frames += 1;
+                Ok(match dancer {
+                    Dancer::Dancing => vec![person(*frames % 2 == 0)],
+                    Dancer::Still => vec![person(false)],
+                    Dancer::Absent => Vec::new(),
+                })
+            }
+            Self::Live => Ok(vec![person(false)]),
+        }
+    }
+}
+
+/// A camera that delivers blank frames as scripted, and counts itself open until dropped.
+pub struct FakeCamera {
+    script: CameraScript,
+    frames: u64,
+    open: Arc<AtomicUsize>,
+}
+
+impl Camera for FakeCamera {
+    fn next_frame(&mut self) -> Result<Frame, CameraError> {
+        if self
+            .script
+            .disconnect_after
+            .is_some_and(|frames| self.frames >= frames)
+        {
+            return Err(CameraError::Disconnected);
+        }
+        if let Some((frames, pause)) = self.script.stall
+            && self.frames == frames
+        {
+            std::thread::sleep(pause);
+        }
+        std::thread::sleep(self.script.frame_interval);
+        self.frames += 1;
+        Ok(Frame::new(2, 2, vec![0; 12]).unwrap())
+    }
+}
+
+impl Drop for FakeCamera {
+    fn drop(&mut self) {
+        self.open.fetch_sub(1, Ordering::SeqCst);
+    }
+}
