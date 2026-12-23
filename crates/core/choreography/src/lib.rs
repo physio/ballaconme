@@ -11,6 +11,7 @@ mod cancellation;
 mod choreography;
 mod choreography_store;
 mod dance_detection;
+mod dance_move;
 mod dance_segment;
 mod extraction;
 mod frame_decoder;
@@ -28,6 +29,7 @@ pub use choreography_store::{
     ChoreographyStore, ChoreographyStoreError, ObtainedChoreography, obtain_choreography,
 };
 pub use dance_detection::{DanceDetectionError, DanceSegmentDetector, MotionEnergy};
+pub use dance_move::{Move, MoveLength, MoveLengthError};
 pub use dance_segment::{
     DanceSegment, DanceSegmentError, DanceSegments, DanceTrim, DanceTrimError,
 };

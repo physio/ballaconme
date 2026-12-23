@@ -1,0 +1,567 @@
+//! Judging a player's poses against the reference poses of a move, within the lag tolerance.
+
+use body::Pose;
+use choreography::{Choreography, Move, Timestamp};
+
+use crate::{Judgement, JudgementThresholds, LagTolerance, PoseSimilarity};
+
+/// A player's pose seen by the camera, with the timestamp of the reference video that was
+/// playing when the camera frame was taken.
+#[derive(Debug, Clone, PartialEq)]
+pub struct PlayerPose {
+    timestamp: Timestamp,
+    pose: Pose,
+}
+
+impl PlayerPose {
+    /// The player's `pose` seen while the reference video was at `timestamp`.
+    #[must_use]
+    pub const fn new(timestamp: Timestamp, pose: Pose) -> Self {
+        Self { timestamp, pose }
+    }
+
+    /// The timestamp of the reference video when the pose was seen.
+    #[must_use]
+    pub const fn timestamp(&self) -> Timestamp {
+        self.timestamp
+    }
+
+    /// The player's pose.
+    #[must_use]
+    pub const fn pose(&self) -> &Pose {
+        &self.pose
+    }
+}
+
+/// Judges moves for a player: it compares the player's poses with the reference poses of a
+/// move within the lag tolerance, and maps the move similarity to a judgement.
+///
+/// How two poses are compared is passed in as a function of the reference pose and the
+/// player's pose, such as [`PoseComparison::compare_poses`](crate::PoseComparison::compare_poses).
+/// It returns `None` when the two poses have no comparable joints, which counts as no match,
+/// never as a match.
+#[derive(Debug, Clone, Copy, PartialEq, Default)]
+pub struct MoveJudge {
+    lag_tolerance: LagTolerance,
+    thresholds: JudgementThresholds,
+}
+
+impl MoveJudge {
+    /// A judge with `lag_tolerance` and `thresholds`.
+    #[must_use]
+    pub const fn new(lag_tolerance: LagTolerance, thresholds: JudgementThresholds) -> Self {
+        Self {
+            lag_tolerance,
+            thresholds,
+        }
+    }
+
+    /// How late a player's pose may come and still match the reference.
+    #[must_use]
+    pub const fn lag_tolerance(&self) -> LagTolerance {
+        self.lag_tolerance
+    }
+
+    /// The minimum move similarity for each judgement.
+    #[must_use]
+    pub const fn thresholds(&self) -> JudgementThresholds {
+        self.thresholds
+    }
+
+    /// The timestamp from which `dance_move` can be judged: once the playback has passed it,
+    /// no later player pose can match a reference pose of the move.
+    #[must_use]
+    pub fn judgeable_from(&self, dance_move: Move) -> Timestamp {
+        self.lag_tolerance.window_end(dance_move.end())
+    }
+
+    /// How well the player performed `dance_move` of `choreography`, judging from
+    /// `player_poses`, in any order.
+    ///
+    /// For each reference pose in the move, it keeps the best `similarity` with a player pose
+    /// in that pose's lag-tolerance window, and averages these over the move's reference poses.
+    /// A reference pose that no player pose can be compared with, because none lies in its
+    /// window or none has comparable joints, counts as 0. Gaps in the choreography are skipped.
+    ///
+    /// Returns `None` when the move holds no reference pose at all, only gaps: then there is
+    /// nothing to imitate, and the move is not judged.
+    #[must_use]
+    pub fn move_similarity<F>(
+        &self,
+        choreography: &Choreography,
+        dance_move: Move,
+        player_poses: &[PlayerPose],
+        similarity: F,
+    ) -> Option<PoseSimilarity>
+    where
+        F: Fn(&Pose, &Pose) -> Option<PoseSimilarity>,
+    {
+        let samples = choreography.samples();
+        let first = samples.partition_point(|sample| sample.timestamp() < dance_move.start());
+        let (total, count) = samples[first..]
+            .iter()
+            .take_while(|sample| dance_move.contains(sample.timestamp()))
+            .filter_map(|sample| sample.pose().map(|pose| (sample.timestamp(), pose)))
+            .map(|(timestamp, reference)| {
+                self.best_match(timestamp, reference, player_poses, &similarity)
+            })
+            .fold((0.0_f32, 0_u32), |(total, count), best| {
+                (total + best.value(), count + 1)
+            });
+        if count == 0 {
+            return None;
+        }
+        #[allow(clippy::cast_precision_loss)] // A move holds a few dozen reference poses.
+        let mean = total / count as f32;
+        // The mean of similarities is a similarity; clamping only absorbs rounding.
+        Some(PoseSimilarity::new(mean.clamp(0.0, 1.0)).unwrap_or(PoseSimilarity::NONE))
+    }
+
+    /// The judgement of the player on `dance_move` of `choreography`, judging from
+    /// `player_poses`. See [`MoveJudge::move_similarity`].
+    ///
+    /// Returns `None` when the move holds no reference pose, only gaps, and is not judged.
+    #[must_use]
+    pub fn judge<F>(
+        &self,
+        choreography: &Choreography,
+        dance_move: Move,
+        player_poses: &[PlayerPose],
+        similarity: F,
+    ) -> Option<Judgement>
+    where
+        F: Fn(&Pose, &Pose) -> Option<PoseSimilarity>,
+    {
+        self.move_similarity(choreography, dance_move, player_poses, similarity)
+            .map(|move_similarity| self.thresholds.judge(move_similarity))
+    }
+
+    /// The best similarity between the reference pose at `timestamp` and a player pose in its
+    /// lag-tolerance window, or no similarity when there is none to compare.
+    fn best_match<F>(
+        &self,
+        timestamp: Timestamp,
+        reference: &Pose,
+        player_poses: &[PlayerPose],
+        similarity: &F,
+    ) -> PoseSimilarity
+    where
+        F: Fn(&Pose, &Pose) -> Option<PoseSimilarity>,
+    {
+        player_poses
+            .iter()
+            .filter(|player| self.lag_tolerance.admits(timestamp, player.timestamp()))
+            .filter_map(|player| similarity(reference, player.pose()))
+            .fold(PoseSimilarity::NONE, |best, candidate| {
+                if candidate > best { candidate } else { best }
+            })
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use core::time::Duration;
+
+    use super::*;
+    use crate::test_support::{
+        at, choreography, dancing_tag, moves, one_second_move, similarity_by_tag, tagged_pose,
+    };
+
+    fn lag_ms(millis: u64) -> LagTolerance {
+        LagTolerance::new(Duration::from_millis(millis)).unwrap()
+    }
+
+    fn judge_with_lag(millis: u64) -> MoveJudge {
+        MoveJudge::new(lag_ms(millis), JudgementThresholds::default())
+    }
+
+    fn similarity(value: f32) -> PoseSimilarity {
+        PoseSimilarity::new(value).unwrap()
+    }
+
+    /// A player who copies the reference `delay_ms` late, seen every `step_ms` from `from_ms`
+    /// to `to_ms`, both included.
+    fn late_player(
+        reference_tag: impl Fn(u64) -> f32,
+        delay_ms: u64,
+        from_ms: u64,
+        to_ms: u64,
+        step_ms: u64,
+    ) -> Vec<PlayerPose> {
+        (from_ms..=to_ms)
+            .step_by(usize::try_from(step_ms).unwrap())
+            .map(|millis| {
+                let copied = millis.saturating_sub(delay_ms);
+                PlayerPose::new(at(millis), tagged_pose(reference_tag(copied)))
+            })
+            .collect()
+    }
+
+    /// A choreography with a single reference pose, tagged 0, at `millis`.
+    fn single_pose_at(millis: u64) -> Choreography {
+        choreography(|sample| (sample == millis).then_some(0.0))
+    }
+
+    #[test]
+    fn keeps_its_lag_tolerance_and_thresholds() {
+        let judge = MoveJudge::default();
+        assert_eq!(judge.lag_tolerance(), LagTolerance::DEFAULT);
+        assert_eq!(judge.thresholds(), JudgementThresholds::default());
+    }
+
+    #[test]
+    fn keeps_the_timestamp_and_pose_of_a_player_pose() {
+        let player = PlayerPose::new(at(1_234), tagged_pose(0.5));
+        assert_eq!(player.timestamp(), at(1_234));
+        assert_eq!(player.pose(), &tagged_pose(0.5));
+    }
+
+    #[test]
+    fn judges_perfect_when_the_player_matches_on_time() {
+        let reference = choreography(|millis| Some(dancing_tag(millis)));
+        let player = late_player(dancing_tag, 0, 2_000, 3_000, 33);
+        let judge = MoveJudge::default();
+        let dance_move = one_second_move(2_000);
+        assert_eq!(
+            judge.move_similarity(&reference, dance_move, &player, similarity_by_tag),
+            Some(PoseSimilarity::PERFECT)
+        );
+        assert_eq!(
+            judge.judge(&reference, dance_move, &player, similarity_by_tag),
+            Some(Judgement::Perfect)
+        );
+    }
+
+    #[test]
+    fn judges_miss_when_no_player_pose_in_window() {
+        let reference = choreography(|millis| Some(dancing_tag(millis)));
+        let judge = MoveJudge::default();
+        let dance_move = one_second_move(2_000);
+        assert_eq!(
+            judge.move_similarity(&reference, dance_move, &[], similarity_by_tag),
+            Some(PoseSimilarity::NONE)
+        );
+        assert_eq!(
+            judge.judge(&reference, dance_move, &[], similarity_by_tag),
+            Some(Judgement::Miss)
+        );
+    }
+
+    #[test]
+    fn judges_miss_when_the_player_poses_are_all_outside_the_windows() {
+        let reference = choreography(|millis| Some(dancing_tag(millis)));
+        let judge = MoveJudge::default();
+        // Matching poses, but before the move and after its last window.
+        let mut player = late_player(dancing_tag, 0, 0, 1_900, 100);
+        player.extend(late_player(dancing_tag, 0, 3_500, 5_000, 100));
+        assert_eq!(
+            judge.judge(
+                &reference,
+                one_second_move(2_000),
+                &player,
+                similarity_by_tag
+            ),
+            Some(Judgement::Miss)
+        );
+    }
+
+    #[test]
+    fn judges_miss_when_no_joints_are_comparable() {
+        let reference = choreography(|millis| Some(dancing_tag(millis)));
+        let player = late_player(dancing_tag, 0, 2_000, 2_900, 100);
+        let judge = MoveJudge::default();
+        let no_comparable_joints = |_: &Pose, _: &Pose| None;
+        assert_eq!(
+            judge.move_similarity(
+                &reference,
+                one_second_move(2_000),
+                &player,
+                no_comparable_joints
+            ),
+            Some(PoseSimilarity::NONE)
+        );
+        assert_eq!(
+            judge.judge(
+                &reference,
+                one_second_move(2_000),
+                &player,
+                no_comparable_joints
+            ),
+            Some(Judgement::Miss)
+        );
+    }
+
+    #[test]
+    fn ignores_player_poses_without_comparable_joints_when_others_match() {
+        let reference = choreography(|millis| Some(dancing_tag(millis)));
+        let player = late_player(dancing_tag, 0, 2_000, 2_900, 100);
+        let judge = MoveJudge::default();
+        // Every other player pose has no comparable joints; each reference pose still has one
+        // comparable player pose in its window.
+        let half_comparable = |player: &Pose, reference: &Pose| {
+            if player == reference {
+                Some(PoseSimilarity::PERFECT)
+            } else {
+                None
+            }
+        };
+        assert_eq!(
+            judge.judge(&reference, one_second_move(2_000), &player, half_comparable),
+            Some(Judgement::Perfect)
+        );
+    }
+
+    #[test]
+    fn matches_a_player_pose_exactly_at_either_window_bound() {
+        let reference = single_pose_at(1_000);
+        let judge = judge_with_lag(500);
+        let dance_move = one_second_move(1_000);
+        for millis in [1_000, 1_500] {
+            let player = [PlayerPose::new(at(millis), tagged_pose(0.0))];
+            assert_eq!(
+                judge.judge(&reference, dance_move, &player, similarity_by_tag),
+                Some(Judgement::Perfect),
+                "a player pose at {millis} ms should match"
+            );
+        }
+    }
+
+    #[test]
+    fn does_not_match_a_player_pose_just_outside_the_window() {
+        let reference = single_pose_at(1_000);
+        let judge = judge_with_lag(500);
+        let dance_move = one_second_move(1_000);
+        for millis in [999, 1_501] {
+            let player = [PlayerPose::new(at(millis), tagged_pose(0.0))];
+            assert_eq!(
+                judge.judge(&reference, dance_move, &player, similarity_by_tag),
+                Some(Judgement::Miss),
+                "a player pose at {millis} ms should not match"
+            );
+        }
+    }
+
+    #[test]
+    fn judges_a_player_consistently_400_ms_late_within_the_default_tolerance() {
+        let reference = choreography(|millis| Some(dancing_tag(millis)));
+        let player = late_player(dancing_tag, 400, 2_000, 3_500, 100);
+        let judge = MoveJudge::default();
+        assert_eq!(
+            judge.judge(
+                &reference,
+                one_second_move(2_000),
+                &player,
+                similarity_by_tag
+            ),
+            Some(Judgement::Perfect)
+        );
+    }
+
+    #[test]
+    fn penalises_a_player_400_ms_late_when_the_tolerance_is_shorter() {
+        let reference = choreography(|millis| Some(dancing_tag(millis)));
+        let player = late_player(dancing_tag, 400, 2_000, 3_500, 100);
+        let judge = judge_with_lag(300);
+        let move_similarity = judge
+            .move_similarity(
+                &reference,
+                one_second_move(2_000),
+                &player,
+                similarity_by_tag,
+            )
+            .unwrap();
+        assert!(move_similarity < judge.thresholds().perfect());
+    }
+
+    #[test]
+    fn judges_a_move_at_the_end_of_a_segment_with_late_poses_after_the_segment() {
+        // The segment ends at 5 s, then comes an outro with other poses.
+        let reference = choreography(|millis| {
+            Some(if millis < 5_000 {
+                dancing_tag(millis)
+            } else {
+                9.0
+            })
+        });
+        let last = *moves(2_000, 5_000, 1_000).last().unwrap();
+        assert_eq!(last.end(), last.segment().end());
+        let player = late_player(dancing_tag, 400, 4_000, 5_400, 100);
+        let judge = MoveJudge::default();
+        assert_eq!(
+            judge.judge(&reference, last, &player, similarity_by_tag),
+            Some(Judgement::Perfect)
+        );
+    }
+
+    #[test]
+    fn judges_only_the_reference_poses_inside_the_move() {
+        // The move's poses are all tagged 0, while the poses around it are tagged 1.
+        let reference = choreography(|millis| {
+            Some(if (2_000..3_000).contains(&millis) {
+                0.0
+            } else {
+                1.0
+            })
+        });
+        let player: Vec<PlayerPose> = (2_000..=3_000)
+            .step_by(100)
+            .map(|millis| PlayerPose::new(at(millis), tagged_pose(0.0)))
+            .collect();
+        assert_eq!(
+            MoveJudge::default().judge(
+                &reference,
+                one_second_move(2_000),
+                &player,
+                similarity_by_tag
+            ),
+            Some(Judgement::Perfect)
+        );
+    }
+
+    #[test]
+    fn averages_the_best_match_over_the_reference_poses() {
+        // Ten reference poses, tagged 0; the player matches only the first five.
+        let reference = choreography(|_| Some(0.0));
+        let player = [PlayerPose::new(at(2_400), tagged_pose(0.0))];
+        let judge = judge_with_lag(500);
+        assert_eq!(
+            judge.move_similarity(
+                &reference,
+                one_second_move(2_000),
+                &player,
+                similarity_by_tag
+            ),
+            Some(similarity(0.5))
+        );
+        assert_eq!(
+            judge.judge(
+                &reference,
+                one_second_move(2_000),
+                &player,
+                similarity_by_tag
+            ),
+            Some(Judgement::Ok)
+        );
+    }
+
+    #[test]
+    fn keeps_the_best_player_pose_in_each_window() {
+        let reference = single_pose_at(1_000);
+        let player = [
+            PlayerPose::new(at(1_300), tagged_pose(0.5)),
+            PlayerPose::new(at(1_100), tagged_pose(0.1)),
+            PlayerPose::new(at(1_200), tagged_pose(0.9)),
+        ];
+        let move_similarity = MoveJudge::default()
+            .move_similarity(
+                &reference,
+                one_second_move(1_000),
+                &player,
+                similarity_by_tag,
+            )
+            .unwrap();
+        assert!((move_similarity.value() - 0.9).abs() < 1e-6);
+    }
+
+    #[test]
+    fn skips_gaps_in_the_reference() {
+        // Only every other sample of the move has a pose.
+        let reference = choreography(|millis| (millis % 200 == 0).then_some(0.0));
+        let player = [
+            PlayerPose::new(at(2_000), tagged_pose(0.0)),
+            PlayerPose::new(at(2_400), tagged_pose(0.0)),
+            PlayerPose::new(at(2_800), tagged_pose(0.0)),
+        ];
+        assert_eq!(
+            judge_with_lag(0).move_similarity(
+                &reference,
+                one_second_move(2_000),
+                &player,
+                similarity_by_tag
+            ),
+            Some(similarity(0.6))
+        );
+    }
+
+    #[test]
+    fn does_not_judge_a_move_without_reference_poses() {
+        let reference = single_pose_at(0);
+        let player = [PlayerPose::new(at(2_000), tagged_pose(0.0))];
+        let judge = MoveJudge::default();
+        assert_eq!(
+            judge.move_similarity(
+                &reference,
+                one_second_move(2_000),
+                &player,
+                similarity_by_tag
+            ),
+            None
+        );
+        assert_eq!(
+            judge.judge(
+                &reference,
+                one_second_move(2_000),
+                &player,
+                similarity_by_tag
+            ),
+            None
+        );
+    }
+
+    #[test]
+    fn makes_a_move_judgeable_once_its_last_window_closes() {
+        let dance_move = one_second_move(2_000);
+        assert_eq!(MoveJudge::default().judgeable_from(dance_move), at(3_500));
+        assert_eq!(judge_with_lag(0).judgeable_from(dance_move), at(3_000));
+    }
+
+    #[test]
+    fn passes_the_reference_pose_first_and_the_player_pose_second() {
+        let reference = single_pose_at(1_000);
+        let player = [PlayerPose::new(at(1_000), tagged_pose(0.5))];
+        // Matches only when the reference pose, tagged 0, comes first.
+        let ordered = |reference: &Pose, player: &Pose| {
+            Some(
+                if player == &tagged_pose(0.5) && reference == &tagged_pose(0.0) {
+                    PoseSimilarity::PERFECT
+                } else {
+                    PoseSimilarity::NONE
+                },
+            )
+        };
+        assert_eq!(
+            MoveJudge::default().judge(&reference, one_second_move(1_000), &player, ordered),
+            Some(Judgement::Perfect)
+        );
+    }
+
+    #[test]
+    fn judges_with_the_pose_comparison_of_this_crate() {
+        use crate::test_support::{arms_up, choreography_of_poses, opposite_of_arms_up, threshold};
+        use crate::{PoseComparison, ReferenceMirroring};
+
+        let reference = choreography_of_poses(|_| Some(arms_up()));
+        let dance_move = one_second_move(2_000);
+        let comparison = PoseComparison::new(threshold());
+        let compare = |reference: &Pose, player: &Pose| {
+            comparison.compare_poses(reference, player, ReferenceMirroring::AsIs)
+        };
+        let copying: Vec<PlayerPose> = (2_000..=3_000)
+            .step_by(100)
+            .map(|millis| PlayerPose::new(at(millis), arms_up()))
+            .collect();
+        let opposing: Vec<PlayerPose> = (2_000..=3_000)
+            .step_by(100)
+            .map(|millis| PlayerPose::new(at(millis), opposite_of_arms_up()))
+            .collect();
+        let judge = MoveJudge::default();
+        assert_eq!(
+            judge.judge(&reference, dance_move, &copying, compare),
+            Some(Judgement::Perfect)
+        );
+        assert_eq!(
+            judge.judge(&reference, dance_move, &opposing, compare),
+            Some(Judgement::Miss)
+        );
+    }
+}

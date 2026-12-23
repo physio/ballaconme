@@ -49,18 +49,24 @@ Code, issues and discussions use these terms. Add a term here before using it in
 | **Dance pause** | A stretch of time between two dancing stretches. A pause no longer than the **maximum pause** (3 s by default) is filled in, so that a lost frame, a short pause or a frozen pose that belongs to the choreography does not split a dance segment. |
 | **Dance segment detection** | Finding the dance segments of a choreography: its dancing stretches, with short dance pauses filled in, keeping only those that last at least the **minimum segment length** (3 s by default). |
 | **Dance trim** | The start and end of dancing as the teacher sets them by hand, both optional. It overrides dance segment detection: nothing before the start or after the end is danced, the first dance segment begins exactly at the start and the last ends exactly at the end. Dance pauses detected between them are kept. |
-| **Move** | A short scoring unit inside a dance segment, about one beat or 0.5–1 s long. Each move is judged once per player. |
+| **Move** | A short scoring unit inside a dance segment, about one beat or 0.5–1 s long. Each move is judged once per player. It includes its start and excludes its end. |
+| **Move length** | How long the moves are when a dance segment is split at a fixed pace (1 s by default, from 0.1 s to 5 s). The segment is cut into consecutive moves of the move length from its start. A remainder of at least half the move length becomes a shorter last move; a shorter one is added to the last move. A segment shorter than the move length is a single move. Splitting on the beat of the music comes later. |
 | **Player** | A student taking part in a round. |
 | **Player slot** | How a player is identified in the camera frame: a zone (left or right) or a bib colour. |
-| **Lag tolerance** | The time window during which a player's pose may still match the reference, because imitating always comes slightly late. |
+| **Player pose** | A player's pose seen by the camera, with the timestamp of the reference video that was playing when the camera frame was taken. |
+| **Lag tolerance** | The time window during which a player's pose may still match the reference, because imitating always comes slightly late. A reference pose at timestamp *r* may be matched by a player pose at any timestamp from *r* to *r* + lag tolerance, both included. It lasts 500 ms by default, and at most 2 s. |
 | **Comparable angle** | A joint angle or limb orientation known in both the reference pose and the player's pose. Only comparable angles are compared. |
 | **Mismatch angle** | The gap between a reference angle and a player's angle at which they no longer match at all, in (0°, 180°] (90° by default). Smaller gaps match linearly more: no gap is a full match, half the mismatch angle is a half match. The gap is always the short way round, so 179° and −179° are 2° apart. |
 | **Similarity weights** | How much each joint angle and limb orientation counts in a pose similarity. Limb orientations count more than joint angles, and arms more than legs; the shoulder and hip joint angles, measured against the torso, count least. A weight may be zero, but not every weight. |
 | **Angle confidence** | How far a measured angle can be trusted: the lowest confidence among the keypoints it needs, the torso's included for a limb orientation. When comparing two poses, a comparable angle uses the lower of its two angle confidences. |
 | **Pose similarity** | A score in [0, 1] comparing a player's joint angles with the reference ones, mirrored when players copy the reference like a mirror: the mean match of the comparable angles, each weighted by its similarity weight and angle confidence. 1 is a perfect match. When no angle is comparable (or every comparable angle weighs zero), there is no pose similarity: "cannot tell" is never reported as a score. |
+| **Move similarity** | How well a player performed a move, in [0, 1]: for each reference pose in the move, the best pose similarity with a player pose in its lag-tolerance window, averaged over the move's reference poses. A reference pose that no player pose can be compared with (none in the window, or no comparable joints) counts as 0, never as a match. A move without any reference pose (only gaps) has no move similarity and is not judged. |
 | **Judgement** | The verdict on one move for one player: PERFECT, GOOD, OK or MISS. |
+| **Judgement thresholds** | The minimum move similarity for PERFECT, GOOD and OK, in strictly decreasing order, the OK one above 0 (0.9, 0.75 and 0.5 by default). Below the OK threshold a move is a MISS. |
+| **Points** | What a judgement adds to the score: 100 for PERFECT, 70 for GOOD, 40 for OK and 0 for MISS. |
 | **Score** | The points a player has accumulated in a round. |
-| **Streak** | The number of consecutive moves judged GOOD or better. |
+| **Streak** | The number of consecutive moves judged GOOD or better. An OK or a MISS breaks it; a move that is not judged leaves it as it is. |
+| **Scorecard** | A player's score, current streak and best streak in a round. Moves are recorded on it in timeline order, each at most once. |
 | **Round** | One play-through of a choreography by a set of players, from countdown to results. |
 
 ## Bounded contexts
@@ -93,7 +99,7 @@ Code, issues and discussions use these terms. Add a term here before using it in
 
 - **body** is a shared kernel: small, stable and pure. Changing it affects every context. It also holds frames and the `PoseEstimator` port, because reference videos (choreography) and the live camera (session) both need them.
 - **choreography** turns a reference video into a choreography. It defines the `VideoSource`, `FrameDecoder` and `ChoreographyStore` ports and uses the `PoseEstimator` port of the shared kernel.
-- **scoring** is pure domain logic. It knows nothing about cameras or videos.
+- **scoring** is pure domain logic. It knows nothing about cameras or videos. It reads the choreography and its moves (the timeline of what must be danced) and judges player poses against them. The similarity of two poses is passed in, so that judging does not depend on how it is computed.
 - **session** coordinates a round: it feeds live poses and the playback time into scoring and emits events to the UI.
 - **media** holds the adapters that implement the ports. Only this layer talks to ONNX Runtime, ffmpeg, yt-dlp and the camera.
 - **storage** holds the adapter of the choreography store. Only this layer reads and writes choreography files.

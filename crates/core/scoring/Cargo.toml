@@ -10,6 +10,7 @@ publish.workspace = true
 
 [dependencies]
 body.workspace = true
+choreography.workspace = true
 
 [lints]
 workspace = true
