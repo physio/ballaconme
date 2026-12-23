@@ -8,6 +8,7 @@ import { FakeEngine, samplePreparedChoreography } from "../ipc/fake-engine";
 import { JUDGEMENT_EMOJI, LEVEL_EMOJI, MISS_RUN_EMOJI } from "../feedback/emoji";
 import { stringsFor, type Language } from "../i18n/strings";
 import { AppFlow, type VideoPort } from "../flow/app-flow";
+import type { ProgressSource } from "../playback/follow-playback";
 import { AppView } from "./app-view";
 
 const it_ = stringsFor("it");
@@ -33,7 +34,21 @@ class SilentVideo implements VideoPort {
   }
 }
 
+/** What the progress bar follows, moved by the tests as a `<video>` element would move. */
+class FakePlayback extends EventTarget implements ProgressSource {
+  currentTime = 0;
+  duration = Number.NaN;
+  paused = true;
+  ended = false;
+
+  fire(event: string, state: Partial<Omit<ProgressSource, keyof EventTarget>> = {}): void {
+    Object.assign(this, state);
+    this.dispatchEvent(new Event(event));
+  }
+}
+
 let engine: FakeEngine;
+let playback: FakePlayback;
 let flow: AppFlow;
 let root: HTMLElement;
 let view: AppView;
@@ -53,12 +68,14 @@ function create(language: Language = "it"): void {
   root = document.createElement("main");
   document.body.replaceChildren(root);
   languages = [];
+  playback = new FakePlayback();
   frames = [];
   ticks = [];
   view = new AppView({
     root,
     flow,
     video: document.createElement("video"),
+    playback,
     language,
     onLanguageChange: (next) => languages.push(next),
     scheduleFrame: (draw) => frames.push(draw),
@@ -452,6 +469,68 @@ describe("the round screen", () => {
     await toRound();
     engine.emitRoundEvent(roundEventSamples.livePoses[0]!);
     expect(root.querySelectorAll("img, video:not(.stage-video)")).toHaveLength(0);
+  });
+
+  it("shows the playback progress with the dance segments of the round", async () => {
+    await toRound();
+    const bar = $(".playback-progress");
+    expect(bar.getAttribute("role")).toBe("progressbar");
+    // The sample video lasts 3:00 and dances from 0:04.5 to 1:32 and from 1:36 to 2:51.5.
+    expect([...bar.querySelectorAll(".progress-span")].map((span) => span.className)).toEqual([
+      "progress-span rest",
+      "progress-span dance",
+      "progress-span rest",
+      "progress-span dance",
+      "progress-span rest",
+    ]);
+    expect($(".progress-elapsed").textContent).toBe("0:00");
+    expect($(".progress-remaining").textContent).toBe("−3:00");
+  });
+
+  it("follows the video frame by frame while it plays", async () => {
+    await toRound();
+    engine.emitRoundEvent({ type: "countdownFinished" });
+    playback.fire("playing", { paused: false, currentTime: 0.2 });
+    playback.currentTime = 45;
+    frames.splice(0).forEach((frame) => frame());
+    expect($(".progress-elapsed").textContent).toBe("0:45");
+    expect($(".progress-remaining").textContent).toBe("−2:15");
+    expect($(".progress-fill").style.transform).toBe("scaleX(0.25)");
+    expect(frames).toHaveLength(1);
+  });
+
+  it("is right after a pause and a seek", async () => {
+    await toRound();
+    playback.fire("playing", { paused: false, currentTime: 90 });
+    playback.fire("pause", { paused: true });
+    playback.fire("seeking", { currentTime: 18 });
+    expect($(".progress-elapsed").textContent).toBe("0:18");
+    expect($(".progress-fill").style.transform).toBe("scaleX(0.1)");
+  });
+
+  it("lays the segments out again on the video's own length once it is known", async () => {
+    await toRound();
+    playback.fire("durationchange", { duration: 200 });
+    expect($(".progress-remaining").textContent).toBe("−3:20");
+    expect($(".progress-span.dance").style.left).toBe("2.25%");
+  });
+
+  it("is full at the end of the video", async () => {
+    await toRound();
+    playback.fire("playing", { paused: false, currentTime: 170 });
+    playback.fire("ended", { paused: true, ended: true, currentTime: 179.98 });
+    expect($(".progress-fill").style.transform).toBe("scaleX(1)");
+    expect($(".progress-elapsed").textContent).toBe("3:00");
+    expect($(".progress-remaining").textContent).toBe("−0:00");
+  });
+
+  it("stops following the video once the round screen is gone", async () => {
+    await toRound();
+    engine.emitRoundEvent(roundEventSamples.finished[0]!);
+    expect(root.dataset.screen).toBe("results");
+    const requested = frames.length;
+    playback.fire("playing", { paused: false });
+    expect(frames).toHaveLength(requested);
   });
 
   it("stops and goes back to the ready screen", async () => {

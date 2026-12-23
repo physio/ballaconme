@@ -6,16 +6,22 @@
  * as the players see it: each player's score, streak and emoji stand in the lane above where
  * they dance. During the countdown the lanes are marked, so that players can take their places.
  *
+ * Along the bottom edge, below the lanes, a progress bar shows how far the video has played and
+ * where its dance segments are. It follows the `<video>` element itself, frame by frame.
+ *
  * It updates only what changed: live poses arrive many times a second.
  */
 
-import type { RoundStarted } from "../ipc/contract";
+import type { DanceSegment, RoundStarted } from "../ipc/contract";
 import { STREAK_EMOJI } from "../feedback/emoji";
 import type { Strings } from "../i18n/strings";
 import type { Screen } from "../flow/app-flow";
 import { drawSkeletons, frameAspectOf, personColor, type SkeletonCanvas } from "../overlay/skeleton";
+import { followPlayback, type ProgressSource } from "../playback/follow-playback";
+import { playbackProgress, progressSpans } from "../playback/playback-progress";
 import type { PlayerView, RoundState } from "../round/round-state";
 import { button, el, setMessage } from "./dom";
+import { ProgressBar } from "./progress-bar";
 
 type RoundScreen = Extract<Screen, { name: "round" }>;
 
@@ -115,6 +121,14 @@ export class RoundView {
   private readonly tapButton: HTMLButtonElement;
   private readonly stopButton: HTMLButtonElement;
   private readonly playerLanes: PlayerLane[] = [];
+  private readonly progress: ProgressBar;
+  private readonly stopFollowing: () => void;
+  /** The length of the prepared video, until the `<video>` element knows its own. */
+  private knownDurationSecs = 0;
+  /** The round's dance segments, or `null` until `start_round` answers. */
+  private danceSegments: readonly DanceSegment[] | null = null;
+  /** The video length the marked segments were laid out for. */
+  private spansDurationSecs = Number.NaN;
   private shown: RoundState | undefined;
   private shownStarted: RoundStarted | null = null;
   private frameAspect = frameAspectOf(null);
@@ -124,6 +138,7 @@ export class RoundView {
     private readonly strings: Strings,
     actions: RoundActions,
     private readonly scheduleFrame: FrameScheduler,
+    private readonly video: ProgressSource,
   ) {
     this.tapButton = button("tap-to-play", strings.tapToPlay, () => actions.tapToPlay());
     this.stopButton = button("stop-button", strings.stop, () => actions.stop());
@@ -131,10 +146,12 @@ export class RoundView {
     controls.append(this.stopButton, el("span", "pause-hint", strings.pauseHint));
     this.pausedBadge.textContent = `⏸ ${strings.roundPaused}`;
     this.skeletonPanel.append(this.canvas);
+    this.progress = new ProgressBar(strings);
     this.root.append(
       this.zoneGuides,
       this.skeletonPanel,
       this.lanes,
+      this.progress.root,
       this.countdown,
       this.pausedBadge,
       this.banner,
@@ -146,6 +163,12 @@ export class RoundView {
     this.pausedBadge.hidden = true;
     this.banner.hidden = true;
     this.tapButton.hidden = true;
+    this.stopFollowing = followPlayback(video, () => this.updateProgress(), scheduleFrame);
+  }
+
+  /** Stops following the video. The view is not updated any more. */
+  dispose(): void {
+    this.stopFollowing();
   }
 
   update(screen: RoundScreen): void {
@@ -156,6 +179,15 @@ export class RoundView {
       this.shownStarted = screen.started;
       this.frameAspect = frameAspectOf(screen.started?.camera ?? null);
       this.skeletonPanel.style.aspectRatio = String(this.frameAspect);
+      this.danceSegments = screen.started?.danceSegments ?? null;
+      this.spansDurationSecs = Number.NaN;
+    }
+    if (screen.setup.prepared.durationSecs !== this.knownDurationSecs) {
+      this.knownDurationSecs = screen.setup.prepared.durationSecs;
+      this.spansDurationSecs = Number.NaN;
+    }
+    if (Number.isNaN(this.spansDurationSecs)) {
+      this.updateProgress();
     }
     if (round.players !== previous?.players) {
       this.updatePlayers(round.players);
@@ -177,6 +209,15 @@ export class RoundView {
     if (round.people !== previous?.people) {
       this.requestDraw();
     }
+  }
+
+  private updateProgress(): void {
+    const progress = playbackProgress(this.video, this.knownDurationSecs);
+    if (progress.durationSecs !== this.spansDurationSecs) {
+      this.spansDurationSecs = progress.durationSecs;
+      this.progress.setSpans(progressSpans(progress.durationSecs, this.danceSegments));
+    }
+    this.progress.show(progress);
   }
 
   private updatePlayers(players: readonly PlayerView[]): void {

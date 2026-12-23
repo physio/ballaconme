@@ -1,7 +1,13 @@
 import { describe, expect, it } from "vitest";
 
 import { preparationProgressSamples } from "../ipc/contract.fixtures";
-import { formatClock, formatMegabytes, formatSegments, progressView } from "./format";
+import {
+  formatClock,
+  formatMegabytes,
+  formatRemainingClock,
+  formatSegments,
+  progressView,
+} from "./format";
 import { stringsFor } from "./strings";
 
 const en = stringsFor("en");
@@ -23,6 +29,33 @@ describe("formatClock", () => {
     expect(formatClock(-3)).toBe("0:00");
     expect(formatClock(Number.NaN)).toBe("0:00");
     expect(formatClock(Number.POSITIVE_INFINITY)).toBe("0:00");
+  });
+});
+
+describe("formatRemainingClock", () => {
+  it("shows the time to go with a minus sign", () => {
+    expect(formatRemainingClock(150)).toBe("−2:30");
+    expect(formatRemainingClock(3600 + 65)).toBe("−1:01:05");
+  });
+
+  it("rounds up, so that it adds up with the time gone", () => {
+    expect(formatRemainingClock(179.5)).toBe("−3:00");
+    expect(formatClock(0.5)).toBe("0:00");
+    expect(formatRemainingClock(0.2)).toBe("−0:01");
+  });
+
+  it("ignores rounding noise just above a whole second", () => {
+    expect(formatRemainingClock(2.0000001)).toBe("−0:02");
+  });
+
+  it("reaches zero only at the end", () => {
+    expect(formatRemainingClock(0)).toBe("−0:00");
+  });
+
+  it("shows zero for negative or non-finite times", () => {
+    expect(formatRemainingClock(-3)).toBe("−0:00");
+    expect(formatRemainingClock(Number.NaN)).toBe("−0:00");
+    expect(formatRemainingClock(Number.POSITIVE_INFINITY)).toBe("−0:00");
   });
 });
 

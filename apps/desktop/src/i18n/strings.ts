@@ -79,6 +79,8 @@ export interface Strings {
   readonly go: string;
   readonly stop: string;
   readonly roundPaused: string;
+  readonly playbackProgress: string;
+  readonly playbackPosition: (elapsed: string, duration: string) => string;
   readonly pauseHint: string;
   readonly tapToPlay: string;
   readonly cameraStalled: string;
@@ -150,6 +152,8 @@ const italian: Strings = {
   go: "VIA!",
   stop: "Stop",
   roundPaused: "Pausa",
+  playbackProgress: "Avanzamento del video",
+  playbackPosition: (elapsed, duration) => `${elapsed} di ${duration}`,
   pauseHint: "Spazio: pausa",
   tapToPlay: "▶ Fai partire il video",
   cameraStalled: "La webcam non risponde…",
@@ -250,6 +254,8 @@ const english: Strings = {
   go: "GO!",
   stop: "Stop",
   roundPaused: "Paused",
+  playbackProgress: "Video progress",
+  playbackPosition: (elapsed, duration) => `${elapsed} of ${duration}`,
   pauseHint: "Space: pause",
   tapToPlay: "▶ Start the video",
   cameraStalled: "The webcam is not responding…",
