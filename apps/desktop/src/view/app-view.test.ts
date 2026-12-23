@@ -5,8 +5,14 @@ import { beforeEach, describe, expect, it } from "vitest";
 import type { Judgement, RoundEvent } from "../ipc/contract";
 import { roundEventSamples } from "../ipc/contract.fixtures";
 import { FakeEngine, samplePreparedChoreography } from "../ipc/fake-engine";
-import { JUDGEMENT_EMOJI, LEVEL_EMOJI, MISS_RUN_EMOJI } from "../feedback/emoji";
-import { BIB_COLORS } from "../overlay/skeleton";
+import {
+  FUN_TITLE_EMOJI,
+  JUDGEMENT_EMOJI,
+  LEVEL_EMOJI,
+  MISS_RUN_EMOJI,
+  WINNER_EMOJI,
+} from "../feedback/emoji";
+import { BIB_COLORS, PLAYER_COLORS } from "../overlay/skeleton";
 import { stringsFor, type Language } from "../i18n/strings";
 import { AppFlow, type VideoPort } from "../flow/app-flow";
 import type { ProgressSource } from "../playback/follow-playback";
@@ -148,6 +154,16 @@ function chooseBib(player: number, colour: string): void {
   select.dispatchEvent(new Event("change"));
 }
 
+function nameInputs(): HTMLInputElement[] {
+  return [...root.querySelectorAll<HTMLInputElement>(".player-name-input")];
+}
+
+function typeName(player: number, text: string): void {
+  const input = nameInputs()[player]!;
+  input.value = text;
+  input.dispatchEvent(new Event("input"));
+}
+
 function texts(selector: string): string[] {
   return [...root.querySelectorAll<HTMLElement>(selector)].map((element) => element.textContent ?? "");
 }
@@ -271,7 +287,7 @@ describe("the ready screen", () => {
     click("button.primary", it_.start);
     await settle();
     engine.emitRoundEvent(roundEventSamples.finished[0]!);
-    click("button.secondary", it_.settings);
+    click("button.secondary", it_.changePlayers);
     const checked = root.querySelector<HTMLInputElement>("input[name=players]:checked");
     expect(checked?.value).toBe("2");
   });
@@ -322,7 +338,7 @@ describe("the ready screen", () => {
     click("button.primary", it_.start);
     await settle();
     engine.emitRoundEvent(roundEventSamples.finished[0]!);
-    click("button.secondary", it_.settings);
+    click("button.secondary", it_.changePlayers);
     const checked = root.querySelector<HTMLInputElement>("input[name=identification]:checked");
     expect(checked?.value).toBe("bibs");
     expect(bibSelects().map((select) => select.value)).toEqual(["red", "orange", "yellow", "green"]);
@@ -420,7 +436,7 @@ describe("the mirror switch", () => {
     const started = engine.calls.at(-1);
     expect(started?.command === "start_round" && started.request.settings).toBeUndefined();
     engine.emitRoundEvent(roundEventSamples.finished[0]!);
-    click("button.secondary", it_.settings);
+    click("button.secondary", it_.changePlayers);
     expect(mirrorSwitch().checked).toBe(false);
   });
 
@@ -775,9 +791,10 @@ describe("the results screen", () => {
       roundEventSamples.finished[1]!,
     ]);
     expect(texts(".final-score")).toEqual(["340", "210"]);
-    expect(texts(".player-name")).toEqual([
-      `${it_.place(1)}${it_.player(2)}`,
-      `${it_.place(2)}${it_.player(1)}`,
+    expect(texts(".player-name")).toEqual([`🥇${it_.player(2)}`, `🥈${it_.player(1)}`]);
+    expect([...root.querySelectorAll(".place")].map((place) => place.getAttribute("aria-label"))).toEqual([
+      it_.place(1),
+      it_.place(2),
     ]);
     expect($(".result-card").classList.contains("first-place")).toBe(true);
   });
@@ -793,10 +810,263 @@ describe("the results screen", () => {
   it("goes back to the settings or to a new video", async () => {
     await toRound();
     engine.emitRoundEvent(roundEventSamples.finished[0]!);
-    click("button.secondary", it_.settings);
+    click("button.secondary", it_.changePlayers);
     expect(root.dataset.screen).toBe("ready");
     click("button.secondary", it_.newVideo);
     await settle();
     expect(root.dataset.screen).toBe("home");
+  });
+});
+
+function finishedWith(scores: readonly number[], bestStreak = 0): RoundEvent {
+  return {
+    type: "finished",
+    scorecards: scores.map((score, player) => ({ player, score, streak: 0, bestStreak })),
+  };
+}
+
+describe("player names", () => {
+  it("offers a name field for each player who dances, in their colour, named after them", async () => {
+    await toReady();
+    expect(visibleText(".lineup legend")).toBe(it_.playerNamesLegend);
+    expect(visibleText(".lineup .hint")).toBe(it_.playerNamesHint);
+    const rows = [...root.querySelectorAll<HTMLElement>(".player-row")];
+    expect(rows.map((row) => row.hidden)).toEqual([false, true, true, true]);
+    choosePlayers(3);
+    expect(rows.map((row) => row.hidden)).toEqual([false, false, false, true]);
+    expect(nameInputs().map((input) => input.placeholder)).toEqual([1, 2, 3, 4].map(it_.player));
+    expect(nameInputs().map((input) => input.getAttribute("aria-label"))).toEqual(
+      [1, 2, 3, 4].map(it_.playerNameLabel),
+    );
+    expect(nameInputs().every((input) => input.value === "")).toBe(true);
+    expect(rows.map((row) => row.style.getPropertyValue("--player-color"))).toEqual([...PLAYER_COLORS]);
+  });
+
+  it("colours each name with the player's bib when they are told apart by bib", async () => {
+    await toReady();
+    choosePlayers(2);
+    chooseIdentification("bibs");
+    chooseBib(0, "green");
+    const rows = [...root.querySelectorAll<HTMLElement>(".player-row")];
+    expect(rows.slice(0, 2).map((row) => row.style.getPropertyValue("--player-color"))).toEqual([
+      BIB_COLORS.green,
+      BIB_COLORS.blue,
+    ]);
+    expect(bibSelects()[0]!.getAttribute("aria-label")).toBe(it_.bibLabel(1));
+    chooseIdentification("zones");
+    expect(rows[0]!.style.getPropertyValue("--player-color")).toBe(PLAYER_COLORS[0]);
+  });
+
+  it("cuts a name that gets too long while it is typed", async () => {
+    await toReady();
+    typeName(0, "Annabella Margherita Rossi");
+    // The space after the twentieth letter stays: the name drops it.
+    expect(nameInputs()[0]!.value).toBe("Annabella Margherita ");
+    typeName(0, "Anna ");
+    expect(nameInputs()[0]!.value).toBe("Anna ");
+  });
+
+  it("shows the names on the players' lanes, and the default for a player without one", async () => {
+    await toReady();
+    choosePlayers(2);
+    typeName(0, "  Anna  ");
+    click("button.primary", it_.start);
+    await settle();
+    expect(texts(".hud-name")).toEqual(["Anna", it_.player(2)]);
+    expect([...root.querySelectorAll(".player-hud")].map((hud) => hud.classList.contains("named"))).toEqual([
+      true,
+      false,
+    ]);
+  });
+
+  it("names a single player only when the teacher typed a name", async () => {
+    await toReady();
+    typeName(0, "Leo 🦁");
+    click("button.primary", it_.start);
+    await settle();
+    expect($(".hud-name").textContent).toBe("Leo 🦁");
+    expect($(".player-hud").classList.contains("named")).toBe(true);
+    engine.emitRoundEvent(finishedWith([120]));
+    expect(texts(".player-label")).toEqual(["Leo 🦁"]);
+  });
+
+  it("shows the names on the results and keeps them for the next round", async () => {
+    await toReady();
+    choosePlayers(2);
+    typeName(0, "Anna");
+    typeName(1, "Luca");
+    click("button.primary", it_.start);
+    await settle();
+    engine.emitRoundEvent(finishedWith([210, 340]));
+    expect(texts(".player-label")).toEqual(["Luca", "Anna"]);
+    click("button.secondary", it_.changePlayers);
+    expect(nameInputs().slice(0, 2).map((input) => input.value)).toEqual(["Anna", "Luca"]);
+  });
+
+  it("explains a name that is too long", async () => {
+    await toReady();
+    nameInputs()[0]!.value = "x".repeat(21);
+    click("button.primary", it_.start);
+    await settle();
+    expect(root.dataset.screen).toBe("ready");
+    expect(visibleText(".error")).toBe(it_.errors.nameTooLong);
+  });
+
+  it("keeps the names out of the engine and of the browser's storage", async () => {
+    localStorage.clear();
+    await toReady();
+    choosePlayers(2);
+    typeName(0, "Anna");
+    typeName(1, "Luca");
+    click("button.primary", it_.start);
+    await settle();
+    engine.emitRoundEvent(finishedWith([10, 20]));
+    expect(JSON.stringify(engine.calls)).not.toMatch(/Anna|Luca/);
+    expect(localStorage.length).toBe(0);
+  });
+
+  it("shows a name as text, never as markup", async () => {
+    await toReady();
+    typeName(0, "<b>Leo</b>");
+    click("button.primary", it_.start);
+    await settle();
+    expect($(".hud-name").textContent).toBe("<b>Leo</b>");
+    expect(root.querySelector(".hud-name b")).toBeNull();
+  });
+});
+
+describe("judgement and streak effects", () => {
+  it("makes the emoji smaller as the lanes get narrower", async () => {
+    for (const [players, size] of [
+      [1, "large"],
+      [2, "large"],
+      [3, "medium"],
+      [4, "small"],
+    ] as const) {
+      create();
+      await toRound(players);
+      expect($(".lanes").dataset.judgementSize, String(players)).toBe(size);
+    }
+  });
+
+  it("names the judgement of each emoji in the teacher's language", async () => {
+    await toRound();
+    engine.emitRoundEvent(judged("perfect", 100, 1));
+    expect($(".judgement").getAttribute("aria-label")).toBe(it_.levels.perfect);
+  });
+
+  it("grows the streak's flame at each streak milestone", async () => {
+    await toRound();
+    const hud = $(".player-hud");
+    expect(hud.dataset.streakTier).toBe("0");
+    engine.emitRoundEvent(judged("good", 70, 4));
+    expect(hud.dataset.streakTier).toBe("0");
+    expect($(".streak-flame").classList.contains("grow")).toBe(false);
+    engine.emitRoundEvent(judged("good", 140, 5));
+    expect(hud.dataset.streakTier).toBe("1");
+    expect($(".streak-flame").classList.contains("grow")).toBe(true);
+    engine.emitRoundEvent(judged("perfect", 240, 10));
+    expect(hud.dataset.streakTier).toBe("2");
+    engine.emitRoundEvent(judged("perfect", 340, 20));
+    expect(hud.dataset.streakTier).toBe("3");
+    expect(visibleText(".streak")).toBe("🔥 20");
+    engine.emitRoundEvent(judged("miss", 340, 0));
+    expect(hud.dataset.streakTier).toBe("0");
+    expect(visibleText(".streak")).toBe("");
+  });
+
+  it("bursts once when a streak milestone is reached, and not again while it lasts", async () => {
+    await toRound();
+    engine.emitRoundEvent(judged("good", 70, 4));
+    expect(root.querySelectorAll(".streak-burst")).toHaveLength(0);
+    engine.emitRoundEvent(judged("good", 140, 5));
+    const bursts = [...root.querySelectorAll<HTMLElement>(".streak-burst")];
+    expect(bursts.map((burst) => burst.dataset.milestone)).toEqual(["5"]);
+    expect(bursts[0]!.getAttribute("aria-hidden")).toBe("true");
+    engine.emitRoundEvent(judged("good", 210, 6));
+    expect(root.querySelectorAll(".streak-burst")).toHaveLength(1);
+    bursts[0]!.dispatchEvent(new Event("animationend"));
+    expect(root.querySelectorAll(".streak-burst")).toHaveLength(0);
+  });
+
+  it("keeps a single burst on screen when milestones come quickly", async () => {
+    await toRound();
+    engine.emitRoundEvents([judged("good", 70, 5), judged("good", 140, 10)]);
+    expect(
+      [...root.querySelectorAll<HTMLElement>(".streak-burst")].map((burst) => burst.dataset.milestone),
+    ).toEqual(["10"]);
+  });
+
+  it("bursts on the lane of the player who reached the milestone", async () => {
+    await toRound(2);
+    engine.emitRoundEvents([judged("good", 70, 5, 1), judged("miss", 0, 0, 0)]);
+    const lanes = [...root.querySelectorAll(".player-lane")];
+    expect(lanes[0]!.querySelectorAll(".streak-burst")).toHaveLength(0);
+    expect(lanes[1]!.querySelectorAll(".streak-burst")).toHaveLength(1);
+  });
+});
+
+describe("the winner and fun titles", () => {
+  it("announces the winner of several players by name", async () => {
+    await toReady();
+    choosePlayers(3);
+    typeName(1, "Luca");
+    click("button.primary", it_.start);
+    await settle();
+    engine.emitRoundEvent(finishedWith([100, 500, 300]));
+    expect(visibleText(".winner")).toBe(`${WINNER_EMOJI} ${it_.winner("Luca")}`);
+    const cards = [...root.querySelectorAll(".result-card")];
+    expect(cards.map((card) => card.classList.contains("first-place"))).toEqual([true, false, false]);
+  });
+
+  it("announces a tie with every player who shares the win", async () => {
+    await toRound(3);
+    engine.emitRoundEvent(finishedWith([400, 100, 400]));
+    expect(visibleText(".winner")).toBe(
+      `${WINNER_EMOJI} ${it_.tie([it_.player(1), it_.player(3)])}`,
+    );
+    const cards = [...root.querySelectorAll(".result-card")];
+    expect(cards.map((card) => card.classList.contains("first-place"))).toEqual([true, true, false]);
+    // Two players share the first place, so the next one is third.
+    expect(texts(".place")).toEqual(["🥇", "🥇", "🥉"]);
+  });
+
+  it("announces no winner for a single player", async () => {
+    await toRound();
+    engine.emitRoundEvent(finishedWith([300]));
+    expect(root.querySelector(".winner")).toBeNull();
+    expect(root.querySelector(".first-place")).toBeNull();
+  });
+
+  it("gives four players a place each, with a number instead of a medal for the fourth", async () => {
+    await toRound(4);
+    engine.emitRoundEvent(finishedWith([400, 300, 200, 100]));
+    expect(texts(".place")).toEqual(["🥇", "🥈", "🥉", it_.place(4)]);
+    expect($(".result-cards").dataset.players).toBe("4");
+  });
+
+  it("gives each player a fun title from their own moves", async () => {
+    await toRound();
+    engine.emitRoundEvents([
+      { type: "countdownFinished" },
+      judged("perfect", 100, 1),
+      judged("perfect", 200, 2),
+      judged("miss", 200, 0),
+      finishedWith([200], 2),
+    ]);
+    expect(visibleText(".fun-title")).toBe(`${FUN_TITLE_EMOJI.rhythmStar} ${it_.funTitles.rhythmStar}`);
+  });
+
+  it("praises a player who was never judged for warming up", async () => {
+    await toRound();
+    engine.emitRoundEvent(finishedWith([0]));
+    expect($(".fun-title").classList.contains("fun-title-warmedUp")).toBe(true);
+  });
+
+  it("names each level of the breakdown in the teacher's language", async () => {
+    await toRound();
+    engine.emitRoundEvent(finishedWith([0]));
+    expect($(".count-miss").title).toBe(it_.levels.miss);
+    expect($(".count-miss .count-emoji").getAttribute("aria-label")).toBe(it_.levels.miss);
   });
 });

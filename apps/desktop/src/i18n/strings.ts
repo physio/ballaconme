@@ -3,7 +3,9 @@
  * Emoji are not here: they live in `feedback/emoji.ts`.
  */
 
-import { ERROR_CODES, type BibColour, type ErrorCode } from "../ipc/contract";
+import { ERROR_CODES, type BibColour, type ErrorCode, type Judgement } from "../ipc/contract";
+import type { FunTitle } from "../round/fun-title";
+import { MAX_PLAYER_NAME_LENGTH } from "../round/player-name";
 
 /** The languages of the UI. */
 export const LANGUAGES = ["it", "en"] as const;
@@ -15,7 +17,7 @@ export type Language = (typeof LANGUAGES)[number];
 export const DEFAULT_LANGUAGE: Language = "it";
 
 /** Problems the UI finds by itself, before asking the engine. */
-export const LOCAL_ERROR_CODES = ["emptyUrl", "trimText"] as const;
+export const LOCAL_ERROR_CODES = ["emptyUrl", "trimText", "nameTooLong"] as const;
 
 /** What went wrong, as the UI explains it: an engine error code or a local one. */
 export type UiErrorCode = ErrorCode | (typeof LOCAL_ERROR_CODES)[number];
@@ -80,6 +82,10 @@ export interface Strings {
   readonly byBib: string;
   readonly bibsHint: string;
   readonly bibColours: Readonly<Record<BibColour, string>>;
+  readonly playerNamesLegend: string;
+  readonly playerNamesHint: string;
+  readonly playerNameLabel: (number: number) => string;
+  readonly bibLabel: (number: number) => string;
   readonly start: string;
   readonly startingRound: string;
   readonly roundStopped: string;
@@ -104,7 +110,13 @@ export interface Strings {
   readonly points: string;
   readonly bestStreak: string;
   readonly playAgain: string;
-  readonly settings: string;
+  readonly changePlayers: string;
+  /** The winner of a round of several players. */
+  readonly winner: (name: string) => string;
+  /** The players who share the win. */
+  readonly tie: (names: readonly string[]) => string;
+  readonly levels: Readonly<Record<Judgement, string>>;
+  readonly funTitles: Readonly<Record<FunTitle, string>>;
 
   readonly errors: Readonly<Record<UiErrorCode, string>>;
 }
@@ -174,6 +186,11 @@ const italian: Strings = {
     green: "Verde",
     blue: "Blu",
   },
+  playerNamesLegend: "Chi balla?",
+  playerNamesHint:
+    "Un nome o un soprannome, se volete. Resta solo su questo computer e si cancella quando chiudete il gioco.",
+  playerNameLabel: (number) => `Nome del giocatore ${number}`,
+  bibLabel: (number) => `Pettorina del giocatore ${number}`,
   start: "Si balla!",
   startingRound: "Accendo la webcam…",
   roundStopped: "Partita interrotta.",
@@ -198,7 +215,19 @@ const italian: Strings = {
   points: "punti",
   bestStreak: "Serie migliore",
   playAgain: "Balla ancora",
-  settings: "Impostazioni",
+  changePlayers: "Cambia giocatori",
+  winner: (name) => `Vince ${name}!`,
+  tie: (names) => `Pari merito: ${listOf(names, "it-IT")}!`,
+  levels: { perfect: "Perfetto", good: "Bene", ok: "Ok", miss: "Mancato" },
+  funTitles: {
+    flawless: "Nessuna mossa persa",
+    onFire: "Serie infuocata",
+    rhythmStar: "Stella del ritmo",
+    smoothMover: "Che stile!",
+    stepByStep: "Passo dopo passo",
+    fullOfEnergy: "Energia da vendere",
+    warmedUp: "Riscaldamento fatto!",
+  },
 
   errors: {
     notImplemented: "Questa parte del gioco non è ancora pronta.",
@@ -229,6 +258,7 @@ const italian: Strings = {
     internal: "C'è stato un errore imprevisto. Riprova.",
     emptyUrl: "Incolla prima l'indirizzo di un video.",
     trimText: "Scrivi i tempi come 1:30 oppure in secondi, come 90.",
+    nameTooLong: `Un nome è troppo lungo: al massimo ${MAX_PLAYER_NAME_LENGTH} caratteri.`,
   },
 };
 
@@ -297,6 +327,11 @@ const english: Strings = {
     green: "Green",
     blue: "Blue",
   },
+  playerNamesLegend: "Who's dancing?",
+  playerNamesHint:
+    "A name or a nickname, if you like. It stays on this computer only and is forgotten when the game closes.",
+  playerNameLabel: (number) => `Name of player ${number}`,
+  bibLabel: (number) => `Bib of player ${number}`,
   start: "Let's dance!",
   startingRound: "Turning the webcam on…",
   roundStopped: "Round stopped.",
@@ -321,7 +356,19 @@ const english: Strings = {
   points: "points",
   bestStreak: "Best streak",
   playAgain: "Dance again",
-  settings: "Settings",
+  changePlayers: "Change players",
+  winner: (name) => `${name} wins!`,
+  tie: (names) => `A tie: ${listOf(names, "en-GB")}!`,
+  levels: { perfect: "Perfect", good: "Good", ok: "OK", miss: "Miss" },
+  funTitles: {
+    flawless: "Not a move missed",
+    onFire: "On fire",
+    rhythmStar: "Rhythm star",
+    smoothMover: "Smooth mover",
+    stepByStep: "Step by step",
+    fullOfEnergy: "Full of energy",
+    warmedUp: "Warmed up!",
+  },
 
   errors: {
     notImplemented: "This part of the game is not ready yet.",
@@ -352,10 +399,16 @@ const english: Strings = {
     internal: "Something unexpected went wrong. Try again.",
     emptyUrl: "Paste the address of a video first.",
     trimText: "Write times like 1:30, or in seconds, like 90.",
+    nameTooLong: `A name is too long: ${MAX_PLAYER_NAME_LENGTH} characters at most.`,
   },
 };
 
 const STRINGS: Readonly<Record<Language, Strings>> = { it: italian, en: english };
+
+/** `names` as a list in `locale`: "Anna, Luca e Sara". */
+function listOf(names: readonly string[], locale: string): string {
+  return new Intl.ListFormat(locale, { style: "long", type: "conjunction" }).format(names);
+}
 
 /** The English ordinal suffix of `place`: 1st, 2nd, 3rd, 4th, 11th, 21st… */
 function englishOrdinal(place: number): string {

@@ -156,3 +156,16 @@ describe("playerCount", () => {
     expect(playerCount(Number.POSITIVE_INFINITY)).toBe(1);
   });
 });
+
+describe("player names in the round choice", () => {
+  it("start with nobody named, for every possible player", () => {
+    expect(DEFAULT_ROUND_CHOICE.names).toEqual(["", "", "", ""]);
+  });
+
+  it("are never part of the start_round request", () => {
+    const names = ["Anna", "Luca", "", ""];
+    const request = startRoundRequest({ ...DEFAULT_ROUND_CHOICE, players: 2, names });
+    expect(request).toEqual({ players: 2 });
+    expect(JSON.stringify(request)).not.toContain("Anna");
+  });
+});

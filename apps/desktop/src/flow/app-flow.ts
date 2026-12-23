@@ -23,6 +23,7 @@ import {
   type PlayerView,
   type RoundState,
 } from "../round/round-state";
+import { playerNames, type PlayerName } from "../round/player-name";
 import { DEFAULT_ROUND_CHOICE, startRoundRequest, type RoundChoice } from "./round-choice";
 
 /** What the flow needs from the `<video>` element. */
@@ -77,6 +78,8 @@ export type Screen =
       /** The answer of `start_round`, or `null` until it comes. */
       readonly started: RoundStarted | null;
       readonly round: RoundState;
+      /** Each player's name, by player index, or `null` for a player without one. */
+      readonly names: readonly (PlayerName | null)[];
       /** Whether the video could not start by itself and waits for a click. */
       readonly needsTap: boolean;
       readonly stopping: boolean;
@@ -87,6 +90,8 @@ export type Screen =
       readonly players: readonly PlayerView[];
       /** The bib colour of each player, or `null` when they were told apart by zone. */
       readonly bibs: readonly BibColour[] | null;
+      /** Each player's name, by player index, or `null` for a player without one. */
+      readonly names: readonly (PlayerName | null)[];
     };
 
 /** The name of a screen. */
@@ -126,6 +131,11 @@ export class AppFlow {
   private current: Screen = { name: "home", url: "", error: null };
   /** Changes with each preparation, round and new video, so that late answers are ignored. */
   private generation = 0;
+  /**
+   * The choices of the last round started, so that the next video starts with the same players,
+   * names and camera. Kept in memory only, while the app is open.
+   */
+  private lastChoice: RoundChoice = DEFAULT_ROUND_CHOICE;
 
   constructor(options: AppFlowOptions) {
     this.engine = options.engine;
@@ -190,7 +200,7 @@ export class AppFlow {
       this.video.load(this.videoSource(prepared));
       this.show({
         name: "ready",
-        setup: { prepared, cameras: null, choice: DEFAULT_ROUND_CHOICE },
+        setup: { prepared, cameras: null, choice: this.choiceForNewVideo() },
         camerasLoading: true,
         selecting: null,
         savingMirroring: null,
@@ -205,6 +215,11 @@ export class AppFlow {
       const code = errorCode(reason);
       this.show({ name: "home", url: trimmed, error: code === "cancelled" ? null : code });
     }
+  }
+
+  /** The choices a newly prepared video starts with: the last round's, without its dance trim. */
+  private choiceForNewVideo(): RoundChoice {
+    return { ...this.lastChoice, trimStart: "", trimEnd: "" };
   }
 
   /** Cancels the preparation in progress. */
@@ -351,18 +366,20 @@ export class AppFlow {
     }
     const setup: Setup = { ...from.setup, choice };
     const request = startRoundRequest(choice);
-    if (request === undefined) {
+    const names = request && playerNames(choice.names, request.players ?? 1);
+    if (request === undefined || names === undefined) {
       this.show({
         name: "ready",
         setup,
         camerasLoading: false,
         selecting: null,
         savingMirroring: null,
-        error: "trimText",
+        error: request === undefined ? "trimText" : "nameTooLong",
         stopped: false,
       });
       return;
     }
+    this.lastChoice = choice;
     const generation = this.nextGeneration();
     this.video.rewind();
     this.show({
@@ -370,6 +387,7 @@ export class AppFlow {
       setup,
       started: null,
       round: initialRoundState(request.players, request.bibs ?? null),
+      names,
       needsTap: false,
       stopping: false,
     });
@@ -412,7 +430,13 @@ export class AppFlow {
       case "finished":
         this.nextGeneration();
         this.video.pause();
-        this.show({ name: "results", setup: screen.setup, players: round.players, bibs: round.bibs });
+        this.show({
+          name: "results",
+          setup: screen.setup,
+          players: round.players,
+          bibs: round.bibs,
+          names: screen.names,
+        });
         return;
       case "stopped":
         this.nextGeneration();

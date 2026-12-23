@@ -167,10 +167,14 @@ export class AppView {
       case "results": {
         const view = new ResultsView(strings, screen, {
           playAgain: () => void flow.playAgain(),
-          settings: () => flow.openSettings(),
+          changePlayers: () => flow.openSettings(),
           newVideo: () => void flow.newVideo(),
         });
-        return { name: screen.name, root: view.root, update: () => undefined };
+        return {
+          name: screen.name,
+          root: view.root,
+          update: () => undefined,
+        };
       }
     }
   }

@@ -1,7 +1,7 @@
 import { describe, expect, it } from "vitest";
 
 import { initialRoundState, type PlayerView } from "./round-state";
-import { rankPlayers } from "./ranking";
+import { rankPlayers, winners } from "./ranking";
 
 function withScores(scores: readonly number[]): PlayerView[] {
   const fresh = initialRoundState(scores.length).players;
@@ -52,5 +52,24 @@ describe("rankPlayers", () => {
     const ranked = rankPlayers(players);
     expect(ranked[0]!.player).toBe(players[1]);
     expect(ranked[1]!.player).toBe(players[0]);
+  });
+});
+
+describe("winners", () => {
+  it("is the player with the best score", () => {
+    expect(winners(withScores([300, 900, 100]))).toEqual([1]);
+  });
+
+  it("is every player sharing the best score, player 1 first", () => {
+    expect(winners(withScores([700, 200, 700, 700]))).toEqual([0, 2, 3]);
+  });
+
+  it("is everybody when nobody scored", () => {
+    expect(winners(withScores([0, 0]))).toEqual([0, 1]);
+  });
+
+  it("is nobody with a single player or none", () => {
+    expect(winners(withScores([500]))).toEqual([]);
+    expect(winners([])).toEqual([]);
   });
 });

@@ -5,6 +5,8 @@
  * With several players the screen is split into as many lanes as players, from left to right
  * as the players see it: each player's score, streak and emoji stand in the lane above where
  * they dance. During the countdown the lanes are marked, so that players can take their places.
+ * The emoji get smaller as the lanes get narrower, so that they never cover the dancer, and a
+ * long streak makes the player's HUD glow and burst (see `feedback/streak.ts`).
  *
  * Along the bottom edge, below the lanes, a progress bar shows how far the video has played and
  * where its dance segments are. It follows the `<video>` element itself, frame by frame.
@@ -13,13 +15,15 @@
  */
 
 import type { BibColour, DanceSegment, RoundStarted } from "../ipc/contract";
-import { STREAK_EMOJI } from "../feedback/emoji";
+import { STREAK_EMOJI, judgementSize } from "../feedback/emoji";
+import { reachedStreakMilestone, streakTier } from "../feedback/streak";
 import type { Strings } from "../i18n/strings";
 import type { Screen } from "../flow/app-flow";
 import { drawSkeletons, frameAspectOf, personColor, type SkeletonCanvas } from "../overlay/skeleton";
 import { followPlayback, type ProgressSource } from "../playback/follow-playback";
 import { playbackProgress, progressSpans } from "../playback/playback-progress";
 import { summarizeLatency } from "../round/latency";
+import { playerLabel, type PlayerName } from "../round/player-name";
 import type { PlayerView, RoundState } from "../round/round-state";
 import { button, el, setMessage } from "./dom";
 import { ProgressBar } from "./progress-bar";
@@ -35,35 +39,81 @@ export interface RoundActions {
 /** Schedules `draw` before the next repaint, like `requestAnimationFrame`. */
 export type FrameScheduler = (draw: () => void) => void;
 
-/** One player's name, score and streak. The name shows only with several players. */
+/**
+ * One player's name, score and streak. The name shows with several players, or when the teacher
+ * typed one. The streak's 🔥 grows with the streak tier, and the HUD bursts at each streak
+ * milestone.
+ */
 class PlayerHud {
   readonly root = el("div", "player-hud");
   private readonly score = el("div", "score", "0");
   private readonly streak = el("div", "streak");
+  private readonly flame = el("span", "streak-flame", STREAK_EMOJI);
+  private readonly streakCount = el("span", "streak-count");
+  private burst: HTMLElement | undefined;
   private shown: PlayerView | undefined;
 
-  constructor(index: number, strings: Strings, color: string) {
+  constructor(label: string, named: boolean, color: string) {
     this.root.style.setProperty("--player-color", color);
-    this.root.append(el("div", "hud-name", strings.player(index + 1)), this.score, this.streak);
+    this.root.classList.toggle("named", named);
+    this.root.dataset.streakTier = "0";
+    const name = el("div", "hud-name", label);
+    name.title = label;
+    this.streak.append(this.flame, " ", this.streakCount);
+    this.streak.hidden = true;
+    this.root.append(name, this.score, this.streak);
   }
 
   update(player: PlayerView): void {
     if (this.shown === player) {
       return;
     }
+    const previous = this.shown?.scorecard;
     const { score, streak } = player.scorecard;
-    if (this.shown?.scorecard.score !== score) {
+    if (previous?.score !== score) {
       this.score.textContent = String(score);
-      if (this.shown !== undefined) {
-        this.score.classList.remove("bump");
-        // Reading the layout restarts the animation when the class comes back.
-        void this.score.offsetWidth;
-        this.score.classList.add("bump");
+      if (previous !== undefined) {
+        restartAnimation(this.score, "bump");
       }
     }
-    setMessage(this.streak, streak > 1 ? `${STREAK_EMOJI} ${streak}` : "");
+    if (previous?.streak !== streak) {
+      this.showStreak(streak, previous?.streak);
+    }
     this.shown = player;
   }
+
+  private showStreak(streak: number, previous: number | undefined): void {
+    this.streak.hidden = streak <= 1;
+    this.streakCount.textContent = String(streak);
+    const tier = String(streakTier(streak));
+    if (this.root.dataset.streakTier !== tier) {
+      this.root.dataset.streakTier = tier;
+      restartAnimation(this.flame, "grow");
+    }
+    const milestone = previous === undefined ? null : reachedStreakMilestone(previous, streak);
+    if (milestone !== null) {
+      this.celebrate(milestone);
+    }
+  }
+
+  /** A glowing ring behind the HUD, gone once it has played. */
+  private celebrate(milestone: number): void {
+    this.burst?.remove();
+    const burst = el("div", "streak-burst");
+    burst.dataset.milestone = String(milestone);
+    burst.setAttribute("aria-hidden", "true");
+    burst.addEventListener("animationend", () => burst.remove());
+    this.burst = burst;
+    this.root.append(burst);
+  }
+}
+
+/** Plays the CSS animation of `className` on `element` again, from the start. */
+function restartAnimation(element: HTMLElement, className: string): void {
+  element.classList.remove(className);
+  // Reading the layout restarts the animation when the class comes back.
+  void element.offsetWidth;
+  element.classList.add(className);
 }
 
 /** One player's judgement emoji. */
@@ -71,7 +121,10 @@ class FeedbackSlot {
   readonly root = el("div", "feedback-slot");
   private shownId = 0;
 
-  constructor(color: string) {
+  constructor(
+    color: string,
+    private readonly strings: Strings,
+  ) {
     this.root.style.setProperty("--player-color", color);
   }
 
@@ -86,7 +139,7 @@ class FeedbackSlot {
       emoji.classList.add("miss-run");
     }
     emoji.setAttribute("role", "img");
-    emoji.setAttribute("aria-label", feedback.judgement);
+    emoji.setAttribute("aria-label", this.strings.levels[feedback.judgement]);
     this.root.replaceChildren(emoji);
   }
 }
@@ -97,9 +150,9 @@ class PlayerLane {
   private readonly hud: PlayerHud;
   private readonly feedback: FeedbackSlot;
 
-  constructor(index: number, strings: Strings, color: string) {
-    this.hud = new PlayerHud(index, strings, color);
-    this.feedback = new FeedbackSlot(color);
+  constructor(label: string, named: boolean, strings: Strings, color: string) {
+    this.hud = new PlayerHud(label, named, color);
+    this.feedback = new FeedbackSlot(color, strings);
     this.root.append(this.hud.root, this.feedback.root);
   }
 
@@ -134,6 +187,8 @@ export class RoundView {
   private spansDurationSecs = Number.NaN;
   private shown: RoundState | undefined;
   private shownStarted: RoundStarted | null = null;
+  /** Each player's name, by player index, or `null` for a player without one. */
+  private names: readonly (PlayerName | null)[] = [];
   private frameAspect = frameAspectOf(null);
   private drawPending = false;
 
@@ -199,6 +254,7 @@ export class RoundView {
     if (Number.isNaN(this.spansDurationSecs)) {
       this.updateProgress();
     }
+    this.names = screen.names;
     if (round.players !== previous?.players) {
       this.updatePlayers(round.players, round.bibs);
     }
@@ -247,12 +303,15 @@ export class RoundView {
     if (this.playerLanes.length < players.length) {
       while (this.playerLanes.length < players.length) {
         const index = this.playerLanes.length;
-        const lane = new PlayerLane(index, this.strings, personColor(index, bibs));
+        const name = this.names[index] ?? null;
+        const label = playerLabel(name, this.strings.player(index + 1));
+        const lane = new PlayerLane(label, name !== null, this.strings, personColor(index, bibs));
         this.playerLanes.push(lane);
         this.lanes.append(lane.root);
       }
       const count = String(this.playerLanes.length);
       this.lanes.dataset.players = count;
+      this.lanes.dataset.judgementSize = judgementSize(this.playerLanes.length);
       this.lanes.style.setProperty("--players", count);
       this.zoneGuides.style.setProperty("--players", count);
       this.zoneGuides.replaceChildren(

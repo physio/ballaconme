@@ -28,6 +28,12 @@ export interface RoundChoice {
    * which the first `players` are used when the players are told apart by bib.
    */
   readonly bibs: readonly BibColour[];
+  /**
+   * The player name typed for each possible player, from player 1: `MAX_PLAYERS` texts, of which
+   * the first `players` are used; `""` for a player without one. Kept in memory only, and never
+   * part of the `start_round` request.
+   */
+  readonly names: readonly string[];
   /** The dance trim start as typed (`m:ss`, `h:mm:ss` or seconds), or `""`. */
   readonly trimStart: string;
   /** The dance trim end as typed, or `""`. */
@@ -40,6 +46,7 @@ export const DEFAULT_ROUND_CHOICE: RoundChoice = {
   players: 1,
   identification: "zones",
   bibs: ["red", "blue", "yellow", "green"],
+  names: ["", "", "", ""],
   trimStart: "",
   trimEnd: "",
 };
@@ -108,7 +115,10 @@ export function withBib(bibs: readonly BibColour[], index: number, colour: BibCo
   return valid.map((bib, at) => (at === index ? colour : bib === colour ? previous : bib));
 }
 
-/** The `start_round` request for `choice`, or `undefined` when a typed time cannot be read. */
+/**
+ * The `start_round` request for `choice`, or `undefined` when a typed time cannot be read.
+ * Player names are never part of it: the engine knows players by number.
+ */
 export function startRoundRequest(choice: RoundChoice): StartRoundRequest | undefined {
   const startSecs = parseTime(choice.trimStart);
   const endSecs = parseTime(choice.trimEnd);
