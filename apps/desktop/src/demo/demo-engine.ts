@@ -196,6 +196,7 @@ export class DemoEngine implements Engine {
     round.onEvent({
       type: "livePoses",
       timestampSecs: null,
+      latencySecs: 0,
       people: wavingPeople(secs, round.cards.length),
     });
     if (ticks % 10 !== 0) {

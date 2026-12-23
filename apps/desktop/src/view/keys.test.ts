@@ -12,10 +12,17 @@ describe("roundKeyCommand", () => {
     expect(roundKeyCommand(key("Spacebar"))).toBe("togglePause");
   });
 
+  it("shows and hides the developer overlay on F3", () => {
+    expect(roundKeyCommand(key("F3"))).toBe("toggleDeveloperOverlay");
+    expect(roundKeyCommand(key("F3", { ctrlKey: true }))).toBeUndefined();
+    expect(roundKeyCommand(key("F3", { repeat: true }))).toBeUndefined();
+  });
+
   it("ignores other keys", () => {
     expect(roundKeyCommand(key("p"))).toBeUndefined();
     expect(roundKeyCommand(key("Enter"))).toBeUndefined();
     expect(roundKeyCommand(key(""))).toBeUndefined();
+    expect(roundKeyCommand(key("F2"))).toBeUndefined();
   });
 
   it("ignores modified and held-down presses", () => {

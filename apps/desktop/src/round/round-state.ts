@@ -25,6 +25,7 @@ import {
   type FeedbackOptions,
   type Random,
 } from "../feedback/emoji";
+import { NO_LATENCY, withLatency, type LatencyWindow } from "./latency";
 
 /**
  * Where the round is, as the UI sees it: `starting` until the first round event, then the
@@ -69,6 +70,8 @@ export interface RoundState {
   readonly camera: CameraStatus;
   /** The people of the last camera frame. */
   readonly people: readonly Person[];
+  /** The capture-to-pose latency of the last live poses, for the developer overlay. */
+  readonly latency: LatencyWindow;
   /** The round's moves once `start_round` answered, or `null` before. */
   readonly moveCount: number | null;
   /** The moves judged or skipped so far, each counted once however many players it judged. */
@@ -110,6 +113,7 @@ export function initialRoundState(players = 1, bibs: readonly BibColour[] | null
     bibs,
     camera: { kind: "ok" },
     people: [],
+    latency: NO_LATENCY,
     moveCount: null,
     movesDone: 0,
     lastMove: null,
@@ -229,7 +233,11 @@ export function reduceRound(
         players: withScorecards(state.players, event.scorecards),
       };
     case "livePoses":
-      return { ...state, people: event.people };
+      return {
+        ...state,
+        people: event.people,
+        latency: withLatency(state.latency, event.latencySecs),
+      };
     case "cameraStalled":
       return state.camera.kind === "failed" ? state : { ...state, camera: { kind: "stalled" } };
     case "cameraRecovered":

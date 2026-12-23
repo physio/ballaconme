@@ -213,6 +213,47 @@ fn drops_waiting_frames_and_always_estimates_the_newest_under_a_slow_estimator()
 }
 
 #[test]
+fn measures_the_capture_to_pose_latency_of_each_frame() {
+    let (open_gate, gate) = mpsc::channel();
+    let bench = Bench::with_estimator(FakeEstimator {
+        gate: Some(gate),
+        ..FakeEstimator::default()
+    });
+    assert_eq!(bench.pipeline.stats().latest_latency(), None);
+    assert_eq!(bench.pipeline.stats().worst_latency(), None);
+
+    // The first frame takes 30 ms from its capture to its poses, the second 10 ms.
+    for (sequence, captured_at, estimated_at) in [(0, 1_000, 1_030), (1, 1_100, 1_110)] {
+        bench.clock.set_millis(captured_at);
+        bench.capture(frame(sequence));
+        bench.clock.set_millis(estimated_at);
+        open_gate.send(()).unwrap();
+        bench.next_poses();
+    }
+    let stats = bench.pipeline.stats();
+    assert_eq!(stats.latest_latency(), Some(Duration::from_millis(10)));
+    assert_eq!(stats.worst_latency(), Some(Duration::from_millis(30)));
+}
+
+#[test]
+fn measures_no_latency_when_the_clock_seems_to_go_back() {
+    let (open_gate, gate) = mpsc::channel();
+    let bench = Bench::with_estimator(FakeEstimator {
+        gate: Some(gate),
+        ..FakeEstimator::default()
+    });
+    bench.clock.set_millis(2_000);
+    bench.capture(frame(0));
+    bench.clock.set_millis(1_000);
+    open_gate.send(()).unwrap();
+    bench.next_poses();
+    assert_eq!(
+        bench.pipeline.stats().latest_latency(),
+        Some(Duration::ZERO)
+    );
+}
+
+#[test]
 fn reports_a_stalled_camera_once_and_recovers() {
     let settings = LiveSettings::new(Duration::from_millis(50)).unwrap();
     let bench = Bench::start(FakeEstimator::default(), settings);

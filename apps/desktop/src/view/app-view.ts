@@ -19,6 +19,8 @@ interface ShownScreen {
   focus?(): void;
   /** Lets go of what the screen holds on to outside its elements. */
   dispose?(): void;
+  /** Shows or hides the developer overlay, on the screens that have one. */
+  setDeveloperOverlay?(shown: boolean): void;
 }
 
 /** What the view is made of. */
@@ -47,6 +49,8 @@ export class AppView {
   private readonly playback: ProgressSource;
   private strings: Strings;
   private shown: ShownScreen | undefined;
+  /** Whether the developer overlay is on, across rounds. Off by default. */
+  private developerOverlay = false;
 
   constructor(options: AppViewOptions) {
     this.root = options.root;
@@ -67,6 +71,12 @@ export class AppView {
   /** The language on show. */
   get language(): Language {
     return this.strings.language;
+  }
+
+  /** Turns the developer overlay on or off: the round screen shows the pose latency. */
+  toggleDeveloperOverlay(): void {
+    this.developerOverlay = !this.developerOverlay;
+    this.shown?.setDeveloperOverlay?.(this.developerOverlay);
   }
 
   /** Switches to `language` and draws the screen again. */
@@ -145,11 +155,13 @@ export class AppView {
           this.playback,
         );
         view.update(screen);
+        view.setDeveloperOverlay(this.developerOverlay);
         return {
           name: screen.name,
           root: view.root,
           update: (next) => next.name === "round" && view.update(next),
           dispose: () => view.dispose(),
+          setDeveloperOverlay: (shown) => view.setDeveloperOverlay(shown),
         };
       }
       case "results": {

@@ -94,6 +94,9 @@ export interface Strings {
   readonly tapToPlay: string;
   readonly cameraStalled: string;
   readonly cameraFailedHint: string;
+  /** The developer overlay: the capture-to-pose latency, in milliseconds. */
+  readonly developerLatency: (latestMs: number, meanMs: number, worstMs: number) => string;
+  readonly developerNoLatency: string;
 
   readonly resultsTitle: string;
   readonly player: (number: number) => string;
@@ -185,6 +188,9 @@ const italian: Strings = {
   tapToPlay: "▶ Fai partire il video",
   cameraStalled: "La webcam non risponde…",
   cameraFailedHint: "Premi Stop e riprova.",
+  developerLatency: (latestMs, meanMs, worstMs) =>
+    `Latenza posa ${latestMs} ms · media ${meanMs} · max ${worstMs}`,
+  developerNoLatency: "Latenza posa: nessuna posa",
 
   resultsTitle: "Che ballo!",
   player: (number) => `Giocatore ${number}`,
@@ -305,6 +311,9 @@ const english: Strings = {
   tapToPlay: "▶ Start the video",
   cameraStalled: "The webcam is not responding…",
   cameraFailedHint: "Press Stop and try again.",
+  developerLatency: (latestMs, meanMs, worstMs) =>
+    `Pose latency ${latestMs} ms · mean ${meanMs} · worst ${worstMs}`,
+  developerNoLatency: "Pose latency: no poses yet",
 
   resultsTitle: "What a dance!",
   player: (number) => `Player ${number}`,

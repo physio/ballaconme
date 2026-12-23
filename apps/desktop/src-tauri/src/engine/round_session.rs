@@ -2,9 +2,9 @@
 //! the UI.
 //!
 //! [`RoundSession`] does no I/O and starts no thread. The round runner feeds it the countdown
-//! time and the live pose pipeline's events, and the `report_playback` command feeds it the
-//! playback reports; it turns them into round events on the channel of `start_round`, in
-//! order, and stops sending after the round's last event.
+//! time, the live pose pipeline's events and regular ticks, and the `report_playback` command
+//! feeds it the playback reports; it turns them into round events on the channel of
+//! `start_round`, in order, and stops sending after the round's last event.
 
 use core::time::Duration;
 use std::sync::Arc;
@@ -35,6 +35,9 @@ pub struct RoundSession {
     live_poses_interval: Duration,
     last_live_poses: Option<MonotonicInstant>,
     camera: CameraState,
+    /// When the UI reported the end of the video, while the round waits for the poses captured
+    /// before it that are still in the live pose pipeline.
+    ending_since: Option<MonotonicInstant>,
     over: bool,
 }
 
@@ -59,6 +62,7 @@ impl RoundSession {
             live_poses_interval,
             last_live_poses: None,
             camera: CameraState::Filming,
+            ending_since: None,
             over: false,
         }
     }
@@ -81,6 +85,20 @@ impl RoundSession {
         self.send_round_events(events);
     }
 
+    /// Lets time pass: once the video has ended, ends the playback of the round when the
+    /// poses captured before the end have waited [`Round::MAX_JUDGING_DELAY`] without coming.
+    pub fn tick(&mut self) {
+        if let Some(since) = self.ending_since
+            && self
+                .clock
+                .now()
+                .checked_duration_since(since)
+                .is_some_and(|waited| waited >= Round::MAX_JUDGING_DELAY)
+        {
+            self.end_playback();
+        }
+    }
+
     /// Handles an event of the live pose pipeline.
     pub fn live_event(&mut self, event: LiveEvent) {
         match event {
@@ -100,17 +118,27 @@ impl RoundSession {
                 }
             }
         }
+        if self.ending_since.is_some() && self.camera != CameraState::Filming {
+            // No pose is coming any more.
+            self.end_playback();
+        }
     }
 
     /// Applies what the `<video>` element just did to the playback clock and the round. A
-    /// report that does not fit the round phase is ignored.
+    /// report that does not fit the round phase is ignored, and so is every report once the
+    /// video has ended.
+    ///
+    /// When the video ends, the round keeps taking the poses captured before the end that are
+    /// still in the live pose pipeline: it ends its playback once a frame captured after the
+    /// end comes out, or after [`Round::MAX_JUDGING_DELAY`] (see [`RoundSession::tick`]), or
+    /// at once when the camera is not filming.
     ///
     /// # Errors
     ///
     /// Returns `invalidRequest` when the report's position is negative or not finite.
     pub fn report_playback(&mut self, report: PlaybackReport) -> Result<(), IpcError> {
         let position = report.position()?;
-        if self.over {
+        if self.over || self.ending_since.is_some() {
             return Ok(());
         }
         let phase = self.round.phase();
@@ -138,14 +166,19 @@ impl RoundSession {
                 self.round.seek(position).unwrap_or_default()
             }
             PlaybackReport::Ended { .. } if started => {
-                self.clock.stop();
-                let mut events = if playing {
+                // The playback span ends now: frames captured before keep their timestamp.
+                self.clock.pause(position);
+                self.ending_since = Some(self.clock.now());
+                let events = if playing {
                     Vec::new()
                 } else {
                     self.round.resume().unwrap_or_default()
                 };
-                events.extend(self.round.end_playback().unwrap_or_default());
-                events
+                self.send_round_events(events);
+                if self.camera != CameraState::Filming {
+                    self.end_playback();
+                }
+                return Ok(());
             }
             _ => Vec::new(),
         };
@@ -164,9 +197,18 @@ impl RoundSession {
         self.end();
     }
 
-    /// Assigns the people in view to the players, feeds each player's pose to the round, and
-    /// sends the live poses, each person marked with their player, unless some were sent less
-    /// than the live poses interval before.
+    /// Ends the playback of the round, after the video ended: every move left is judged.
+    fn end_playback(&mut self) {
+        self.ending_since = None;
+        self.clock.stop();
+        let events = self.round.end_playback().unwrap_or_default();
+        self.send_round_events(events);
+    }
+
+    /// Assigns the people in view to the players, feeds each player's pose to the round, then
+    /// moves the round's pose watermark to the frame, which may judge moves. Sends the live
+    /// poses, each person marked with their player, unless some were sent less than the live
+    /// poses interval before, then the round events.
     fn live_poses(&mut self, live: &LivePoses) {
         if self.over || self.camera == CameraState::Failed {
             return;
@@ -175,29 +217,41 @@ impl RoundSession {
             self.camera = CameraState::Filming;
             self.send(RoundEventDto::CameraRecovered);
         }
+        let captured_at = live.captured_at();
+        let latency = self
+            .clock
+            .now()
+            .checked_duration_since(captured_at)
+            .unwrap_or_default();
         let assignment = self.identification.assign(live);
         for (player, person) in assignment.assigned() {
             if let Some(pose) = live.player_pose(person) {
                 self.round.add_player_pose(player, pose);
             }
         }
-        let captured_at = live.captured_at();
+        let judged = live.timestamp().map_or_else(Vec::new, |timestamp| {
+            self.round.advance_pose_watermark(timestamp)
+        });
         let due = self.last_live_poses.is_none_or(|last| {
             captured_at
                 .checked_duration_since(last)
                 .is_none_or(|since| since >= self.live_poses_interval)
         });
-        if !due {
-            return;
+        if due {
+            self.last_live_poses = Some(captured_at);
+            let people = live
+                .poses()
+                .iter()
+                .enumerate()
+                .map(|(person, pose)| PersonDto::new(pose, assignment.player_of(person)))
+                .collect();
+            self.send(RoundEventDto::live_poses(live.timestamp(), latency, people));
         }
-        self.last_live_poses = Some(captured_at);
-        let people = live
-            .poses()
-            .iter()
-            .enumerate()
-            .map(|(person, pose)| PersonDto::new(pose, assignment.player_of(person)))
-            .collect();
-        self.send(RoundEventDto::live_poses(live.timestamp(), people));
+        self.send_round_events(judged);
+        if self.ending_since.is_some_and(|end| captured_at >= end) {
+            // A frame captured after the end: every pose captured before it has come.
+            self.end_playback();
+        }
     }
 
     fn send_round_events(&mut self, events: Vec<RoundEvent>) {
@@ -226,6 +280,7 @@ impl RoundSession {
 
     fn end(&mut self) {
         self.over = true;
+        self.ending_since = None;
         self.clock.stop();
     }
 }
@@ -309,6 +364,15 @@ mod tests {
         }
 
         fn of_players(countdown_secs: u64, players: PlayerCount) -> Self {
+            Self::identifying(countdown_secs, players, zones(players))
+        }
+
+        /// A session of `players` told apart by `identification`.
+        fn identifying(
+            countdown_secs: u64,
+            players: PlayerCount,
+            identification: PlayerIdentification,
+        ) -> Self {
             let time = Arc::new(ManualClock::default());
             let clock = SharedPlaybackClock::new(time.clone());
             let sink = Arc::new(RecordingSink::new());
@@ -316,7 +380,7 @@ mod tests {
                 round(countdown_secs, players),
                 clock.clone(),
                 sink.clone(),
-                zones(players),
+                identification,
                 INTERVAL,
             );
             Self {
@@ -347,14 +411,36 @@ mod tests {
 
         /// The live poses of a frame captured at `millis`, at the playback clock's timestamp.
         fn frame(&mut self, millis: u64, people: Vec<Pose>) {
-            self.time.set_millis(millis);
-            let captured_at = MonotonicInstant::from_millis(millis);
+            self.late_frame(millis, millis, people);
+        }
+
+        /// The live poses of a frame captured at `captured_ms`, at the playback clock's
+        /// timestamp, that come out of the live pose pipeline at `delivered_ms`.
+        fn late_frame(&mut self, captured_ms: u64, delivered_ms: u64, people: Vec<Pose>) {
+            let captured_at = MonotonicInstant::from_millis(captured_ms);
             let timestamp = self.clock.timestamp_at(captured_at);
+            self.time.set_millis(delivered_ms);
             self.session.live_event(LiveEvent::Poses(LivePoses::new(
                 captured_at,
                 timestamp,
                 people,
             )));
+        }
+
+        /// The judgement of each move judged among `events`, by move index and player.
+        fn judged(events: &[RoundEventDto]) -> Vec<(u32, u8, JudgementDto)> {
+            events
+                .iter()
+                .filter_map(|event| match event {
+                    RoundEventDto::MoveJudged {
+                        dance_move,
+                        judgement,
+                        scorecard,
+                        ..
+                    } => Some((dance_move.index, scorecard.player, *judgement)),
+                    _ => None,
+                })
+                .collect()
         }
 
         /// The events sent since the last call.
@@ -416,9 +502,12 @@ mod tests {
     fn plays_the_clock_and_judges_each_move_as_the_video_plays() {
         let mut fixture = Fixture::playing();
         assert!(fixture.clock.playback().is_playing());
-        // The player copies the dancer from 1 to 3 s, 100 ms late.
+        // The player copies the dancer from 1 to 3 s, 100 ms late, then walks away.
         for millis in (1_100..3_100).step_by(50) {
             fixture.frame(millis, vec![person(0.5, 0.9)]);
+        }
+        for millis in (3_100..3_700).step_by(50) {
+            fixture.frame(millis, Vec::new());
         }
         fixture.sink_events();
         fixture.report(PlaybackReport::TimeUpdate { position_secs: 2.6 });
@@ -486,6 +575,7 @@ mod tests {
             fixture.frame(millis, Vec::new());
         }
         fixture.report(PlaybackReport::Ended { position_secs: 4.0 });
+        fixture.frame(3_700, Vec::new());
         let events = fixture.sink_events();
         let judgements: Vec<_> = events
             .iter()
@@ -562,10 +652,10 @@ mod tests {
         let mut fixture = Fixture::playing();
         fixture.report(PlaybackReport::Paused { position_secs: 3.9 });
         fixture.report(PlaybackReport::Ended { position_secs: 4.0 });
-        assert_eq!(
-            fixture.types(),
-            ["paused", "resumed", "moveJudged", "moveJudged", "finished"]
-        );
+        assert_eq!(fixture.types(), ["paused", "resumed"]);
+        fixture.time.set_millis(1_000);
+        fixture.session.tick();
+        assert_eq!(fixture.types(), ["moveJudged", "moveJudged", "finished"]);
         assert!(fixture.session.is_over());
     }
 
@@ -633,6 +723,7 @@ mod tests {
             RoundEventDto::LivePoses {
                 timestamp_secs,
                 people,
+                ..
             },
         ] = &events[..]
         else {
@@ -667,21 +758,10 @@ mod tests {
             fixture.frame(millis, vec![person(1.5, 0.9)]);
         }
         fixture.report(PlaybackReport::Ended { position_secs: 4.0 });
+        fixture.frame(3_100, Vec::new());
         let events = fixture.sink_events();
-        let judged: Vec<_> = events
-            .iter()
-            .filter_map(|event| match event {
-                RoundEventDto::MoveJudged {
-                    dance_move,
-                    judgement,
-                    scorecard,
-                    ..
-                } => Some((dance_move.index, scorecard.player, *judgement)),
-                _ => None,
-            })
-            .collect();
         assert_eq!(
-            judged,
+            Fixture::judged(&events),
             [
                 (0, 0, JudgementDto::Perfect),
                 (0, 1, JudgementDto::Miss),
@@ -719,6 +799,7 @@ mod tests {
             fixture.sink_events(),
             [RoundEventDto::live_poses(
                 Some(secs(1.5)),
+                Duration::ZERO,
                 vec![PersonDto::new(
                     &person(0.5, 0.9),
                     Some(session::Player::FIRST)
@@ -733,8 +814,195 @@ mod tests {
         fixture.frame(0, Vec::new());
         assert_eq!(
             fixture.sink_events(),
-            [RoundEventDto::live_poses(None, Vec::new())]
+            [RoundEventDto::live_poses(None, Duration::ZERO, Vec::new())]
         );
+    }
+
+    #[test]
+    fn sends_the_capture_to_pose_latency_of_each_frame() {
+        let mut fixture = Fixture::new(3);
+        fixture.late_frame(1_000, 1_034, Vec::new());
+        // A clock that seems to go back measures no latency rather than failing.
+        fixture.late_frame(2_000, 1_990, Vec::new());
+        let latencies: Vec<_> = fixture
+            .sink_events()
+            .iter()
+            .map(|event| match event {
+                RoundEventDto::LivePoses { latency_secs, .. } => *latency_secs,
+                other => panic!("{other:?}"),
+            })
+            .collect();
+        assert_eq!(latencies.len(), 2);
+        assert!((latencies[0] - 0.034).abs() < 1e-9, "{latencies:?}");
+        assert!(latencies[1].abs() < f64::EPSILON, "{latencies:?}");
+    }
+
+    // The judging delay: poses still in the live pose pipeline count.
+
+    #[test]
+    fn counts_the_poses_still_in_the_pipeline_when_the_playback_passes_the_window() {
+        let mut fixture = Fixture::playing();
+        // The pipeline is 700 ms late: by the time the playback passes the first move's
+        // window, at 2.6 s, only the frames captured up to 1.9 s are out.
+        for millis in (1_000..1_950).step_by(50) {
+            fixture.late_frame(millis, millis + 700, vec![person(0.5, 0.9)]);
+        }
+        fixture.report(PlaybackReport::TimeUpdate { position_secs: 2.6 });
+        assert_eq!(Fixture::judged(&fixture.sink_events()), []);
+        for millis in (1_950..2_500).step_by(50) {
+            fixture.late_frame(millis, millis + 700, vec![person(0.5, 0.9)]);
+        }
+        assert_eq!(Fixture::judged(&fixture.sink_events()), []);
+        // The first frame captured after the window judges the move, with every late pose.
+        fixture.late_frame(2_550, 3_250, vec![person(0.5, 0.9)]);
+        assert_eq!(
+            Fixture::judged(&fixture.sink_events()),
+            [(0, 0, JudgementDto::Perfect)]
+        );
+    }
+
+    #[test]
+    fn counts_every_players_late_poses() {
+        let mut fixture = Fixture::playing_with(PlayerCount::new(2).unwrap());
+        fixture.time.set_millis(2_900);
+        fixture.report(PlaybackReport::TimeUpdate { position_secs: 2.9 });
+        for millis in (1_000..=2_550).step_by(50) {
+            fixture.late_frame(
+                millis,
+                millis + 400,
+                vec![person(1.5, 0.9), person(0.5, 0.9)],
+            );
+        }
+        assert_eq!(
+            Fixture::judged(&fixture.sink_events()),
+            [(0, 0, JudgementDto::Perfect), (0, 1, JudgementDto::Perfect)]
+        );
+    }
+
+    #[test]
+    fn counts_every_players_late_poses_when_players_wear_bibs() {
+        let players = PlayerCount::new(2).unwrap();
+        let bibs =
+            session::BibColours::new(&[session::BibColour::Red, session::BibColour::Blue]).unwrap();
+        let identification = PlayerIdentification::new(
+            &session::PlayerSlots::Bibs(bibs),
+            FrameAspect::new(2.0).unwrap(),
+            MostProminentPerson::new(threshold()),
+        );
+        let mut fixture = Fixture::identifying(0, players, identification);
+        fixture.session.advance_countdown(Duration::ZERO);
+        fixture.report(PlaybackReport::Playing { position_secs: 0.0 });
+        fixture.time.set_millis(2_900);
+        fixture.report(PlaybackReport::TimeUpdate { position_secs: 2.9 });
+        // No bib seen yet: both players are found in their zone fallback, 400 ms late.
+        for millis in (1_000..=2_550).step_by(50) {
+            fixture.late_frame(
+                millis,
+                millis + 400,
+                vec![person(1.5, 0.9), person(0.5, 0.9)],
+            );
+        }
+        assert_eq!(
+            Fixture::judged(&fixture.sink_events()),
+            [(0, 0, JudgementDto::Perfect), (0, 1, JudgementDto::Perfect)]
+        );
+    }
+
+    #[test]
+    fn judges_after_the_maximum_delay_when_the_camera_stalls() {
+        let mut fixture = Fixture::playing();
+        for millis in (1_000..2_000).step_by(50) {
+            fixture.frame(millis, vec![person(0.5, 0.9)]);
+        }
+        fixture.sink_events();
+        fixture.session.live_event(LiveEvent::CameraStalled);
+        fixture.time.set_millis(3_500);
+        fixture.report(PlaybackReport::TimeUpdate { position_secs: 3.5 });
+        assert_eq!(fixture.types(), ["cameraStalled"]);
+        fixture.time.set_millis(3_600);
+        fixture.report(PlaybackReport::TimeUpdate { position_secs: 3.6 });
+        let events = fixture.sink_events();
+        assert_eq!(Fixture::judged(&events).len(), 1);
+        assert_eq!(Fixture::judged(&events)[0].0, 0);
+    }
+
+    #[test]
+    fn waits_at_the_end_of_the_video_for_the_poses_captured_before_it() {
+        let mut fixture = Fixture::playing();
+        for millis in (1_000..2_900).step_by(50) {
+            fixture.frame(millis, vec![person(0.5, 0.9)]);
+        }
+        fixture.sink_events();
+        // The dance runs to the end of a 3 s video.
+        fixture.time.set_millis(3_000);
+        fixture.report(PlaybackReport::Ended { position_secs: 3.0 });
+        assert!(!fixture.clock.playback().is_playing());
+        assert_eq!(fixture.sink_events(), []);
+        // The last poses before the end come out of the pipeline after it, and count.
+        for millis in (2_900..3_000).step_by(50) {
+            fixture.late_frame(millis, 3_100, vec![person(0.5, 0.9)]);
+        }
+        fixture.report(PlaybackReport::Playing { position_secs: 0.0 });
+        assert_eq!(fixture.types(), ["livePoses", "livePoses"]);
+        // The first frame captured after the end ends the playback.
+        fixture.late_frame(3_020, 3_120, Vec::new());
+        let events = fixture.sink_events();
+        assert_eq!(
+            Fixture::judged(&events),
+            [(0, 0, JudgementDto::Perfect), (1, 0, JudgementDto::Perfect)]
+        );
+        assert!(events.last().unwrap().ends_the_round());
+        assert!(fixture.session.is_over());
+    }
+
+    #[test]
+    fn ends_the_playback_after_the_maximum_delay_when_no_frame_comes() {
+        let mut fixture = Fixture::playing();
+        fixture.time.set_millis(4_000);
+        fixture.report(PlaybackReport::Ended { position_secs: 4.0 });
+        fixture.time.set_millis(4_999);
+        fixture.session.tick();
+        assert_eq!(fixture.sink_events(), []);
+        fixture.time.set_millis(5_000);
+        fixture.session.tick();
+        assert_eq!(fixture.types(), ["moveJudged", "moveJudged", "finished"]);
+        fixture.session.tick();
+        assert_eq!(fixture.sink_events(), []);
+    }
+
+    #[test]
+    fn ends_the_playback_at_once_when_the_camera_is_not_filming() {
+        let mut stalled = Fixture::playing();
+        stalled.session.live_event(LiveEvent::CameraStalled);
+        stalled.report(PlaybackReport::Ended { position_secs: 4.0 });
+        assert_eq!(
+            stalled.types(),
+            ["cameraStalled", "moveJudged", "moveJudged", "finished"]
+        );
+
+        let mut failing = Fixture::playing();
+        failing.report(PlaybackReport::Ended { position_secs: 4.0 });
+        failing
+            .session
+            .live_event(LiveEvent::Stopped(LiveError::Camera(
+                CameraError::Disconnected,
+            )));
+        assert_eq!(
+            failing.types(),
+            ["cameraFailed", "moveJudged", "moveJudged", "finished"]
+        );
+    }
+
+    #[test]
+    fn stops_while_waiting_for_the_poses_captured_before_the_end() {
+        let mut fixture = Fixture::playing();
+        fixture.report(PlaybackReport::Ended { position_secs: 4.0 });
+        fixture.session.stop();
+        assert_eq!(fixture.types(), ["stopped"]);
+        fixture.time.set_millis(9_000);
+        fixture.session.tick();
+        fixture.frame(9_000, Vec::new());
+        assert_eq!(fixture.sink_events(), []);
     }
 
     #[test]

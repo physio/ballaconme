@@ -60,6 +60,7 @@ describe("initialRoundState", () => {
     expect(state.players[0]?.scorecard).toEqual({ player: 0, score: 0, streak: 0, bestStreak: 0 });
     expect(state.players[0]?.feedback).toBeNull();
     expect(state.people).toEqual([]);
+    expect(state.latency.samplesSecs).toEqual([]);
     expect(state.camera).toEqual({ kind: "ok" });
   });
 });
@@ -224,6 +225,14 @@ describe("reduceRound", () => {
     expect(state.people).toHaveLength(2);
     expect(state.players).toBe(before.players);
     expect(reduceRound(state, empty!, random).people).toEqual([]);
+  });
+
+  it("keeps the capture-to-pose latency of the last live poses", () => {
+    const [poses, empty] = roundEventSamples.livePoses;
+    const state = reduceAll([poses!, empty!]);
+    expect(state.latency.samplesSecs).toEqual([poses!.latencySecs, empty!.latencySecs]);
+    const garbled = reduceRound(state, { ...poses!, latencySecs: Number.NaN }, random);
+    expect(garbled.latency).toBe(state.latency);
   });
 
   it("tracks a camera stall and its recovery", () => {

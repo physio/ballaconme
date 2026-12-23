@@ -120,12 +120,16 @@ fn estimates_live_poses_from_the_webcam_without_queueing_frames() {
     let mean = latencies.iter().sum::<Duration>() / u32::try_from(latencies.len()).unwrap();
     let worst = latencies.iter().max().unwrap();
     eprintln!(
-        "estimated {fps:.1} fps; latency from capture to poses: mean {mean:?}, worst {worst:?}; \
-         frames captured {}, estimated {}, dropped {}",
+        "estimated {fps:.1} fps; latency from capture to poses: mean {mean:?}, worst {worst:?} \
+         (the pipeline's own measure: last {:?}, worst {:?}); frames captured {}, estimated {}, \
+         dropped {}",
+        stats.latest_latency(),
+        stats.worst_latency(),
         stats.captured(),
         stats.estimated(),
         stats.dropped()
     );
+    assert!(stats.worst_latency().is_some());
     assert!(last_timestamp.is_some(), "no pose was timestamped");
     // Every frame was estimated or dropped, but for one still waiting when the pipeline stopped.
     assert!(stats.captured() - (stats.estimated() + stats.dropped()) <= 1);

@@ -650,6 +650,29 @@ describe("the round screen", () => {
     expect(frames).toHaveLength(2);
   });
 
+  it("hides the developer overlay until it is turned on, and keeps it for the next round", async () => {
+    await toRound();
+    const overlay = $(".developer-overlay");
+    expect(overlay.hidden).toBe(true);
+    view.toggleDeveloperOverlay();
+    expect(overlay.hidden).toBe(false);
+    expect(overlay.textContent).toBe(it_.developerNoLatency);
+    const [poses] = roundEventSamples.livePoses;
+    engine.emitRoundEvent(poses!);
+    const ms = Math.round(poses!.latencySecs * 1000);
+    expect(overlay.textContent).toBe(it_.developerLatency(ms, ms, ms));
+    view.toggleDeveloperOverlay();
+    expect(overlay.hidden).toBe(true);
+  });
+
+  it("shows the developer overlay on the skeleton panel, away from the dancer", async () => {
+    view.toggleDeveloperOverlay();
+    await toRound();
+    const overlay = $(".developer-overlay");
+    expect(overlay.hidden).toBe(false);
+    expect(overlay.parentElement?.classList.contains("skeleton-panel")).toBe(true);
+  });
+
   it("never shows an image of the players", async () => {
     await toRound();
     engine.emitRoundEvent(roundEventSamples.livePoses[0]!);
