@@ -1,15 +1,15 @@
-//! Choreography extraction: turning a reference video into a choreography.
+//! Choreography extraction: turning a reference video into its cast, from which the
+//! choreography is derived.
 
 use core::fmt;
 use core::ops::ControlFlow;
 use core::time::Duration;
 
-use body::{PoseEstimator, PoseEstimatorError};
+use body::{Confidence, PoseEstimator, PoseEstimatorError};
 
-use crate::choreography::ChoreographyBuilder;
 use crate::{
-    Cancellation, Choreography, ChoreographyError, FrameDecoder, FrameDecoderError, FrameRate,
-    PoseSample, ReferenceDancerSelector, Timestamp,
+    Cancellation, CandidateRanking, Cast, CastError, ChoreographyError, FrameDecoder,
+    FrameDecoderError, FrameRate, PersonTracker, Timestamp,
 };
 
 /// The default sampling rate of choreography extraction, in frames per second.
@@ -62,7 +62,7 @@ impl ExtractionProgress {
 pub enum ExtractionError {
     /// The video has no frames.
     EmptyVideo,
-    /// The reference dancer was found in no sampled frame.
+    /// Nobody who could be the reference dancer was found in the video.
     NoDancerFound,
     /// The video could not be read or decoded.
     Decoder(FrameDecoderError),
@@ -70,6 +70,8 @@ pub enum ExtractionError {
     Estimator(PoseEstimatorError),
     /// The frame decoder streamed frames out of order or beyond the end of the video.
     InconsistentFrames(ChoreographyError),
+    /// The person tracks did not make a valid cast, which is a bug.
+    InvalidCast(CastError),
     /// Extraction was cancelled.
     Cancelled,
 }
@@ -93,6 +95,7 @@ impl fmt::Display for ExtractionError {
             Self::InconsistentFrames(error) => {
                 write!(f, "the video decoder returned inconsistent frames: {error}")
             }
+            Self::InvalidCast(error) => write!(f, "the people found make no valid cast: {error}"),
             Self::Cancelled => write!(f, "processing the video was cancelled"),
         }
     }
@@ -104,19 +107,24 @@ impl std::error::Error for ExtractionError {
             Self::Decoder(error) => Some(error),
             Self::Estimator(error) => Some(error),
             Self::InconsistentFrames(error) => Some(error),
+            Self::InvalidCast(error) => Some(error),
             Self::EmptyVideo | Self::NoDancerFound | Self::Cancelled => None,
         }
     }
 }
 
-/// Application service: extracts the choreography of a reference video.
+/// Application service: extracts the cast of a reference video, from which its choreography
+/// is derived.
 ///
-/// It decodes the video at the sampling rate, runs the pose estimator on each frame and lets a
-/// [`ReferenceDancerSelector`] pick the reference dancer. A frame without the reference dancer
-/// becomes a gap. Frames are processed one at a time and never kept.
+/// It decodes the video at the sampling rate, runs the pose estimator on each frame, follows
+/// everyone found with a [`PersonTracker`], and ranks the person tracks with a
+/// [`CandidateRanking`]. Pose estimation, the slow part, runs once: the teacher can then choose
+/// any candidate as the reference dancer without processing the video again. Frames are
+/// processed one at a time and never kept.
 pub struct ChoreographyExtractor<'p, D: ?Sized, E: ?Sized> {
     decoder: &'p D,
     estimator: &'p mut E,
+    threshold: Confidence,
     sampling_rate: FrameRate,
 }
 
@@ -125,12 +133,14 @@ where
     D: FrameDecoder + ?Sized,
     E: PoseEstimator + ?Sized,
 {
-    /// An extractor using `decoder` and `estimator`, sampling at [`DEFAULT_SAMPLING_FPS`].
+    /// An extractor using `decoder` and `estimator`, trusting only keypoints reliable under the
+    /// pose model's `threshold`, sampling at [`DEFAULT_SAMPLING_FPS`].
     #[must_use]
-    pub fn new(decoder: &'p D, estimator: &'p mut E) -> Self {
+    pub fn new(decoder: &'p D, estimator: &'p mut E, threshold: Confidence) -> Self {
         Self {
             decoder,
             estimator,
+            threshold,
             sampling_rate: default_sampling_rate(),
         }
     }
@@ -148,7 +158,8 @@ where
         self.sampling_rate
     }
 
-    /// Extracts the choreography of `video`, with `selector` picking the reference dancer.
+    /// Extracts the cast of `video`: everyone found in it, tracked across frames, with the
+    /// candidates for the reference dancer ranked and the best one proposed.
     ///
     /// Reports progress through `on_progress` after each processed frame. Stops at the first
     /// failure, and as soon as possible once `cancellation` is cancelled.
@@ -156,7 +167,7 @@ where
     /// # Errors
     ///
     /// - [`ExtractionError::EmptyVideo`] when the video has no frames;
-    /// - [`ExtractionError::NoDancerFound`] when the reference dancer is in no frame;
+    /// - [`ExtractionError::NoDancerFound`] when nobody could be the reference dancer;
     /// - [`ExtractionError::Decoder`] when the video cannot be read or decoded;
     /// - [`ExtractionError::Estimator`] when the pose estimator fails, which stops decoding;
     /// - [`ExtractionError::InconsistentFrames`] when the decoder breaks its contract;
@@ -164,10 +175,9 @@ where
     pub fn extract(
         &mut self,
         video: &D::Video,
-        selector: &mut dyn ReferenceDancerSelector,
         on_progress: &mut dyn FnMut(ExtractionProgress),
         cancellation: &Cancellation,
-    ) -> Result<Choreography, ExtractionError> {
+    ) -> Result<Cast, ExtractionError> {
         let info = self.decoder.probe(video)?;
         if info.duration().is_zero() {
             return Err(ExtractionError::EmptyVideo);
@@ -177,7 +187,7 @@ where
         }
 
         let estimator = &mut *self.estimator;
-        let mut builder = ChoreographyBuilder::new(info, self.sampling_rate);
+        let mut tracker = PersonTracker::new(info, self.threshold);
         let mut failure = None;
         let decoded = self.decoder.decode(
             video,
@@ -196,8 +206,7 @@ where
                     }
                 };
                 drop(frame);
-                let sample = PoseSample::new(timestamp, selector.select(timestamp, people));
-                if let Err(error) = builder.push(sample) {
+                if let Err(error) = tracker.track(timestamp, people) {
                     failure = Some(ExtractionError::InconsistentFrames(error));
                     return ControlFlow::Break(());
                 }
@@ -211,12 +220,14 @@ where
         }
         decoded?;
 
-        if builder.is_empty() {
+        if tracker.is_empty() {
             return Err(ExtractionError::EmptyVideo);
         }
-        builder.finish().map_err(|error| match error {
-            ChoreographyError::NoPose => ExtractionError::NoDancerFound,
-            other => ExtractionError::InconsistentFrames(other),
+        let (timeline, tracks) = tracker.finish();
+        let candidates = CandidateRanking::new(self.threshold).rank(tracks, self.sampling_rate);
+        Cast::new(info, self.sampling_rate, timeline, candidates).map_err(|error| match error {
+            CastError::NoCandidate => ExtractionError::NoDancerFound,
+            other => ExtractionError::InvalidCast(other),
         })
     }
 }
@@ -230,7 +241,7 @@ fn default_sampling_rate() -> FrameRate {
 mod tests {
     use super::*;
     use crate::test_support::{pose_at, rate, threshold};
-    use crate::{DecodedFrame, MostProminentPerson, VideoInfo};
+    use crate::{DecodedFrame, PoseSample, TrackId, VideoInfo};
     use body::{Frame, Pose};
     use std::cell::Cell;
 
@@ -331,7 +342,7 @@ mod tests {
     }
 
     struct Run {
-        result: Result<Choreography, ExtractionError>,
+        result: Result<Cast, ExtractionError>,
         progress: Vec<ExtractionProgress>,
         estimations: usize,
     }
@@ -339,9 +350,8 @@ mod tests {
     fn run_with(decoder: &FakeDecoder, cancellation: &Cancellation) -> Run {
         let mut estimator = FakeEstimator::default();
         let mut progress = Vec::new();
-        let result = ChoreographyExtractor::new(decoder, &mut estimator).extract(
+        let result = ChoreographyExtractor::new(decoder, &mut estimator, threshold()).extract(
             &(),
-            &mut MostProminentPerson::new(threshold()),
             &mut |report| progress.push(report),
             cancellation,
         );
@@ -363,7 +373,8 @@ mod tests {
             &[(0, DANCER), (100, NOBODY), (200, DANCER), (300, DANCER)],
         );
         let run = run(&decoder);
-        let choreography = run.result.unwrap();
+        let cast = run.result.unwrap();
+        let choreography = cast.choreography();
         assert_eq!(
             choreography.samples(),
             &[
@@ -397,7 +408,7 @@ mod tests {
     fn samples_at_ten_frames_per_second_by_default() {
         let mut estimator = FakeEstimator::default();
         let decoder = FakeDecoder::dancing(1);
-        let extractor = ChoreographyExtractor::new(&decoder, &mut estimator);
+        let extractor = ChoreographyExtractor::new(&decoder, &mut estimator, threshold());
         assert_eq!(extractor.sampling_rate(), rate(DEFAULT_SAMPLING_FPS));
         assert_eq!(rate(DEFAULT_SAMPLING_FPS), rate(10.0));
     }
@@ -406,18 +417,14 @@ mod tests {
     fn uses_and_records_the_configured_sampling_rate() {
         let mut estimator = FakeEstimator::default();
         let decoder = FakeDecoder::dancing(3);
-        let mut extractor =
-            ChoreographyExtractor::new(&decoder, &mut estimator).with_sampling_rate(rate(5.0));
+        let mut extractor = ChoreographyExtractor::new(&decoder, &mut estimator, threshold())
+            .with_sampling_rate(rate(5.0));
         assert_eq!(extractor.sampling_rate(), rate(5.0));
-        let choreography = extractor
-            .extract(
-                &(),
-                &mut MostProminentPerson::new(threshold()),
-                &mut |_| {},
-                &Cancellation::new(),
-            )
+        let cast = extractor
+            .extract(&(), &mut |_| {}, &Cancellation::new())
             .unwrap();
-        assert_eq!(choreography.sampling_rate(), rate(5.0));
+        assert_eq!(cast.sampling_rate(), rate(5.0));
+        assert_eq!(cast.choreography().sampling_rate(), rate(5.0));
     }
 
     #[test]
@@ -457,12 +464,8 @@ mod tests {
             }
         }
         let decoder = FakeDecoder::dancing(3);
-        let result = ChoreographyExtractor::new(&decoder, &mut FaintEstimator).extract(
-            &(),
-            &mut MostProminentPerson::new(threshold()),
-            &mut |_| {},
-            &Cancellation::new(),
-        );
+        let result = ChoreographyExtractor::new(&decoder, &mut FaintEstimator, threshold())
+            .extract(&(), &mut |_| {}, &Cancellation::new());
         assert_eq!(result, Err(ExtractionError::NoDancerFound));
     }
 
@@ -600,8 +603,8 @@ mod tests {
 
     #[test]
     fn extracts_a_single_frame_video() {
-        let choreography = run(&FakeDecoder::new(40, &[(0, DANCER)])).result.unwrap();
-        assert_eq!(choreography.pose_count(), 1);
+        let cast = run(&FakeDecoder::new(40, &[(0, DANCER)])).result.unwrap();
+        assert_eq!(cast.choreography().pose_count(), 1);
     }
 
     #[test]
@@ -690,8 +693,79 @@ mod tests {
                 .source()
                 .is_some()
         );
+        assert!(
+            ExtractionError::InvalidCast(CastError::NoCandidate)
+                .source()
+                .is_some()
+        );
         assert!(ExtractionError::EmptyVideo.source().is_none());
         assert!(ExtractionError::NoDancerFound.source().is_none());
         assert!(ExtractionError::Cancelled.source().is_none());
+    }
+
+    #[test]
+    fn explains_an_invalid_cast() {
+        assert_eq!(
+            ExtractionError::InvalidCast(CastError::NoCandidate).to_string(),
+            "the people found make no valid cast: nobody could be the reference dancer"
+        );
+    }
+
+    /// Finds a large poster on the left and a smaller dancer swinging their arms on the right.
+    #[derive(Default)]
+    struct PosterAndDancer {
+        calls: u32,
+    }
+
+    impl PoseEstimator for PosterAndDancer {
+        fn estimate(&mut self, _frame: &Frame) -> Result<Vec<Pose>, PoseEstimatorError> {
+            self.calls += 1;
+            let dancer = pose_at(1.2, 0.6);
+            let dancer = Pose::from_fn(|landmark| {
+                let keypoint = dancer.keypoint(landmark);
+                if self.calls.is_multiple_of(2)
+                    && matches!(
+                        landmark,
+                        body::Landmark::LeftWrist | body::Landmark::RightWrist
+                    )
+                {
+                    body::Keypoint::from_raw(keypoint.position().x(), 0.03, 0.9).unwrap()
+                } else {
+                    keypoint
+                }
+            });
+            Ok(vec![pose_at(0.3, 0.9), dancer])
+        }
+    }
+
+    #[test]
+    fn tracks_everyone_and_proposes_the_dancer_over_a_poster() {
+        let decoder = FakeDecoder::dancing(40);
+        let cast =
+            ChoreographyExtractor::new(&decoder, &mut PosterAndDancer::default(), threshold())
+                .extract(&(), &mut |_| {}, &Cancellation::new())
+                .unwrap();
+        assert_eq!(cast.timeline().len(), 40);
+        let ids: Vec<TrackId> = cast
+            .candidates()
+            .iter()
+            .map(crate::PersonTrack::id)
+            .collect();
+        assert_eq!(ids, [TrackId::new(1), TrackId::new(0)]);
+        assert_eq!(cast.proposed().id(), TrackId::new(1));
+        assert_eq!(cast.reference_dancer(), TrackId::new(1));
+        assert!(
+            cast.candidates()
+                .iter()
+                .all(|track| track.pose_count() == 40)
+        );
+
+        // Choosing the poster needs no new extraction.
+        let mut cast = cast;
+        cast.choose_reference_dancer(TrackId::new(0)).unwrap();
+        assert_eq!(
+            cast.choreography().samples()[0].pose(),
+            Some(&pose_at(0.3, 0.9))
+        );
     }
 }

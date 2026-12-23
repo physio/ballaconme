@@ -4,7 +4,7 @@ use core::fmt;
 
 use body::PoseEstimatorError;
 use choreography::{
-    DanceTrimError, ExtractionError, FrameDecoderError, TimelineError, VideoSourceError,
+    CastError, DanceTrimError, ExtractionError, FrameDecoderError, TimelineError, VideoSourceError,
     VideoUrlError,
 };
 use media::LiveError;
@@ -223,11 +223,21 @@ impl From<ExtractionError> for IpcError {
             ExtractionError::NoDancerFound => {
                 Self::new(ErrorCode::NoDancerFound, error.to_string())
             }
-            ExtractionError::InconsistentFrames(_) => {
+            ExtractionError::InconsistentFrames(_) | ExtractionError::InvalidCast(_) => {
                 Self::new(ErrorCode::ExtractionFailed, error.to_string())
             }
             ExtractionError::Cancelled => Self::new(ErrorCode::Cancelled, error.to_string()),
         }
+    }
+}
+
+impl From<CastError> for IpcError {
+    fn from(error: CastError) -> Self {
+        let code = match error {
+            CastError::UnknownCandidate(_) => ErrorCode::InvalidRequest,
+            _ => ErrorCode::Internal,
+        };
+        Self::new(code, error.to_string())
     }
 }
 
@@ -406,10 +416,24 @@ mod tests {
                 ErrorCode::ExtractionFailed,
             ),
             (ExtractionError::Cancelled, ErrorCode::Cancelled),
+            (
+                ExtractionError::InvalidCast(CastError::NoCandidate),
+                ErrorCode::ExtractionFailed,
+            ),
         ];
         for (error, code) in cases {
             assert_eq!(code_of(error), code);
         }
+    }
+
+    #[test]
+    fn maps_an_unknown_candidate_to_an_invalid_request() {
+        use choreography::TrackId;
+        assert_eq!(
+            code_of(CastError::UnknownCandidate(TrackId::new(3))),
+            ErrorCode::InvalidRequest
+        );
+        assert_eq!(code_of(CastError::NoCandidate), ErrorCode::Internal);
     }
 
     #[test]

@@ -1,35 +1,49 @@
-//! The JSON format of a stored choreography, and its conversion from and to the domain.
+//! The JSON format of a stored cast, and its conversion from and to the domain.
 //!
-//! Version 1:
+//! Version 2:
 //!
 //! ```json
 //! {
-//!   "format_version": 1,
+//!   "format_version": 2,
 //!   "video_source": "youtube:cK-nxKOJUY8",
 //!   "video": { "duration_ns": 180000000000, "native_frame_rate": 29.97002997002997 },
 //!   "sampling_rate": 10.0,
-//!   "samples": [
-//!     { "timestamp_ns": 0, "pose": [[0.51, 0.2, 0.93], "… 17 keypoints in COCO order"] },
-//!     { "timestamp_ns": 100000000, "pose": null }
+//!   "timeline_ns": [0, 100000000, 200000000],
+//!   "reference_dancer": 3,
+//!   "candidates": [
+//!     {
+//!       "track_id": 3,
+//!       "poses": [
+//!         { "sample": 0, "pose": [[0.51, 0.2, 0.93], "… 17 keypoints in COCO order"] },
+//!         { "sample": 2, "pose": ["…"] }
+//!       ]
+//!     }
 //!   ]
 //! }
 //! ```
 //!
-//! Each keypoint is `[x, y, confidence]` in normalized image coordinates, in COCO landmark
-//! order. A `null` pose is a gap. Times are whole nanoseconds, so they round-trip exactly. The
-//! file holds pose data only: never frames, pictures or sound.
+//! `timeline_ns` holds every sampled timestamp. Each candidate is a person track, in rank order,
+//! best first; each of its poses names the index of its timestamp in `timeline_ns`, and a sampled
+//! frame without a pose of the track is a gap. `reference_dancer` is the track id the teacher
+//! chose. Each keypoint is `[x, y, confidence]` in normalized image coordinates, in COCO
+//! landmark order. Times are whole nanoseconds, so they round-trip exactly. The file holds pose
+//! data only: never frames, pictures or sound.
+//!
+//! Version 1 held a single choreography, picked before the teacher could choose. Files of an
+//! older version are treated as missing, so that the video is processed again and the file
+//! replaced.
 
 use core::time::Duration;
 
 use body::{Keypoint, Landmark, Pose};
 use choreography::{
-    Choreography, ChoreographyStoreError, FrameRate, PoseSample, Timestamp, VideoInfo,
+    Cast, ChoreographyStoreError, FrameRate, PersonTrack, Timestamp, TrackId, VideoInfo,
     VideoSourceId,
 };
 use serde::{Deserialize, Serialize};
 
 /// The format version this adapter writes, and the only one it reads.
-pub const FORMAT_VERSION: u64 = 1;
+pub const FORMAT_VERSION: u64 = 2;
 
 const NANOS_PER_SECOND: u128 = 1_000_000_000;
 
@@ -38,12 +52,14 @@ type KeypointDto = [f32; 3];
 
 /// The whole file.
 #[derive(Debug, Serialize, Deserialize)]
-struct ChoreographyFile {
+struct CastFile {
     format_version: u64,
     video_source: String,
     video: VideoDto,
     sampling_rate: f64,
-    samples: Vec<SampleDto>,
+    timeline_ns: Vec<u128>,
+    reference_dancer: u32,
+    candidates: Vec<TrackDto>,
 }
 
 #[derive(Debug, Serialize, Deserialize)]
@@ -53,9 +69,15 @@ struct VideoDto {
 }
 
 #[derive(Debug, Serialize, Deserialize)]
-struct SampleDto {
-    timestamp_ns: u128,
-    pose: Option<[KeypointDto; Landmark::COUNT]>,
+struct TrackDto {
+    track_id: u32,
+    poses: Vec<TrackedPoseDto>,
+}
+
+#[derive(Debug, Serialize, Deserialize)]
+struct TrackedPoseDto {
+    sample: usize,
+    pose: [KeypointDto; Landmark::COUNT],
 }
 
 /// Only the version, read first so that a file in another format gets a clear error.
@@ -64,33 +86,45 @@ struct VersionOnly {
     format_version: u64,
 }
 
-/// The JSON text of `choreography`, stored for `source`.
+/// The JSON text of `cast`, stored for `source`.
 ///
 /// # Errors
 ///
 /// Returns [`ChoreographyStoreError::Unavailable`] if the JSON cannot be produced, which
-/// does not happen for valid choreographies.
-pub fn encode(
-    source: &VideoSourceId,
-    choreography: &Choreography,
-) -> Result<Vec<u8>, ChoreographyStoreError> {
-    let video = choreography.video();
-    let file = ChoreographyFile {
+/// does not happen for valid casts.
+pub fn encode(source: &VideoSourceId, cast: &Cast) -> Result<Vec<u8>, ChoreographyStoreError> {
+    let video = cast.video();
+    let timeline = cast.timeline();
+    let candidates = cast
+        .candidates()
+        .iter()
+        .map(|track| TrackDto {
+            track_id: track.id().value(),
+            poses: track
+                .poses()
+                .iter()
+                .map(|(timestamp, pose)| TrackedPoseDto {
+                    // A cast's poses lie on its timeline.
+                    sample: timeline.binary_search(timestamp).unwrap_or_default(),
+                    pose: encode_pose(pose),
+                })
+                .collect(),
+        })
+        .collect();
+    let file = CastFile {
         format_version: FORMAT_VERSION,
         video_source: source.as_str().to_owned(),
         video: VideoDto {
             duration_ns: video.duration().as_nanos(),
             native_frame_rate: video.native_frame_rate().frames_per_second(),
         },
-        sampling_rate: choreography.sampling_rate().frames_per_second(),
-        samples: choreography
-            .samples()
+        sampling_rate: cast.sampling_rate().frames_per_second(),
+        timeline_ns: timeline
             .iter()
-            .map(|sample| SampleDto {
-                timestamp_ns: sample.timestamp().offset().as_nanos(),
-                pose: sample.pose().map(encode_pose),
-            })
+            .map(|timestamp| timestamp.offset().as_nanos())
             .collect(),
+        reference_dancer: cast.reference_dancer().value(),
+        candidates,
     };
     serde_json::to_vec(&file).map_err(|error| {
         ChoreographyStoreError::Unavailable(format!("cannot write the choreography: {error}"))
@@ -108,26 +142,26 @@ fn encode_pose(pose: &Pose) -> [KeypointDto; Landmark::COUNT] {
     })
 }
 
-/// The choreography stored in `json` for `source`, or `None` when the file belongs to another
-/// video source.
+/// The cast stored in `json` for `source`, or `None` when the file belongs to another video
+/// source or was written in an older format.
 ///
 /// # Errors
 ///
-/// - [`ChoreographyStoreError::UnsupportedVersion`] when the format version is not
+/// - [`ChoreographyStoreError::UnsupportedVersion`] when the format version is newer than
 ///   [`FORMAT_VERSION`];
-/// - [`ChoreographyStoreError::Corrupted`] when the text is not a valid version-1 file, or
-///   its content breaks the choreography's invariants.
-pub fn decode(
-    source: &VideoSourceId,
-    json: &[u8],
-) -> Result<Option<Choreography>, ChoreographyStoreError> {
+/// - [`ChoreographyStoreError::Corrupted`] when the text is not a valid file of this version,
+///   or its content breaks the cast's invariants.
+pub fn decode(source: &VideoSourceId, json: &[u8]) -> Result<Option<Cast>, ChoreographyStoreError> {
     let version: VersionOnly = serde_json::from_slice(json).map_err(corrupted)?;
-    if version.format_version != FORMAT_VERSION {
+    if version.format_version < FORMAT_VERSION {
+        return Ok(None);
+    }
+    if version.format_version > FORMAT_VERSION {
         return Err(ChoreographyStoreError::UnsupportedVersion(
             version.format_version,
         ));
     }
-    let file: ChoreographyFile = serde_json::from_slice(json).map_err(corrupted)?;
+    let file: CastFile = serde_json::from_slice(json).map_err(corrupted)?;
     if file.video_source != source.as_str() {
         return Ok(None);
     }
@@ -135,20 +169,45 @@ pub fn decode(
         duration_from_nanos(file.video.duration_ns)?,
         frame_rate(file.video.native_frame_rate)?,
     );
-    let samples = file
-        .samples
+    let timeline = file
+        .timeline_ns
         .iter()
-        .map(decode_sample)
+        .map(|&nanos| duration_from_nanos(nanos).map(Timestamp::from_offset))
         .collect::<Result<Vec<_>, _>>()?;
-    Choreography::new(video, frame_rate(file.sampling_rate)?, samples)
-        .map(Some)
-        .map_err(corrupted)
+    let candidates = file
+        .candidates
+        .iter()
+        .map(|track| decode_track(track, &timeline))
+        .collect::<Result<Vec<_>, _>>()?;
+    Cast::with_reference_dancer(
+        video,
+        frame_rate(file.sampling_rate)?,
+        timeline,
+        candidates,
+        TrackId::new(file.reference_dancer),
+    )
+    .map(Some)
+    .map_err(corrupted)
 }
 
-fn decode_sample(sample: &SampleDto) -> Result<PoseSample, ChoreographyStoreError> {
-    let timestamp = Timestamp::from_offset(duration_from_nanos(sample.timestamp_ns)?);
-    let pose = sample.pose.map(decode_pose).transpose()?;
-    Ok(PoseSample::new(timestamp, pose))
+fn decode_track(
+    track: &TrackDto,
+    timeline: &[Timestamp],
+) -> Result<PersonTrack, ChoreographyStoreError> {
+    let poses = track
+        .poses
+        .iter()
+        .map(|tracked| {
+            let timestamp = timeline.get(tracked.sample).copied().ok_or_else(|| {
+                ChoreographyStoreError::Corrupted(format!(
+                    "sample {} lies beyond the timeline",
+                    tracked.sample
+                ))
+            })?;
+            Ok((timestamp, decode_pose(tracked.pose)?))
+        })
+        .collect::<Result<Vec<_>, ChoreographyStoreError>>()?;
+    PersonTrack::new(TrackId::new(track.track_id), poses).map_err(corrupted)
 }
 
 fn decode_pose(keypoints: [KeypointDto; Landmark::COUNT]) -> Result<Pose, ChoreographyStoreError> {
@@ -181,78 +240,127 @@ fn corrupted(error: impl std::fmt::Display) -> ChoreographyStoreError {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::test_support::{choreography_with_gaps, source};
+    use crate::test_support::{cast_with_two_candidates, source};
     use serde_json::{Value, json};
 
-    fn decode_value(value: &Value) -> Result<Option<Choreography>, ChoreographyStoreError> {
+    fn decode_value(value: &Value) -> Result<Option<Cast>, ChoreographyStoreError> {
         decode(&source(), &serde_json::to_vec(value).unwrap())
     }
 
-    fn encoded_value(choreography: &Choreography) -> Value {
-        serde_json::from_slice(&encode(&source(), choreography).unwrap()).unwrap()
+    fn encoded_value(cast: &Cast) -> Value {
+        serde_json::from_slice(&encode(&source(), cast).unwrap()).unwrap()
+    }
+
+    fn sample() -> Value {
+        encoded_value(&cast_with_two_candidates())
+    }
+
+    fn assert_corrupted(value: &Value, case: &str) {
+        assert!(
+            matches!(
+                decode_value(value),
+                Err(ChoreographyStoreError::Corrupted(_))
+            ),
+            "{case}: {:?}",
+            decode_value(value)
+        );
     }
 
     #[test]
-    fn round_trips_a_choreography_exactly() {
-        let original = choreography_with_gaps();
+    fn round_trips_a_cast_exactly() {
+        let original = cast_with_two_candidates();
         let json = encode(&source(), &original).unwrap();
         assert_eq!(decode(&source(), &json), Ok(Some(original)));
     }
 
     #[test]
+    fn round_trips_the_teachers_choice_of_reference_dancer() {
+        let mut chosen = cast_with_two_candidates();
+        let other = chosen.candidates()[1].id();
+        chosen.choose_reference_dancer(other).unwrap();
+        let json = encode(&source(), &chosen).unwrap();
+        let decoded = decode(&source(), &json).unwrap().unwrap();
+        assert_eq!(decoded.reference_dancer(), other);
+        assert_eq!(decoded.proposed().id(), chosen.proposed().id());
+        assert_eq!(decoded, chosen);
+    }
+
+    #[test]
     fn writes_the_documented_shape() {
-        let value = encoded_value(&choreography_with_gaps());
-        assert_eq!(value["format_version"], json!(1));
+        let value = sample();
+        assert_eq!(value["format_version"], json!(2));
         assert_eq!(value["video_source"], json!("youtube:cK-nxKOJUY8"));
         assert_eq!(value["video"]["duration_ns"], json!(2_000_000_000_u64));
         assert_eq!(value["sampling_rate"], json!(10.0));
-        assert_eq!(value["samples"][0]["timestamp_ns"], json!(0));
-        assert_eq!(value["samples"][0]["pose"].as_array().unwrap().len(), 17);
-        assert_eq!(value["samples"][0]["pose"][0].as_array().unwrap().len(), 3);
-        assert_eq!(value["samples"][1]["pose"], Value::Null);
+        assert_eq!(value["timeline_ns"][1], json!(100_000_000));
+        assert_eq!(value["reference_dancer"], json!(5));
+        assert_eq!(value["candidates"][0]["track_id"], json!(5));
+        assert_eq!(value["candidates"][1]["track_id"], json!(2));
+        let first = &value["candidates"][0]["poses"][0];
+        assert_eq!(first["sample"], json!(0));
+        assert_eq!(first["pose"].as_array().unwrap().len(), 17);
+        assert_eq!(first["pose"][0].as_array().unwrap().len(), 3);
+        assert_eq!(value["candidates"][0]["poses"][1]["sample"], json!(2));
     }
 
     #[test]
     fn holds_pose_data_only() {
-        let value = encoded_value(&choreography_with_gaps());
+        let value = sample();
         let mut keys: Vec<_> = value.as_object().unwrap().keys().cloned().collect();
         keys.sort();
         assert_eq!(
             keys,
             [
+                "candidates",
                 "format_version",
-                "samples",
+                "reference_dancer",
                 "sampling_rate",
+                "timeline_ns",
                 "video",
                 "video_source"
             ]
         );
-        let sample_keys: Vec<_> = value["samples"][0]
+        let track_keys: Vec<_> = value["candidates"][0]
             .as_object()
             .unwrap()
             .keys()
             .cloned()
             .collect();
-        assert_eq!(sample_keys, ["pose", "timestamp_ns"]);
+        assert_eq!(track_keys, ["poses", "track_id"]);
+        let pose_keys: Vec<_> = value["candidates"][0]["poses"][0]
+            .as_object()
+            .unwrap()
+            .keys()
+            .cloned()
+            .collect();
+        assert_eq!(pose_keys, ["pose", "sample"]);
     }
 
     #[test]
-    fn rejects_an_unknown_format_version() {
-        let mut value = encoded_value(&choreography_with_gaps());
-        value["format_version"] = json!(2);
+    fn treats_a_file_of_an_older_version_as_missing() {
+        let version_1 = json!({
+            "format_version": 1,
+            "video_source": "youtube:cK-nxKOJUY8",
+            "video": { "duration_ns": 1_000_000_000_u64, "native_frame_rate": 25.0 },
+            "sampling_rate": 10.0,
+            "samples": [{ "timestamp_ns": 0, "pose": null }]
+        });
+        assert_eq!(decode_value(&version_1), Ok(None));
+        assert_eq!(decode_value(&json!({ "format_version": 0 })), Ok(None));
+    }
+
+    #[test]
+    fn rejects_a_newer_format_version() {
+        let mut value = sample();
+        value["format_version"] = json!(3);
         assert_eq!(
             decode_value(&value),
-            Err(ChoreographyStoreError::UnsupportedVersion(2))
-        );
-        value["format_version"] = json!(0);
-        assert_eq!(
-            decode_value(&value),
-            Err(ChoreographyStoreError::UnsupportedVersion(0))
+            Err(ChoreographyStoreError::UnsupportedVersion(3))
         );
     }
 
     #[test]
-    fn reports_an_unknown_version_even_when_the_rest_is_unreadable() {
+    fn reports_a_newer_version_even_when_the_rest_is_unreadable() {
         assert_eq!(
             decode_value(&json!({ "format_version": 9, "something": "else" })),
             Err(ChoreographyStoreError::UnsupportedVersion(9))
@@ -260,16 +368,16 @@ mod tests {
     }
 
     #[test]
-    fn rejects_text_that_is_not_a_choreography_file() {
+    fn rejects_text_that_is_not_a_cast_file() {
         for text in [
             &b""[..],
             b"not json",
             b"{",
             b"[]",
             b"{}",
-            br#"{"format_version": "1"}"#,
+            br#"{"format_version": "2"}"#,
             br#"{"format_version": -1}"#,
-            br#"{"format_version": 1}"#,
+            br#"{"format_version": 2}"#,
         ] {
             assert!(
                 matches!(
@@ -284,7 +392,7 @@ mod tests {
 
     #[test]
     fn rejects_a_truncated_file() {
-        let json = encode(&source(), &choreography_with_gaps()).unwrap();
+        let json = encode(&source(), &cast_with_two_candidates()).unwrap();
         let truncated = &json[..json.len() / 2];
         assert!(matches!(
             decode(&source(), truncated),
@@ -293,38 +401,50 @@ mod tests {
     }
 
     #[test]
-    fn rejects_a_file_that_breaks_the_choreography_invariants() {
-        let mut value = encoded_value(&choreography_with_gaps());
-        value["samples"][1]["timestamp_ns"] = json!(0);
+    fn rejects_a_timeline_out_of_order_or_beyond_the_video() {
+        let mut value = sample();
+        value["timeline_ns"][1] = json!(0);
         let Err(ChoreographyStoreError::Corrupted(detail)) = decode_value(&value) else {
             panic!("a non-increasing timestamp should be rejected");
         };
         assert!(detail.contains("strictly increase"), "{detail}");
-    }
 
-    #[test]
-    fn rejects_a_sample_beyond_the_video() {
-        let mut value = encoded_value(&choreography_with_gaps());
+        let mut value = sample();
         value["video"]["duration_ns"] = json!(1);
-        assert!(matches!(
-            decode_value(&value),
-            Err(ChoreographyStoreError::Corrupted(_))
-        ));
+        assert_corrupted(&value, "beyond the video");
     }
 
     #[test]
-    fn rejects_a_file_with_only_gaps_or_no_samples() {
-        let mut value = encoded_value(&choreography_with_gaps());
-        value["samples"] = json!([]);
-        assert!(matches!(
-            decode_value(&value),
-            Err(ChoreographyStoreError::Corrupted(_))
-        ));
-        value["samples"] = json!([{ "timestamp_ns": 0, "pose": null }]);
-        assert!(matches!(
-            decode_value(&value),
-            Err(ChoreographyStoreError::Corrupted(_))
-        ));
+    fn rejects_a_pose_beyond_the_timeline_or_out_of_order() {
+        let mut value = sample();
+        value["candidates"][0]["poses"][0]["sample"] = json!(99);
+        assert_corrupted(&value, "beyond the timeline");
+
+        let mut value = sample();
+        value["candidates"][0]["poses"][1]["sample"] = json!(0);
+        assert_corrupted(&value, "out of order");
+    }
+
+    #[test]
+    fn rejects_a_file_without_candidates_or_with_an_empty_track() {
+        let mut value = sample();
+        value["candidates"] = json!([]);
+        assert_corrupted(&value, "no candidate");
+
+        let mut value = sample();
+        value["candidates"][1]["poses"] = json!([]);
+        assert_corrupted(&value, "empty track");
+    }
+
+    #[test]
+    fn rejects_duplicate_tracks_or_an_unknown_reference_dancer() {
+        let mut value = sample();
+        value["candidates"][1]["track_id"] = json!(5);
+        assert_corrupted(&value, "duplicate");
+
+        let mut value = sample();
+        value["reference_dancer"] = json!(42);
+        assert_corrupted(&value, "unknown reference dancer");
     }
 
     #[test]
@@ -334,51 +454,36 @@ mod tests {
             json!([0.5, 0.5, -0.1]),
             json!([null, 0.5, 0.9]),
         ] {
-            let mut value = encoded_value(&choreography_with_gaps());
-            value["samples"][0]["pose"][3] = keypoint.clone();
-            assert!(
-                matches!(
-                    decode_value(&value),
-                    Err(ChoreographyStoreError::Corrupted(_))
-                ),
-                "{keypoint}"
-            );
+            let mut value = sample();
+            value["candidates"][0]["poses"][0]["pose"][3] = keypoint.clone();
+            assert_corrupted(&value, &keypoint.to_string());
         }
     }
 
     #[test]
     fn rejects_a_pose_with_the_wrong_number_of_keypoints() {
-        let mut value = encoded_value(&choreography_with_gaps());
-        value["samples"][0]["pose"].as_array_mut().unwrap().pop();
-        assert!(matches!(
-            decode_value(&value),
-            Err(ChoreographyStoreError::Corrupted(_))
-        ));
+        let mut value = sample();
+        value["candidates"][0]["poses"][0]["pose"]
+            .as_array_mut()
+            .unwrap()
+            .pop();
+        assert_corrupted(&value, "16 keypoints");
     }
 
     #[test]
     fn rejects_invalid_frame_rates() {
-        for field in ["sampling_rate", "native_frame_rate"] {
-            let mut value = encoded_value(&choreography_with_gaps());
-            if field == "sampling_rate" {
-                value[field] = json!(0.0);
-            } else {
-                value["video"][field] = json!(-25.0);
-            }
-            assert!(
-                matches!(
-                    decode_value(&value),
-                    Err(ChoreographyStoreError::Corrupted(_))
-                ),
-                "{field}"
-            );
-        }
+        let mut value = sample();
+        value["sampling_rate"] = json!(0.0);
+        assert_corrupted(&value, "sampling rate");
+        let mut value = sample();
+        value["video"]["native_frame_rate"] = json!(-25.0);
+        assert_corrupted(&value, "native frame rate");
     }
 
     #[test]
     fn rejects_durations_too_long_for_the_timeline() {
         let json =
-            String::from_utf8(encode(&source(), &choreography_with_gaps()).unwrap()).unwrap();
+            String::from_utf8(encode(&source(), &cast_with_two_candidates()).unwrap()).unwrap();
         let too_long = json.replace(
             r#""duration_ns":2000000000"#,
             &format!(r#""duration_ns":{}"#, u128::MAX),
@@ -407,14 +512,14 @@ mod tests {
         let other = VideoSourceId::from_url(
             &choreography::VideoUrl::parse("https://youtu.be/aEOgKkd-4mM").unwrap(),
         );
-        let json = encode(&other, &choreography_with_gaps()).unwrap();
+        let json = encode(&other, &cast_with_two_candidates()).unwrap();
         assert_eq!(decode(&source(), &json), Ok(None));
     }
 
     #[test]
-    fn ignores_unknown_fields_of_a_version_1_file() {
-        let mut value = encoded_value(&choreography_with_gaps());
+    fn ignores_unknown_fields_of_a_version_2_file() {
+        let mut value = sample();
         value["comment"] = json!("added by hand");
-        assert_eq!(decode_value(&value), Ok(Some(choreography_with_gaps())));
+        assert_eq!(decode_value(&value), Ok(Some(cast_with_two_candidates())));
     }
 }

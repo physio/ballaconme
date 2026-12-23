@@ -25,7 +25,7 @@ use std::time::{Duration, Instant};
 use desktop_lib::engine::{Engine, EngineSettings};
 use desktop_lib::ipc::{
     EventSink, PlaybackReport, PreparationProgress, PrepareChoreographyRequest, RoundEventDto,
-    RoundSettingsRequest, SinkClosed, StartRoundRequest,
+    RoundSettingsRequest, SelectReferenceDancerRequest, SinkClosed, StartRoundRequest,
 };
 use desktop_lib::system::{AppFolders, SystemPorts};
 use desktop_lib::tools::ToolSearch;
@@ -122,8 +122,31 @@ fn prepares_a_real_video_then_takes_it_from_the_store() {
         prepared.dance_segments.len(),
         prepared.store_problems.len()
     );
+    let screen_times: Vec<String> = prepared
+        .candidates
+        .iter()
+        .map(|candidate| {
+            format!(
+                "#{} {:.1} s{}",
+                candidate.track_id,
+                candidate.screen_time_secs,
+                if candidate.proposed {
+                    " (proposed)"
+                } else {
+                    ""
+                }
+            )
+        })
+        .collect();
+    eprintln!(
+        "{} candidate(s), best first: {}",
+        prepared.candidates.len(),
+        screen_times.join(", ")
+    );
     assert!(!prepared.from_store);
     assert!(extracting > 0);
+    let proposed = prepared.candidates.first().expect("a proposed candidate");
+    assert_eq!(prepared.reference_dancer, proposed.track_id);
     assert!(PathBuf::from(&prepared.video_path).is_file());
     assert!(PathBuf::from(&prepared.video_path).starts_with(real.root.join("videos")));
     assert_eq!(real.videos(), 1);
@@ -133,8 +156,29 @@ fn prepares_a_real_video_then_takes_it_from_the_store() {
     eprintln!("prepared again from the store in {:.2?}", again.elapsed());
     assert!(stored.from_store);
     assert_eq!(stored.dance_segments, prepared.dance_segments);
+    assert_eq!(stored.candidates, prepared.candidates);
     assert!(!PathBuf::from(&prepared.video_path).exists());
     assert_eq!(real.videos(), 1);
+
+    if let Some(other) = prepared.candidates.get(1) {
+        let selecting = Instant::now();
+        let selected = real
+            .engine
+            .select_reference_dancer(SelectReferenceDancerRequest {
+                track_id: other.track_id,
+            })
+            .unwrap();
+        eprintln!(
+            "selected #{} in {:.2?}: {} dance segment(s), {} store problem(s)",
+            selected.reference_dancer,
+            selecting.elapsed(),
+            selected.dance_segments.len(),
+            selected.store_problems.len()
+        );
+        let remembered = real.engine.prepare(&request, &Recorder::new()).unwrap();
+        assert_eq!(remembered.reference_dancer, other.track_id);
+        assert_eq!(remembered.dance_segments, selected.dance_segments);
+    }
 
     real.engine.discard().unwrap();
     assert_eq!(real.videos(), 0);

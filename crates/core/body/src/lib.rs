@@ -7,6 +7,7 @@
 //! This crate is pure: no I/O, no clock, no external runtimes.
 
 mod angle;
+mod body_box;
 mod confidence;
 mod error;
 mod frame;
@@ -20,6 +21,7 @@ mod position;
 mod test_support;
 
 pub use angle::Angle;
+pub use body_box::{BodyBox, MostProminentPerson};
 pub use confidence::Confidence;
 pub use error::BodyError;
 pub use frame::{Frame, FrameError};

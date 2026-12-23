@@ -2,9 +2,13 @@
 
 use std::path::Path;
 
-use choreography::{DanceSegment, DanceSegments, Move, ObtainedChoreography, VideoSourceId};
+use choreography::{
+    Cast, ChoreographyStoreError, DanceSegment, DanceSegments, Move, ObtainedCast, VideoSourceId,
+};
 use media::CaptureFormat;
 use serde::{Deserialize, Serialize};
+
+use super::KeypointDto;
 
 /// A dance segment, in seconds on the video timeline. It includes its start and excludes its
 /// end.
@@ -77,6 +81,63 @@ impl MoveDto {
     }
 }
 
+/// A pose of a candidate, for a skeleton thumbnail: keypoints only, never a video frame.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+pub struct CandidatePoseDto {
+    /// The 17 keypoints, in COCO landmark order, in normalized image coordinates of the
+    /// reference video's frames.
+    pub keypoints: Vec<KeypointDto>,
+}
+
+/// A candidate for the reference dancer: a person tracked in the reference video.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+pub struct CandidateDto {
+    /// The track id, to pass to `select_reference_dancer`.
+    pub track_id: u32,
+    /// How long the person is on screen, in seconds.
+    pub screen_time_secs: f64,
+    /// Whether this is the candidate proposed as the reference dancer: the best ranked.
+    pub proposed: bool,
+    /// A few poses spread over the track, in timestamp order, for an animated thumbnail.
+    pub poses: Vec<CandidatePoseDto>,
+}
+
+impl CandidateDto {
+    /// How many poses each candidate brings for its thumbnail, at most.
+    pub const THUMBNAIL_POSES: usize = 8;
+
+    /// Every candidate of `cast`, best first.
+    #[must_use]
+    pub fn all(cast: &Cast) -> Vec<Self> {
+        let proposed = cast.proposed().id();
+        cast.candidates()
+            .iter()
+            .map(|track| Self {
+                track_id: track.id().value(),
+                screen_time_secs: track.screen_time(cast.sampling_rate()).as_secs_f64(),
+                proposed: track.id() == proposed,
+                poses: track
+                    .representative_poses(Self::THUMBNAIL_POSES)
+                    .into_iter()
+                    .map(|pose| CandidatePoseDto {
+                        keypoints: pose
+                            .keypoints()
+                            .map(|(_, keypoint)| keypoint.into())
+                            .collect(),
+                    })
+                    .collect(),
+            })
+            .collect()
+    }
+}
+
+/// The store failures, in English.
+fn problems(store_problems: &[ChoreographyStoreError]) -> Vec<String> {
+    store_problems.iter().map(ToString::to_string).collect()
+}
+
 /// `prepare_choreography`: the reference video is ready to be played and danced.
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase", deny_unknown_fields)]
@@ -91,34 +152,70 @@ pub struct PreparedChoreography {
     pub duration_secs: f64,
     /// Whether the choreography came from the choreography store instead of being extracted.
     pub from_store: bool,
-    /// The detected dance segments, in timeline order, before any dance trim. Empty when
-    /// nothing was detected: the teacher must then set a dance trim to start a round.
+    /// The detected dance segments of the reference dancer, in timeline order, before any
+    /// dance trim. Empty when nothing was detected: the teacher must then set a dance trim to
+    /// start a round.
     pub dance_segments: Vec<DanceSegmentDto>,
+    /// The candidates for the reference dancer, best first. Never empty.
+    pub candidates: Vec<CandidateDto>,
+    /// The track id of the reference dancer: the proposed candidate, or the one the teacher
+    /// chose last time for this video.
+    pub reference_dancer: u32,
     /// The choreography store failures that were worked around, in English. Informational.
     pub store_problems: Vec<String>,
 }
 
 impl PreparedChoreography {
-    /// The answer for the choreography `obtained` for `source`, whose local copy is at
-    /// `video_path` and whose detected dance segments are `segments`.
+    /// The answer for the cast `obtained` for `source`, whose local copy is at `video_path`
+    /// and whose reference dancer's detected dance segments are `segments`.
     #[must_use]
     pub fn new(
         source: &VideoSourceId,
         video_path: &Path,
-        obtained: &ObtainedChoreography,
+        obtained: &ObtainedCast,
         segments: &DanceSegments,
     ) -> Self {
+        let cast = obtained.cast();
         Self {
             video_source_id: source.as_str().to_owned(),
             video_path: video_path.to_string_lossy().into_owned(),
-            duration_secs: obtained.choreography().video().duration().as_secs_f64(),
+            duration_secs: cast.video().duration().as_secs_f64(),
             from_store: obtained.from_store(),
             dance_segments: DanceSegmentDto::all(segments),
-            store_problems: obtained
-                .store_problems()
-                .iter()
-                .map(ToString::to_string)
-                .collect(),
+            candidates: CandidateDto::all(cast),
+            reference_dancer: cast.reference_dancer().value(),
+            store_problems: problems(obtained.store_problems()),
+        }
+    }
+}
+
+/// `select_reference_dancer`: the reference dancer is the chosen candidate.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+pub struct ReferenceDancerSelected {
+    /// The track id of the reference dancer.
+    pub reference_dancer: u32,
+    /// The detected dance segments of the new reference dancer, before any dance trim. Empty
+    /// when nothing was detected.
+    pub dance_segments: Vec<DanceSegmentDto>,
+    /// The choreography store failures met while remembering the choice, in English.
+    /// Informational: the choice holds until the app closes anyway.
+    pub store_problems: Vec<String>,
+}
+
+impl ReferenceDancerSelected {
+    /// The answer once `cast` has its reference dancer, whose detected dance segments are
+    /// `segments`, and saving it met `store_problems`.
+    #[must_use]
+    pub fn new(
+        cast: &Cast,
+        segments: &DanceSegments,
+        store_problems: &[ChoreographyStoreError],
+    ) -> Self {
+        Self {
+            reference_dancer: cast.reference_dancer().value(),
+            dance_segments: DanceSegmentDto::all(segments),
+            store_problems: problems(store_problems),
         }
     }
 }
@@ -188,8 +285,8 @@ mod tests {
 
     use body::{Keypoint, Pose};
     use choreography::{
-        Choreography, ChoreographyStore, ChoreographyStoreError, FrameRate, MoveLength, PoseSample,
-        Timestamp, VideoInfo, VideoUrl, obtain_choreography,
+        ChoreographyStore, FrameRate, MoveLength, PersonTrack, Timestamp, TrackId, VideoInfo,
+        VideoUrl, obtain_cast,
     };
     use serde_json::json;
 
@@ -211,24 +308,41 @@ mod tests {
         DanceSegments::new(video(), segments).unwrap()
     }
 
-    fn choreography() -> Choreography {
-        let pose = Pose::from_fn(|_| Keypoint::from_raw(0.5, 0.5, 0.9).unwrap());
-        let samples = vec![
-            PoseSample::found(secs(1.0), pose),
-            PoseSample::gap(secs(1.1)),
-        ];
-        Choreography::new(video(), FrameRate::new(10.0).unwrap(), samples).unwrap()
+    fn pose(x: f32) -> Pose {
+        Pose::from_fn(|_| Keypoint::from_raw(x, 0.5, 0.9).unwrap())
+    }
+
+    /// A cast of two candidates: track 4, seen in 12 frames, then track 1, seen once.
+    fn cast() -> Cast {
+        let timeline: Vec<Timestamp> = (0..20_u32)
+            .map(|index| secs(1.0 + f64::from(index) / 10.0))
+            .collect();
+        let dancer = PersonTrack::new(
+            TrackId::new(4),
+            (0..12_u8)
+                .map(|index| (timeline[usize::from(index)], pose(f32::from(index) / 100.0)))
+                .collect(),
+        )
+        .unwrap();
+        let other = PersonTrack::new(TrackId::new(1), vec![(timeline[15], pose(1.5))]).unwrap();
+        Cast::new(
+            video(),
+            FrameRate::new(10.0).unwrap(),
+            timeline,
+            vec![dancer, other],
+        )
+        .unwrap()
     }
 
     /// A store that cannot be written and holds nothing.
     struct BrokenStore;
 
     impl ChoreographyStore for BrokenStore {
-        fn load(&self, _: &VideoSourceId) -> Result<Option<Choreography>, ChoreographyStoreError> {
+        fn load(&self, _: &VideoSourceId) -> Result<Option<Cast>, ChoreographyStoreError> {
             Ok(None)
         }
 
-        fn save(&self, _: &VideoSourceId, _: &Choreography) -> Result<(), ChoreographyStoreError> {
+        fn save(&self, _: &VideoSourceId, _: &Cast) -> Result<(), ChoreographyStoreError> {
             Err(ChoreographyStoreError::Unavailable("disk full".into()))
         }
     }
@@ -268,11 +382,10 @@ mod tests {
     fn describes_a_freshly_prepared_choreography() {
         let url = VideoUrl::parse("https://youtu.be/abc").unwrap();
         let source = VideoSourceId::from_url(&url);
-        let obtained =
-            obtain_choreography(&BrokenStore, &source, FrameRate::new(10.0).unwrap(), |_| {
-                Ok::<_, ()>(choreography())
-            })
-            .unwrap();
+        let obtained = obtain_cast(&BrokenStore, &source, FrameRate::new(10.0).unwrap(), |_| {
+            Ok::<_, ()>(cast())
+        })
+        .unwrap();
         let prepared = PreparedChoreography::new(
             &source,
             Path::new("C:/cache/videos/download-1/video.mp4"),
@@ -290,8 +403,66 @@ mod tests {
                 end_secs: 20.0
             }]
         );
+        assert_eq!(prepared.reference_dancer, 4);
+        assert_eq!(prepared.candidates.len(), 2);
         assert_eq!(prepared.store_problems.len(), 1);
         assert!(prepared.store_problems[0].contains("disk full"));
+    }
+
+    #[test]
+    fn describes_the_candidates_best_first_with_thumbnail_poses() {
+        let candidates = CandidateDto::all(&cast());
+        let ids: Vec<u32> = candidates
+            .iter()
+            .map(|candidate| candidate.track_id)
+            .collect();
+        assert_eq!(ids, [4, 1]);
+        assert!(candidates[0].proposed);
+        assert!(!candidates[1].proposed);
+        assert!((candidates[0].screen_time_secs - 1.2).abs() < 1e-9);
+        assert!((candidates[1].screen_time_secs - 0.1).abs() < 1e-9);
+        assert_eq!(candidates[0].poses.len(), CandidateDto::THUMBNAIL_POSES);
+        assert_eq!(candidates[1].poses.len(), 1);
+        assert!(
+            candidates[0]
+                .poses
+                .iter()
+                .all(|pose| pose.keypoints.len() == 17)
+        );
+        assert_eq!(candidates[1].poses[0].keypoints[0].x, 1.5);
+    }
+
+    #[test]
+    fn keeps_marking_the_proposed_candidate_after_another_choice() {
+        let mut cast = cast();
+        cast.choose_reference_dancer(TrackId::new(1)).unwrap();
+        let candidates = CandidateDto::all(&cast);
+        assert!(candidates[0].proposed);
+        let selected = ReferenceDancerSelected::new(
+            &cast,
+            &segments(&[]),
+            &[ChoreographyStoreError::Unavailable("disk full".into())],
+        );
+        assert_eq!(selected.reference_dancer, 1);
+        assert_eq!(selected.dance_segments, []);
+        assert_eq!(
+            selected.store_problems,
+            ["the choreography storage is not available: disk full"]
+        );
+    }
+
+    #[test]
+    fn serializes_a_candidate_in_camel_case() {
+        let value = serde_json::to_value(&CandidateDto::all(&cast())[1]).unwrap();
+        assert_eq!(
+            value,
+            json!({
+                "trackId": 1,
+                "screenTimeSecs": 0.1,
+                "proposed": false,
+                "poses": [{ "keypoints": vec![json!({ "x": 1.5, "y": 0.5, "confidence": 0.9_f32 }); 17] }]
+            })
+        );
     }
 
     #[test]

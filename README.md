@@ -17,6 +17,7 @@ with feedback overlaid on the video (*PERFECT!*, *GOOD!*, *OK*, *MISS*).
 - [ADR 0001](docs/adr/0001-language-and-stack.md): why Rust, ONNX Runtime and Tauri
 - [ADR 0002](docs/adr/0002-pose-estimation-pipeline.md): the pose estimation pipeline
 - [ADR 0003](docs/adr/0003-desktop-shell-and-ipc.md): the desktop shell and its IPC contract
+- [ADR 0004](docs/adr/0004-track-everyone-select-later.md): tracking everyone and choosing the reference dancer
 - [IPC contract](docs/ipc.md): every command and event between the UI and the engine
 - [Contributing](CONTRIBUTING.md): workflow, commit conventions, testing rules
 

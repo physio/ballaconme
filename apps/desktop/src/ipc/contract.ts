@@ -61,6 +61,12 @@ export interface PrepareChoreographyRequest {
   url: string;
 }
 
+/** `select_reference_dancer`: the candidate the teacher chose. */
+export interface SelectReferenceDancerRequest {
+  /** The `trackId` of one of `PreparedChoreography.candidates`. */
+  trackId: number;
+}
+
 /** The start and end of dancing as the teacher sets them, in seconds. Both optional. */
 export interface DanceTrim {
   startSecs?: number;
@@ -114,6 +120,24 @@ export interface Move {
   endSecs: number;
 }
 
+/** A pose of a candidate, for a skeleton thumbnail: keypoints only, never a video frame. */
+export interface CandidatePose {
+  /** Always 17 keypoints, indexed like `LANDMARKS`, in normalized image coordinates of the video. */
+  keypoints: Keypoint[];
+}
+
+/** A person found in the reference video who could be the reference dancer. */
+export interface Candidate {
+  /** What `select_reference_dancer` takes. */
+  trackId: number;
+  /** How long the person is on screen. */
+  screenTimeSecs: number;
+  /** Whether this is the candidate the engine proposes: the best ranked, always the first. */
+  proposed: boolean;
+  /** A few poses spread over the video, in order, for an animated thumbnail. */
+  poses: CandidatePose[];
+}
+
 /** `prepare_choreography`: the reference video is ready to be played and danced. */
 export interface PreparedChoreography {
   videoSourceId: string;
@@ -122,9 +146,22 @@ export interface PreparedChoreography {
   durationSecs: number;
   /** Whether the choreography came from the choreography store instead of being extracted. */
   fromStore: boolean;
-  /** Detected, before any dance trim. Empty: the teacher must set a dance trim. */
+  /** Detected for the reference dancer, before any dance trim. Empty: the teacher must set a dance trim. */
   danceSegments: DanceSegment[];
+  /** The candidates for the reference dancer, best first. Never empty. */
+  candidates: Candidate[];
+  /** The `trackId` of the reference dancer: the proposed one, or the teacher's last choice. */
+  referenceDancer: number;
   /** Choreography store failures that were worked around, in English. Informational. */
+  storeProblems: string[];
+}
+
+/** `select_reference_dancer`: the chosen candidate is the reference dancer. */
+export interface ReferenceDancerSelected {
+  referenceDancer: number;
+  /** Detected for the new reference dancer, before any dance trim. May be empty. */
+  danceSegments: DanceSegment[];
+  /** Choreography store failures met while remembering the choice, in English. Informational. */
   storeProblems: string[];
 }
 
@@ -178,8 +215,9 @@ export interface Scorecard {
 }
 
 /**
- * A keypoint in normalized image coordinates of the camera frame: both axes divided by the
- * frame height, origin at the top-left, y pointing down. Not mirrored.
+ * A keypoint in normalized image coordinates of the camera frame (or, for a candidate, of the
+ * reference video): both axes divided by the frame height, origin at the top-left, y pointing
+ * down. Not mirrored.
  */
 export interface Keypoint {
   x: number;
@@ -251,6 +289,10 @@ export interface Commands {
     result: PreparedChoreography;
   };
   cancel_preparation: { args: Record<string, never>; result: null };
+  select_reference_dancer: {
+    args: { request: SelectReferenceDancerRequest };
+    result: ReferenceDancerSelected;
+  };
   discard_choreography: { args: Record<string, never>; result: null };
   list_cameras: { args: Record<string, never>; result: CameraInfo[] };
   start_round: { args: { request: StartRoundRequest }; result: RoundStarted };
@@ -271,6 +313,7 @@ export interface CommandChannels {
 export const COMMAND_NAMES = [
   "prepare_choreography",
   "cancel_preparation",
+  "select_reference_dancer",
   "discard_choreography",
   "list_cameras",
   "start_round",

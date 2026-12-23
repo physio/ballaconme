@@ -17,7 +17,9 @@ import {
   type PrepareChoreographyRequest,
   type PreparedChoreography,
   type RoundEvent,
+  type ReferenceDancerSelected,
   type RoundStarted,
+  type SelectReferenceDancerRequest,
   type StartRoundRequest,
 } from "./contract";
 
@@ -68,6 +70,11 @@ export interface Engine {
   ): Promise<PreparedChoreography>;
   /** Cancels the preparation in progress, which then rejects with `cancelled`. */
   cancelPreparation(): Promise<void>;
+  /**
+   * Makes a candidate of the prepared choreography the reference dancer, remembered for the
+   * next time, and answers with its dance segments.
+   */
+  selectReferenceDancer(request: SelectReferenceDancerRequest): Promise<ReferenceDancerSelected>;
   /** Forgets the prepared choreography and deletes its local video. */
   discardChoreography(): Promise<void>;
   /** The cameras the players can be filmed with. */
@@ -136,6 +143,10 @@ export class TauriEngine implements Engine {
 
   async cancelPreparation(): Promise<void> {
     await this.call("cancel_preparation", {});
+  }
+
+  selectReferenceDancer(request: SelectReferenceDancerRequest): Promise<ReferenceDancerSelected> {
+    return this.call("select_reference_dancer", { request });
   }
 
   async discardChoreography(): Promise<void> {

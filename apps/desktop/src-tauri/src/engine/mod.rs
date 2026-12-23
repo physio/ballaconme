@@ -25,10 +25,9 @@ use std::path::Path;
 use std::sync::{Arc, Mutex, MutexGuard, PoisonError, TryLockError};
 use std::time::Instant;
 
-use body::{Confidence, PoseEstimator, PoseEstimatorError};
+use body::{Confidence, MostProminentPerson, PoseEstimator, PoseEstimatorError};
 use choreography::{
-    Cancellation, ChoreographyStore, DownloadProgress, FrameDecoder, MostProminentPerson,
-    VideoSourceError, VideoUrl,
+    Cancellation, ChoreographyStore, DownloadProgress, FrameDecoder, VideoSourceError, VideoUrl,
 };
 use media::{CaptureFormat, LivePosePipeline, LiveSettings, SharedPlaybackClock};
 use scoring::PoseComparison;
@@ -40,8 +39,8 @@ use round_session::RoundSession;
 
 use crate::ipc::{
     CameraFormatDto, CameraInfo, DanceSegmentDto, EventSink, IpcError, MoveDto, PlaybackReport,
-    PreparationProgress, PrepareChoreographyRequest, PreparedChoreography, RoundEventDto,
-    RoundStarted, StartRoundRequest,
+    PreparationProgress, PrepareChoreographyRequest, PreparedChoreography, ReferenceDancerSelected,
+    RoundEventDto, RoundStarted, SelectReferenceDancerRequest, StartRoundRequest,
 };
 
 /// Port: everything the engine needs from the outside world.
@@ -300,6 +299,49 @@ impl<P: EnginePorts> Engine<P> {
         if let Activity::Preparing(cancellation) = &self.lock_state().activity {
             cancellation.cancel();
         }
+    }
+
+    /// `select_reference_dancer`: chooses the request's candidate as the reference dancer of the
+    /// prepared choreography, detects its dance segments, and saves the choice in the
+    /// choreography store, so that it is the reference dancer next time too.
+    ///
+    /// # Errors
+    ///
+    /// Returns `busy` while preparing or during a round, `noChoreography` when nothing is
+    /// prepared, and `invalidRequest` when the track id is no candidate's. Nothing changes then.
+    pub fn select_reference_dancer(
+        &self,
+        request: SelectReferenceDancerRequest,
+    ) -> Result<ReferenceDancerSelected, IpcError> {
+        let (source, cast, segments) = {
+            let mut state = self.lock_state();
+            if state.round_runs() || matches!(state.activity, Activity::Preparing(_)) {
+                return Err(IpcError::busy());
+            }
+            let prepared = state
+                .prepared
+                .as_mut()
+                .ok_or_else(IpcError::no_choreography)?;
+            prepared
+                .choose_reference_dancer(request.track_id(), self.settings.confidence_threshold)?;
+            (
+                prepared.source.clone(),
+                prepared.cast.clone(),
+                prepared.segments.clone(),
+            )
+        };
+        let store_problems: Vec<_> = self
+            .ports
+            .choreography_store()
+            .save(&source, &cast)
+            .err()
+            .into_iter()
+            .collect();
+        Ok(ReferenceDancerSelected::new(
+            &cast,
+            &segments,
+            &store_problems,
+        ))
     }
 
     /// `discard_choreography`: forgets the prepared choreography and deletes its video.

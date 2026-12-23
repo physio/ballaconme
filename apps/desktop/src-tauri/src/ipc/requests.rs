@@ -6,7 +6,7 @@
 
 use core::time::Duration;
 
-use choreography::{DanceTrim, MoveLength, Timestamp, VideoUrl};
+use choreography::{DanceTrim, MoveLength, Timestamp, TrackId, VideoUrl};
 use scoring::{LagTolerance, MoveJudge, ReferenceMirroring};
 use serde::{Deserialize, Serialize};
 use session::{CountdownDuration, RoundSettings};
@@ -29,6 +29,22 @@ impl PrepareChoreographyRequest {
     /// Returns [`ErrorCode::InvalidUrl`] when the URL is not a valid http or https address.
     pub fn video_url(&self) -> Result<VideoUrl, IpcError> {
         Ok(VideoUrl::parse(&self.url)?)
+    }
+}
+
+/// `select_reference_dancer`: the candidate the teacher chose as the reference dancer.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+pub struct SelectReferenceDancerRequest {
+    /// The track id of a candidate of the prepared choreography.
+    pub track_id: u32,
+}
+
+impl SelectReferenceDancerRequest {
+    /// The track id of the chosen candidate.
+    #[must_use]
+    pub const fn track_id(self) -> TrackId {
+        TrackId::new(self.track_id)
     }
 }
 

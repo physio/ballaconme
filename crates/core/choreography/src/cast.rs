@@ -1,0 +1,589 @@
+//! The cast of a reference video: the person tracks of its candidates, and the reference
+//! dancer chosen among them.
+
+use core::fmt;
+use core::time::Duration;
+
+use body::Pose;
+
+use crate::choreography::ChoreographyBuilder;
+use crate::{Choreography, ChoreographyError, FrameRate, PoseSample, Timestamp, VideoInfo};
+
+/// Identifies a person track within the cast of one reference video.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, PartialOrd, Ord)]
+pub struct TrackId(u32);
+
+impl TrackId {
+    /// The track id with the number `value`.
+    #[must_use]
+    pub const fn new(value: u32) -> Self {
+        Self(value)
+    }
+
+    /// The number of the track id.
+    #[must_use]
+    pub const fn value(self) -> u32 {
+        self.0
+    }
+}
+
+impl fmt::Display for TrackId {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        write!(f, "#{}", self.0)
+    }
+}
+
+/// Why person tracks do not make a valid cast.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum CastError {
+    /// The sampled timestamps do not strictly increase, or lie beyond the end of the video.
+    Timeline(ChoreographyError),
+    /// A person track has no pose.
+    EmptyTrack(TrackId),
+    /// The poses of a person track do not come in strictly increasing timestamp order.
+    TrackNotIncreasing(TrackId),
+    /// A pose of a person track lies at a timestamp that was not sampled.
+    OffTimeline {
+        /// The track.
+        track: TrackId,
+        /// The timestamp of the pose.
+        timestamp: Timestamp,
+    },
+    /// Two person tracks have the same track id.
+    DuplicateTrack(TrackId),
+    /// The cast has no candidate: nobody could be the reference dancer.
+    NoCandidate,
+    /// No candidate has this track id.
+    UnknownCandidate(TrackId),
+}
+
+impl fmt::Display for CastError {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        match self {
+            Self::Timeline(error) => write!(f, "{error}"),
+            Self::EmptyTrack(track) => write!(f, "the person track {track} has no pose"),
+            Self::TrackNotIncreasing(track) => write!(
+                f,
+                "the poses of the person track {track} must strictly increase in time"
+            ),
+            Self::OffTimeline { track, timestamp } => write!(
+                f,
+                "the person track {track} has a pose at {:?}, which was not sampled",
+                timestamp.offset()
+            ),
+            Self::DuplicateTrack(track) => write!(f, "two person tracks are called {track}"),
+            Self::NoCandidate => write!(f, "nobody could be the reference dancer"),
+            Self::UnknownCandidate(track) => write!(f, "no candidate is called {track}"),
+        }
+    }
+}
+
+impl std::error::Error for CastError {
+    fn source(&self) -> Option<&(dyn std::error::Error + 'static)> {
+        match self {
+            Self::Timeline(error) => Some(error),
+            _ => None,
+        }
+    }
+}
+
+/// The poses of one person, followed across the sampled frames of a reference video, under a
+/// stable track id.
+///
+/// It holds the poses of the frames the person was found in, in timestamp order; a sampled
+/// frame between them without a pose is a gap. Invariants, checked on construction: at least
+/// one pose, and strictly increasing timestamps.
+#[derive(Debug, Clone, PartialEq)]
+pub struct PersonTrack {
+    id: TrackId,
+    poses: Vec<(Timestamp, Pose)>,
+}
+
+impl PersonTrack {
+    /// The track `id`, with `poses` in timestamp order.
+    ///
+    /// # Errors
+    ///
+    /// Returns [`CastError::EmptyTrack`] without poses, and
+    /// [`CastError::TrackNotIncreasing`] when the timestamps do not strictly increase.
+    pub fn new(id: TrackId, poses: Vec<(Timestamp, Pose)>) -> Result<Self, CastError> {
+        if poses.is_empty() {
+            return Err(CastError::EmptyTrack(id));
+        }
+        if poses.windows(2).any(|pair| pair[1].0 <= pair[0].0) {
+            return Err(CastError::TrackNotIncreasing(id));
+        }
+        Ok(Self { id, poses })
+    }
+
+    /// The track id.
+    #[must_use]
+    pub const fn id(&self) -> TrackId {
+        self.id
+    }
+
+    /// The poses with their timestamps, in timestamp order. Never empty.
+    #[must_use]
+    pub fn poses(&self) -> &[(Timestamp, Pose)] {
+        &self.poses
+    }
+
+    /// How many sampled frames the person was found in. At least one.
+    #[must_use]
+    pub fn pose_count(&self) -> usize {
+        self.poses.len()
+    }
+
+    /// The pose at `timestamp`, or `None` when the person was not found in that frame.
+    #[must_use]
+    pub fn pose_at(&self, timestamp: Timestamp) -> Option<&Pose> {
+        self.poses
+            .binary_search_by_key(&timestamp, |(at, _)| *at)
+            .ok()
+            .map(|index| &self.poses[index].1)
+    }
+
+    /// The timestamp of the first pose.
+    #[must_use]
+    pub fn first_seen(&self) -> Timestamp {
+        self.poses[0].0
+    }
+
+    /// The timestamp of the last pose.
+    #[must_use]
+    pub fn last_seen(&self) -> Timestamp {
+        self.poses[self.poses.len() - 1].0
+    }
+
+    /// How long the person is on screen, when frames are sampled at `sampling_rate`: one
+    /// sampling interval per pose.
+    #[must_use]
+    pub fn screen_time(&self, sampling_rate: FrameRate) -> Duration {
+        let count = u32::try_from(self.poses.len()).unwrap_or(u32::MAX);
+        sampling_rate.frame_interval().saturating_mul(count)
+    }
+
+    /// Up to `count` poses spread evenly over the track, in timestamp order: the middle pose of
+    /// each of `count` equal parts. All poses when there are no more than `count`.
+    #[must_use]
+    pub fn representative_poses(&self, count: usize) -> Vec<&Pose> {
+        let total = self.poses.len();
+        if count >= total {
+            return self.poses.iter().map(|(_, pose)| pose).collect();
+        }
+        (0..count)
+            .map(|part| &self.poses[(2 * part + 1) * total / (2 * count)].1)
+            .collect()
+    }
+}
+
+/// The cast of a reference video: the person tracks of the candidates, ranked best first, the
+/// timeline of sampled timestamps they lie on, and the reference dancer chosen among them.
+///
+/// It is what choreography extraction produces and what the choreography store keeps, so that
+/// choosing another reference dancer never needs the video again. The choreography is derived
+/// from the reference dancer's track.
+///
+/// Invariants, checked on construction:
+/// - timestamps strictly increase and lie within the video duration;
+/// - every pose of every track lies on the timeline;
+/// - there is at least one candidate, and track ids are distinct;
+/// - the reference dancer is one of the candidates.
+#[derive(Debug, Clone, PartialEq)]
+pub struct Cast {
+    video: VideoInfo,
+    sampling_rate: FrameRate,
+    timeline: Vec<Timestamp>,
+    candidates: Vec<PersonTrack>,
+    reference_dancer: TrackId,
+}
+
+impl Cast {
+    /// The cast of `video`, sampled at `sampling_rate` at the timestamps of `timeline`, with
+    /// `candidates` ranked best first. The best candidate is the reference dancer.
+    ///
+    /// # Errors
+    ///
+    /// Returns a [`CastError`] when an invariant does not hold.
+    pub fn new(
+        video: VideoInfo,
+        sampling_rate: FrameRate,
+        timeline: Vec<Timestamp>,
+        candidates: Vec<PersonTrack>,
+    ) -> Result<Self, CastError> {
+        let proposed = candidates
+            .first()
+            .map(PersonTrack::id)
+            .ok_or(CastError::NoCandidate)?;
+        Self::with_reference_dancer(video, sampling_rate, timeline, candidates, proposed)
+    }
+
+    /// As [`new`](Self::new), with the candidate `reference_dancer` chosen as the reference
+    /// dancer.
+    ///
+    /// # Errors
+    ///
+    /// Returns a [`CastError`] when an invariant does not hold, and
+    /// [`CastError::UnknownCandidate`] when no candidate is `reference_dancer`.
+    pub fn with_reference_dancer(
+        video: VideoInfo,
+        sampling_rate: FrameRate,
+        timeline: Vec<Timestamp>,
+        candidates: Vec<PersonTrack>,
+        reference_dancer: TrackId,
+    ) -> Result<Self, CastError> {
+        let mut builder = ChoreographyBuilder::new(video, sampling_rate);
+        for &timestamp in &timeline {
+            builder
+                .push(PoseSample::gap(timestamp))
+                .map_err(CastError::Timeline)?;
+        }
+        if candidates.is_empty() {
+            return Err(CastError::NoCandidate);
+        }
+        for (index, track) in candidates.iter().enumerate() {
+            if candidates[..index]
+                .iter()
+                .any(|other| other.id() == track.id())
+            {
+                return Err(CastError::DuplicateTrack(track.id()));
+            }
+            if let Some(&(timestamp, _)) = track
+                .poses()
+                .iter()
+                .find(|(timestamp, _)| timeline.binary_search(timestamp).is_err())
+            {
+                return Err(CastError::OffTimeline {
+                    track: track.id(),
+                    timestamp,
+                });
+            }
+        }
+        let mut cast = Self {
+            video,
+            sampling_rate,
+            timeline,
+            candidates,
+            reference_dancer,
+        };
+        cast.choose_reference_dancer(reference_dancer)?;
+        Ok(cast)
+    }
+
+    /// What is known about the reference video: its duration and native frame rate.
+    #[must_use]
+    pub const fn video(&self) -> VideoInfo {
+        self.video
+    }
+
+    /// How often frames were sampled from the reference video.
+    #[must_use]
+    pub const fn sampling_rate(&self) -> FrameRate {
+        self.sampling_rate
+    }
+
+    /// Every sampled timestamp, in increasing order.
+    #[must_use]
+    pub fn timeline(&self) -> &[Timestamp] {
+        &self.timeline
+    }
+
+    /// The candidates, ranked best first. Never empty.
+    #[must_use]
+    pub fn candidates(&self) -> &[PersonTrack] {
+        &self.candidates
+    }
+
+    /// The candidate proposed as the reference dancer: the best ranked.
+    #[must_use]
+    pub fn proposed(&self) -> &PersonTrack {
+        &self.candidates[0]
+    }
+
+    /// The candidate called `id`, if any.
+    #[must_use]
+    pub fn candidate(&self, id: TrackId) -> Option<&PersonTrack> {
+        self.candidates.iter().find(|track| track.id() == id)
+    }
+
+    /// The track id of the reference dancer.
+    #[must_use]
+    pub const fn reference_dancer(&self) -> TrackId {
+        self.reference_dancer
+    }
+
+    /// Chooses the candidate `id` as the reference dancer.
+    ///
+    /// # Errors
+    ///
+    /// Returns [`CastError::UnknownCandidate`], and leaves the choice as it was, when no
+    /// candidate is called `id`.
+    pub fn choose_reference_dancer(&mut self, id: TrackId) -> Result<(), CastError> {
+        if self.candidate(id).is_none() {
+            return Err(CastError::UnknownCandidate(id));
+        }
+        self.reference_dancer = id;
+        Ok(())
+    }
+
+    /// The choreography of the reference dancer: a pose sample at every sampled timestamp,
+    /// with the reference dancer's pose, or a gap where they were not found.
+    #[must_use]
+    pub fn choreography(&self) -> Choreography {
+        let track = self
+            .candidate(self.reference_dancer)
+            .unwrap_or_else(|| self.proposed());
+        let samples = self
+            .timeline
+            .iter()
+            .map(|&timestamp| PoseSample::new(timestamp, track.pose_at(timestamp).cloned()))
+            .collect();
+        let choreography = Choreography::new(self.video, self.sampling_rate, samples);
+        // The timeline is valid and the track has a pose on it: checked on construction.
+        debug_assert!(choreography.is_ok(), "{choreography:?}");
+        choreography.unwrap_or_else(|_| unreachable!("a cast always gives a valid choreography"))
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::test_support::{pose_at, rate, video_of_secs};
+
+    fn at(millis: u64) -> Timestamp {
+        Timestamp::from_millis(millis)
+    }
+
+    fn timeline(count: u64) -> Vec<Timestamp> {
+        (0..count).map(|index| at(index * 100)).collect()
+    }
+
+    /// A track `id` found at the samples `indices` of a 100 ms timeline, standing at `x`.
+    fn track(id: u32, indices: &[u64], x: f32) -> PersonTrack {
+        let poses = indices
+            .iter()
+            .map(|&index| (at(index * 100), pose_at(x, 0.8)))
+            .collect();
+        PersonTrack::new(TrackId::new(id), poses).unwrap()
+    }
+
+    fn cast(candidates: Vec<PersonTrack>) -> Result<Cast, CastError> {
+        Cast::new(video_of_secs(1), rate(10.0), timeline(10), candidates)
+    }
+
+    #[test]
+    fn proposes_the_best_ranked_candidate_as_the_reference_dancer() {
+        let cast = cast(vec![track(3, &[0, 1, 2], 0.5), track(1, &[4], 1.0)]).unwrap();
+        assert_eq!(cast.proposed().id(), TrackId::new(3));
+        assert_eq!(cast.reference_dancer(), TrackId::new(3));
+        assert_eq!(cast.candidates().len(), 2);
+        assert_eq!(cast.timeline().len(), 10);
+        assert_eq!(cast.video(), video_of_secs(1));
+        assert_eq!(cast.sampling_rate(), rate(10.0));
+    }
+
+    #[test]
+    fn derives_the_choreography_of_the_reference_dancer_with_gaps() {
+        let cast = cast(vec![track(0, &[1, 2, 5], 0.5)]).unwrap();
+        let choreography = cast.choreography();
+        assert_eq!(choreography.samples().len(), 10);
+        assert_eq!(choreography.pose_count(), 3);
+        assert!(choreography.samples()[0].is_gap());
+        assert_eq!(choreography.samples()[1].pose(), Some(&pose_at(0.5, 0.8)));
+        assert!(choreography.samples()[3].is_gap());
+        assert!(choreography.samples()[9].is_gap());
+        assert_eq!(choreography.video(), video_of_secs(1));
+        assert_eq!(choreography.sampling_rate(), rate(10.0));
+    }
+
+    #[test]
+    fn changes_the_choreography_when_another_reference_dancer_is_chosen() {
+        let mut cast = cast(vec![track(0, &[0, 1], 0.5), track(7, &[5, 6, 7], 1.2)]).unwrap();
+        cast.choose_reference_dancer(TrackId::new(7)).unwrap();
+        assert_eq!(cast.reference_dancer(), TrackId::new(7));
+        assert_eq!(cast.proposed().id(), TrackId::new(0), "the proposal stays");
+        let choreography = cast.choreography();
+        assert_eq!(choreography.pose_count(), 3);
+        assert_eq!(choreography.samples()[5].pose(), Some(&pose_at(1.2, 0.8)));
+        assert!(choreography.samples()[0].is_gap());
+    }
+
+    #[test]
+    fn refuses_to_choose_somebody_who_is_not_a_candidate() {
+        let mut cast = cast(vec![track(0, &[0], 0.5)]).unwrap();
+        assert_eq!(
+            cast.choose_reference_dancer(TrackId::new(9)),
+            Err(CastError::UnknownCandidate(TrackId::new(9)))
+        );
+        assert_eq!(cast.reference_dancer(), TrackId::new(0));
+    }
+
+    #[test]
+    fn restores_a_chosen_reference_dancer() {
+        let cast = Cast::with_reference_dancer(
+            video_of_secs(1),
+            rate(10.0),
+            timeline(10),
+            vec![track(0, &[0], 0.5), track(1, &[1], 1.0)],
+            TrackId::new(1),
+        )
+        .unwrap();
+        assert_eq!(cast.reference_dancer(), TrackId::new(1));
+        assert_eq!(
+            Cast::with_reference_dancer(
+                video_of_secs(1),
+                rate(10.0),
+                timeline(10),
+                vec![track(0, &[0], 0.5)],
+                TrackId::new(4),
+            ),
+            Err(CastError::UnknownCandidate(TrackId::new(4)))
+        );
+    }
+
+    #[test]
+    fn needs_at_least_one_candidate() {
+        assert_eq!(cast(Vec::new()), Err(CastError::NoCandidate));
+        assert_eq!(
+            Cast::with_reference_dancer(
+                video_of_secs(1),
+                rate(10.0),
+                timeline(3),
+                Vec::new(),
+                TrackId::new(0)
+            ),
+            Err(CastError::NoCandidate)
+        );
+    }
+
+    #[test]
+    fn rejects_duplicate_track_ids() {
+        assert_eq!(
+            cast(vec![track(2, &[0], 0.5), track(2, &[1], 1.0)]),
+            Err(CastError::DuplicateTrack(TrackId::new(2)))
+        );
+    }
+
+    #[test]
+    fn rejects_a_pose_off_the_timeline() {
+        let off = PersonTrack::new(TrackId::new(0), vec![(at(150), pose_at(0.5, 0.8))]).unwrap();
+        assert_eq!(
+            cast(vec![off]),
+            Err(CastError::OffTimeline {
+                track: TrackId::new(0),
+                timestamp: at(150)
+            })
+        );
+    }
+
+    #[test]
+    fn rejects_a_timeline_out_of_order_or_beyond_the_video() {
+        let backwards = vec![at(200), at(100)];
+        assert!(matches!(
+            Cast::new(
+                video_of_secs(1),
+                rate(10.0),
+                backwards,
+                vec![track(0, &[1], 0.5)]
+            ),
+            Err(CastError::Timeline(ChoreographyError::NotIncreasing { .. }))
+        ));
+        let beyond = vec![at(0), at(2000)];
+        assert!(matches!(
+            Cast::new(
+                video_of_secs(1),
+                rate(10.0),
+                beyond,
+                vec![track(0, &[0], 0.5)]
+            ),
+            Err(CastError::Timeline(ChoreographyError::BeyondVideo { .. }))
+        ));
+    }
+
+    #[test]
+    fn a_track_needs_poses_in_increasing_order() {
+        assert_eq!(
+            PersonTrack::new(TrackId::new(1), Vec::new()),
+            Err(CastError::EmptyTrack(TrackId::new(1)))
+        );
+        let backwards = vec![(at(100), pose_at(0.5, 0.8)), (at(100), pose_at(0.5, 0.8))];
+        assert_eq!(
+            PersonTrack::new(TrackId::new(1), backwards),
+            Err(CastError::TrackNotIncreasing(TrackId::new(1)))
+        );
+    }
+
+    #[test]
+    fn tells_where_and_how_long_a_person_is_on_screen() {
+        let track = track(0, &[2, 3, 7], 0.5);
+        assert_eq!(track.first_seen(), at(200));
+        assert_eq!(track.last_seen(), at(700));
+        assert_eq!(track.pose_count(), 3);
+        assert_eq!(track.pose_at(at(300)), Some(&pose_at(0.5, 0.8)));
+        assert_eq!(track.pose_at(at(400)), None);
+        assert_eq!(track.screen_time(rate(10.0)), Duration::from_millis(300));
+    }
+
+    #[test]
+    fn picks_representative_poses_spread_over_the_track() {
+        let poses = (0..10_u8)
+            .map(|index| {
+                (
+                    at(u64::from(index) * 100),
+                    pose_at(f32::from(index) / 10.0, 0.8),
+                )
+            })
+            .collect();
+        let track = PersonTrack::new(TrackId::new(0), poses).unwrap();
+        let picked = track.representative_poses(4);
+        // The middle of each quarter: poses 1, 3, 6 and 8.
+        let expected: Vec<&Pose> = [1, 3, 6, 8]
+            .iter()
+            .map(|&index| &track.poses()[index].1)
+            .collect();
+        assert_eq!(picked, expected);
+        assert_eq!(track.representative_poses(20).len(), 10);
+        assert_eq!(track.representative_poses(0).len(), 0);
+        assert_eq!(track.representative_poses(1).len(), 1);
+    }
+
+    #[test]
+    fn names_track_ids_and_explains_each_failure() {
+        assert_eq!(TrackId::new(4).to_string(), "#4");
+        assert_eq!(TrackId::new(4).value(), 4);
+        assert_eq!(
+            CastError::NoCandidate.to_string(),
+            "nobody could be the reference dancer"
+        );
+        assert_eq!(
+            CastError::UnknownCandidate(TrackId::new(2)).to_string(),
+            "no candidate is called #2"
+        );
+        assert_eq!(
+            CastError::EmptyTrack(TrackId::new(1)).to_string(),
+            "the person track #1 has no pose"
+        );
+        assert!(
+            CastError::OffTimeline {
+                track: TrackId::new(1),
+                timestamp: at(150)
+            }
+            .to_string()
+            .contains("150ms")
+        );
+        assert!(
+            CastError::DuplicateTrack(TrackId::new(3))
+                .to_string()
+                .contains("#3")
+        );
+        assert!(
+            CastError::TrackNotIncreasing(TrackId::new(3))
+                .to_string()
+                .contains("#3")
+        );
+        assert!(
+            std::error::Error::source(&CastError::Timeline(ChoreographyError::NoPose)).is_some()
+        );
+        assert!(std::error::Error::source(&CastError::NoCandidate).is_none());
+    }
+}

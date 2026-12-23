@@ -60,6 +60,467 @@ export const commandSamples = {
     ],
     "results": [
       {
+        "candidates": [
+          {
+            "poses": [
+              {
+                "keypoints": [
+                  {
+                    "confidence": 0.875,
+                    "x": 0.875,
+                    "y": 0.1875
+                  },
+                  {
+                    "confidence": 0.875,
+                    "x": 0.890625,
+                    "y": 0.171875
+                  },
+                  {
+                    "confidence": 0.875,
+                    "x": 0.859375,
+                    "y": 0.171875
+                  },
+                  {
+                    "confidence": 0.25,
+                    "x": 0.90625,
+                    "y": 0.1875
+                  },
+                  {
+                    "confidence": 0.0,
+                    "x": 0.84375,
+                    "y": 0.1875
+                  },
+                  {
+                    "confidence": 0.875,
+                    "x": 0.9375,
+                    "y": 0.28125
+                  },
+                  {
+                    "confidence": 0.875,
+                    "x": 0.8125,
+                    "y": 0.28125
+                  },
+                  {
+                    "confidence": 0.875,
+                    "x": 0.96875,
+                    "y": 0.375
+                  },
+                  {
+                    "confidence": 0.875,
+                    "x": 0.78125,
+                    "y": 0.375
+                  },
+                  {
+                    "confidence": 0.875,
+                    "x": 0.984375,
+                    "y": 0.46875
+                  },
+                  {
+                    "confidence": 0.875,
+                    "x": 0.765625,
+                    "y": 0.46875
+                  },
+                  {
+                    "confidence": 0.875,
+                    "x": 0.921875,
+                    "y": 0.5
+                  },
+                  {
+                    "confidence": 0.875,
+                    "x": 0.828125,
+                    "y": 0.5
+                  },
+                  {
+                    "confidence": 0.875,
+                    "x": 0.921875,
+                    "y": 0.65625
+                  },
+                  {
+                    "confidence": 0.875,
+                    "x": 0.828125,
+                    "y": 0.65625
+                  },
+                  {
+                    "confidence": 0.875,
+                    "x": 0.921875,
+                    "y": 0.8125
+                  },
+                  {
+                    "confidence": 0.875,
+                    "x": 0.828125,
+                    "y": 0.8125
+                  }
+                ]
+              },
+              {
+                "keypoints": [
+                  {
+                    "confidence": 0.875,
+                    "x": 1.0,
+                    "y": 0.1875
+                  },
+                  {
+                    "confidence": 0.875,
+                    "x": 1.015625,
+                    "y": 0.171875
+                  },
+                  {
+                    "confidence": 0.875,
+                    "x": 0.984375,
+                    "y": 0.171875
+                  },
+                  {
+                    "confidence": 0.25,
+                    "x": 1.03125,
+                    "y": 0.1875
+                  },
+                  {
+                    "confidence": 0.0,
+                    "x": 0.96875,
+                    "y": 0.1875
+                  },
+                  {
+                    "confidence": 0.875,
+                    "x": 1.0625,
+                    "y": 0.28125
+                  },
+                  {
+                    "confidence": 0.875,
+                    "x": 0.9375,
+                    "y": 0.28125
+                  },
+                  {
+                    "confidence": 0.875,
+                    "x": 1.09375,
+                    "y": 0.375
+                  },
+                  {
+                    "confidence": 0.875,
+                    "x": 0.90625,
+                    "y": 0.375
+                  },
+                  {
+                    "confidence": 0.875,
+                    "x": 1.109375,
+                    "y": 0.46875
+                  },
+                  {
+                    "confidence": 0.875,
+                    "x": 0.890625,
+                    "y": 0.46875
+                  },
+                  {
+                    "confidence": 0.875,
+                    "x": 1.046875,
+                    "y": 0.5
+                  },
+                  {
+                    "confidence": 0.875,
+                    "x": 0.953125,
+                    "y": 0.5
+                  },
+                  {
+                    "confidence": 0.875,
+                    "x": 1.046875,
+                    "y": 0.65625
+                  },
+                  {
+                    "confidence": 0.875,
+                    "x": 0.953125,
+                    "y": 0.65625
+                  },
+                  {
+                    "confidence": 0.875,
+                    "x": 1.046875,
+                    "y": 0.8125
+                  },
+                  {
+                    "confidence": 0.875,
+                    "x": 0.953125,
+                    "y": 0.8125
+                  }
+                ]
+              },
+              {
+                "keypoints": [
+                  {
+                    "confidence": 0.875,
+                    "x": 1.125,
+                    "y": 0.1875
+                  },
+                  {
+                    "confidence": 0.875,
+                    "x": 1.140625,
+                    "y": 0.171875
+                  },
+                  {
+                    "confidence": 0.875,
+                    "x": 1.109375,
+                    "y": 0.171875
+                  },
+                  {
+                    "confidence": 0.25,
+                    "x": 1.15625,
+                    "y": 0.1875
+                  },
+                  {
+                    "confidence": 0.0,
+                    "x": 1.09375,
+                    "y": 0.1875
+                  },
+                  {
+                    "confidence": 0.875,
+                    "x": 1.1875,
+                    "y": 0.28125
+                  },
+                  {
+                    "confidence": 0.875,
+                    "x": 1.0625,
+                    "y": 0.28125
+                  },
+                  {
+                    "confidence": 0.875,
+                    "x": 1.21875,
+                    "y": 0.375
+                  },
+                  {
+                    "confidence": 0.875,
+                    "x": 1.03125,
+                    "y": 0.375
+                  },
+                  {
+                    "confidence": 0.875,
+                    "x": 1.234375,
+                    "y": 0.46875
+                  },
+                  {
+                    "confidence": 0.875,
+                    "x": 1.015625,
+                    "y": 0.46875
+                  },
+                  {
+                    "confidence": 0.875,
+                    "x": 1.171875,
+                    "y": 0.5
+                  },
+                  {
+                    "confidence": 0.875,
+                    "x": 1.078125,
+                    "y": 0.5
+                  },
+                  {
+                    "confidence": 0.875,
+                    "x": 1.171875,
+                    "y": 0.65625
+                  },
+                  {
+                    "confidence": 0.875,
+                    "x": 1.078125,
+                    "y": 0.65625
+                  },
+                  {
+                    "confidence": 0.875,
+                    "x": 1.171875,
+                    "y": 0.8125
+                  },
+                  {
+                    "confidence": 0.875,
+                    "x": 1.078125,
+                    "y": 0.8125
+                  }
+                ]
+              }
+            ],
+            "proposed": true,
+            "screenTimeSecs": 171.5,
+            "trackId": 3
+          },
+          {
+            "poses": [
+              {
+                "keypoints": [
+                  {
+                    "confidence": 0.875,
+                    "x": 0.375,
+                    "y": 0.1875
+                  },
+                  {
+                    "confidence": 0.875,
+                    "x": 0.390625,
+                    "y": 0.171875
+                  },
+                  {
+                    "confidence": 0.875,
+                    "x": 0.359375,
+                    "y": 0.171875
+                  },
+                  {
+                    "confidence": 0.25,
+                    "x": 0.40625,
+                    "y": 0.1875
+                  },
+                  {
+                    "confidence": 0.0,
+                    "x": 0.34375,
+                    "y": 0.1875
+                  },
+                  {
+                    "confidence": 0.875,
+                    "x": 0.4375,
+                    "y": 0.28125
+                  },
+                  {
+                    "confidence": 0.875,
+                    "x": 0.3125,
+                    "y": 0.28125
+                  },
+                  {
+                    "confidence": 0.875,
+                    "x": 0.46875,
+                    "y": 0.375
+                  },
+                  {
+                    "confidence": 0.875,
+                    "x": 0.28125,
+                    "y": 0.375
+                  },
+                  {
+                    "confidence": 0.875,
+                    "x": 0.484375,
+                    "y": 0.46875
+                  },
+                  {
+                    "confidence": 0.875,
+                    "x": 0.265625,
+                    "y": 0.46875
+                  },
+                  {
+                    "confidence": 0.875,
+                    "x": 0.421875,
+                    "y": 0.5
+                  },
+                  {
+                    "confidence": 0.875,
+                    "x": 0.328125,
+                    "y": 0.5
+                  },
+                  {
+                    "confidence": 0.875,
+                    "x": 0.421875,
+                    "y": 0.65625
+                  },
+                  {
+                    "confidence": 0.875,
+                    "x": 0.328125,
+                    "y": 0.65625
+                  },
+                  {
+                    "confidence": 0.875,
+                    "x": 0.421875,
+                    "y": 0.8125
+                  },
+                  {
+                    "confidence": 0.875,
+                    "x": 0.328125,
+                    "y": 0.8125
+                  }
+                ]
+              },
+              {
+                "keypoints": [
+                  {
+                    "confidence": 0.875,
+                    "x": 0.375,
+                    "y": 0.1875
+                  },
+                  {
+                    "confidence": 0.875,
+                    "x": 0.390625,
+                    "y": 0.171875
+                  },
+                  {
+                    "confidence": 0.875,
+                    "x": 0.359375,
+                    "y": 0.171875
+                  },
+                  {
+                    "confidence": 0.25,
+                    "x": 0.40625,
+                    "y": 0.1875
+                  },
+                  {
+                    "confidence": 0.0,
+                    "x": 0.34375,
+                    "y": 0.1875
+                  },
+                  {
+                    "confidence": 0.875,
+                    "x": 0.4375,
+                    "y": 0.28125
+                  },
+                  {
+                    "confidence": 0.875,
+                    "x": 0.3125,
+                    "y": 0.28125
+                  },
+                  {
+                    "confidence": 0.875,
+                    "x": 0.46875,
+                    "y": 0.375
+                  },
+                  {
+                    "confidence": 0.875,
+                    "x": 0.28125,
+                    "y": 0.375
+                  },
+                  {
+                    "confidence": 0.875,
+                    "x": 0.484375,
+                    "y": 0.46875
+                  },
+                  {
+                    "confidence": 0.875,
+                    "x": 0.265625,
+                    "y": 0.46875
+                  },
+                  {
+                    "confidence": 0.875,
+                    "x": 0.421875,
+                    "y": 0.5
+                  },
+                  {
+                    "confidence": 0.875,
+                    "x": 0.328125,
+                    "y": 0.5
+                  },
+                  {
+                    "confidence": 0.875,
+                    "x": 0.421875,
+                    "y": 0.65625
+                  },
+                  {
+                    "confidence": 0.875,
+                    "x": 0.328125,
+                    "y": 0.65625
+                  },
+                  {
+                    "confidence": 0.875,
+                    "x": 0.421875,
+                    "y": 0.8125
+                  },
+                  {
+                    "confidence": 0.875,
+                    "x": 0.328125,
+                    "y": 0.8125
+                  }
+                ]
+              }
+            ],
+            "proposed": false,
+            "screenTimeSecs": 180.0,
+            "trackId": 0
+          }
+        ],
         "danceSegments": [
           {
             "endSecs": 92.0,
@@ -72,14 +533,114 @@ export const commandSamples = {
         ],
         "durationSecs": 180.0,
         "fromStore": false,
+        "referenceDancer": 3,
         "storeProblems": [],
         "videoPath": "C:\\Users\\teacher\\AppData\\Local\\io.github.physio.ballaconme\\videos\\download-1-0\\video.mp4",
         "videoSourceId": "youtube:abcdefghijk"
       },
       {
+        "candidates": [
+          {
+            "poses": [
+              {
+                "keypoints": [
+                  {
+                    "confidence": 0.875,
+                    "x": 0.875,
+                    "y": 0.1875
+                  },
+                  {
+                    "confidence": 0.875,
+                    "x": 0.890625,
+                    "y": 0.171875
+                  },
+                  {
+                    "confidence": 0.875,
+                    "x": 0.859375,
+                    "y": 0.171875
+                  },
+                  {
+                    "confidence": 0.25,
+                    "x": 0.90625,
+                    "y": 0.1875
+                  },
+                  {
+                    "confidence": 0.0,
+                    "x": 0.84375,
+                    "y": 0.1875
+                  },
+                  {
+                    "confidence": 0.875,
+                    "x": 0.9375,
+                    "y": 0.28125
+                  },
+                  {
+                    "confidence": 0.875,
+                    "x": 0.8125,
+                    "y": 0.28125
+                  },
+                  {
+                    "confidence": 0.875,
+                    "x": 0.96875,
+                    "y": 0.375
+                  },
+                  {
+                    "confidence": 0.875,
+                    "x": 0.78125,
+                    "y": 0.375
+                  },
+                  {
+                    "confidence": 0.875,
+                    "x": 0.984375,
+                    "y": 0.46875
+                  },
+                  {
+                    "confidence": 0.875,
+                    "x": 0.765625,
+                    "y": 0.46875
+                  },
+                  {
+                    "confidence": 0.875,
+                    "x": 0.921875,
+                    "y": 0.5
+                  },
+                  {
+                    "confidence": 0.875,
+                    "x": 0.828125,
+                    "y": 0.5
+                  },
+                  {
+                    "confidence": 0.875,
+                    "x": 0.921875,
+                    "y": 0.65625
+                  },
+                  {
+                    "confidence": 0.875,
+                    "x": 0.828125,
+                    "y": 0.65625
+                  },
+                  {
+                    "confidence": 0.875,
+                    "x": 0.921875,
+                    "y": 0.8125
+                  },
+                  {
+                    "confidence": 0.875,
+                    "x": 0.828125,
+                    "y": 0.8125
+                  }
+                ]
+              }
+            ],
+            "proposed": true,
+            "screenTimeSecs": 60.5,
+            "trackId": 0
+          }
+        ],
         "danceSegments": [],
         "durationSecs": 65.5,
         "fromStore": true,
+        "referenceDancer": 0,
         "storeProblems": [
           "the choreography storage is not available: disk full"
         ],
@@ -123,6 +684,38 @@ export const commandSamples = {
     ],
     "results": [
       null
+    ]
+  },
+  "select_reference_dancer": {
+    "args": [
+      {
+        "request": {
+          "trackId": 3
+        }
+      }
+    ],
+    "results": [
+      {
+        "danceSegments": [
+          {
+            "endSecs": 92.0,
+            "startSecs": 4.5
+          },
+          {
+            "endSecs": 171.5,
+            "startSecs": 96.0
+          }
+        ],
+        "referenceDancer": 3,
+        "storeProblems": []
+      },
+      {
+        "danceSegments": [],
+        "referenceDancer": 0,
+        "storeProblems": [
+          "the choreography storage is not available: disk full"
+        ]
+      }
     ]
   },
   "start_round": {

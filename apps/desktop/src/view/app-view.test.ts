@@ -39,6 +39,7 @@ let root: HTMLElement;
 let view: AppView;
 let languages: Language[];
 let frames: (() => void)[];
+let ticks: (() => boolean)[];
 
 function create(language: Language = "it"): void {
   engine = new FakeEngine();
@@ -53,6 +54,7 @@ function create(language: Language = "it"): void {
   document.body.replaceChildren(root);
   languages = [];
   frames = [];
+  ticks = [];
   view = new AppView({
     root,
     flow,
@@ -60,6 +62,7 @@ function create(language: Language = "it"): void {
     language,
     onLanguageChange: (next) => languages.push(next),
     scheduleFrame: (draw) => frames.push(draw),
+    repeat: (_ms, tick) => ticks.push(tick),
   });
 }
 
@@ -218,6 +221,109 @@ describe("the ready screen", () => {
     expect(root.dataset.screen).toBe("ready");
     expect(visibleText(".error")).toBe(it_.errors.cameraUnavailable);
     expect(($("#trim-end") as HTMLInputElement).value).toBe("2:00");
+  });
+});
+
+describe("choosing the reference dancer", () => {
+  function cards(): HTMLButtonElement[] {
+    return [...root.querySelectorAll<HTMLButtonElement>("button.candidate")];
+  }
+
+  it("shows each candidate as a skeleton thumbnail, the proposed one chosen", async () => {
+    await toReady();
+    expect($(".candidates").hidden).toBe(false);
+    expect(visibleText(".candidates legend")).toBe(it_.candidatesLegend);
+    const [first, second] = cards();
+    expect(cards()).toHaveLength(2);
+    expect(first!.textContent).toContain(it_.candidate(1));
+    expect(first!.textContent).toContain(it_.proposedCandidate);
+    expect(first!.textContent).toContain(it_.candidateScreenTime("2:51"));
+    expect(first!.classList.contains("selected")).toBe(true);
+    expect(first!.getAttribute("aria-pressed")).toBe("true");
+    expect(second!.textContent).toContain(it_.candidate(2));
+    expect(second!.textContent).not.toContain(it_.proposedCandidate);
+    expect(second!.classList.contains("selected")).toBe(false);
+  });
+
+  it("draws thumbnails on canvases, never pictures from the video", async () => {
+    await toReady();
+    expect($(".candidates").querySelectorAll("canvas")).toHaveLength(2);
+    expect($(".candidates").querySelectorAll("img, video")).toHaveLength(0);
+  });
+
+  it("asks nothing when the video shows a single candidate", async () => {
+    ($("#video-url") as HTMLInputElement).value = "https://example.org/x";
+    $("form").dispatchEvent(new Event("submit", { cancelable: true }));
+    const prepared = samplePreparedChoreography();
+    engine.finishPreparation({ ...prepared, candidates: prepared.candidates.slice(0, 1) });
+    await settle();
+    expect($(".candidates").hidden).toBe(true);
+  });
+
+  it("makes the clicked candidate the reference dancer and shows its dance segments", async () => {
+    await toReady();
+    engine.referenceDancerSelected = {
+      referenceDancer: 0,
+      danceSegments: [{ startSecs: 10, endSecs: 70 }],
+      storeProblems: [],
+    };
+    cards()[1]!.click();
+    await settle();
+    expect(engine.calls.at(-1)).toEqual({ command: "select_reference_dancer", request: { trackId: 0 } });
+    expect(cards()[1]!.classList.contains("selected")).toBe(true);
+    expect(cards()[0]!.classList.contains("selected")).toBe(false);
+    expect($(".video-info").textContent).toContain("0:10–1:10");
+  });
+
+  it("warns when the new reference dancer has nothing to dance", async () => {
+    await toReady();
+    engine.referenceDancerSelected = { referenceDancer: 0, danceSegments: [], storeProblems: [] };
+    cards()[1]!.click();
+    await settle();
+    expect($(".warning").textContent).toBe(it_.noDanceSegments);
+  });
+
+  it("shows that the choice is being made, and waits before starting", async () => {
+    await toReady();
+    engine.holdSelections = true;
+    cards()[1]!.click();
+    await settle();
+    expect(visibleText(".candidate-status")).toBe(it_.selectingCandidate);
+    expect(cards()[1]!.classList.contains("pending")).toBe(true);
+    expect(cards().every((card) => card.disabled)).toBe(true);
+    expect(($("button.primary") as HTMLButtonElement).disabled).toBe(true);
+    engine.finishSelection();
+    await settle();
+    expect(visibleText(".candidate-status")).toBe("");
+    expect(cards().some((card) => card.disabled)).toBe(false);
+    expect(($("button.primary") as HTMLButtonElement).disabled).toBe(false);
+  });
+
+  it("explains a refused choice", async () => {
+    await toReady();
+    engine.failNext("select_reference_dancer", "busy");
+    cards()[1]!.click();
+    await settle();
+    expect(visibleText(".error")).toBe(it_.errors.busy);
+    expect(cards()[0]!.classList.contains("selected")).toBe(true);
+  });
+
+  it("is in English too", async () => {
+    create("en");
+    await toReady();
+    expect(visibleText(".candidates legend")).toBe(en.candidatesLegend);
+    expect(cards()[0]!.textContent).toContain(en.proposedCandidate);
+  });
+
+  it("animates the thumbnails while the ready screen is on show, then stops", async () => {
+    await toReady();
+    const animate = ticks.at(-1)!;
+    expect(animate()).toBe(true);
+    expect(animate()).toBe(true);
+    click("button.secondary", it_.newVideo);
+    await settle();
+    expect(root.dataset.screen).toBe("home");
+    expect(animate()).toBe(false);
   });
 });
 

@@ -32,19 +32,28 @@ Code, issues and discussions use these terms. Add a term here before using it in
 | **Video info** | What is known about a reference video before decoding it: its duration and its native frame rate. |
 | **Frame decoder** | What reads a local copy of a reference video and streams its frames at a sampling rate, in strictly increasing timestamp order. The consumer may stop it early. |
 | **Video source id** | A stable key that identifies a reference video by where it comes from, whichever way its address was written. Two addresses of the same YouTube video (watch page, short link, Shorts, embed, with or without a start time) give the same id. Any other address gives an id made of the address itself, without its fragment and with the scheme and host in lower case. |
-| **Reference dancer** | The person in the reference video whom the players copy. The teacher chooses one when several people appear. |
-| **Reference dancer selector** | How the reference dancer is picked out of the people found in each sampled frame. It may remember earlier frames, to follow the same person. Until the teacher can choose, the **most prominent person** is picked. |
-| **Most prominent person** | Among the people found in a frame, the one whose reliable keypoints span the largest box, by area. A person whose reliable keypoints span no area (fewer than two, or all on one line) is never picked. Ties go to the first person the pose estimator reported. |
+| **Reference dancer** | The person in the reference video whom the players copy: one of the candidates of its cast. The proposed candidate is the reference dancer until the teacher chooses another; the teacher's choice is kept with the cast. |
+| **Body box** | The box spanned by a pose's reliable keypoints, in normalized image coordinates. A single reliable keypoint, or keypoints on one line, span a box without area. |
+| **Most prominent person** | Among the people found in a frame, the one whose body box is the largest, by area. A person whose body box has no area is never picked. Ties go to the first person the pose estimator reported. |
+| **Person tracking** | Following each person found in the sampled frames of a reference video from one frame to the next. A person is matched to the person track whose last pose, moved on at the track's own velocity, is nearest: the mean distance of the keypoints reliable in both poses (the distance of the body box centres when fewer than 3 are), in body sizes. A match lies within the **match distance** (0.5 body sizes, plus 1.5 body sizes per second since the track was last seen), between body sizes no more than three times apart; matches are made nearest first. The velocity lets two people who cross keep their tracks. A person not matched starts a new person track. |
+| **Track memory** | How long a person track waits for its person to be found again (2 s by default). A person hidden for a moment keeps their track; one away longer starts a new one. |
+| **Person track** | The poses of one person, followed across the sampled frames of a reference video by person tracking, under a stable **track id**. A sampled frame between its poses without one of them is a gap of that track. |
+| **Screen time** | How long a person is on screen: one sampling interval per pose of their person track. |
+| **Pose variety** | How much a person's pose changes along their person track, whatever their place in the frame and their size: for each landmark, the spread of its position relative to the centre of the body box, in body sizes, averaged over the landmarks. A static figure, such as a poster or a picture of a person, has almost none. |
+| **Candidate** | A person track that could be the reference dancer: the person is on screen for at least the **minimum screen time** (2 s) and their median body size is at least the **minimum body size** (0.08 of the frame height). Shorter or tinier tracks are passers-by, the audience or false detections, and are dropped. At most the **maximum candidates** (6) best are kept. When no track qualifies, the best one is kept anyway. |
+| **Candidate ranking** | Ordering the candidates by their **candidate score**: screen time in seconds, times median body size, times **activity** (the pose variety over 0.05 body sizes, between 0.05 and 1). Ties go to the person who appeared first. A static, poster-like figure ranks low however large it is. |
+| **Proposed candidate** | The best ranked candidate: the reference dancer the app proposes to the teacher. |
+| **Cast** | The candidates of a reference video, ranked best first, the timeline of every sampled timestamp, and the reference dancer chosen among the candidates. It is the persisted result of processing a reference video: the teacher can choose another reference dancer at once, without processing the video again. |
 | **Pose sample** | One sampled timestamp of a choreography, with the reference dancer's pose at that instant, or a **gap** when the reference dancer was not found in that frame. |
 | **Gap** | A pose sample without a pose: the frame was sampled, but the reference dancer was not found in it. A gap is recorded, never guessed or filled in, so that "not visible here" differs from "not sampled". |
-| **Choreography** | The time-ordered sequence of pose samples of a reference dancer, taken at a sampling rate, with timestamps on the video timeline. It holds at least one pose. It is the persisted result of processing a reference video. |
-| **Choreography extraction** | Processing a reference video into a choreography: decoding its frames at the sampling rate, estimating the poses in each frame and picking the reference dancer. It can be cancelled. |
+| **Choreography** | The time-ordered sequence of pose samples of a reference dancer, taken at a sampling rate, with timestamps on the video timeline. It holds at least one pose. It is derived from the reference dancer's person track: a pose sample at every timestamp of the cast's timeline, a gap where the track has no pose. |
+| **Choreography extraction** | Processing a reference video into its cast: decoding its frames at the sampling rate, estimating the poses of everyone in each frame, person tracking and candidate ranking. Pose estimation, the slow part, runs once. It can be cancelled. |
 | **Extraction progress** | How far along the video timeline choreography extraction has got: the timestamp of the last processed frame, out of the video duration. |
-| **Preparation** | Getting a reference video ready to dance: a local copy from its video URL, its choreography from the choreography store or by choreography extraction, and its dance segments. The local copy is kept for playback, for as many rounds as the teacher wants, until another video is prepared or the teacher discards it. |
-| **Choreography store** | Where choreographies are kept between runs, keyed by video source id, so that a reference video is processed only once. An entry made with another sampling rate, damaged, or written by another version of the app is processed again and replaced. |
+| **Preparation** | Getting a reference video ready to dance: a local copy from its video URL, its cast from the choreography store or by choreography extraction, and the choreography and dance segments of its reference dancer. The local copy is kept for playback, for as many rounds as the teacher wants, until another video is prepared or the teacher discards it. |
+| **Choreography store** | Where casts are kept between runs, keyed by video source id, so that a reference video is processed only once, with the reference dancer the teacher chose last. An entry made with another sampling rate, damaged, or written in another format version is processed again and replaced. |
 | **Dance segment** | A time interval of the choreography in which the reference dancer is visible and dancing. It starts before it ends, includes its start and excludes its end. Intros, outros, title cards and long pauses fall outside dance segments and are never scored. |
 | **Visible** | A pose sample shows the reference dancer when it has a pose with at least the **minimum reliable keypoints** (10 of 17 by default): a face alone, or a gap, is not enough. |
-| **Body size** | The diagonal of the box spanned by a pose's reliable keypoints. Motion measured in body sizes does not depend on how far the dancer stands from the camera. |
+| **Body size** | The diagonal of a pose's body box. Motion measured in body sizes does not depend on how far the dancer stands from the camera. |
 | **Motion energy** | How much the reference dancer moves around a pose sample: the mean distance travelled by the keypoints reliable in two consecutive visible samples, in body sizes per second, averaged over the **motion window** (1 s by default) centred on the sample. It is unknown where no such pair of samples falls in the window. |
 | **Dancing** | A pose sample is dancing when it is visible and its motion energy reaches the **motion threshold** (0.2 body sizes per second by default). |
 | **Dance pause** | A stretch of time between two dancing stretches. A pause no longer than the **maximum pause** (3 s by default) is filled in, so that a lost frame, a short pause or a frozen pose that belongs to the choreography does not split a dance segment. |
@@ -96,15 +105,16 @@ Code, issues and discussions use these terms. Add a term here before using it in
 ```
                  ┌──────────────────────┐
                  │  body (shared kernel)│  Keypoint, Pose, JointAngles, Mirroring,
-                 │                      │  Frame, PoseEstimator port
+                 │                      │  BodyBox, Frame, PoseEstimator port
                  └──────────┬───────────┘
           ┌─────────────────┼──────────────────┐
           ▼                 ▼                  ▼
 ┌──────────────────┐ ┌──────────────┐ ┌──────────────────┐
 │  choreography    │ │   scoring    │ │     session      │
 │ ReferenceVideo   │ │ PoseSimilar. │ │ Round, Player,   │
-│ ReferenceDancer  │ │ LagTolerance │ │ PlayerSlot,      │
-│ Choreography     │ │ Judgement    │ │ lifecycle        │
+│ PersonTrack, Cast│ │ LagTolerance │ │ PlayerSlot,      │
+│ ReferenceDancer  │ │ Judgement    │ │ lifecycle        │
+│ Choreography     │ │              │ │                  │
 │ DanceSegment,Move│ │ Score,Streak │ │                  │
 └────────┬─────────┘ └──────────────┘ └────────┬─────────┘
          │ ports                                │ ports
@@ -115,16 +125,16 @@ Code, issues and discussions use these terms. Add a term here before using it in
 │ Camera, PoseEstimator (ONNX Runtime, YOLOX + RTMPose)   │
 ├─────────────────────────────────────────────────────────┤
 │ storage (infrastructure adapters)                       │
-│ ChoreographyStore (versioned JSON files)                │
+│ ChoreographyStore (versioned JSON files of casts)       │
 └─────────────────────────────────────────────────────────┘
 ```
 
-- **body** is a shared kernel: small, stable and pure. Changing it affects every context. It also holds frames and the `PoseEstimator` port, because reference videos (choreography) and the live camera (session) both need them.
-- **choreography** turns a reference video into a choreography. It defines the `VideoSource`, `FrameDecoder` and `ChoreographyStore` ports and uses the `PoseEstimator` port of the shared kernel.
+- **body** is a shared kernel: small, stable and pure. Changing it affects every context. It also holds frames and the `PoseEstimator` port, because reference videos (choreography) and the live camera (session) both need them, and the body box and the most prominent person, which choreography (body size, person tracking) and session (player assignment) both use.
+- **choreography** turns a reference video into a cast, and the cast's reference dancer into a choreography. It defines the `VideoSource`, `FrameDecoder` and `ChoreographyStore` ports and uses the `PoseEstimator` port of the shared kernel.
 - **scoring** is pure domain logic. It knows nothing about cameras or videos. It reads the choreography and its moves (the timeline of what must be danced) and judges player poses against them. The similarity of two poses is passed in, so that judging does not depend on how it is computed.
 - **session** coordinates a round: it feeds live poses and the playback time into scoring and emits events to the UI. It defines the `Camera` and `MonotonicClock` ports, and the playback clock that gives live poses their timestamps.
 - **media** holds the adapters that implement the ports. Only this layer talks to ONNX Runtime, ffmpeg, yt-dlp and the camera.
-- **storage** holds the adapter of the choreography store. Only this layer reads and writes choreography files.
+- **storage** holds the adapter of the choreography store. Only this layer reads and writes cast files.
 
 ## Invariants (initial list)
 
@@ -133,6 +143,8 @@ Code, issues and discussions use these terms. Add a term here before using it in
 - Angles are finite and lie in (−180°, 180°].
 - A choreography's timestamps strictly increase and lie within the video duration.
 - A choreography holds at least one pose.
+- A person track holds at least one pose, in strictly increasing timestamp order.
+- A cast has at least one candidate, with distinct track ids; every pose of its person tracks lies on its timeline; its reference dancer is one of its candidates.
 - Dance segments are in timeline order, do not overlap or touch, and lie inside the video duration.
 - A dance trim's start comes before its end.
 - A move belongs to exactly one dance segment.

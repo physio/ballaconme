@@ -57,13 +57,11 @@ export function personColor(player: number | null): string {
 }
 
 /**
- * The points of `person` to draw, indexed like `LANDMARKS`: mirrored like a mirror (x becomes
- * `frameAspect - x`), or `null` for a keypoint that is missing, not finite or below
- * `minConfidence`.
+ * The points of `person` to draw as they are in the frame, not mirrored, indexed like
+ * `LANDMARKS`, or `null` for a keypoint that is missing, not finite or below `minConfidence`.
  */
-export function displayPoints(
+export function visiblePoints(
   person: Pick<Person, "keypoints">,
-  frameAspect: number,
   minConfidence: number = MIN_DRAWN_CONFIDENCE,
 ): (DisplayPoint | null)[] {
   return LANDMARKS.map((_, index) => {
@@ -77,8 +75,23 @@ export function displayPoints(
     ) {
       return null;
     }
-    return { x: frameAspect - keypoint.x, y: keypoint.y };
+    return { x: keypoint.x, y: keypoint.y };
   });
+}
+
+/**
+ * The points of `person` to draw, indexed like `LANDMARKS`: mirrored like a mirror (x becomes
+ * `frameAspect - x`), or `null` for a keypoint that is missing, not finite or below
+ * `minConfidence`.
+ */
+export function displayPoints(
+  person: Pick<Person, "keypoints">,
+  frameAspect: number,
+  minConfidence: number = MIN_DRAWN_CONFIDENCE,
+): (DisplayPoint | null)[] {
+  return visiblePoints(person, minConfidence).map((point) =>
+    point === null ? null : { x: frameAspect - point.x, y: point.y },
+  );
 }
 
 const LANDMARK_INDEX = new Map<Landmark, number>(LANDMARKS.map((landmark, index) => [landmark, index]));
@@ -151,6 +164,34 @@ export function canvasMapping(width: number, height: number, frameAspect: number
 }
 
 /**
+ * Draws the bones and the head of `points`, placed on the canvas by `at`, in the current colour:
+ * lines `lineWidth` wide, the head sized for frame units of `scale` pixels.
+ */
+export function drawSkeleton(
+  context: SkeletonCanvas,
+  points: readonly (DisplayPoint | null)[],
+  at: (point: DisplayPoint) => readonly [number, number],
+  scale: number,
+  lineWidth: number,
+): void {
+  context.lineCap = "round";
+  context.lineJoin = "round";
+  context.lineWidth = lineWidth;
+  context.beginPath();
+  for (const [start, end] of skeletonSegments(points)) {
+    context.moveTo(...at(start));
+    context.lineTo(...at(end));
+  }
+  context.stroke();
+  const head = headCircle(points);
+  if (head) {
+    context.beginPath();
+    context.arc(...at(head.center), head.radius * scale, 0, Math.PI * 2);
+    context.fill();
+  }
+}
+
+/**
  * Clears the canvas and draws `people`: players in their colour, anyone else faintly behind
  * them.
  */
@@ -168,27 +209,12 @@ export function drawSkeletons(
   }
   const at = (point: DisplayPoint) => [offsetX + point.x * scale, offsetY + point.y * scale] as const;
   const ordered = [...people].sort((a, b) => Number(a.player !== null) - Number(b.player !== null));
-  context.lineCap = "round";
-  context.lineJoin = "round";
   for (const person of ordered) {
-    const points = displayPoints(person, frameAspect);
     const color = personColor(person.player);
     context.globalAlpha = person.player === null ? 0.3 : 1;
     context.strokeStyle = color;
     context.fillStyle = color;
-    context.lineWidth = Math.max(2, scale * 0.025);
-    context.beginPath();
-    for (const [start, end] of skeletonSegments(points)) {
-      context.moveTo(...at(start));
-      context.lineTo(...at(end));
-    }
-    context.stroke();
-    const head = headCircle(points);
-    if (head) {
-      context.beginPath();
-      context.arc(...at(head.center), head.radius * scale, 0, Math.PI * 2);
-      context.fill();
-    }
+    drawSkeleton(context, displayPoints(person, frameAspect), at, scale, Math.max(2, scale * 0.025));
   }
   context.globalAlpha = 1;
 }

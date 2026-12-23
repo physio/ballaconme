@@ -37,9 +37,9 @@ The decision behind it is [ADR 0003](adr/0003-desktop-shell-and-ipc.md); the ter
 ## Lifecycle
 
 ```
-            prepare_choreography ──(onProgress)──► PreparedChoreography
-                       │                                  │ videoPath → <video src>
-                       ▼                                  ▼
+            prepare_choreography ──(onProgress)──► PreparedChoreography ◄── select_reference_dancer
+                       │                                  │ videoPath → <video src>   (any number of
+                       ▼                                  ▼                            times, between rounds)
    start_round ──(onEvent)──► countdownTick… countdownFinished ──► UI plays the video
                                  │   livePoses (from the start)        │
                                  │                                     ▼ report_playback
@@ -60,6 +60,7 @@ same video, until it is discarded or another video is prepared.
 |---|---|---|---|
 | `prepare_choreography` | `request: { url }`, `onProgress: Channel<PreparationProgress>` | `PreparedChoreography` | `invalidUrl`, `busy`, `cancelled`, `videoUnsupported`, `videoUnavailable`, `network`, `toolMissing`, `downloadFailed`, `videoUnreadable`, `poseModelUnavailable`, `poseEstimationFailed`, `noDancerFound`, `extractionFailed` |
 | `cancel_preparation` | — | `null` | — |
+| `select_reference_dancer` | `request: { trackId }` | `ReferenceDancerSelected` | `noChoreography`, `busy`, `invalidRequest` |
 | `discard_choreography` | — | `null` | `busy` |
 | `list_cameras` | — | `CameraInfo[]` | `cameraFailed` |
 | `start_round` | `request: StartRoundRequest`, `onEvent: Channel<RoundEvent>` | `RoundStarted` | `noChoreography`, `busy`, `invalidTrim`, `invalidSettings`, `noDanceSegment`, `cameraNotFound`, `cameraUnavailable`, `cameraFailed`, `poseModelUnavailable` |
@@ -89,11 +90,36 @@ and detects its dance segments.
   - `videoPath`: the absolute path of the local copy. Play it with
     `video.src = videoSource(prepared)` (Tauri's `convertFileSrc`); see *The local video* below;
   - `durationSecs`, `fromStore`;
-  - `danceSegments: { startSecs, endSecs }[]`: detected, before any dance trim. **Empty** when
-    nothing was detected: the teacher must set a dance trim to start a round;
+  - `danceSegments: { startSecs, endSecs }[]`: detected for the reference dancer, before any
+    dance trim. **Empty** when nothing was detected: the teacher must set a dance trim to start a
+    round;
+  - `candidates: Candidate[]`: the people who could be the reference dancer, best first, never
+    empty. Each has `trackId`, `screenTimeSecs`, `proposed` (true for the first only) and `poses`:
+    up to 8 poses spread over the video, in order, each `{ keypoints: Keypoint[] }` with 17
+    keypoints in normalized image coordinates **of the video**. They are for skeleton thumbnails:
+    the engine never sends pictures from the video;
+  - `referenceDancer`: the `trackId` of the reference dancer. The proposed candidate, unless the
+    teacher chose another one for this video before (the choice is remembered in the
+    choreography store);
   - `storeProblems: string[]`: choreography store failures that were worked around. Informational.
 - Rejects with `busy` while another preparation or a round runs, and with `cancelled` after
   `cancel_preparation`. Nothing is kept when it fails.
+
+### `select_reference_dancer`
+
+Makes one of the candidates of the prepared choreography the reference dancer, without extracting
+again: the choreography and the dance segments now follow that person. The choice is saved in the
+choreography store, so the next preparation of the same video starts with it.
+
+- `request.trackId`: the `trackId` of one of `PreparedChoreography.candidates`. Choosing the
+  current reference dancer is allowed and changes nothing.
+- Result `ReferenceDancerSelected`: `referenceDancer` (the chosen `trackId`), `danceSegments`
+  (detected for the new reference dancer, before any dance trim, possibly **empty**) and
+  `storeProblems` (the choice could not be remembered; it still holds until the video is
+  discarded).
+- Rejects with `noChoreography` when nothing is prepared, `busy` while a preparation or a round
+  runs, and `invalidRequest` for a `trackId` that is not a candidate. The reference dancer is
+  unchanged when it rejects.
 
 ### `cancel_preparation`
 

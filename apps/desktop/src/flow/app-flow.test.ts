@@ -255,6 +255,108 @@ describe("the ready screen", () => {
   });
 });
 
+describe("choosing the reference dancer", () => {
+  it("starts with the engine's reference dancer and nothing being selected", async () => {
+    await prepared();
+    const ready = screen("ready");
+    expect(ready.selecting).toBeNull();
+    expect(ready.setup.prepared.referenceDancer).toBe(3);
+    expect(ready.setup.prepared.candidates.map((candidate) => candidate.trackId)).toEqual([3, 0]);
+  });
+
+  it("makes another candidate the reference dancer, with its dance segments", async () => {
+    await prepared();
+    engine.referenceDancerSelected = {
+      referenceDancer: 0,
+      danceSegments: [{ startSecs: 1, endSecs: 9 }],
+      storeProblems: [],
+    };
+    const selecting = flow.selectReferenceDancer(0);
+    expect(screen("ready").selecting).toBe(0);
+    await selecting;
+    const ready = screen("ready");
+    expect(ready.selecting).toBeNull();
+    expect(ready.setup.prepared.referenceDancer).toBe(0);
+    expect(ready.setup.prepared.danceSegments).toEqual([{ startSecs: 1, endSecs: 9 }]);
+    expect(ready.setup.prepared.candidates).toHaveLength(2);
+    expect(engine.calls.at(-1)).toEqual({ command: "select_reference_dancer", request: { trackId: 0 } });
+  });
+
+  it("shows that nothing is left to dance when the new reference dancer does not dance", async () => {
+    await prepared();
+    engine.referenceDancerSelected = { referenceDancer: 0, danceSegments: [], storeProblems: [] };
+    await flow.selectReferenceDancer(0);
+    expect(screen("ready").setup.prepared.danceSegments).toEqual([]);
+  });
+
+  it("does not ask the engine for the reference dancer already chosen or an unknown one", async () => {
+    await prepared();
+    await flow.selectReferenceDancer(3);
+    await flow.selectReferenceDancer(42);
+    expect(engine.calls.some((call) => call.command === "select_reference_dancer")).toBe(false);
+    expect(screen("ready").selecting).toBeNull();
+  });
+
+  it("keeps the reference dancer and shows the error when the engine refuses", async () => {
+    await prepared();
+    engine.failNext("select_reference_dancer", "busy");
+    await flow.selectReferenceDancer(0);
+    const ready = screen("ready");
+    expect(ready.error).toBe("busy");
+    expect(ready.selecting).toBeNull();
+    expect(ready.setup.prepared.referenceDancer).toBe(3);
+  });
+
+  it("waits for one choice before taking another or starting a round", async () => {
+    await prepared();
+    engine.holdSelections = true;
+    const selecting = flow.selectReferenceDancer(0);
+    await flow.selectReferenceDancer(3);
+    await flow.startRound(DEFAULT_ROUND_CHOICE);
+    expect(engine.calls.filter((call) => call.command === "select_reference_dancer")).toHaveLength(1);
+    expect(engine.calls.some((call) => call.command === "start_round")).toBe(false);
+    engine.finishSelection();
+    await selecting;
+    expect(screen("ready").setup.prepared.referenceDancer).toBe(0);
+  });
+
+  it("ignores a late answer once the teacher went for a new video", async () => {
+    await prepared();
+    engine.holdSelections = true;
+    const selecting = flow.selectReferenceDancer(0);
+    await flow.newVideo();
+    engine.finishSelection();
+    await selecting;
+    expect(screen("home").error).toBeNull();
+  });
+
+  it("logs store problems without bothering the teacher", async () => {
+    await prepared();
+    engine.referenceDancerSelected = {
+      referenceDancer: 0,
+      danceSegments: [],
+      storeProblems: ["the choreography storage is not available: disk full"],
+    };
+    await flow.selectReferenceDancer(0);
+    expect(logged).toContain("choreography store problems");
+    expect(screen("ready").error).toBeNull();
+  });
+
+  it("dances the new reference dancer's segments in the next round", async () => {
+    await prepared();
+    await flow.selectReferenceDancer(0);
+    await flow.startRound(DEFAULT_ROUND_CHOICE);
+    expect(screen("round").setup.prepared.referenceDancer).toBe(0);
+  });
+
+  it("is only possible on the ready screen", async () => {
+    await flow.selectReferenceDancer(0);
+    await inRound();
+    await flow.selectReferenceDancer(0);
+    expect(engine.calls.some((call) => call.command === "select_reference_dancer")).toBe(false);
+  });
+});
+
 describe("a round", () => {
   it("starts with the chosen settings and rewinds the video", async () => {
     await prepared();

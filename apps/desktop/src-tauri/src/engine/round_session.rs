@@ -9,7 +9,7 @@
 use core::time::Duration;
 use std::sync::Arc;
 
-use choreography::MostProminentPerson;
+use body::MostProminentPerson;
 use media::{LiveEvent, SharedPlaybackClock};
 use session::{LivePoses, MonotonicInstant, Round, RoundEvent, RoundPhase};
 

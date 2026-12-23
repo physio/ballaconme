@@ -16,10 +16,11 @@ use serde::de::DeserializeOwned;
 use serde_json::{Map, Value, json};
 
 use super::{
-    COMMAND_NAMES, CameraFormatDto, CameraInfo, DanceSegmentDto, DanceTrimRequest, ErrorCode,
-    IpcError, JudgementDto, KeypointDto, MirroringDto, MoveDto, PersonDto, PlaybackReport,
-    PreparationProgress, PrepareChoreographyRequest, PreparedChoreography, RoundEventDto,
-    RoundSettingsRequest, RoundStarted, ScorecardDto, StartRoundRequest,
+    COMMAND_NAMES, CameraFormatDto, CameraInfo, CandidateDto, CandidatePoseDto, DanceSegmentDto,
+    DanceTrimRequest, ErrorCode, IpcError, JudgementDto, KeypointDto, MirroringDto, MoveDto,
+    PersonDto, PlaybackReport, PreparationProgress, PrepareChoreographyRequest,
+    PreparedChoreography, ReferenceDancerSelected, RoundEventDto, RoundSettingsRequest,
+    RoundStarted, ScorecardDto, SelectReferenceDancerRequest, StartRoundRequest,
 };
 
 const UPDATE_VARIABLE: &str = "BALLACONME_UPDATE_IPC_FIXTURES";
@@ -182,6 +183,39 @@ fn playback_reports() -> Vec<PlaybackReport> {
     ]
 }
 
+fn candidate(track_id: u32, screen_time_secs: f64, proposed: bool, shifts: &[f32]) -> CandidateDto {
+    CandidateDto {
+        track_id,
+        screen_time_secs,
+        proposed,
+        poses: shifts
+            .iter()
+            .map(|&shift| CandidatePoseDto {
+                keypoints: person(None, shift).keypoints,
+            })
+            .collect(),
+    }
+}
+
+fn select_reference_dancer_requests() -> Vec<SelectReferenceDancerRequest> {
+    vec![SelectReferenceDancerRequest { track_id: 3 }]
+}
+
+fn references_selected() -> Vec<ReferenceDancerSelected> {
+    vec![
+        ReferenceDancerSelected {
+            reference_dancer: 3,
+            dance_segments: dance_segments(),
+            store_problems: vec![],
+        },
+        ReferenceDancerSelected {
+            reference_dancer: 0,
+            dance_segments: vec![],
+            store_problems: vec!["the choreography storage is not available: disk full".into()],
+        },
+    ]
+}
+
 fn prepared_choreographies() -> Vec<PreparedChoreography> {
     vec![
         PreparedChoreography {
@@ -190,6 +224,11 @@ fn prepared_choreographies() -> Vec<PreparedChoreography> {
             duration_secs: 180.0,
             from_store: false,
             dance_segments: dance_segments(),
+            candidates: vec![
+                candidate(3, 171.5, true, &[0.0, 0.125, 0.25]),
+                candidate(0, 180.0, false, &[-0.5, -0.5]),
+            ],
+            reference_dancer: 3,
             store_problems: vec![],
         },
         PreparedChoreography {
@@ -198,6 +237,8 @@ fn prepared_choreographies() -> Vec<PreparedChoreography> {
             duration_secs: 65.5,
             from_store: true,
             dance_segments: vec![],
+            candidates: vec![candidate(0, 60.5, true, &[0.0])],
+            reference_dancer: 0,
             store_problems: vec![
                 "the choreography storage is not available: disk full".into(),
             ],
@@ -371,6 +412,16 @@ fn command_samples() -> Value {
         ),
     );
     commands.insert("cancel_preparation".into(), command(&none(), &void()));
+    commands.insert(
+        "select_reference_dancer".into(),
+        command(
+            &args("request", &select_reference_dancer_requests()),
+            &references_selected()
+                .iter()
+                .map(to_json)
+                .collect::<Vec<_>>(),
+        ),
+    );
     commands.insert("discard_choreography".into(), command(&none(), &void()));
     commands.insert(
         "list_cameras".into(),
@@ -513,6 +564,8 @@ fn every_sample_reads_back_on_the_rust_side() {
     assert_round_trips(&start_round_requests());
     assert_round_trips(&playback_reports());
     assert_round_trips(&prepared_choreographies());
+    assert_round_trips(&select_reference_dancer_requests());
+    assert_round_trips(&references_selected());
     for cameras in camera_lists() {
         assert_round_trips(&cameras);
     }

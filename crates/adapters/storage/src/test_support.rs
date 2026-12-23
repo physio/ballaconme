@@ -6,7 +6,7 @@ use std::sync::atomic::{AtomicU64, Ordering};
 
 use body::{Keypoint, Pose};
 use choreography::{
-    Choreography, FrameRate, PoseSample, Timestamp, VideoInfo, VideoSourceId, VideoUrl,
+    Cast, FrameRate, PersonTrack, Timestamp, TrackId, VideoInfo, VideoSourceId, VideoUrl,
 };
 
 /// The video source id of the address `text`.
@@ -32,32 +32,51 @@ fn awkward_pose(shift: f32) -> Pose {
     })
 }
 
-/// A two-second choreography with a gap, timestamps with nanosecond detail and a fractional
-/// native frame rate.
-pub fn choreography_with_gaps() -> Choreography {
+/// A two-second cast of two candidates, best first: track 5, with a gap, timestamps with
+/// nanosecond detail and a fractional native frame rate, then track 2, seen once.
+pub fn cast_with_two_candidates() -> Cast {
     let native = FrameRate::from_ratio(30_000, 1001).unwrap();
-    Choreography::new(
+    let timeline = vec![
+        Timestamp::ZERO,
+        Timestamp::from_millis(100),
+        native.timestamp_of(7),
+        Timestamp::from_millis(2000),
+    ];
+    let dancer = PersonTrack::new(
+        TrackId::new(5),
+        vec![
+            (timeline[0], awkward_pose(0.0)),
+            (timeline[2], awkward_pose(0.01)),
+            (timeline[3], awkward_pose(0.02)),
+        ],
+    )
+    .unwrap();
+    let passer_by =
+        PersonTrack::new(TrackId::new(2), vec![(timeline[1], awkward_pose(0.5))]).unwrap();
+    Cast::new(
         VideoInfo::new(core::time::Duration::from_secs(2), native),
         FrameRate::new(10.0).unwrap(),
-        vec![
-            PoseSample::found(Timestamp::ZERO, awkward_pose(0.0)),
-            PoseSample::gap(Timestamp::from_millis(100)),
-            PoseSample::found(native.timestamp_of(7), awkward_pose(0.01)),
-            PoseSample::found(Timestamp::from_millis(2000), awkward_pose(0.02)),
-        ],
+        timeline,
+        vec![dancer, passer_by],
     )
     .unwrap()
 }
 
-/// A one-second choreography with a single pose, told apart by `shift`.
-pub fn single_pose_choreography(shift: f32) -> Choreography {
-    Choreography::new(
+/// A one-second cast with a single candidate seen once, told apart by `shift`.
+pub fn single_candidate_cast(shift: f32) -> Cast {
+    let track = PersonTrack::new(
+        TrackId::new(0),
+        vec![(Timestamp::ZERO, awkward_pose(shift))],
+    )
+    .unwrap();
+    Cast::new(
         VideoInfo::new(
             core::time::Duration::from_secs(1),
             FrameRate::new(25.0).unwrap(),
         ),
         FrameRate::new(10.0).unwrap(),
-        vec![PoseSample::found(Timestamp::ZERO, awkward_pose(shift))],
+        vec![Timestamp::ZERO],
+        vec![track],
     )
     .unwrap()
 }

@@ -2,6 +2,7 @@
 
 See [ADR 0001](adr/0001-language-and-stack.md) for the stack, [ADR 0002](adr/0002-pose-estimation-pipeline.md)
 for the pose estimation pipeline, [ADR 0003](adr/0003-desktop-shell-and-ipc.md) for the desktop shell,
+[ADR 0004](adr/0004-track-everyone-select-later.md) for the choice of the reference dancer,
 [ipc.md](ipc.md) for the IPC contract and [domain.md](domain.md) for the domain model.
 
 ## Overview
@@ -12,8 +13,10 @@ for the pose estimation pipeline, [ADR 0003](adr/0003-desktop-shell-and-ipc.md) 
 │  URL ──► yt-dlp ──► local video (temporary cache)                        │
 │                          │                                               │
 │                          ▼  ffmpeg (raw frames)                          │
-│      PoseEstimator (YOLOX + RTMPose) ──► Choreography (+ dance segments) │
-│                                              │  persisted as JSON        │
+│      PoseEstimator (YOLOX + RTMPose) ──► person tracking ──► Cast        │
+│        (candidates, ranked; the teacher picks the reference dancer)     │
+│                     │ persisted as JSON     ▼                            │
+│                     └──────────► Choreography (+ dance segments)         │
 │                                              ▼                           │
 │  Camera ──► PoseEstimator (YOLOX + RTMPose) ──► player slots ──► scoring │
 │                                                          │               │
@@ -91,15 +94,18 @@ it is domain logic. The UI owns playback and the screens; the engine owns everyt
 
 - **State.** Tauri manages one `Engine` (`src-tauri/src/engine`). It is idle, preparing (with its
   `Cancellation`), setting up a round, or running one, and it keeps at most one prepared
-  choreography: the local video, the choreography and its detected dance segments. Each command
+  choreography: the local video, the cast, the choreography of its reference dancer and the
+  detected dance segments. `select_reference_dancer` changes the reference dancer of the cast,
+  derives the choreography and its dance segments again (no extraction, a few milliseconds) and
+  saves the cast, outside the lock. Each command
   takes the engine's lock only to check and change that state, never while working, so a
   preparation or the setup of a round never blocks `report_playback` or `cancel_preparation`.
 - **Ports.** The engine reaches the outside world only through the `EnginePorts` trait: video
   download, choreography store, frame decoder, pose estimators, camera list and camera. The flow
   itself (choreography extraction, dance segment detection, the round, the live pose pipeline)
   is the real code; the tests run it with fake ports and real threads.
-- **Threads.** The long commands (`prepare_choreography`, `discard_choreography`,
-  `list_cameras`, `start_round`, `stop_round`) run on Tauri's blocking thread pool; a preparation
+- **Threads.** The long commands (`prepare_choreography`, `select_reference_dancer`,
+  `discard_choreography`, `list_cameras`, `start_round`, `stop_round`) run on Tauri's blocking thread pool; a preparation
   runs on its command's thread. A round runs on its own **round runner** thread, next to the two
   threads of the live pose pipeline: it times the countdown (waking at least every 10 ms) and
   feeds the pipeline's events to the **round session**. The round session holds the `Round`, the
@@ -146,7 +152,7 @@ On Windows, Tauri's app cache and app local data folders are the same folder
 |---|---|---|
 | `<app cache>/videos` | reference videos, one `download-*` folder each; the only folder the asset protocol serves | purged at start and exit; a video is deleted on `discard_choreography`, on the next preparation, or when its preparation fails |
 | `<app local data>/models` | the model store (YOLOX-nano, YOLOX-tiny, RTMPose-s) | downloaded on first use, kept |
-| `<app local data>/choreographies` | the choreography store (JSON, pose data only) | kept |
+| `<app local data>/choreographies` | the choreography store: one cast per video (JSON, pose data only), with the teacher's choice of reference dancer | kept |
 
 ### External tools
 
@@ -161,20 +167,37 @@ picture and sound.
 ## Choreography extraction and storage
 
 - `ChoreographyExtractor` (application service in `choreography`) probes the reference video, decodes it at the
-  sampling rate (10 fps by default), runs the pose estimator on each frame and lets a reference dancer selector
-  pick one pose per frame. A frame without the reference dancer becomes a gap. It reports extraction progress
-  and stops at the first failure or when cancelled.
+  sampling rate (10 fps by default), runs the pose estimator on each frame and follows **everyone** with person
+  tracking. It reports extraction progress and stops at the first failure or when cancelled. The result is the
+  **cast**: the timeline of sampled frames, the ranked candidates (person tracks) and the reference dancer. The
+  choreography is derived from the cast: the reference dancer's pose at each sampled frame, a gap elsewhere.
+  See [ADR 0004](adr/0004-track-everyone-select-later.md).
+- **Person tracking** (`PersonTracker`, pure) links each person to their pose in the next frame: greedy
+  nearest-first matching on the mean distance between the keypoints both poses show, in body sizes, against
+  where a constant-velocity prediction expects the person (the body-box centre when fewer than 3 keypoints are
+  shared). A match must be closer than 0.5 body size plus 1.5 per second since the track was last seen, and
+  the two body sizes may differ by at most 3 times. A track survives 2 s without a match (track memory), so a
+  dancer hidden for a moment, or crossing another one, keeps their track id; after that, or after a camera cut,
+  the person gets a new track.
+- **Candidate ranking** (`CandidateRanking`, pure) keeps the tracks on screen at least 2 s with a median body
+  size of at least 0.08 (keeping the best one when none qualifies), scores each by screen time × median body
+  size × activity, where activity grows with the pose variety (how much the keypoints move around the body
+  centre, in body sizes, insensitive to walking and zoom), and keeps the best 6. A poster or a still audience
+  has almost no pose variety and ranks low. The best candidate is the proposed one and the reference dancer
+  until the teacher picks another.
 - 10 fps gives 5 to 10 pose samples per move (0.5–1 s) and a 100 ms grid, finer than the lag tolerance, while a
   3-minute video costs about 1 800 pose estimations (roughly 1–2 minutes on a CPU-only laptop, see ADR 0002)
   instead of three times as many at the native frame rate.
-- `obtain_choreography` (use case) returns the stored choreography of a video source id when there is one with
-  the same sampling rate, and otherwise extracts and stores it. Store failures never prevent playing: they are
-  reported next to the choreography.
+- `obtain_cast` (use case) returns the stored cast of a video source id when there is one with the same sampling
+  rate, and otherwise extracts and stores it. Store failures never prevent playing: they are reported next to the
+  cast. The teacher's choice of reference dancer is part of the cast, so the store key stays the video source id
+  and the sampling rate: choosing again saves the cast again, and the next preparation starts with that choice.
 - The `storage` adapter crate writes one JSON file per video source id. It is separate from `media`, which wraps
   external tools and devices, because it only needs the file system and serde, and keeps serde out of the core
-  crates: the JSON shape lives in DTOs in the adapter. The file carries a `format_version`; a file with an
-  unknown version or that breaks the choreography's invariants is rejected with a clear error, and the use case
-  then extracts the choreography again and replaces the file. Files hold pose data only.
+  crates: the JSON shape lives in DTOs in the adapter. The file carries a `format_version` (2: the cast, with
+  every candidate's poses as indices into a shared timeline). A file of an older version is treated as missing,
+  so the video is extracted again and the file replaced; a file of a newer version, or that breaks the cast's
+  invariants, is rejected with a clear error and also replaced. Files hold pose data only.
 
 ## Live camera and playback clock
 

@@ -15,9 +15,11 @@ import type {
   PreparationProgress,
   PrepareChoreographyRequest,
   PreparedChoreography,
+  ReferenceDancerSelected,
   RoundEvent,
   RoundStarted,
   Scorecard,
+  SelectReferenceDancerRequest,
   StartRoundRequest,
 } from "./contract";
 import { EngineError, type Engine } from "./engine";
@@ -26,6 +28,7 @@ import { EngineError, type Engine } from "./engine";
 export type EngineCall =
   | { command: "prepare_choreography"; request: PrepareChoreographyRequest }
   | { command: "cancel_preparation" }
+  | { command: "select_reference_dancer"; request: SelectReferenceDancerRequest }
   | { command: "discard_choreography" }
   | { command: "list_cameras" }
   | { command: "start_round"; request: StartRoundRequest }
@@ -50,6 +53,11 @@ export function samplePreparedChoreography(): PreparedChoreography {
   return sample(commandSamples.prepare_choreography.results[0]);
 }
 
+/** A sample selection of the reference dancer, from the contract fixtures. */
+export function sampleReferenceDancerSelected(): ReferenceDancerSelected {
+  return sample(commandSamples.select_reference_dancer.results[0]);
+}
+
 /** A sample started round, from the contract fixtures. */
 export function sampleRoundStarted(): RoundStarted {
   return sample(commandSamples.start_round.results[0]);
@@ -63,6 +71,14 @@ export class FakeEngine implements Engine {
   cameras: CameraInfo[] = sample(commandSamples.list_cameras.results[0]);
   /** What `startRound` answers. */
   roundStarted: RoundStarted = sampleRoundStarted();
+  /**
+   * What `selectReferenceDancer` answers, with the requested track id as the reference
+   * dancer. It resolves at once unless `holdSelections` is set.
+   */
+  referenceDancerSelected: ReferenceDancerSelected = sampleReferenceDancerSelected();
+  /** Whether selections wait for `finishSelection`. */
+  holdSelections = false;
+  private heldSelection: (() => void) | undefined;
 
   private readonly failures = new Map<CommandName, EngineError>();
   private preparation: PendingPreparation | undefined;
@@ -149,6 +165,31 @@ export class FakeEngine implements Engine {
       this.failPreparation("cancelled", "the preparation was cancelled");
     }
     return this.settle("cancel_preparation");
+  }
+
+  selectReferenceDancer(request: SelectReferenceDancerRequest): Promise<ReferenceDancerSelected> {
+    this.calls.push({ command: "select_reference_dancer", request });
+    const failure = this.takeFailure("select_reference_dancer");
+    if (failure) {
+      return Promise.reject(failure);
+    }
+    const answer = { ...structuredClone(this.referenceDancerSelected), referenceDancer: request.trackId };
+    if (!this.holdSelections) {
+      return Promise.resolve(answer);
+    }
+    return new Promise((resolve) => {
+      this.heldSelection = () => resolve(answer);
+    });
+  }
+
+  /** Resolves the selection held by `holdSelections`. */
+  finishSelection(): void {
+    const finish = this.heldSelection;
+    if (!finish) {
+      throw new Error("no selection is held");
+    }
+    this.heldSelection = undefined;
+    finish();
   }
 
   discardChoreography(): Promise<void> {

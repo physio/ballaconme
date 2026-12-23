@@ -13,9 +13,11 @@ import type {
   PreparationProgress,
   PrepareChoreographyRequest,
   PreparedChoreography,
+  ReferenceDancerSelected,
   RoundEvent,
   RoundStarted,
   Scorecard,
+  SelectReferenceDancerRequest,
   StartRoundRequest,
 } from "../ipc/contract";
 import { commandSamples, roundEventSamples } from "../ipc/contract.fixtures";
@@ -129,6 +131,11 @@ export class DemoEngine implements Engine {
       preparation.reject(new EngineError("cancelled", "the demo preparation was cancelled"));
     }
     return Promise.resolve();
+  }
+
+  selectReferenceDancer(request: SelectReferenceDancerRequest): Promise<ReferenceDancerSelected> {
+    const sample = structuredClone(commandSamples.select_reference_dancer.results[0]!);
+    return Promise.resolve({ ...sample, referenceDancer: request.trackId });
   }
 
   discardChoreography(): Promise<void> {

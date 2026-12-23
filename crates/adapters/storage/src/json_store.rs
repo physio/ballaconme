@@ -4,7 +4,7 @@ use std::fs;
 use std::io;
 use std::path::{Path, PathBuf};
 
-use choreography::{Choreography, ChoreographyStore, ChoreographyStoreError, VideoSourceId};
+use choreography::{Cast, ChoreographyStore, ChoreographyStoreError, VideoSourceId};
 
 use crate::format;
 
@@ -16,14 +16,14 @@ const MAX_READABLE_NAME: usize = 48;
 /// File names are derived from the video source id: a readable part, for whoever looks into
 /// the folder, and a hash of the whole id, to keep different ids apart. The id itself is also
 /// stored in the file, so that a file is never mistaken for another source's. A file is
-/// replaced in one step, so a crash while saving never leaves a half-written choreography.
+/// replaced in one step, so a crash while saving never leaves a half-written cast.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct JsonChoreographyStore {
     folder: PathBuf,
 }
 
 impl JsonChoreographyStore {
-    /// A store in `folder`. The folder is created when the first choreography is saved.
+    /// A store in `folder`. The folder is created when the first cast is saved.
     #[must_use]
     pub fn new(folder: impl Into<PathBuf>) -> Self {
         Self {
@@ -37,7 +37,7 @@ impl JsonChoreographyStore {
         &self.folder
     }
 
-    /// The file that holds the choreography of `source`.
+    /// The file that holds the cast of `source`.
     #[must_use]
     pub fn path_of(&self, source: &VideoSourceId) -> PathBuf {
         self.folder.join(file_name(source))
@@ -45,7 +45,7 @@ impl JsonChoreographyStore {
 }
 
 impl ChoreographyStore for JsonChoreographyStore {
-    fn load(&self, source: &VideoSourceId) -> Result<Option<Choreography>, ChoreographyStoreError> {
+    fn load(&self, source: &VideoSourceId) -> Result<Option<Cast>, ChoreographyStoreError> {
         let path = self.path_of(source);
         let json = match fs::read(&path) {
             Ok(json) => json,
@@ -55,12 +55,8 @@ impl ChoreographyStore for JsonChoreographyStore {
         format::decode(source, &json)
     }
 
-    fn save(
-        &self,
-        source: &VideoSourceId,
-        choreography: &Choreography,
-    ) -> Result<(), ChoreographyStoreError> {
-        let json = format::encode(source, choreography)?;
+    fn save(&self, source: &VideoSourceId, cast: &Cast) -> Result<(), ChoreographyStoreError> {
+        let json = format::encode(source, cast)?;
         fs::create_dir_all(&self.folder)
             .map_err(|error| unavailable("cannot create", &self.folder, &error))?;
         let path = self.path_of(source);
@@ -114,14 +110,14 @@ fn fnv1a_64(bytes: &[u8]) -> u64 {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::test_support::{TestFolder, choreography_with_gaps, source, source_of};
+    use crate::test_support::{TestFolder, cast_with_two_candidates, source, source_of};
 
     #[test]
-    fn round_trips_a_choreography_through_a_file() {
+    fn round_trips_a_cast_through_a_file() {
         let folder = TestFolder::new();
         let store = JsonChoreographyStore::new(folder.path());
-        store.save(&source(), &choreography_with_gaps()).unwrap();
-        assert_eq!(store.load(&source()), Ok(Some(choreography_with_gaps())));
+        store.save(&source(), &cast_with_two_candidates()).unwrap();
+        assert_eq!(store.load(&source()), Ok(Some(cast_with_two_candidates())));
     }
 
     #[test]
@@ -139,56 +135,72 @@ mod tests {
     fn creates_the_folder_on_the_first_save() {
         let folder = TestFolder::new();
         let store = JsonChoreographyStore::new(folder.path().join("nested").join("deeper"));
-        store.save(&source(), &choreography_with_gaps()).unwrap();
+        store.save(&source(), &cast_with_two_candidates()).unwrap();
         assert!(store.path_of(&source()).is_file());
         assert_eq!(store.folder(), folder.path().join("nested").join("deeper"));
     }
 
     #[test]
-    fn replaces_an_earlier_choreography_and_leaves_no_partial_file() {
+    fn replaces_an_earlier_cast_and_leaves_no_partial_file() {
         let folder = TestFolder::new();
         let store = JsonChoreographyStore::new(folder.path());
-        let first = crate::test_support::single_pose_choreography(0.3);
+        let first = crate::test_support::single_candidate_cast(0.3);
         store.save(&source(), &first).unwrap();
-        store.save(&source(), &choreography_with_gaps()).unwrap();
-        assert_eq!(store.load(&source()), Ok(Some(choreography_with_gaps())));
+        store.save(&source(), &cast_with_two_candidates()).unwrap();
+        assert_eq!(store.load(&source()), Ok(Some(cast_with_two_candidates())));
         assert_eq!(folder.entries(), vec![file_name(&source())]);
     }
 
     #[test]
-    fn keeps_choreographies_of_different_sources_apart() {
+    fn keeps_casts_of_different_sources_apart() {
         let folder = TestFolder::new();
         let store = JsonChoreographyStore::new(folder.path());
         let other = source_of("https://youtu.be/aEOgKkd-4mM");
-        let other_choreography = crate::test_support::single_pose_choreography(0.7);
-        store.save(&source(), &choreography_with_gaps()).unwrap();
-        store.save(&other, &other_choreography).unwrap();
-        assert_eq!(store.load(&source()), Ok(Some(choreography_with_gaps())));
-        assert_eq!(store.load(&other), Ok(Some(other_choreography)));
+        let other_cast = crate::test_support::single_candidate_cast(0.7);
+        store.save(&source(), &cast_with_two_candidates()).unwrap();
+        store.save(&other, &other_cast).unwrap();
+        assert_eq!(store.load(&source()), Ok(Some(cast_with_two_candidates())));
+        assert_eq!(store.load(&other), Ok(Some(other_cast)));
         assert_eq!(folder.entries().len(), 2);
     }
 
     #[test]
-    fn reports_an_unknown_version_in_the_file() {
+    fn reports_a_newer_version_in_the_file() {
         let folder = TestFolder::new();
         let store = JsonChoreographyStore::new(folder.path());
         fs::create_dir_all(folder.path()).unwrap();
         fs::write(
             store.path_of(&source()),
-            br#"{"format_version": 2, "video_source": "youtube:cK-nxKOJUY8"}"#,
+            br#"{"format_version": 3, "video_source": "youtube:cK-nxKOJUY8"}"#,
         )
         .unwrap();
         assert_eq!(
             store.load(&source()),
-            Err(ChoreographyStoreError::UnsupportedVersion(2))
+            Err(ChoreographyStoreError::UnsupportedVersion(3))
         );
+    }
+
+    #[test]
+    fn treats_a_file_of_an_older_version_as_missing_and_replaces_it() {
+        let folder = TestFolder::new();
+        let store = JsonChoreographyStore::new(folder.path());
+        fs::create_dir_all(folder.path()).unwrap();
+        let path = store.path_of(&source());
+        fs::write(
+            &path,
+            br#"{"format_version": 1, "video_source": "youtube:cK-nxKOJUY8", "samples": []}"#,
+        )
+        .unwrap();
+        assert_eq!(store.load(&source()), Ok(None));
+        store.save(&source(), &cast_with_two_candidates()).unwrap();
+        assert_eq!(store.load(&source()), Ok(Some(cast_with_two_candidates())));
     }
 
     #[test]
     fn reports_a_corrupted_file() {
         let folder = TestFolder::new();
         let store = JsonChoreographyStore::new(folder.path());
-        store.save(&source(), &choreography_with_gaps()).unwrap();
+        store.save(&source(), &cast_with_two_candidates()).unwrap();
         let path = store.path_of(&source());
         let mut json = fs::read(&path).unwrap();
         json.truncate(json.len() - 10);
@@ -204,7 +216,7 @@ mod tests {
         let folder = TestFolder::new();
         let store = JsonChoreographyStore::new(folder.path());
         let other = source_of("https://youtu.be/aEOgKkd-4mM");
-        store.save(&other, &choreography_with_gaps()).unwrap();
+        store.save(&other, &cast_with_two_candidates()).unwrap();
         // Simulate a hash collision: the other source's file sits under this source's name.
         fs::rename(store.path_of(&other), store.path_of(&source())).unwrap();
         assert_eq!(store.load(&source()), Ok(None));
@@ -218,7 +230,7 @@ mod tests {
         fs::write(&blocker, b"").unwrap();
         let store = JsonChoreographyStore::new(&blocker);
         assert!(matches!(
-            store.save(&source(), &choreography_with_gaps()),
+            store.save(&source(), &cast_with_two_candidates()),
             Err(ChoreographyStoreError::Unavailable(_))
         ));
     }
@@ -242,7 +254,7 @@ mod tests {
         // A non-empty folder where the file should be cannot be replaced by a file.
         fs::create_dir_all(store.path_of(&source()).join("inside")).unwrap();
         assert!(matches!(
-            store.save(&source(), &choreography_with_gaps()),
+            store.save(&source(), &cast_with_two_candidates()),
             Err(ChoreographyStoreError::Unavailable(_))
         ));
         let partial = store.path_of(&source()).with_extension("json.partial");
