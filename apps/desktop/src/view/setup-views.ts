@@ -3,13 +3,27 @@
  * the camera and the dance trim) and results.
  */
 
-import type { CameraInfo, Mirroring, PreparedChoreography } from "../ipc/contract";
+import {
+  BIB_COLOURS,
+  MAX_PLAYERS,
+  type BibColour,
+  type CameraInfo,
+  type Mirroring,
+  type PreparedChoreography,
+} from "../ipc/contract";
 import { JUDGEMENT_LEVELS, LEVEL_EMOJI, STREAK_EMOJI } from "../feedback/emoji";
 import { formatClock, formatSegments, progressView } from "../i18n/format";
 import type { Strings } from "../i18n/strings";
 import type { Screen } from "../flow/app-flow";
-import { PLAYER_COUNTS, playerCount, type RoundChoice } from "../flow/round-choice";
-import { personColor } from "../overlay/skeleton";
+import {
+  PLAYER_COUNTS,
+  bibColours,
+  playerCount,
+  withBib,
+  type Identification,
+  type RoundChoice,
+} from "../flow/round-choice";
+import { BIB_COLORS, personColor } from "../overlay/skeleton";
 import { rankPlayers } from "../round/ranking";
 import { CandidatePicker, type Repeat } from "./candidate-picker";
 import { button, el, setMessage } from "./dom";
@@ -119,7 +133,8 @@ export interface ReadyActions {
 
 /**
  * The ready screen: what was prepared, whom to follow when the video shows several people,
- * whether to copy them like a mirror, how many players dance, the camera and the dance trim.
+ * whether to copy them like a mirror, how many players dance and how they are told apart (by
+ * column, or by the colour of their bib), the camera and the dance trim.
  */
 export class ReadyView {
   readonly root = el("section", "screen ready-screen");
@@ -127,6 +142,12 @@ export class ReadyView {
   private readonly candidates: CandidatePicker;
   private shownPrepared: PreparedChoreography | undefined;
   private readonly playerInputs: HTMLInputElement[];
+  private readonly identificationInputs: Readonly<Record<Identification, HTMLInputElement>>;
+  private readonly bibRows: HTMLElement[] = [];
+  private readonly bibSelects: HTMLSelectElement[] = [];
+  private readonly bibsHint = el("p", "hint bibs-hint");
+  /** The bib colour of each possible player, all different. */
+  private bibs: BibColour[];
   private readonly cameraSelect = el("select", "camera-select");
   private readonly cameraMessage = el("p", "camera-message");
   private readonly trimStart = el("input", "time-input");
@@ -162,12 +183,60 @@ export class ReadyView {
       input.name = "players";
       input.value = String(count);
       input.checked = count === playerCount(choice.players);
+      input.addEventListener("change", () => this.showIdentification());
       option.title = strings.playerCount(count);
       option.append(input, el("span", "", String(count)));
       options.append(option);
       return input;
     });
     players.append(options, el("p", "hint", strings.playersHint));
+
+    const identification = el("fieldset", "identification");
+    identification.append(el("legend", "field-label", strings.identificationLegend));
+    const modes = el("div", "identification-modes");
+    const modeInput = (mode: Identification, text: string): HTMLInputElement => {
+      const option = el("label", "identification-mode");
+      const input = el("input");
+      input.type = "radio";
+      input.name = "identification";
+      input.value = mode;
+      input.checked = choice.identification === mode;
+      input.addEventListener("change", () => this.showIdentification());
+      option.append(input, el("span", "", text));
+      modes.append(option);
+      return input;
+    };
+    this.identificationInputs = {
+      zones: modeInput("zones", strings.byZone),
+      bibs: modeInput("bibs", strings.byBib),
+    };
+    this.bibs = bibColours(choice.bibs);
+    const bibChoices = el("div", "bib-choices");
+    for (let index = 0; index < MAX_PLAYERS; index += 1) {
+      const row = el("label", "bib-choice");
+      const select = el("select", "bib-select");
+      select.name = `bib-${index + 1}`;
+      select.append(
+        ...BIB_COLOURS.map((colour) => {
+          const option = el("option", "", strings.bibColours[colour]);
+          option.value = colour;
+          return option;
+        }),
+      );
+      select.addEventListener("change", () => {
+        const colour = BIB_COLOURS.find((bib) => bib === select.value);
+        if (colour !== undefined) {
+          this.bibs = withBib(this.bibs, index, colour);
+        }
+        this.showBibs();
+      });
+      row.append(el("span", "bib-swatch"), el("span", "bib-player", strings.player(index + 1)), select);
+      this.bibRows.push(row);
+      this.bibSelects.push(select);
+      bibChoices.append(row);
+    }
+    this.bibsHint.textContent = strings.bibsHint;
+    identification.append(modes, bibChoices, this.bibsHint);
 
     const cameraField = el("div", "field");
     const cameraLabel = el("label", "field-label", strings.cameraLabel);
@@ -216,22 +285,50 @@ export class ReadyView {
       this.candidates.root,
       mirror,
       players,
+      identification,
       cameraField,
       trim,
       this.notice,
       this.error,
       buttons,
     );
+    this.showBibs();
+    this.showIdentification();
     this.update(strings, screen);
+  }
+
+  /** The number of players checked. */
+  private checkedPlayers(): number {
+    return playerCount(Number(this.playerInputs.find((input) => input.checked)?.value ?? "1"));
+  }
+
+  /** Shows a bib colour for each player when they are told apart by bib. */
+  private showIdentification(): void {
+    const byBib = this.identificationInputs.bibs.checked;
+    const players = this.checkedPlayers();
+    this.bibRows.forEach((row, index) => {
+      row.hidden = !byBib || index >= players;
+    });
+    this.bibsHint.hidden = !byBib;
+  }
+
+  /** Shows the bib colour chosen for each player, with a swatch of it. */
+  private showBibs(): void {
+    this.bibSelects.forEach((select, index) => {
+      const colour = this.bibs[index] as BibColour;
+      select.value = colour;
+      select.parentElement?.style.setProperty("--bib-color", BIB_COLORS[colour]);
+    });
   }
 
   /** The choices as they stand in the form. */
   choice(): RoundChoice {
     const index = Number.parseInt(this.cameraSelect.value, 10);
-    const players = this.playerInputs.find((input) => input.checked)?.value ?? "1";
     return {
       cameraIndex: Number.isInteger(index) ? index : null,
-      players: playerCount(Number(players)),
+      players: this.checkedPlayers(),
+      identification: this.identificationInputs.bibs.checked ? "bibs" : "zones",
+      bibs: this.bibs,
       trimStart: this.trimStart.value,
       trimEnd: this.trimEnd.value,
     };
@@ -316,7 +413,7 @@ export class ResultsView {
     const several = screen.players.length > 1;
     for (const { place, index, player } of rankPlayers(screen.players)) {
       const card = el("article", "result-card");
-      card.style.setProperty("--player-color", personColor(index));
+      card.style.setProperty("--player-color", personColor(index, screen.bibs));
       if (several) {
         card.classList.toggle("first-place", place === 1);
         const heading = el("h3", "player-name");

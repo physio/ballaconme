@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
 
-import { ERROR_CODES } from "../ipc/contract";
+import { BIB_COLOURS, ERROR_CODES } from "../ipc/contract";
 import {
   DEFAULT_LANGUAGE,
   LANGUAGES,
@@ -45,6 +45,18 @@ describe("stringsFor", () => {
     expect(stringsFor("en").candidateScreenTime("2:30")).toBe("On screen for 2:30");
     expect(stringsFor("it").playbackPosition("1:05", "3:00")).toBe("1:05 di 3:00");
     expect(stringsFor("en").playbackPosition("1:05", "3:00")).toBe("1:05 of 3:00");
+  });
+});
+
+describe("bib colours", () => {
+  it("names every bib colour in every language", () => {
+    for (const language of LANGUAGES) {
+      const names = BIB_COLOURS.map((colour) => stringsFor(language).bibColours[colour]);
+      expect(names.every((name) => /\S/.test(name)), language).toBe(true);
+      expect(new Set(names).size, language).toBe(BIB_COLOURS.length);
+    }
+    expect(stringsFor("it").bibColours.yellow).toBe("Gialla");
+    expect(stringsFor("en").bibColours.blue).toBe("Blue");
   });
 });
 

@@ -4,12 +4,15 @@ use body::Pose;
 use choreography::Timestamp;
 use scoring::PlayerPose;
 
-use crate::MonotonicInstant;
+use crate::{MonotonicInstant, TorsoColour};
 
 /// The poses the pose estimator found in one camera frame, with its capture instant and, when
 /// it falls inside the playback span, the timestamp of the reference video at that instant.
+/// With player identification by bib colour, they also carry each person's torso colour,
+/// sampled from the frame before it was dropped.
 ///
-/// They are not yet assigned to players: [`PlayerZones`](crate::PlayerZones) does that. Without
+/// They are not yet assigned to players: [`PlayerIdentification`](crate::PlayerIdentification)
+/// does that. Without
 /// a timestamp they can still be drawn, for example while the players take their places, but
 /// never scored.
 #[derive(Debug, Clone, PartialEq)]
@@ -17,6 +20,8 @@ pub struct LivePoses {
     captured_at: MonotonicInstant,
     timestamp: Option<Timestamp>,
     poses: Vec<Pose>,
+    /// The torso colour of each person, in the order of `poses`, or empty when not sampled.
+    torso_colours: Vec<Option<TorsoColour>>,
 }
 
 impl LivePoses {
@@ -32,7 +37,26 @@ impl LivePoses {
             captured_at,
             timestamp,
             poses,
+            torso_colours: Vec::new(),
         }
+    }
+
+    /// The same live poses with the torso colour of each person, as `colour_of` tells it from
+    /// their pose, person after person.
+    #[must_use]
+    pub fn with_torso_colours(
+        mut self,
+        colour_of: impl FnMut(&Pose) -> Option<TorsoColour>,
+    ) -> Self {
+        self.torso_colours = self.poses.iter().map(colour_of).collect();
+        self
+    }
+
+    /// The torso colour of the person at `person`, or `None` when they have none, it was not
+    /// sampled, or there is no such person.
+    #[must_use]
+    pub fn torso_colour(&self, person: usize) -> Option<TorsoColour> {
+        self.torso_colours.get(person).copied().flatten()
     }
 
     /// When the camera frame reached the app.
@@ -76,6 +100,7 @@ mod tests {
     use body::{Confidence, Keypoint, Position};
 
     use super::*;
+    use crate::Hue;
 
     fn pose() -> Pose {
         let keypoint = Keypoint::new(Position::new(0.5, 0.5).unwrap(), Confidence::FULL);
@@ -102,6 +127,25 @@ mod tests {
         assert_eq!(live.timestamp(), Some(Timestamp::from_millis(40)));
         assert_eq!(live.poses().len(), 2);
         assert_eq!(live.into_poses(), vec![pose(), pose()]);
+    }
+
+    #[test]
+    fn carries_the_torso_colour_of_each_person_in_order() {
+        let red = TorsoColour::new(Hue::new(355.0).unwrap(), 0.8).unwrap();
+        let mut colours = [Some(red), None].into_iter();
+        let live = LivePoses::new(MonotonicInstant::START, None, vec![pose(), spread_pose()])
+            .with_torso_colours(|_| colours.next().flatten());
+        assert_eq!(live.torso_colour(0), Some(red));
+        assert_eq!(live.torso_colour(1), None);
+        assert_eq!(live.torso_colour(2), None);
+    }
+
+    #[test]
+    fn has_no_torso_colour_unless_sampled() {
+        let live = LivePoses::new(MonotonicInstant::START, None, vec![pose()]);
+        assert_eq!(live.torso_colour(0), None);
+        let sampled = live.with_torso_colours(|_| None);
+        assert_eq!(sampled.torso_colour(0), None);
     }
 
     #[test]

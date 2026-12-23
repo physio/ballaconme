@@ -223,6 +223,14 @@ impl PlayerAssignment {
             .find_map(|(player, assigned)| (assigned == person).then_some(player))
     }
 
+    /// Assigns the person at `person` to `player`. Ignored when they are not one of the
+    /// players; the caller keeps persons and players one to one.
+    pub(crate) fn set(&mut self, player: Player, person: usize) {
+        if self.players.includes(player) {
+            self.persons[usize::from(player.index())] = Some(person);
+        }
+    }
+
     /// The players who were assigned a person, with that person's index, from player 1 on.
     pub fn assigned(&self) -> impl Iterator<Item = (Player, usize)> + '_ {
         self.players
@@ -300,7 +308,7 @@ impl PlayerZones {
             if prominence.is_nan() || prominence <= 0.0 {
                 continue;
             }
-            let centre = body_centre(pose, self.rule.threshold(), body_box);
+            let (centre, _) = body_centre(pose, self.rule.threshold(), body_box);
             let share = self.aspect.players_view(centre);
             let Some(zone) = self.zone_of(share) else {
                 continue;
@@ -363,10 +371,10 @@ impl PlayerZones {
     }
 }
 
-/// The x of a person's **body centre**: the mean of their reliable shoulders and hips, which
+/// A person's **body centre**, x and y: the mean of their reliable shoulders and hips, which
 /// move less than the arms and legs while dancing, or the centre of their body box when none
 /// of them is reliable.
-fn body_centre(pose: &Pose, threshold: Confidence, body_box: BodyBox) -> f32 {
+pub(crate) fn body_centre(pose: &Pose, threshold: Confidence, body_box: BodyBox) -> (f32, f32) {
     const TORSO: [Landmark; 4] = [
         Landmark::LeftShoulder,
         Landmark::RightShoulder,
@@ -376,13 +384,14 @@ fn body_centre(pose: &Pose, threshold: Confidence, body_box: BodyBox) -> f32 {
     let (sum, count) = TORSO
         .iter()
         .filter_map(|&landmark| pose.reliable_position(landmark, threshold))
-        .fold((0.0_f32, 0_u8), |(sum, count), position| {
-            (sum + position.x(), count + 1)
+        .fold(((0.0_f32, 0.0_f32), 0_u8), |(sum, count), position| {
+            ((sum.0 + position.x(), sum.1 + position.y()), count + 1)
         });
     if count == 0 {
-        body_box.centre().x()
+        let centre = body_box.centre();
+        (centre.x(), centre.y())
     } else {
-        sum / f32::from(count)
+        (sum.0 / f32::from(count), sum.1 / f32::from(count))
     }
 }
 

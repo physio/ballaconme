@@ -9,7 +9,7 @@ use core::time::Duration;
 use choreography::{DanceTrim, MoveLength, ReferenceMirroring, Timestamp, TrackId, VideoUrl};
 use scoring::{LagTolerance, MoveJudge};
 use serde::{Deserialize, Serialize};
-use session::{CountdownDuration, PlayerCount, RoundSettings};
+use session::{BibColour, BibColours, CountdownDuration, PlayerCount, PlayerSlots, RoundSettings};
 
 use super::{ErrorCode, IpcError};
 
@@ -127,6 +127,57 @@ impl From<ReferenceMirroring> for MirroringDto {
     }
 }
 
+/// The colour of a player's PE bib.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub enum BibColourDto {
+    /// A red bib.
+    Red,
+    /// An orange bib.
+    Orange,
+    /// A yellow bib.
+    Yellow,
+    /// A green bib.
+    Green,
+    /// A blue bib.
+    Blue,
+}
+
+impl From<BibColourDto> for BibColour {
+    fn from(colour: BibColourDto) -> Self {
+        match colour {
+            BibColourDto::Red => Self::Red,
+            BibColourDto::Orange => Self::Orange,
+            BibColourDto::Yellow => Self::Yellow,
+            BibColourDto::Green => Self::Green,
+            BibColourDto::Blue => Self::Blue,
+        }
+    }
+}
+
+impl From<BibColour> for BibColourDto {
+    fn from(colour: BibColour) -> Self {
+        match colour {
+            BibColour::Red => Self::Red,
+            BibColour::Orange => Self::Orange,
+            BibColour::Yellow => Self::Yellow,
+            BibColour::Green => Self::Green,
+            BibColour::Blue => Self::Blue,
+        }
+    }
+}
+
+impl BibColourDto {
+    /// The bib colour of each player of `slots`, from player 1, or `None` when they are
+    /// identified by zone.
+    #[must_use]
+    pub fn of(slots: &PlayerSlots) -> Option<Vec<Self>> {
+        slots
+            .bib_colours()
+            .map(|bibs| bibs.iter().map(|(_, colour)| colour.into()).collect())
+    }
+}
+
 /// The round settings the teacher changed. A field left out keeps the engine's default.
 #[derive(Debug, Clone, Copy, PartialEq, Default, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase", deny_unknown_fields)]
@@ -185,17 +236,22 @@ fn invalid_settings(error: impl std::error::Error) -> IpcError {
     IpcError::new(ErrorCode::InvalidSettings, error.to_string())
 }
 
-/// `start_round`: the camera, the number of players, the dance trim and the round settings.
-/// Every field is optional.
-#[derive(Debug, Clone, Copy, PartialEq, Default, Serialize, Deserialize)]
+/// `start_round`: the camera, the number of players and how they are identified, the dance
+/// trim and the round settings. Every field is optional.
+#[derive(Debug, Clone, PartialEq, Default, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase", deny_unknown_fields)]
 pub struct StartRoundRequest {
     /// The index of the camera, from `list_cameras`. The first camera when left out.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub camera_index: Option<u32>,
-    /// How many players dance, from 1 to 4, each in their own zone. One when left out.
+    /// How many players dance, from 1 to 4, each in their own zone. One when left out, or as
+    /// many as `bibs` when given.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub players: Option<u8>,
+    /// The bib colour of each player, from player 1, all different: the players are then
+    /// identified by bib colour, with a zone fallback. By zone alone when left out.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub bibs: Option<Vec<BibColourDto>>,
     /// The dance trim. Dance segment detection alone decides when left out.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub trim: Option<DanceTrimRequest>,
@@ -207,7 +263,7 @@ pub struct StartRoundRequest {
 impl StartRoundRequest {
     /// The camera to open: the first one unless the request names another.
     #[must_use]
-    pub fn camera_index(self) -> u32 {
+    pub fn camera_index(&self) -> u32 {
         self.camera_index.unwrap_or(0)
     }
 
@@ -217,10 +273,36 @@ impl StartRoundRequest {
     ///
     /// Returns [`ErrorCode::InvalidSettings`] when the request asks for no player or more
     /// than four.
-    pub fn player_count(self) -> Result<PlayerCount, IpcError> {
+    pub fn player_count(&self) -> Result<PlayerCount, IpcError> {
         Ok(self
             .players
             .map_or(Ok(PlayerCount::ONE), PlayerCount::new)?)
+    }
+
+    /// The player slots: by bib colour when the request gives bib colours, otherwise by zone,
+    /// for [`StartRoundRequest::player_count`] players.
+    ///
+    /// # Errors
+    ///
+    /// Returns [`ErrorCode::InvalidSettings`] when the number of players is out of range,
+    /// when two players are given the same bib colour, or when `players` and the number of
+    /// bib colours differ.
+    pub fn player_slots(&self) -> Result<PlayerSlots, IpcError> {
+        let Some(bibs) = &self.bibs else {
+            return Ok(PlayerSlots::Zones(self.player_count()?));
+        };
+        let colours: Vec<BibColour> = bibs.iter().map(|&colour| colour.into()).collect();
+        let bibs = BibColours::new(&colours)?;
+        match self.players {
+            Some(players) if players != bibs.players().get() => Err(IpcError::new(
+                ErrorCode::InvalidSettings,
+                format!(
+                    "{players} players need {players} bib colours, got {}",
+                    colours.len()
+                ),
+            )),
+            _ => Ok(PlayerSlots::Bibs(bibs)),
+        }
     }
 
     /// The dance trim: none unless the request sets one.
@@ -228,7 +310,7 @@ impl StartRoundRequest {
     /// # Errors
     ///
     /// As [`DanceTrimRequest::to_trim`].
-    pub fn dance_trim(self) -> Result<DanceTrim, IpcError> {
+    pub fn dance_trim(&self) -> Result<DanceTrim, IpcError> {
         self.trim
             .map_or(Ok(DanceTrim::NONE), DanceTrimRequest::to_trim)
     }
@@ -238,7 +320,7 @@ impl StartRoundRequest {
     /// # Errors
     ///
     /// As [`RoundSettingsRequest::apply_to`].
-    pub fn round_settings(self, base: RoundSettings) -> Result<RoundSettings, IpcError> {
+    pub fn round_settings(&self, base: RoundSettings) -> Result<RoundSettings, IpcError> {
         self.settings.unwrap_or_default().apply_to(base)
     }
 }
@@ -563,6 +645,96 @@ mod tests {
                 serde_json::from_value::<StartRoundRequest>(json!({ "players": players }));
             assert!(request.is_err(), "{players}");
         }
+    }
+
+    #[test]
+    fn identifies_players_by_zone_unless_given_bib_colours() {
+        let request: StartRoundRequest = serde_json::from_value(json!({ "players": 3 })).unwrap();
+        assert_eq!(
+            request.player_slots().unwrap(),
+            PlayerSlots::Zones(PlayerCount::new(3).unwrap())
+        );
+        assert_eq!(
+            StartRoundRequest::default().player_slots().unwrap(),
+            PlayerSlots::Zones(PlayerCount::ONE)
+        );
+    }
+
+    #[test]
+    fn identifies_players_by_bib_colour_when_given() {
+        let request: StartRoundRequest = serde_json::from_value(json!({
+            "players": 2,
+            "bibs": ["yellow", "blue"]
+        }))
+        .unwrap();
+        let slots = request.player_slots().unwrap();
+        assert_eq!(
+            slots,
+            PlayerSlots::Bibs(BibColours::new(&[BibColour::Yellow, BibColour::Blue]).unwrap())
+        );
+        assert_eq!(
+            BibColourDto::of(&slots),
+            Some(vec![BibColourDto::Yellow, BibColourDto::Blue])
+        );
+        assert_eq!(BibColourDto::of(&PlayerSlots::default()), None);
+    }
+
+    #[test]
+    fn counts_one_player_per_bib_colour_when_the_number_is_left_out() {
+        let request: StartRoundRequest =
+            serde_json::from_value(json!({ "bibs": ["red", "orange", "yellow", "green"] }))
+                .unwrap();
+        assert_eq!(request.player_slots().unwrap().players(), PlayerCount::MAX);
+    }
+
+    #[test]
+    fn rejects_bib_colours_that_do_not_fit_the_players_as_invalid_settings() {
+        for value in [
+            json!({ "bibs": [] }),
+            json!({ "bibs": ["red", "blue", "green", "yellow", "orange"] }),
+            json!({ "bibs": ["red", "blue", "red"] }),
+            json!({ "players": 3, "bibs": ["red", "blue"] }),
+            json!({ "players": 0, "bibs": [] }),
+        ] {
+            let request: StartRoundRequest = serde_json::from_value(value.clone()).unwrap();
+            let error = request.player_slots().unwrap_err();
+            assert_eq!(error.code, ErrorCode::InvalidSettings, "{value}");
+        }
+    }
+
+    #[test]
+    fn explains_a_bib_colour_count_that_differs_from_the_players() {
+        let request: StartRoundRequest =
+            serde_json::from_value(json!({ "players": 3, "bibs": ["red", "blue"] })).unwrap();
+        assert_eq!(
+            request.player_slots().unwrap_err().message,
+            "3 players need 3 bib colours, got 2"
+        );
+    }
+
+    #[test]
+    fn rejects_an_unknown_bib_colour_as_an_invalid_request() {
+        for value in [
+            json!({ "bibs": ["purple"] }),
+            json!({ "bibs": "red" }),
+            json!({ "bibs": ["Red"] }),
+        ] {
+            assert!(
+                serde_json::from_value::<StartRoundRequest>(value.clone()).is_err(),
+                "{value}"
+            );
+        }
+    }
+
+    #[test]
+    fn converts_every_bib_colour_both_ways() {
+        for colour in BibColour::ALL {
+            assert_eq!(BibColour::from(BibColourDto::from(colour)), colour);
+        }
+        assert_eq!(
+            serde_json::to_value(BibColourDto::Orange).unwrap(),
+            json!("orange")
+        );
     }
 
     #[test]

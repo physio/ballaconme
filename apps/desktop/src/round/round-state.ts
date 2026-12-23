@@ -7,6 +7,7 @@
 
 import {
   MAX_PLAYERS,
+  type BibColour,
   type ErrorCode,
   type Judgement,
   type Move,
@@ -63,6 +64,8 @@ export interface RoundState {
   readonly goCount: number;
   /** One entry per player, by player index: player 1 first. Never empty. */
   readonly players: readonly PlayerView[];
+  /** The bib colour of each player, by player index, or `null` when they are told apart by zone. */
+  readonly bibs: readonly BibColour[] | null;
   readonly camera: CameraStatus;
   /** The people of the last camera frame. */
   readonly people: readonly Person[];
@@ -94,13 +97,17 @@ function freshPlayers(count: number): PlayerView[] {
   return Array.from({ length: players }, (_, player) => freshPlayer(player));
 }
 
-/** A round of `players` players that was just asked to start: one player unless told otherwise. */
-export function initialRoundState(players = 1): RoundState {
+/**
+ * A round of `players` players that was just asked to start, wearing `bibs` when they are told
+ * apart by bib colour: one player by zone unless told otherwise.
+ */
+export function initialRoundState(players = 1, bibs: readonly BibColour[] | null = null): RoundState {
   return {
     phase: "starting",
     secondsLeft: null,
     goCount: 0,
     players: freshPlayers(players),
+    bibs,
     camera: { kind: "ok" },
     people: [],
     moveCount: null,
@@ -128,6 +135,7 @@ export function withRoundStarted(state: RoundState, started: RoundStarted): Roun
     secondsLeft: counting ? Math.ceil(started.countdownSecs) : state.secondsLeft,
     moveCount: started.moves.length,
     players: missing.length > 0 ? [...state.players, ...missing] : state.players,
+    bibs: started.bibs,
   };
 }
 

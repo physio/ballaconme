@@ -4,6 +4,7 @@
 // sample against the types of contract.ts.
 
 import type {
+  BibColour,
   CommandSamples,
   ErrorSamples,
   Judgement,
@@ -775,10 +776,29 @@ export const commandSamples = {
             "endSecs": 90.0
           }
         }
+      },
+      {
+        "request": {
+          "bibs": [
+            "red",
+            "blue",
+            "yellow"
+          ],
+          "players": 3
+        }
+      },
+      {
+        "request": {
+          "bibs": [
+            "green",
+            "orange"
+          ]
+        }
       }
     ],
     "results": [
       {
+        "bibs": null,
         "camera": {
           "framesPerSecond": 30,
           "height": 720,
@@ -810,6 +830,42 @@ export const commandSamples = {
         "players": 1
       },
       {
+        "bibs": null,
+        "camera": {
+          "framesPerSecond": 30,
+          "height": 720,
+          "width": 1280
+        },
+        "countdownSecs": 3.0,
+        "danceSegments": [
+          {
+            "endSecs": 92.0,
+            "startSecs": 4.5
+          },
+          {
+            "endSecs": 171.5,
+            "startSecs": 96.0
+          }
+        ],
+        "moves": [
+          {
+            "endSecs": 5.5,
+            "index": 0,
+            "startSecs": 4.5
+          },
+          {
+            "endSecs": 6.5,
+            "index": 1,
+            "startSecs": 5.5
+          }
+        ],
+        "players": 2
+      },
+      {
+        "bibs": [
+          "red",
+          "blue"
+        ],
         "camera": {
           "framesPerSecond": 30,
           "height": 720,
@@ -1570,6 +1626,14 @@ export const mirroringSamples = {
   "asIs": "asIs",
   "mirrored": "mirrored"
 } satisfies UnitSamples<Mirroring>;
+
+export const bibColourSamples = {
+  "blue": "blue",
+  "green": "green",
+  "orange": "orange",
+  "red": "red",
+  "yellow": "yellow"
+} satisfies UnitSamples<BibColour>;
 
 export const errorSamples = {
   "busy": {

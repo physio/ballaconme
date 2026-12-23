@@ -137,7 +137,7 @@ pub async fn start_round(
     engine: State<'_, AppEngine>,
 ) -> Result<RoundStarted, IpcError> {
     let engine = Arc::clone(&engine);
-    blocking(move || engine.start_round(request, Arc::new(on_event))).await
+    blocking(move || engine.start_round(&request, Arc::new(on_event))).await
 }
 
 /// Tells the engine what the `<video>` element just did. Ignored when no round is running.

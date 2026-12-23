@@ -10,7 +10,7 @@ use core::time::Duration;
 use std::sync::Arc;
 
 use media::{LiveEvent, SharedPlaybackClock};
-use session::{LivePoses, MonotonicInstant, PlayerZones, Round, RoundEvent, RoundPhase};
+use session::{LivePoses, MonotonicInstant, PlayerIdentification, Round, RoundEvent, RoundPhase};
 
 use crate::ipc::{EventSink, IpcError, PersonDto, PlaybackReport, RoundEventDto};
 
@@ -31,7 +31,7 @@ pub struct RoundSession {
     round: Round,
     clock: SharedPlaybackClock,
     events: Arc<dyn EventSink<RoundEventDto>>,
-    zones: PlayerZones,
+    identification: PlayerIdentification,
     live_poses_interval: Duration,
     last_live_poses: Option<MonotonicInstant>,
     camera: CameraState,
@@ -40,22 +40,22 @@ pub struct RoundSession {
 
 impl RoundSession {
     /// The session of `round`, whose live poses are stamped by `clock`, sending its events to
-    /// `events`. The people in view are assigned to the players by `zones`, which must have as
-    /// many players as the round, and live poses are sent at most once per
+    /// `events`. The people in view are assigned to the players by `identification`, which must
+    /// have as many players as the round, and live poses are sent at most once per
     /// `live_poses_interval` of capture time.
     pub fn new(
         round: Round,
         clock: SharedPlaybackClock,
         events: Arc<dyn EventSink<RoundEventDto>>,
-        zones: PlayerZones,
+        identification: PlayerIdentification,
         live_poses_interval: Duration,
     ) -> Self {
-        debug_assert_eq!(round.players(), zones.players());
+        debug_assert_eq!(round.players(), identification.players());
         Self {
             round,
             clock,
             events,
-            zones,
+            identification,
             live_poses_interval,
             last_live_poses: None,
             camera: CameraState::Filming,
@@ -175,7 +175,7 @@ impl RoundSession {
             self.camera = CameraState::Filming;
             self.send(RoundEventDto::CameraRecovered);
         }
-        let assignment = self.zones.assign(live.poses());
+        let assignment = self.identification.assign(live);
         for (player, person) in assignment.assigned() {
             if let Some(pose) = live.player_pose(person) {
                 self.round.add_player_pose(player, pose);
@@ -288,12 +288,12 @@ mod tests {
 
     /// The zones of `players` in camera frames twice as wide as high: x runs from 0 to 2, and
     /// the players' left is the right of the camera image.
-    fn zones(players: PlayerCount) -> PlayerZones {
-        PlayerZones::new(
+    fn zones(players: PlayerCount) -> PlayerIdentification {
+        PlayerIdentification::Zones(session::PlayerZones::new(
             players,
             FrameAspect::new(2.0).unwrap(),
             MostProminentPerson::new(threshold()),
-        )
+        ))
     }
 
     struct Fixture {

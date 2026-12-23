@@ -6,7 +6,7 @@
 use std::sync::mpsc::{SyncSender, TryRecvError};
 use std::sync::{Mutex, PoisonError};
 
-use body::{Confidence, Keypoint, Pose, Position};
+use body::{Confidence, Keypoint, Landmark, Pose, Position};
 use choreography::Timestamp;
 
 use super::clock::tests::ManualClock;
@@ -54,6 +54,8 @@ struct FakeEstimator {
     gate: Option<Receiver<()>>,
     /// The frame on which the estimator fails, if any.
     fail_on: Option<u32>,
+    /// The poses it finds instead of [`pose`], when set.
+    poses: Option<Vec<Pose>>,
 }
 
 impl PoseEstimator for FakeEstimator {
@@ -70,7 +72,7 @@ impl PoseEstimator for FakeEstimator {
         if self.fail_on == Some(sequence) {
             return Err(PoseEstimatorError::Failed("broken model".into()));
         }
-        Ok(vec![pose()])
+        Ok(self.poses.clone().unwrap_or_else(|| vec![pose()]))
     }
 }
 
@@ -454,4 +456,54 @@ fn explains_why_it_stopped() {
 fn shows_only_its_counters_when_debugged() {
     let bench = Bench::with_estimator(FakeEstimator::default());
     assert!(format!("{:?}", bench.pipeline).starts_with("LivePosePipeline { stats: "));
+}
+
+/// A 40×40 frame of one colour.
+fn plain(rgb: [u8; 3]) -> Frame {
+    Frame::new(40, 40, rgb.repeat(40 * 40)).unwrap()
+}
+
+/// A person whose shoulders and hips span the middle of a square frame.
+fn torso_pose() -> Pose {
+    Pose::from_fn(|landmark| {
+        let (x, y) = match landmark {
+            Landmark::RightShoulder => (0.2, 0.2),
+            Landmark::LeftShoulder => (0.8, 0.2),
+            Landmark::RightHip => (0.2, 0.8),
+            Landmark::LeftHip => (0.8, 0.8),
+            _ => (0.5, 0.9),
+        };
+        Keypoint::from_raw(x, y, 0.9).unwrap()
+    })
+}
+
+fn torso_estimator() -> FakeEstimator {
+    FakeEstimator {
+        poses: Some(vec![torso_pose(), pose()]),
+        ..FakeEstimator::default()
+    }
+}
+
+#[test]
+fn samples_each_persons_torso_colour_when_asked() {
+    let threshold = Confidence::new(0.3).unwrap();
+    let settings = LiveSettings::default().sampling_torso_colours(threshold);
+    assert_eq!(settings.torso_colours(), Some(threshold));
+    let bench = Bench::start(torso_estimator(), settings);
+    bench.send(plain([30, 70, 190]));
+    let live = bench.next_poses();
+    let colour = live.torso_colour(0).expect("a blue torso");
+    assert!((colour.hue().degrees() - 225.0).abs() < 0.5);
+    // The second person has no torso to sample: all their keypoints are at one point.
+    assert_eq!(live.torso_colour(1), None);
+}
+
+#[test]
+fn samples_no_torso_colour_by_default() {
+    assert_eq!(LiveSettings::default().torso_colours(), None);
+    let bench = Bench::start(torso_estimator(), LiveSettings::default());
+    bench.send(plain([30, 70, 190]));
+    let live = bench.next_poses();
+    assert_eq!(live.poses().len(), 2);
+    assert_eq!(live.torso_colour(0), None);
 }

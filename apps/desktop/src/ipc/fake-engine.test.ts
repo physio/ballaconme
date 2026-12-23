@@ -87,6 +87,16 @@ describe("FakeEngine round", () => {
     expect(engine.isRoundRunning).toBe(false);
   });
 
+  it("starts one player per bib colour and answers with the colours", async () => {
+    const engine = new FakeEngine();
+    const started = await engine.startRound({ bibs: ["green", "blue"] }, () => undefined);
+    expect(started.players).toBe(2);
+    expect(started.bibs).toEqual(["green", "blue"]);
+    await engine.stopRound();
+    const byZone = await engine.startRound({ players: 2 }, () => undefined);
+    expect(byZone.bibs).toBeNull();
+  });
+
   it("starts as many players as asked and stops with each of their scorecards", async () => {
     const engine = new FakeEngine();
     const events: RoundEvent[] = [];

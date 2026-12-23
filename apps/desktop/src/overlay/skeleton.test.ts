@@ -3,6 +3,7 @@ import { describe, expect, it } from "vitest";
 import { LANDMARKS, type Keypoint, type Person } from "../ipc/contract";
 import { roundEventSamples } from "../ipc/contract.fixtures";
 import {
+  BIB_COLORS,
   BYSTANDER_COLOR,
   DEFAULT_FRAME_ASPECT,
   PLAYER_COLORS,
@@ -83,6 +84,23 @@ describe("personColor", () => {
   it("draws anyone else in the bystander colour", () => {
     expect(personColor(null)).toBe(BYSTANDER_COLOR);
     expect(personColor(-1)).toBe(BYSTANDER_COLOR);
+    expect(personColor(null, ["red"])).toBe(BYSTANDER_COLOR);
+  });
+
+  it("draws a player wearing a bib in the colour of their bib", () => {
+    expect(personColor(0, ["green", "red"])).toBe(BIB_COLORS.green);
+    expect(personColor(1, ["green", "red"])).toBe(BIB_COLORS.red);
+  });
+
+  it("falls back to the player colour without a known bib", () => {
+    expect(personColor(2, ["green", "red"])).toBe(PLAYER_COLORS[2]);
+    expect(personColor(0, null)).toBe(PLAYER_COLORS[0]);
+    expect(personColor(0, ["purple" as never])).toBe(PLAYER_COLORS[0]);
+    expect(personColor(0, ["toString" as never])).toBe(PLAYER_COLORS[0]);
+  });
+
+  it("gives every bib colour its own colour", () => {
+    expect(new Set(Object.values(BIB_COLORS)).size).toBe(5);
   });
 });
 
@@ -179,6 +197,18 @@ describe("drawSkeletons", () => {
     // The first bone starts at the left shoulder: x = 0.9375 mirrored, y = 0.28125.
     expect(canvas.lines[0]![0]).toBeCloseTo((16 / 9 - 0.9375) * 900);
     expect(canvas.lines[0]![1]).toBeCloseTo(0.28125 * 900);
+  });
+
+  it("draws players in the colour of their bib", () => {
+    const canvas = new RecordingCanvas();
+    drawSkeletons(canvas, [player, bystander], 1600, 900, 16 / 9, 1, ["yellow"]);
+    expect(canvas.log).toEqual([
+      "clear",
+      `stroke ${BYSTANDER_COLOR} 0.3`,
+      `head ${BYSTANDER_COLOR}`,
+      `stroke ${BIB_COLORS.yellow} 1`,
+      `head ${BIB_COLORS.yellow}`,
+    ]);
   });
 
   it("draws the zone boundaries of several players behind everyone", () => {

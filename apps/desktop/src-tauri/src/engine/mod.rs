@@ -32,7 +32,8 @@ use choreography::{
 use media::{CaptureFormat, LivePosePipeline, LiveSettings, SharedPlaybackClock};
 use scoring::PoseComparison;
 use session::{
-    Camera, CameraError, FrameAspect, MonotonicClock, PlayerZones, Round, RoundSettings,
+    Camera, CameraError, FrameAspect, MonotonicClock, PlayerIdentification, PlayerSlots, Round,
+    RoundSettings,
 };
 
 pub use preparation::{LocalVideo, Prepared};
@@ -40,10 +41,10 @@ use round_runner::{RoundRunner, SharedSession, lock};
 use round_session::RoundSession;
 
 use crate::ipc::{
-    CameraFormatDto, CameraInfo, DanceSegmentDto, EventSink, IpcError, MoveDto, PlaybackReport,
-    PreparationProgress, PrepareChoreographyRequest, PreparedChoreography, ReferenceDancerSelected,
-    ReferenceMirroringSelected, RoundEventDto, RoundStarted, SelectReferenceDancerRequest,
-    SelectReferenceMirroringRequest, StartRoundRequest,
+    BibColourDto, CameraFormatDto, CameraInfo, DanceSegmentDto, EventSink, IpcError, MoveDto,
+    PlaybackReport, PreparationProgress, PrepareChoreographyRequest, PreparedChoreography,
+    ReferenceDancerSelected, ReferenceMirroringSelected, RoundEventDto, RoundStarted,
+    SelectReferenceDancerRequest, SelectReferenceMirroringRequest, StartRoundRequest,
 };
 
 /// Port: everything the engine needs from the outside world.
@@ -421,7 +422,7 @@ impl<P: EnginePorts> Engine<P> {
     /// or pose model error. Nothing is left running then.
     pub fn start_round(
         &self,
-        request: StartRoundRequest,
+        request: &StartRoundRequest,
         events: Arc<dyn EventSink<RoundEventDto>>,
     ) -> Result<RoundStarted, IpcError> {
         let _setup = match self.round_setup.try_lock() {
@@ -430,7 +431,8 @@ impl<P: EnginePorts> Engine<P> {
             Err(TryLockError::WouldBlock) => return Err(IpcError::busy()),
         };
         let trim = request.dance_trim()?;
-        let players = request.player_count()?;
+        let slots = request.player_slots()?;
+        let players = slots.players();
         let base = RoundSettings::new(PoseComparison::new(self.settings.confidence_threshold));
         let settings = request.round_settings(base)?;
         let (round, segments, ended_round) = {
@@ -451,7 +453,7 @@ impl<P: EnginePorts> Engine<P> {
         };
         drop(ended_round);
 
-        let started = self.open_round(round, request.camera_index(), events);
+        let started = self.open_round(round, slots, request.camera_index(), events);
         let mut state = self.lock_state();
         match started {
             Ok((running, mut answer)) => {
@@ -473,16 +475,25 @@ impl<P: EnginePorts> Engine<P> {
     }
 
     /// Loads the live pose estimator, opens the camera at `camera_index` with the live pose
-    /// pipeline, and starts the round runner. The answer's dance segments are left empty.
+    /// pipeline, and starts the round runner, identifying the players by `slots`. The answer's
+    /// dance segments are left empty.
     fn open_round(
         &self,
         round: Round,
+        slots: PlayerSlots,
         camera_index: u32,
         events: Arc<dyn EventSink<RoundEventDto>>,
     ) -> Result<(RunningRound, RoundStarted), IpcError> {
         let estimator = self.ports.live_pose_estimator()?;
         let clock = SharedPlaybackClock::new(Arc::clone(&self.clock));
         let format = Arc::new(Mutex::new(None));
+        let live = match slots {
+            PlayerSlots::Zones(_) => self.settings.live,
+            PlayerSlots::Bibs(_) => self
+                .settings
+                .live
+                .sampling_torso_colours(self.settings.confidence_threshold),
+        };
         let pipeline = {
             let ports = Arc::clone(&self.ports);
             let format = Arc::clone(&format);
@@ -494,7 +505,7 @@ impl<P: EnginePorts> Engine<P> {
                 },
                 estimator,
                 clock.clone(),
-                self.settings.live,
+                live,
             )?
         };
         let format = format
@@ -504,19 +515,20 @@ impl<P: EnginePorts> Engine<P> {
             .ok_or_else(|| IpcError::internal("the camera opened without a capture format"))?;
         let aspect = FrameAspect::of(format.width(), format.height())
             .map_err(|error| IpcError::internal(error.to_string()))?;
-        let zones = PlayerZones::new(round.players(), aspect, self.settings.assignment());
+        let identification = PlayerIdentification::new(&slots, aspect, self.settings.assignment());
         let answer = RoundStarted {
             dance_segments: Vec::new(),
             moves: MoveDto::all(round.moves()),
             countdown_secs: round.settings().countdown().duration().as_secs_f64(),
             players: round.players().get(),
+            bibs: BibColourDto::of(&slots),
             camera: CameraFormatDto::from(format),
         };
         let session = Arc::new(Mutex::new(RoundSession::new(
             round,
             clock.clone(),
             events,
-            zones,
+            identification,
             self.settings.live_poses_interval,
         )));
         let runner = RoundRunner::start(Arc::clone(&session), pipeline, clock, self.settings.tick)?;

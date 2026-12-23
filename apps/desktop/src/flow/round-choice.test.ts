@@ -3,9 +3,11 @@ import { describe, expect, it } from "vitest";
 import {
   DEFAULT_ROUND_CHOICE,
   PLAYER_COUNTS,
+  bibColours,
   parseTime,
   playerCount,
   startRoundRequest,
+  withBib,
 } from "./round-choice";
 
 describe("parseTime", () => {
@@ -46,6 +48,7 @@ describe("startRoundRequest", () => {
   it("asks for the chosen camera and trim", () => {
     expect(
       startRoundRequest({
+        ...DEFAULT_ROUND_CHOICE,
         cameraIndex: 1,
         players: 3,
         trimStart: "0:05",
@@ -86,6 +89,54 @@ describe("startRoundRequest", () => {
 
   it("keeps camera 0 as an explicit choice", () => {
     expect(startRoundRequest({ ...DEFAULT_ROUND_CHOICE, cameraIndex: 0 })?.cameraIndex).toBe(0);
+  });
+
+  it("identifies the players by zone unless told otherwise", () => {
+    expect(DEFAULT_ROUND_CHOICE.identification).toBe("zones");
+    expect(startRoundRequest({ ...DEFAULT_ROUND_CHOICE, players: 3 })?.bibs).toBeUndefined();
+  });
+
+  it("sends one bib colour per player when they are told apart by bib", () => {
+    const choice = { ...DEFAULT_ROUND_CHOICE, identification: "bibs" as const };
+    expect(startRoundRequest({ ...choice, players: 2 })).toEqual({ players: 2, bibs: ["red", "blue"] });
+    expect(startRoundRequest({ ...choice, players: 1 })?.bibs).toEqual(["red"]);
+    expect(startRoundRequest({ ...choice, players: 4 })?.bibs).toEqual(["red", "blue", "yellow", "green"]);
+  });
+
+  it("never sends the same bib colour twice", () => {
+    const choice = {
+      ...DEFAULT_ROUND_CHOICE,
+      identification: "bibs" as const,
+      players: 3,
+      bibs: ["green", "green", "pink", "red"] as never,
+    };
+    expect(startRoundRequest(choice)?.bibs).toEqual(["green", "orange", "yellow"]);
+  });
+});
+
+describe("bib colours", () => {
+  it("keeps four different colours as they are", () => {
+    expect(bibColours(["blue", "orange", "green", "red"])).toEqual(["blue", "orange", "green", "red"]);
+    expect(bibColours(DEFAULT_ROUND_CHOICE.bibs)).toEqual(DEFAULT_ROUND_CHOICE.bibs);
+  });
+
+  it("replaces repeated, unknown and missing colours with unused ones", () => {
+    expect(bibColours(["green", "green", "pink"])).toEqual(["green", "red", "orange", "yellow"]);
+    expect(bibColours([])).toEqual(["red", "orange", "yellow", "green"]);
+  });
+
+  it("swaps colours so that every player keeps their own", () => {
+    const bibs = ["red", "blue", "yellow", "green"] as const;
+    expect(withBib(bibs, 2, "red")).toEqual(["yellow", "blue", "red", "green"]);
+    expect(withBib(bibs, 0, "orange")).toEqual(["orange", "blue", "yellow", "green"]);
+    expect(withBib(bibs, 1, "blue")).toEqual([...bibs]);
+  });
+
+  it("ignores a player who does not exist", () => {
+    const bibs = ["red", "blue", "yellow", "green"] as const;
+    expect(withBib(bibs, 4, "orange")).toEqual([...bibs]);
+    expect(withBib(bibs, -1, "orange")).toEqual([...bibs]);
+    expect(withBib(bibs, 1.5, "orange")).toEqual([...bibs]);
   });
 });
 

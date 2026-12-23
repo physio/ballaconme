@@ -28,7 +28,7 @@ pub use events::{
     ScorecardDto,
 };
 pub use requests::{
-    DanceTrimRequest, MirroringDto, PlaybackReport, PrepareChoreographyRequest,
+    BibColourDto, DanceTrimRequest, MirroringDto, PlaybackReport, PrepareChoreographyRequest,
     RoundSettingsRequest, SelectReferenceDancerRequest, SelectReferenceMirroringRequest,
     StartRoundRequest,
 };

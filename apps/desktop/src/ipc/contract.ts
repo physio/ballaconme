@@ -97,12 +97,26 @@ export interface RoundSettings {
 /** The most players a round can have. */
 export const MAX_PLAYERS = 4;
 
+/** The colour of a player's PE bib. */
+export type BibColour = "red" | "orange" | "yellow" | "green" | "blue";
+
+/** Every bib colour, in the order of the colour circle from red. */
+export const BIB_COLOURS: readonly BibColour[] = ["red", "orange", "yellow", "green", "blue"];
+
 /** `start_round`: everything is optional. */
 export interface StartRoundRequest {
   /** The index of a camera from `list_cameras`; the first camera when left out. */
   cameraIndex?: number;
-  /** How many players dance, each in their own zone: 1 to `MAX_PLAYERS`; 1 when left out. */
+  /**
+   * How many players dance, each in their own zone: 1 to `MAX_PLAYERS`; 1 when left out, or as
+   * many as `bibs` when given.
+   */
   players?: number;
+  /**
+   * The bib colour of each player, from player 1, all different: the players are then
+   * identified by bib colour, with a zone fallback. By zone alone when left out.
+   */
+  bibs?: BibColour[];
   trim?: DanceTrim;
   settings?: RoundSettings;
 }
@@ -210,6 +224,8 @@ export interface RoundStarted {
    * equal columns, from the left of the players' view (the camera image mirrored).
    */
   players: number;
+  /** The bib colour of each player, from player 1, or `null` when they are identified by zone. */
+  bibs: BibColour[] | null;
   /** Keypoints run from 0 to `width / height` in x and from 0 to 1 in y. */
   camera: CameraFormat;
 }

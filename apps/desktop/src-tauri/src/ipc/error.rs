@@ -9,7 +9,7 @@ use choreography::{
 };
 use media::LiveError;
 use serde::{Deserialize, Serialize};
-use session::{CameraError, PlayerCountError, RoundError};
+use session::{BibError, CameraError, PlayerCountError, RoundError};
 
 /// Why a command failed, as a stable code the UI can switch on.
 ///
@@ -264,6 +264,12 @@ impl From<PlayerCountError> for IpcError {
     }
 }
 
+impl From<BibError> for IpcError {
+    fn from(error: BibError) -> Self {
+        Self::new(ErrorCode::InvalidSettings, error.to_string())
+    }
+}
+
 impl From<CameraError> for IpcError {
     fn from(error: CameraError) -> Self {
         let code = match error {
@@ -469,6 +475,16 @@ mod tests {
         let error = IpcError::from(PlayerCountError(5));
         assert_eq!(error.code, ErrorCode::InvalidSettings);
         assert_eq!(error.message, "a round has from 1 to 4 players, got 5");
+    }
+
+    #[test]
+    fn maps_a_bib_colour_error_to_invalid_settings() {
+        let error = IpcError::from(BibError::Repeated(session::BibColour::Blue));
+        assert_eq!(error.code, ErrorCode::InvalidSettings);
+        assert_eq!(
+            error.message,
+            "each player needs a bib colour of their own, blue is given twice"
+        );
     }
 
     #[test]

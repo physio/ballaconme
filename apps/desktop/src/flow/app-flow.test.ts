@@ -480,6 +480,7 @@ describe("a round", () => {
   it("starts with the chosen settings and rewinds the video", async () => {
     await prepared();
     await flow.startRound({
+      ...DEFAULT_ROUND_CHOICE,
       cameraIndex: 1,
       players: 2,
       trimStart: "0:05",
@@ -589,6 +590,33 @@ describe("a round", () => {
       roundEventSamples.finished[1]!.scorecards,
     );
     expect(results.setup.choice.players).toBe(2);
+  });
+
+  it("starts a round of players told apart by bib, coloured by bib to the results", async () => {
+    await prepared();
+    const choice = {
+      ...DEFAULT_ROUND_CHOICE,
+      players: 2,
+      identification: "bibs" as const,
+      bibs: ["green", "orange", "red", "blue"] as const,
+    };
+    const starting = flow.startRound(choice);
+    expect(engine.calls.at(-1)).toEqual({
+      command: "start_round",
+      request: { players: 2, bibs: ["green", "orange"] },
+    });
+    expect(screen("round").round.bibs).toEqual(["green", "orange"]);
+    await starting;
+    expect(screen("round").started?.bibs).toEqual(["green", "orange"]);
+    engine.emitRoundEvent(roundEventSamples.finished[1]!);
+    expect(screen("results").bibs).toEqual(["green", "orange"]);
+    expect(screen("results").setup.choice.identification).toBe("bibs");
+  });
+
+  it("tells the players apart by zone in the results of a round by zone", async () => {
+    await inRound();
+    engine.emitRoundEvent(roundEventSamples.finished[0]!);
+    expect(screen("results").bibs).toBeNull();
   });
 
   it("goes back to the ready screen when stopped", async () => {
