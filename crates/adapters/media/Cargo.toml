@@ -11,15 +11,23 @@ publish.workspace = true
 [dependencies]
 body.workspace = true
 choreography.workspace = true
+session.workspace = true
 hmac-sha256 = "1.1.17"
 ort = { version = "=2.0.0-rc.15", default-features = false, features = ["std", "download-binaries", "tls-native", "copy-dylibs"] }
 ureq = { version = "3", default-features = false, features = ["native-tls"] }
 zip = { version = "9", default-features = false, features = ["deflate-flate2-zlib-rs"] }
 
+[target.'cfg(windows)'.dependencies]
+nokhwa = { version = "0.10.11", default-features = false, features = ["input-msmf"] }
+
 [features]
 # Enables the tests that run the real pose models (tests/onnx_pose_estimator.rs). They need the
 # models in the folder named by BALLACONME_MODELS_DIR, or the network to download them.
 real-models = []
+# Enables the tests that film with the real webcam (tests/live_webcam.rs, Windows only). They also
+# need the pose models, like `real-models`. Frames stay in memory: the tests check only sizes,
+# counts and timing.
+real-webcam = []
 
 [lints]
 workspace = true

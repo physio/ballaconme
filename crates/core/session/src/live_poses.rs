@@ -1,0 +1,103 @@
+//! The poses found in one camera frame.
+
+use body::Pose;
+use choreography::Timestamp;
+
+use crate::MonotonicInstant;
+
+/// The poses the pose estimator found in one camera frame, with its capture instant and, when
+/// it falls inside the playback span, the timestamp of the reference video at that instant.
+///
+/// They are not yet assigned to players. Without a timestamp they can still be drawn, for
+/// example while the players take their places, but never scored.
+#[derive(Debug, Clone, PartialEq)]
+pub struct LivePoses {
+    captured_at: MonotonicInstant,
+    timestamp: Option<Timestamp>,
+    poses: Vec<Pose>,
+}
+
+impl LivePoses {
+    /// The `poses` found in a camera frame captured at `captured_at`, while the reference video
+    /// was at `timestamp`, if it was playing.
+    #[must_use]
+    pub const fn new(
+        captured_at: MonotonicInstant,
+        timestamp: Option<Timestamp>,
+        poses: Vec<Pose>,
+    ) -> Self {
+        Self {
+            captured_at,
+            timestamp,
+            poses,
+        }
+    }
+
+    /// When the camera frame reached the app.
+    #[must_use]
+    pub const fn captured_at(&self) -> MonotonicInstant {
+        self.captured_at
+    }
+
+    /// The timestamp of the reference video when the frame was captured, or `None` when it was
+    /// captured outside the playback span.
+    #[must_use]
+    pub const fn timestamp(&self) -> Option<Timestamp> {
+        self.timestamp
+    }
+
+    /// The poses found in the frame, one per person, in no particular order. Empty when nobody
+    /// was found.
+    #[must_use]
+    pub fn poses(&self) -> &[Pose] {
+        &self.poses
+    }
+
+    /// Gives back the poses.
+    #[must_use]
+    pub fn into_poses(self) -> Vec<Pose> {
+        self.poses
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use body::{Confidence, Keypoint, Position};
+
+    use super::*;
+
+    fn pose() -> Pose {
+        let keypoint = Keypoint::new(Position::new(0.5, 0.5).unwrap(), Confidence::FULL);
+        Pose::from_fn(|_| keypoint)
+    }
+
+    #[test]
+    fn holds_the_poses_of_a_frame_seen_while_playing() {
+        let live = LivePoses::new(
+            MonotonicInstant::from_millis(1_040),
+            Some(Timestamp::from_millis(40)),
+            vec![pose(), pose()],
+        );
+        assert_eq!(live.captured_at(), MonotonicInstant::from_millis(1_040));
+        assert_eq!(live.timestamp(), Some(Timestamp::from_millis(40)));
+        assert_eq!(live.poses().len(), 2);
+        assert_eq!(live.into_poses(), vec![pose(), pose()]);
+    }
+
+    #[test]
+    fn has_no_timestamp_outside_the_playback_span() {
+        let live = LivePoses::new(MonotonicInstant::START, None, vec![pose()]);
+        assert_eq!(live.timestamp(), None);
+        assert_eq!(live.poses().len(), 1);
+    }
+
+    #[test]
+    fn may_hold_no_pose_at_all() {
+        let live = LivePoses::new(
+            MonotonicInstant::from_millis(5),
+            Some(Timestamp::ZERO),
+            Vec::new(),
+        );
+        assert_eq!(live.poses(), []);
+    }
+}

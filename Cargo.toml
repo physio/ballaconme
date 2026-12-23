@@ -16,6 +16,7 @@ publish = false
 body = { path = "crates/core/body" }
 choreography = { path = "crates/core/choreography" }
 scoring = { path = "crates/core/scoring" }
+session = { path = "crates/core/session" }
 # External crates.
 serde = { version = "1.0", features = ["derive"] }
 serde_json = "1.0"
