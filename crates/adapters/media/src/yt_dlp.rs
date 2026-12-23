@@ -143,7 +143,7 @@ impl<R: ProcessRunner> VideoSource for YtDlpVideoSource<R> {
                     VideoSourceError::Failed(format!("cannot run yt-dlp: {error}"))
                 }
             })?;
-        if !output.succeeded {
+        if !output.succeeded() {
             return Err(classify_failure(&output.stderr));
         }
 
@@ -281,9 +281,10 @@ fn classify_failure(stderr: &str) -> VideoSourceError {
 mod tests {
     use super::*;
     use crate::cache::test_support::TestCache;
-    use crate::process::ProcessOutput;
+    use crate::process::{ProcessExit, ProcessOutput};
     use std::cell::RefCell;
     use std::fs;
+    use std::ops::ControlFlow;
     use std::path::Path;
 
     /// How the fake yt-dlp process ends.
@@ -354,10 +355,10 @@ mod tests {
     }
 
     impl ProcessRunner for FakeYtDlp {
-        fn run(
+        fn run_streaming(
             &self,
             command: &CommandSpec,
-            on_stdout_line: &mut dyn FnMut(&str),
+            on_stdout: &mut dyn FnMut(&[u8]) -> ControlFlow<()>,
             _cancellation: &Cancellation,
         ) -> Result<ProcessOutput, RunError> {
             self.commands.borrow_mut().push(command.clone());
@@ -371,11 +372,15 @@ mod tests {
                 fs::write(folder.join(file), b"data").unwrap();
             }
             for line in &self.lines {
-                on_stdout_line(line);
+                let _ = on_stdout(format!("{line}\n").as_bytes());
             }
             match &self.ending {
                 Ending::Exits { succeeded, stderr } => Ok(ProcessOutput {
-                    succeeded: *succeeded,
+                    exit: if *succeeded {
+                        ProcessExit::Succeeded
+                    } else {
+                        ProcessExit::Failed
+                    },
                     stderr: (*stderr).to_owned(),
                 }),
                 Ending::Fails(error) => Err(error()),

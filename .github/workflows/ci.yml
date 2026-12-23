@@ -24,9 +24,14 @@ jobs:
       - name: Install the pinned toolchain
         run: rustup show active-toolchain || rustup toolchain install
       - uses: Swatinem/rust-cache@v2
+      - name: Install ffmpeg
+        run: choco install ffmpeg --yes --no-progress --limit-output
       - name: Format
         run: cargo fmt --all --check
       - name: Clippy
         run: cargo clippy --workspace --all-targets --locked -- -D warnings
       - name: Test
         run: cargo test --workspace --locked
+        env:
+          # The ffmpeg frame decoder tests fail instead of skipping when ffmpeg is missing.
+          BALLACONME_REQUIRE_FFMPEG: "1"
