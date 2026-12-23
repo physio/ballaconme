@@ -1,0 +1,499 @@
+//! What the UI sends with its commands, and how it becomes domain values.
+//!
+//! Requests are validated here, on the engine side: the UI may send anything. Every optional
+//! field may be left out, and unknown fields are rejected, so that a misspelt field fails
+//! loudly instead of being ignored.
+
+use core::time::Duration;
+
+use choreography::{DanceTrim, MoveLength, Timestamp, VideoUrl};
+use scoring::{LagTolerance, MoveJudge, ReferenceMirroring};
+use serde::{Deserialize, Serialize};
+use session::{CountdownDuration, RoundSettings};
+
+use super::{ErrorCode, IpcError};
+
+/// `prepare_choreography`: the video URL the teacher pasted.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+pub struct PrepareChoreographyRequest {
+    /// The video URL, as the teacher pasted it.
+    pub url: String,
+}
+
+impl PrepareChoreographyRequest {
+    /// The video URL.
+    ///
+    /// # Errors
+    ///
+    /// Returns [`ErrorCode::InvalidUrl`] when the URL is not a valid http or https address.
+    pub fn video_url(&self) -> Result<VideoUrl, IpcError> {
+        Ok(VideoUrl::parse(&self.url)?)
+    }
+}
+
+/// The dance trim the teacher set, in seconds from the start of the video. Both ends are
+/// optional.
+#[derive(Debug, Clone, Copy, PartialEq, Default, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+pub struct DanceTrimRequest {
+    /// Where dancing begins, if the teacher set it.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub start_secs: Option<f64>,
+    /// Where dancing ends, if the teacher set it.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub end_secs: Option<f64>,
+}
+
+impl DanceTrimRequest {
+    /// The dance trim. Whether it fits the video is checked when it is applied to the dance
+    /// segments.
+    ///
+    /// # Errors
+    ///
+    /// Returns [`ErrorCode::InvalidTrim`] when an end is negative or not a finite number, or
+    /// the end does not come after the start.
+    pub fn to_trim(self) -> Result<DanceTrim, IpcError> {
+        let timestamp = |seconds: Option<f64>| {
+            seconds
+                .map(Timestamp::from_secs_f64)
+                .transpose()
+                .map_err(|error| IpcError::new(ErrorCode::InvalidTrim, error.to_string()))
+        };
+        Ok(DanceTrim::new(
+            timestamp(self.start_secs)?,
+            timestamp(self.end_secs)?,
+        )?)
+    }
+}
+
+/// Whether the players copy the reference as it is or like a mirror.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub enum MirroringDto {
+    /// The reference is compared as it is.
+    AsIs,
+    /// The reference is mirrored before comparing.
+    Mirrored,
+}
+
+impl From<MirroringDto> for ReferenceMirroring {
+    fn from(mirroring: MirroringDto) -> Self {
+        match mirroring {
+            MirroringDto::AsIs => Self::AsIs,
+            MirroringDto::Mirrored => Self::Mirrored,
+        }
+    }
+}
+
+impl From<ReferenceMirroring> for MirroringDto {
+    fn from(mirroring: ReferenceMirroring) -> Self {
+        match mirroring {
+            ReferenceMirroring::AsIs => Self::AsIs,
+            ReferenceMirroring::Mirrored => Self::Mirrored,
+        }
+    }
+}
+
+/// The round settings the teacher changed. A field left out keeps the engine's default.
+#[derive(Debug, Clone, Copy, PartialEq, Default, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+pub struct RoundSettingsRequest {
+    /// The countdown duration, from 0 to 10 s.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub countdown_secs: Option<f64>,
+    /// The move length, from 0.1 to 5 s.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub move_length_secs: Option<f64>,
+    /// The lag tolerance, from 0 to 2 s.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub lag_tolerance_secs: Option<f64>,
+    /// The reference mirroring.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub mirroring: Option<MirroringDto>,
+}
+
+impl RoundSettingsRequest {
+    /// `base` with the settings of this request applied over it.
+    ///
+    /// # Errors
+    ///
+    /// Returns [`ErrorCode::InvalidSettings`] when a setting is negative, not a finite number
+    /// or out of its range.
+    pub fn apply_to(self, base: RoundSettings) -> Result<RoundSettings, IpcError> {
+        let mut settings = base;
+        if let Some(seconds) = self.countdown_secs {
+            let countdown = CountdownDuration::new(duration("countdown", seconds)?)
+                .map_err(invalid_settings)?;
+            settings = settings.with_countdown(countdown);
+        }
+        if let Some(seconds) = self.move_length_secs {
+            let move_length =
+                MoveLength::new(duration("move length", seconds)?).map_err(invalid_settings)?;
+            settings = settings.with_move_length(move_length);
+        }
+        if let Some(seconds) = self.lag_tolerance_secs {
+            let lag_tolerance =
+                LagTolerance::new(duration("lag tolerance", seconds)?).map_err(invalid_settings)?;
+            let judge = MoveJudge::new(lag_tolerance, settings.judge().thresholds());
+            settings = settings.with_judge(judge);
+        }
+        if let Some(mirroring) = self.mirroring {
+            settings = settings.with_mirroring(mirroring.into());
+        }
+        Ok(settings)
+    }
+}
+
+/// A duration of `seconds`, for the setting called `name`.
+fn duration(name: &str, seconds: f64) -> Result<Duration, IpcError> {
+    Duration::try_from_secs_f64(seconds).map_err(|_| {
+        IpcError::new(
+            ErrorCode::InvalidSettings,
+            format!("the {name} must be a finite, non-negative number of seconds, got {seconds}"),
+        )
+    })
+}
+
+fn invalid_settings(error: impl std::error::Error) -> IpcError {
+    IpcError::new(ErrorCode::InvalidSettings, error.to_string())
+}
+
+/// `start_round`: the camera, the dance trim and the round settings. Every field is optional.
+#[derive(Debug, Clone, Copy, PartialEq, Default, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+pub struct StartRoundRequest {
+    /// The index of the camera, from `list_cameras`. The first camera when left out.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub camera_index: Option<u32>,
+    /// The dance trim. Dance segment detection alone decides when left out.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub trim: Option<DanceTrimRequest>,
+    /// The round settings that differ from the defaults.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub settings: Option<RoundSettingsRequest>,
+}
+
+impl StartRoundRequest {
+    /// The camera to open: the first one unless the request names another.
+    #[must_use]
+    pub fn camera_index(self) -> u32 {
+        self.camera_index.unwrap_or(0)
+    }
+
+    /// The dance trim: none unless the request sets one.
+    ///
+    /// # Errors
+    ///
+    /// As [`DanceTrimRequest::to_trim`].
+    pub fn dance_trim(self) -> Result<DanceTrim, IpcError> {
+        self.trim
+            .map_or(Ok(DanceTrim::NONE), DanceTrimRequest::to_trim)
+    }
+
+    /// The round settings: `base` with the request's settings applied over it.
+    ///
+    /// # Errors
+    ///
+    /// As [`RoundSettingsRequest::apply_to`].
+    pub fn round_settings(self, base: RoundSettings) -> Result<RoundSettings, IpcError> {
+        self.settings.unwrap_or_default().apply_to(base)
+    }
+}
+
+/// `report_playback`: what the `<video>` element just did, with its playback time.
+///
+/// On the wire: `{ "type": "timeUpdate", "positionSecs": 12.5 }`.
+#[derive(Debug, Clone, Copy, PartialEq, Serialize, Deserialize)]
+#[serde(
+    tag = "type",
+    rename_all = "camelCase",
+    rename_all_fields = "camelCase",
+    deny_unknown_fields
+)]
+pub enum PlaybackReport {
+    /// The video started or resumed playing (the `playing` event).
+    Playing {
+        /// The playback time, in seconds.
+        position_secs: f64,
+    },
+    /// The video paused (the `pause` event).
+    Paused {
+        /// The playback time, in seconds.
+        position_secs: f64,
+    },
+    /// The teacher jumped to another time (the `seeked` event).
+    Seeked {
+        /// The playback time after the jump, in seconds.
+        position_secs: f64,
+    },
+    /// The video is playing and reached this time (the `timeupdate` event while playing).
+    TimeUpdate {
+        /// The playback time, in seconds.
+        position_secs: f64,
+    },
+    /// The video reached its end (the `ended` event).
+    Ended {
+        /// The playback time, in seconds.
+        position_secs: f64,
+    },
+}
+
+impl PlaybackReport {
+    /// The playback time of the report.
+    ///
+    /// # Errors
+    ///
+    /// Returns [`ErrorCode::InvalidRequest`] when the position is negative or not a finite
+    /// number.
+    pub fn position(self) -> Result<Timestamp, IpcError> {
+        let (Self::Playing { position_secs }
+        | Self::Paused { position_secs }
+        | Self::Seeked { position_secs }
+        | Self::TimeUpdate { position_secs }
+        | Self::Ended { position_secs }) = self;
+        Timestamp::from_secs_f64(position_secs).map_err(IpcError::invalid_timestamp)
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use body::Confidence;
+    use scoring::PoseComparison;
+    use serde_json::json;
+
+    use super::*;
+
+    fn base_settings() -> RoundSettings {
+        RoundSettings::new(PoseComparison::new(Confidence::new(0.3).unwrap()))
+    }
+
+    fn secs(seconds: f64) -> Timestamp {
+        Timestamp::from_secs_f64(seconds).unwrap()
+    }
+
+    #[test]
+    fn parses_a_pasted_video_url() {
+        let request: PrepareChoreographyRequest =
+            serde_json::from_value(json!({ "url": "https://youtu.be/abc" })).unwrap();
+        assert_eq!(
+            request.video_url().unwrap().as_str(),
+            "https://youtu.be/abc"
+        );
+    }
+
+    #[test]
+    fn rejects_an_invalid_video_url() {
+        let request = PrepareChoreographyRequest { url: "  ".into() };
+        assert_eq!(request.video_url().unwrap_err().code, ErrorCode::InvalidUrl);
+    }
+
+    #[test]
+    fn rejects_a_misspelt_field() {
+        let error = serde_json::from_value::<PrepareChoreographyRequest>(json!({ "URL": "x" }));
+        assert!(error.is_err());
+        let error = serde_json::from_value::<StartRoundRequest>(json!({ "camera_index": 1 }));
+        assert!(error.is_err());
+    }
+
+    #[test]
+    fn builds_a_trim_with_both_ends() {
+        let trim = DanceTrimRequest {
+            start_secs: Some(5.0),
+            end_secs: Some(60.5),
+        }
+        .to_trim()
+        .unwrap();
+        assert_eq!(trim.start(), Some(secs(5.0)));
+        assert_eq!(trim.end(), Some(secs(60.5)));
+    }
+
+    #[test]
+    fn builds_an_open_trim_from_missing_ends() {
+        let request: DanceTrimRequest = serde_json::from_value(json!({})).unwrap();
+        assert_eq!(request.to_trim().unwrap(), DanceTrim::NONE);
+        let request: DanceTrimRequest = serde_json::from_value(json!({ "endSecs": 3 })).unwrap();
+        assert_eq!(request.to_trim().unwrap().end(), Some(secs(3.0)));
+    }
+
+    #[test]
+    fn rejects_a_trim_that_ends_before_it_starts_or_is_negative() {
+        let backwards = DanceTrimRequest {
+            start_secs: Some(10.0),
+            end_secs: Some(10.0),
+        };
+        assert_eq!(
+            backwards.to_trim().unwrap_err().code,
+            ErrorCode::InvalidTrim
+        );
+        for bad in [-1.0, f64::NAN, f64::INFINITY] {
+            let request = DanceTrimRequest {
+                start_secs: Some(bad),
+                end_secs: None,
+            };
+            assert_eq!(request.to_trim().unwrap_err().code, ErrorCode::InvalidTrim);
+        }
+    }
+
+    #[test]
+    fn keeps_the_defaults_when_no_setting_is_sent() {
+        let settings = RoundSettingsRequest::default()
+            .apply_to(base_settings())
+            .unwrap();
+        assert_eq!(settings, base_settings());
+    }
+
+    #[test]
+    fn applies_every_setting_sent() {
+        let request = RoundSettingsRequest {
+            countdown_secs: Some(5.0),
+            move_length_secs: Some(0.5),
+            lag_tolerance_secs: Some(0.25),
+            mirroring: Some(MirroringDto::Mirrored),
+        };
+        let settings = request.apply_to(base_settings()).unwrap();
+        assert_eq!(settings.countdown().duration(), Duration::from_secs(5));
+        assert_eq!(
+            settings.move_length().duration(),
+            Duration::from_millis(500)
+        );
+        assert_eq!(
+            settings.judge().lag_tolerance().duration(),
+            Duration::from_millis(250)
+        );
+        assert_eq!(
+            settings.judge().thresholds(),
+            base_settings().judge().thresholds()
+        );
+        assert_eq!(settings.mirroring(), ReferenceMirroring::Mirrored);
+    }
+
+    #[test]
+    fn accepts_the_limits_of_each_setting() {
+        let request = RoundSettingsRequest {
+            countdown_secs: Some(0.0),
+            move_length_secs: Some(5.0),
+            lag_tolerance_secs: Some(2.0),
+            mirroring: None,
+        };
+        let settings = request.apply_to(base_settings()).unwrap();
+        assert_eq!(settings.countdown(), CountdownDuration::NONE);
+        assert_eq!(settings.judge().lag_tolerance(), LagTolerance::MAX);
+    }
+
+    #[test]
+    fn rejects_settings_out_of_range() {
+        let cases = [
+            RoundSettingsRequest {
+                countdown_secs: Some(10.5),
+                ..RoundSettingsRequest::default()
+            },
+            RoundSettingsRequest {
+                move_length_secs: Some(0.0),
+                ..RoundSettingsRequest::default()
+            },
+            RoundSettingsRequest {
+                lag_tolerance_secs: Some(2.5),
+                ..RoundSettingsRequest::default()
+            },
+            RoundSettingsRequest {
+                countdown_secs: Some(-1.0),
+                ..RoundSettingsRequest::default()
+            },
+            RoundSettingsRequest {
+                lag_tolerance_secs: Some(f64::NAN),
+                ..RoundSettingsRequest::default()
+            },
+        ];
+        for request in cases {
+            let error = request.apply_to(base_settings()).unwrap_err();
+            assert_eq!(error.code, ErrorCode::InvalidSettings, "{request:?}");
+        }
+    }
+
+    #[test]
+    fn maps_mirroring_both_ways() {
+        for mirroring in [ReferenceMirroring::AsIs, ReferenceMirroring::Mirrored] {
+            assert_eq!(
+                ReferenceMirroring::from(MirroringDto::from(mirroring)),
+                mirroring
+            );
+        }
+        assert_eq!(
+            serde_json::to_value(MirroringDto::AsIs).unwrap(),
+            json!("asIs")
+        );
+    }
+
+    #[test]
+    fn starts_a_round_with_defaults_from_an_empty_request() {
+        let request: StartRoundRequest = serde_json::from_value(json!({})).unwrap();
+        assert_eq!(request.camera_index(), 0);
+        assert_eq!(request.dance_trim().unwrap(), DanceTrim::NONE);
+        assert_eq!(
+            request.round_settings(base_settings()).unwrap(),
+            base_settings()
+        );
+    }
+
+    #[test]
+    fn starts_a_round_with_everything_set() {
+        let request: StartRoundRequest = serde_json::from_value(json!({
+            "cameraIndex": 1,
+            "trim": { "startSecs": 2.0 },
+            "settings": { "countdownSecs": 0 }
+        }))
+        .unwrap();
+        assert_eq!(request.camera_index(), 1);
+        assert_eq!(request.dance_trim().unwrap().start(), Some(secs(2.0)));
+        let settings = request.round_settings(base_settings()).unwrap();
+        assert_eq!(settings.countdown(), CountdownDuration::NONE);
+    }
+
+    #[test]
+    fn reads_every_kind_of_playback_report() {
+        let cases = [
+            ("playing", PlaybackReport::Playing { position_secs: 1.5 }),
+            ("paused", PlaybackReport::Paused { position_secs: 1.5 }),
+            ("seeked", PlaybackReport::Seeked { position_secs: 1.5 }),
+            (
+                "timeUpdate",
+                PlaybackReport::TimeUpdate { position_secs: 1.5 },
+            ),
+            ("ended", PlaybackReport::Ended { position_secs: 1.5 }),
+        ];
+        for (tag, expected) in cases {
+            let report: PlaybackReport =
+                serde_json::from_value(json!({ "type": tag, "positionSecs": 1.5 })).unwrap();
+            assert_eq!(report, expected);
+            assert_eq!(report.position().unwrap(), secs(1.5));
+        }
+    }
+
+    #[test]
+    fn accepts_a_report_at_the_very_start() {
+        let report = PlaybackReport::Playing { position_secs: 0.0 };
+        assert_eq!(report.position().unwrap(), Timestamp::ZERO);
+    }
+
+    #[test]
+    fn rejects_a_report_with_an_invalid_position() {
+        for position_secs in [-0.1, f64::NAN, f64::INFINITY] {
+            let report = PlaybackReport::TimeUpdate { position_secs };
+            assert_eq!(
+                report.position().unwrap_err().code,
+                ErrorCode::InvalidRequest
+            );
+        }
+    }
+
+    #[test]
+    fn rejects_an_unknown_playback_report() {
+        let report = serde_json::from_value::<PlaybackReport>(
+            json!({ "type": "rewound", "positionSecs": 1 }),
+        );
+        assert!(report.is_err());
+        let report = serde_json::from_value::<PlaybackReport>(json!({ "type": "playing" }));
+        assert!(report.is_err());
+    }
+}

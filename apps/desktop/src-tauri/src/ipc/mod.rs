@@ -1,0 +1,39 @@
+//! The IPC contract between the UI and the engine. See `docs/ipc.md`.
+//!
+//! Wire conventions, shared with the TypeScript types in `apps/desktop/src/ipc/contract.ts`:
+//! - command names are `snake_case`, everything inside a payload is `camelCase`;
+//! - unions are objects tagged by a `type` field;
+//! - times are seconds, as JSON numbers, in fields whose names end in `Secs`;
+//! - optional request fields may be left out; response and event fields are always present,
+//!   with `null` when there is no value;
+//! - only poses, judgements and scores cross the boundary, never a camera image.
+//!
+//! The Rust tests write a sample of every command, event and error to
+//! `apps/desktop/src/ipc/contract.fixtures.ts`, which the TypeScript type check verifies
+//! against `contract.ts`: the two sides cannot drift apart unnoticed.
+
+mod command_names;
+mod error;
+mod events;
+#[cfg(test)]
+mod fixtures;
+mod requests;
+mod responses;
+mod sink;
+
+pub use command_names::COMMAND_NAMES;
+pub use error::{ErrorCode, IpcError};
+pub use events::{
+    JudgementDto, KEYPOINTS_PER_PERSON, KeypointDto, PersonDto, PreparationProgress, RoundEventDto,
+    ScorecardDto,
+};
+pub use requests::{
+    DanceTrimRequest, MirroringDto, PlaybackReport, PrepareChoreographyRequest,
+    RoundSettingsRequest, StartRoundRequest,
+};
+pub use responses::{
+    CameraFormatDto, CameraInfo, DanceSegmentDto, MoveDto, PreparedChoreography, RoundStarted,
+};
+#[cfg(test)]
+pub use sink::RecordingSink;
+pub use sink::{EventSink, SinkClosed};

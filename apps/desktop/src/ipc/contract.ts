@@ -1,0 +1,298 @@
+/**
+ * The IPC contract between the UI and the engine: the TypeScript side of the Rust DTOs in
+ * `src-tauri/src/ipc`. See `docs/ipc.md` for when each command and event is sent.
+ *
+ * Wire conventions:
+ * - command names are `snake_case`, everything inside a payload is `camelCase`;
+ * - unions are objects tagged by a `type` field;
+ * - times are seconds, as numbers, in fields whose names end in `Secs`;
+ * - optional request fields may be left out; response and event fields are always present,
+ *   with `null` when there is no value;
+ * - only poses, judgements and scores cross the boundary, never a camera image.
+ *
+ * `contract.fixtures.ts` holds a sample of everything below, written by the Rust tests. The type
+ * check verifies the samples against these types, so a change on one side only fails the build.
+ */
+
+// ---------------------------------------------------------------------------------------------
+// Errors
+
+/** Why a command failed. The UI chooses what to show from the code. */
+export const ERROR_CODES = [
+  "notImplemented",
+  "invalidRequest",
+  "invalidUrl",
+  "invalidTrim",
+  "invalidSettings",
+  "busy",
+  "cancelled",
+  "videoUnsupported",
+  "videoUnavailable",
+  "network",
+  "toolMissing",
+  "downloadFailed",
+  "videoUnreadable",
+  "poseModelUnavailable",
+  "poseEstimationFailed",
+  "noDancerFound",
+  "extractionFailed",
+  "noChoreography",
+  "noDanceSegment",
+  "cameraNotFound",
+  "cameraUnavailable",
+  "cameraFailed",
+  "internal",
+] as const;
+
+/** Why a command failed. See `docs/ipc.md` for the meaning of each code. */
+export type ErrorCode = (typeof ERROR_CODES)[number];
+
+/** What a command rejects with: a stable code and an English explanation for logs. */
+export interface ErrorPayload {
+  code: ErrorCode;
+  message: string;
+}
+
+// ---------------------------------------------------------------------------------------------
+// Requests (UI → engine)
+
+/** `prepare_choreography`: the video URL the teacher pasted. */
+export interface PrepareChoreographyRequest {
+  url: string;
+}
+
+/** The start and end of dancing as the teacher sets them, in seconds. Both optional. */
+export interface DanceTrim {
+  startSecs?: number;
+  endSecs?: number;
+}
+
+/** Whether players copy the reference as it is or like a mirror. */
+export type Mirroring = "asIs" | "mirrored";
+
+/** The round settings that differ from the engine's defaults. */
+export interface RoundSettings {
+  /** From 0 to 10 s; 3 s by default. */
+  countdownSecs?: number;
+  /** From 0.1 to 5 s; 1 s by default. */
+  moveLengthSecs?: number;
+  /** From 0 to 2 s; 0.5 s by default. */
+  lagToleranceSecs?: number;
+  /** `asIs` by default. */
+  mirroring?: Mirroring;
+}
+
+/** `start_round`: everything is optional. */
+export interface StartRoundRequest {
+  /** The index of a camera from `list_cameras`; the first camera when left out. */
+  cameraIndex?: number;
+  trim?: DanceTrim;
+  settings?: RoundSettings;
+}
+
+/** `report_playback`: what the `<video>` element just did, with its `currentTime`. */
+export type PlaybackReport =
+  | { type: "playing"; positionSecs: number }
+  | { type: "paused"; positionSecs: number }
+  | { type: "seeked"; positionSecs: number }
+  | { type: "timeUpdate"; positionSecs: number }
+  | { type: "ended"; positionSecs: number };
+
+// ---------------------------------------------------------------------------------------------
+// Responses (engine → UI)
+
+/** A dance segment on the video timeline. It includes its start and excludes its end. */
+export interface DanceSegment {
+  startSecs: number;
+  endSecs: number;
+}
+
+/** A move of the round, with its index among the round's moves (from 0, in timeline order). */
+export interface Move {
+  index: number;
+  startSecs: number;
+  endSecs: number;
+}
+
+/** `prepare_choreography`: the reference video is ready to be played and danced. */
+export interface PreparedChoreography {
+  videoSourceId: string;
+  /** The absolute path of the local copy; turn it into a URL with `videoSource`. */
+  videoPath: string;
+  durationSecs: number;
+  /** Whether the choreography came from the choreography store instead of being extracted. */
+  fromStore: boolean;
+  /** Detected, before any dance trim. Empty: the teacher must set a dance trim. */
+  danceSegments: DanceSegment[];
+  /** Choreography store failures that were worked around, in English. Informational. */
+  storeProblems: string[];
+}
+
+/** A camera the players can be filmed with. */
+export interface CameraInfo {
+  index: number;
+  name: string;
+}
+
+/** The format the camera films at. */
+export interface CameraFormat {
+  width: number;
+  height: number;
+  framesPerSecond: number;
+}
+
+/** `start_round`: the round is set up and counting down. */
+export interface RoundStarted {
+  /** With the dance trim applied. Never empty. */
+  danceSegments: DanceSegment[];
+  /** Never empty. */
+  moves: Move[];
+  countdownSecs: number;
+  /** Keypoints run from 0 to `width / height` in x and from 0 to 1 in y. */
+  camera: CameraFormat;
+}
+
+// ---------------------------------------------------------------------------------------------
+// Events (engine → UI, through the channel of a command)
+
+/** `prepare_choreography`: how far the preparation has got. */
+export type PreparationProgress =
+  | {
+      type: "downloading";
+      /** Bytes of the current file; the video may come as several files, so it can restart. */
+      downloadedBytes: number;
+      totalBytes: number | null;
+    }
+  | { type: "preparingPoseModels" }
+  | { type: "extracting"; reachedSecs: number; durationSecs: number };
+
+/** The verdict on one move. */
+export type Judgement = "perfect" | "good" | "ok" | "miss";
+
+/** A player's scorecard. `player` is the index in the round, always 0 with one player. */
+export interface Scorecard {
+  player: number;
+  score: number;
+  streak: number;
+  bestStreak: number;
+}
+
+/**
+ * A keypoint in normalized image coordinates of the camera frame: both axes divided by the
+ * frame height, origin at the top-left, y pointing down. Not mirrored.
+ */
+export interface Keypoint {
+  x: number;
+  y: number;
+  /** In [0, 1]. Low-confidence keypoints are best not drawn. */
+  confidence: number;
+}
+
+/** The 17 landmarks, in the order of `Person.keypoints` (COCO order). */
+export const LANDMARKS = [
+  "nose",
+  "leftEye",
+  "rightEye",
+  "leftEar",
+  "rightEar",
+  "leftShoulder",
+  "rightShoulder",
+  "leftElbow",
+  "rightElbow",
+  "leftWrist",
+  "rightWrist",
+  "leftHip",
+  "rightHip",
+  "leftKnee",
+  "rightKnee",
+  "leftAnkle",
+  "rightAnkle",
+] as const;
+
+/** One of the 17 landmarks. Left and right are the person's own sides. */
+export type Landmark = (typeof LANDMARKS)[number];
+
+/** A person the camera sees: keypoints only, never the image. */
+export interface Person {
+  /** The player this person was assigned to, or `null` for anyone else in view. */
+  player: number | null;
+  /** Always 17 keypoints, indexed like `LANDMARKS`. */
+  keypoints: Keypoint[];
+}
+
+/** `start_round`: what happens in the round, in order. `finished` or `stopped` comes last. */
+export type RoundEvent =
+  | { type: "countdownTick"; secondsLeft: number }
+  | { type: "countdownFinished" }
+  | {
+      type: "moveJudged";
+      move: Move;
+      judgement: Judgement;
+      points: number;
+      scorecard: Scorecard;
+    }
+  | { type: "moveSkipped"; move: Move }
+  | { type: "paused" }
+  | { type: "resumed" }
+  | { type: "finished"; scorecards: Scorecard[] }
+  | { type: "stopped"; scorecards: Scorecard[] }
+  | { type: "livePoses"; timestampSecs: number | null; people: Person[] }
+  | { type: "cameraStalled" }
+  | { type: "cameraRecovered" }
+  | { type: "cameraFailed"; error: ErrorPayload };
+
+// ---------------------------------------------------------------------------------------------
+// Commands
+
+/** Every command: its arguments (without the channel) and its result. */
+export interface Commands {
+  prepare_choreography: {
+    args: { request: PrepareChoreographyRequest };
+    result: PreparedChoreography;
+  };
+  cancel_preparation: { args: Record<string, never>; result: null };
+  discard_choreography: { args: Record<string, never>; result: null };
+  list_cameras: { args: Record<string, never>; result: CameraInfo[] };
+  start_round: { args: { request: StartRoundRequest }; result: RoundStarted };
+  report_playback: { args: { report: PlaybackReport }; result: null };
+  stop_round: { args: Record<string, never>; result: null };
+}
+
+/** The name of a command, as `invoke` takes it. */
+export type CommandName = keyof Commands;
+
+/** The commands that stream events, the name of their channel argument and its events. */
+export interface CommandChannels {
+  prepare_choreography: { onProgress: PreparationProgress };
+  start_round: { onEvent: RoundEvent };
+}
+
+/** Every command name, in the order of `docs/ipc.md`. */
+export const COMMAND_NAMES = [
+  "prepare_choreography",
+  "cancel_preparation",
+  "discard_choreography",
+  "list_cameras",
+  "start_round",
+  "report_playback",
+  "stop_round",
+] as const satisfies readonly CommandName[];
+
+// ---------------------------------------------------------------------------------------------
+// The shape of the fixtures: a sample of every variant, so that the type check sees them all.
+
+/** Samples of a tagged union, grouped by `type`: every variant must have at least one key. */
+export type SamplesByType<U extends { type: string }> = {
+  [K in U["type"]]: Extract<U, { type: K }>[];
+};
+
+/** Every member of a string union, as its own key. */
+export type UnitSamples<U extends string> = { [K in U]: K };
+
+/** One error sample per code. */
+export type ErrorSamples = { [K in ErrorCode]: { code: K; message: string } };
+
+/** Samples of the arguments and results of every command. */
+export type CommandSamples = {
+  [K in CommandName]: { args: Commands[K]["args"][]; results: Commands[K]["result"][] };
+};

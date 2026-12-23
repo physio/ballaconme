@@ -27,6 +27,19 @@ cargo clippy --workspace --all-targets --locked -- -D warnings
 cargo test --workspace --locked
 ```
 
+The desktop UI (`apps/desktop`) needs Node.js 22.12 or later:
+
+```sh
+cd apps/desktop
+npm ci
+npm run typecheck   # also checks the IPC contract fixtures against contract.ts
+npm test            # Vitest
+npm run tauri dev   # opens the app, with the UI reloaded on change
+```
+
+After changing the IPC DTOs in Rust, regenerate the fixtures with
+`BALLACONME_UPDATE_IPC_FIXTURES=1 cargo test -p desktop`, then follow [docs/ipc.md](docs/ipc.md).
+
 The tests of the ffmpeg frame decoder run the real `ffmpeg` and `ffprobe` on tiny clips they
 generate. Put both on the `PATH` (on Windows: `winget install --id Gyan.FFmpeg -e`), or point
 `BALLACONME_FFMPEG` and `BALLACONME_FFPROBE` at them. Without them those tests pass without

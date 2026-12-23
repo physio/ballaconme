@@ -1,7 +1,8 @@
 # Architecture
 
 See [ADR 0001](adr/0001-language-and-stack.md) for the stack, [ADR 0002](adr/0002-pose-estimation-pipeline.md)
-for the pose estimation pipeline and [domain.md](domain.md) for the domain model.
+for the pose estimation pipeline, [ADR 0003](adr/0003-desktop-shell-and-ipc.md) for the desktop shell,
+[ipc.md](ipc.md) for the IPC contract and [domain.md](domain.md) for the domain model.
 
 ## Overview
 
@@ -17,7 +18,7 @@ for the pose estimation pipeline and [domain.md](domain.md) for the domain model
 │  Camera ──► PoseEstimator (YOLOX + RTMPose) ──► player slots ──► scoring │
 │                                                          │               │
 └──────────────────────────────────────────────────────────┼───────────────┘
-                                                           │ events (Tauri IPC)
+                                                           │ IPC: commands ▲, channel events ▼
                                                            ▼
 ┌──────────────────────── UI (TypeScript, WebView2) ───────────────────────┐
 │ <video> full screen + overlays: judgements, scores, streaks,             │
@@ -44,15 +45,38 @@ crates/
     media/           yt-dlp, ffmpeg, camera, ONNX Runtime pose estimator
     storage/         choreography store (versioned JSON files)
 apps/
-  desktop/           Tauri app (Rust side + TypeScript UI), planned
+  desktop/           TypeScript UI (Vite, plain DOM and Canvas), Vitest tests
+    src/ipc/         IPC contract types, typed client, fake engine, generated fixtures
+    src-tauri/       Rust crate `desktop`: the Tauri app and composition root
+      src/ipc/       IPC DTOs, conversions from the domain, event sink port
+      capabilities/  what the window may call
 docs/
 ```
 
-Dependencies point inwards: `adapters` → `core`; inside `core`, `session` → `scoring`, `choreography`; `scoring` → `choreography`, `body`.
+Dependencies point inwards: `apps/desktop` → `adapters`, `core`; `adapters` → `core`; inside `core`, `session` → `scoring`, `choreography`; `scoring` → `choreography`, `body`.
 Internal dependencies are declared only once they are used.
 
 The purity of `crates/core` is enforced by Clippy (`crates/core/clippy.toml`). Using file, network, process
 or clock APIs there fails CI. Time is always passed in, never read.
+
+## Desktop shell
+
+`apps/desktop/src-tauri` is the composition root: it builds the adapters, runs the application
+services and turns their results and errors into the DTOs of the [IPC contract](ipc.md). Nothing in
+it is domain logic. The UI owns playback and the screens; the engine owns everything else.
+
+- **Commands and channels.** The UI calls Tauri commands; the long ones (`prepare_choreography`,
+  `start_round`) stream their events through a Tauri channel passed with the call, so the events of
+  a round arrive in order and none is lost before the UI listens. The engine sends events through
+  the `EventSink` port, implemented by Tauri's `Channel` and by a recorder in tests.
+- **Drift.** The Rust DTOs are the source of truth. A Rust test writes a sample of every command,
+  event and error to `src/ipc/contract.fixtures.ts`, and the TypeScript type check verifies them
+  against the hand-written types of `contract.ts` (see ADR 0003).
+- **The local video** is played by `<video>` through Tauri's asset protocol, which serves only the
+  video cache folder (`$APPCACHE/videos`). The pose models and the choreography store must live
+  elsewhere.
+- **Lock-down.** The window may call the commands of the contract and set full screen, nothing
+  else; the CSP allows no remote content. Full screen (F11, Escape to leave) fills the projector.
 
 ## Choreography extraction and storage
 

@@ -1,0 +1,251 @@
+# IPC contract
+
+How the UI (TypeScript, in the `WebView2` window) and the engine (Rust, in the Tauri crate) talk.
+The decision behind it is [ADR 0003](adr/0003-desktop-shell-and-ipc.md); the terms are those of
+[domain.md](domain.md).
+
+| Side | Where |
+|---|---|
+| Rust DTOs and conversions from the domain | `apps/desktop/src-tauri/src/ipc/` |
+| Rust command handlers | `apps/desktop/src-tauri/src/commands.rs` |
+| TypeScript types | `apps/desktop/src/ipc/contract.ts` |
+| Typed client (`Engine`, `TauriEngine`, `EngineError`, `videoSource`) | `apps/desktop/src/ipc/engine.ts` |
+| Fake engine for UI tests (`FakeEngine`) | `apps/desktop/src/ipc/fake-engine.ts` |
+| Samples of everything below, generated from Rust | `apps/desktop/src/ipc/contract.fixtures.ts` |
+
+## Conventions
+
+- **Commands** (UI → engine) are Tauri commands named in `snake_case`. A command takes at most one
+  request object (`request`, or `report` for `report_playback`) and, if it streams events, one
+  channel (`onProgress` or `onEvent`).
+- **Events** (engine → UI) go through the channel passed to the command, never through Tauri's
+  global events. A channel delivers its events in the order they were sent.
+- **Payloads** use `camelCase` field names. Unions are objects tagged by `type`
+  (`{ "type": "countdownTick", "secondsLeft": 3 }`). Enumerations are `camelCase` strings
+  (`"perfect"`, `"asIs"`).
+- **Times** are seconds on the reference video's timeline (or durations in seconds), as JSON
+  numbers, in fields whose names end in `Secs`. They match `<video>.currentTime`.
+- **Optional request fields** may be left out; the engine then uses its default. Unknown request
+  fields are rejected (`invalidRequest`), so that a typo fails loudly.
+- **Response and event fields** are always present; a missing value is `null`.
+- **Results** of commands without one are `null` on the wire and `void` in the client.
+- **Errors**: every command rejects with `{ "code": ErrorCode, "message": string }`. The UI
+  chooses what to show from the code; the message is an English explanation for logs.
+- **Privacy:** only keypoints, judgements and scores cross the boundary. No command or event
+  carries a camera image, and none ever will.
+
+## Lifecycle
+
+```
+            prepare_choreography ──(onProgress)──► PreparedChoreography
+                       │                                  │ videoPath → <video src>
+                       ▼                                  ▼
+   start_round ──(onEvent)──► countdownTick… countdownFinished ──► UI plays the video
+                                 │   livePoses (from the start)        │
+                                 │                                     ▼ report_playback
+                                 ▼                                       playing / timeUpdate /
+                     moveJudged / moveSkipped / paused / resumed ◄───── paused / seeked / ended
+                                 │
+                                 ▼
+                       finished (results)  or  stopped (stop_round)
+```
+
+There is at most one preparation or one round at a time. A prepared choreography (and its local
+video) stays available for any number of rounds, so that several groups of students can dance the
+same video, until it is discarded or another video is prepared.
+
+## Commands
+
+| Command | Arguments | Result | Errors |
+|---|---|---|---|
+| `prepare_choreography` | `request: { url }`, `onProgress: Channel<PreparationProgress>` | `PreparedChoreography` | `invalidUrl`, `busy`, `cancelled`, `videoUnsupported`, `videoUnavailable`, `network`, `toolMissing`, `downloadFailed`, `videoUnreadable`, `poseModelUnavailable`, `poseEstimationFailed`, `noDancerFound`, `extractionFailed` |
+| `cancel_preparation` | — | `null` | — |
+| `discard_choreography` | — | `null` | `busy` |
+| `list_cameras` | — | `CameraInfo[]` | `cameraFailed` |
+| `start_round` | `request: StartRoundRequest`, `onEvent: Channel<RoundEvent>` | `RoundStarted` | `noChoreography`, `busy`, `invalidTrim`, `invalidSettings`, `noDanceSegment`, `cameraNotFound`, `cameraUnavailable`, `cameraFailed`, `poseModelUnavailable` |
+| `report_playback` | `report: PlaybackReport` | `null` | `invalidRequest` |
+| `stop_round` | — | `null` | — |
+
+Any command may also reject with `invalidRequest` (malformed arguments) or `internal` (a bug).
+Until the engine is wired (#51), every command rejects with `notImplemented`.
+
+### `prepare_choreography`
+
+Gets the reference video ready to dance: discards any prepared choreography (and deletes its
+video), downloads the video, gets its choreography from the choreography store or by extraction,
+and detects its dance segments.
+
+- `request.url`: the video URL as the teacher pasted it.
+- Progress, through `onProgress`, in this order (each stage may be skipped):
+  1. `{ type: "downloading", downloadedBytes, totalBytes }`, repeatedly. `totalBytes` is `null`
+     when unknown. The video may arrive as several files, so `downloadedBytes` can restart from 0.
+  2. `{ type: "preparingPoseModels" }`, once, while the pose models are checked (and downloaded on
+     first use). Skipped when the choreography comes from the store.
+  3. `{ type: "extracting", reachedSecs, durationSecs }`, repeatedly. Skipped when the
+     choreography comes from the store.
+  No progress is sent after the command settles.
+- Result `PreparedChoreography`:
+  - `videoSourceId`: the video source id (`youtube:<id>` or the normalized URL);
+  - `videoPath`: the absolute path of the local copy. Play it with
+    `video.src = videoSource(prepared)` (Tauri's `convertFileSrc`); see *The local video* below;
+  - `durationSecs`, `fromStore`;
+  - `danceSegments: { startSecs, endSecs }[]`: detected, before any dance trim. **Empty** when
+    nothing was detected: the teacher must set a dance trim to start a round;
+  - `storeProblems: string[]`: choreography store failures that were worked around. Informational.
+- Rejects with `busy` while another preparation or a round runs, and with `cancelled` after
+  `cancel_preparation`. Nothing is kept when it fails.
+
+### `cancel_preparation`
+
+Cancels the preparation in progress, whose `prepare_choreography` then rejects with `cancelled`.
+Does nothing, successfully, when nothing is being prepared.
+
+### `discard_choreography`
+
+Forgets the prepared choreography and deletes the local copy of its video. Does nothing when none
+is prepared. Rejects with `busy` while a round runs. Closing the app has the same effect, and the
+engine purges leftover videos at start.
+
+### `list_cameras`
+
+The cameras the players can be filmed with: `{ index, name }[]`, possibly empty. `index` is what
+`start_round` takes; `name` is the operating system's name for the camera.
+
+### `start_round`
+
+Opens the camera, starts the live pose pipeline and sets up the round of the prepared
+choreography, which starts counting down.
+
+- `request: StartRoundRequest`, every field optional:
+  - `cameraIndex`: from `list_cameras`; the first camera (0) when left out;
+  - `trim: { startSecs?, endSecs? }`: the dance trim, applied to the detected dance segments;
+  - `settings: { countdownSecs?, moveLengthSecs?, lagToleranceSecs?, mirroring? }`: countdown
+    0–10 s (default 3), move length 0.1–5 s (default 1), lag tolerance 0–2 s (default 0.5),
+    mirroring `"asIs"` (default) or `"mirrored"`.
+- Result `RoundStarted`: `danceSegments` (trim applied, never empty), `moves: { index, startSecs,
+  endSecs }[]` (never empty, `index` from 0 in timeline order), `countdownSecs`, and
+  `camera: { width, height, framesPerSecond }`.
+- Events through `onEvent` (see *Round events*). They may arrive **before** the promise resolves;
+  the client passes the handler with the call, so none is lost.
+- Rejects with `noChoreography` when nothing is prepared, `busy` while preparing or during another
+  round, `invalidTrim` when the trim does not fit the video, `noDanceSegment` when nothing is left
+  to dance, or a camera or pose model error. Nothing is left running when it fails.
+
+### `report_playback`
+
+Tells the engine what the `<video>` element just did. The UI owns playback; the engine stamps each
+report on its monotonic clock when it arrives, drives the playback clock and the round from it.
+
+| `report.type` | Send on the `<video>` event | Engine (#51) |
+|---|---|---|
+| `playing` | `playing` | playback clock `play`; round `resume` if paused |
+| `timeUpdate` | `timeupdate`, while playing | playback clock `resync`; round `playback_at` |
+| `paused` | `pause`, unless `video.ended` (the `pause` fired just before `ended`) | playback clock `pause`; round `pause` |
+| `seeked` | `seeked` | playback clock `seek`; round `seek` |
+| `ended` | `ended` | playback clock `stop`; round `end_playback` (resuming it first if it is paused) |
+
+Each report carries `positionSecs`, the `currentTime` when the event fired. Reports that do not fit
+the round phase, and all reports outside a round, are ignored without error: they race with the
+teacher's commands. Only a negative or non-finite position is rejected (`invalidRequest`).
+The client sends reports **one at a time**: the next is invoked once the previous one has settled,
+because separate invokes may otherwise be handled out of order.
+
+### `stop_round`
+
+Stops the round: the channel receives `stopped` with the scorecards so far, then nothing more, and
+the camera is released. Does nothing, successfully, when no round runs.
+
+## Round events
+
+Sent through the `onEvent` channel of `start_round`, in the order they happen.
+
+| `type` | Fields | When |
+|---|---|---|
+| `countdownTick` | `secondsLeft` | each new whole second of the countdown (3, 2, 1); never 0 |
+| `countdownFinished` | — | the countdown is over: **the UI plays the video from 0** |
+| `moveJudged` | `move: Move`, `judgement`, `points`, `scorecard` | a move was judged |
+| `moveSkipped` | `move: Move` | a seek jumped over or into a move: not judged |
+| `paused` | — | the round paused, after a `paused` report |
+| `resumed` | — | the round resumed, after a `playing` report |
+| `finished` | `scorecards: Scorecard[]` | every move judged or skipped, or the video ended: the results |
+| `stopped` | `scorecards: Scorecard[]` | `stop_round` was called |
+| `livePoses` | `timestampSecs: number \| null`, `people: Person[]` | each estimated camera frame |
+| `cameraStalled` | — | no camera frame for the stall timeout (1 s); it may recover |
+| `cameraRecovered` | — | frames arrive again after a stall |
+| `cameraFailed` | `error: { code, message }` | the camera or the pose estimator failed for good |
+
+- `judgement`: `"perfect"`, `"good"`, `"ok"` or `"miss"`. `points`: what it added (100, 70, 40, 0).
+- `Scorecard`: `{ player, score, streak, bestStreak }`. `player` is the player's index in the
+  round, from 0; always 0 while a round has one player. The lists hold one scorecard per player.
+- `Move`: `{ index, startSecs, endSecs }`, as in `RoundStarted.moves`.
+- `Person`: `{ player, keypoints }`. `player` is the index of the player the person was assigned
+  to, or `null` for anyone else in view. `keypoints` always holds **17** `{ x, y, confidence }` in
+  COCO order (`LANDMARKS` in `contract.ts`). Coordinates are normalized image coordinates of the
+  camera frame: both axes divided by the frame height, origin top-left, y down, so x runs from 0
+  to `camera.width / camera.height`. They are **not mirrored**: the UI mirrors them to draw the
+  players like a mirror. Keypoints with a low confidence are best not drawn.
+- `timestampSecs` is the video time when the frame was captured, or `null` outside a playback
+  span (countdown, pause, just after a seek). Such poses are drawn, never scored.
+- `cameraFailed.error.code` is `cameraFailed`, `poseModelUnavailable` or `poseEstimationFailed`.
+  No `livePoses` follow it. The round is not stopped: the UI tells the teacher, who stops it.
+
+### Ordering guarantees
+
+1. `countdownTick`s come first, then `countdownFinished`, before any `moveJudged`, `moveSkipped`,
+   `paused` or `resumed`. With a countdown of 0, `countdownFinished` is the first round event.
+2. `livePoses` start as soon as the camera delivers poses, during the countdown, and interleave
+   with the other events. They are best effort: frames may be dropped, never queued.
+3. `moveJudged` and `moveSkipped` come in increasing `move.index` order, each move at most once.
+4. Exactly one of `finished` and `stopped` ends every round that started, and **nothing follows
+   it** on the channel, not even `livePoses`.
+5. The `moveJudged` or `moveSkipped` of every move comes before `finished`.
+
+## Errors
+
+| Code | Meaning |
+|---|---|
+| `notImplemented` | the engine side of the command is not written yet |
+| `invalidRequest` | malformed arguments: missing field, wrong type, unknown field, bad number |
+| `invalidUrl` | not an http or https address |
+| `invalidTrim` | the trim's end is not after its start, a bound is negative, or it lies beyond the video |
+| `invalidSettings` | a round setting is out of range |
+| `busy` | another preparation or round is in progress |
+| `cancelled` | the preparation was cancelled |
+| `videoUnsupported` | the address does not point to a supported video |
+| `videoUnavailable` | the video is private, removed, blocked or age-restricted |
+| `network` | the network failed during the download |
+| `toolMissing` | yt-dlp or ffmpeg is not installed |
+| `downloadFailed` | the download failed for another reason |
+| `videoUnreadable` | the downloaded video cannot be read |
+| `poseModelUnavailable` | the pose models cannot be found, downloaded or loaded |
+| `poseEstimationFailed` | pose estimation failed while running |
+| `noDancerFound` | nobody was found dancing in the video |
+| `extractionFailed` | choreography extraction failed for another reason |
+| `noChoreography` | no choreography is prepared |
+| `noDanceSegment` | nothing is danced: set a dance trim |
+| `cameraNotFound` | no camera, or none at that index |
+| `cameraUnavailable` | the camera cannot be opened, e.g. another app uses it |
+| `cameraFailed` | the camera failed or was disconnected |
+| `internal` | a bug or an unexpected failure |
+
+The Rust side maps the domain errors to these codes (`From` implementations in
+`src-tauri/src/ipc/error.rs`).
+
+## The local video
+
+The `<video>` element plays the local copy through Tauri's asset protocol
+(`http://asset.localhost/…` on Windows), which only serves files under `$APPCACHE/videos/`, the
+engine's video cache. The engine must therefore download into `<app cache dir>/videos` and keep
+nothing else there; the pose models and the choreography store live elsewhere. The asset protocol
+serves byte ranges, so seeking works without loading the whole file. The CSP allows media from the
+asset protocol only.
+
+## Changing the contract
+
+1. Change the Rust DTOs, their conversions and tests, and the handlers' signatures.
+2. Run `cargo test -p desktop` with `BALLACONME_UPDATE_IPC_FIXTURES=1` to regenerate the fixtures,
+   adding samples for new variants (the tests fail until every variant has one).
+3. Change `contract.ts` until `npm run typecheck` passes, then the client and the fake engine.
+4. Update this document. A new command also needs `COMMAND_NAMES` (Rust and TypeScript), the
+   `generate_handler!` list in `lib.rs` and an `allow-…` permission in `capabilities/default.json`;
+   the tests check that the three agree.

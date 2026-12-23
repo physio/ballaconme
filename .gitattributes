@@ -2,3 +2,4 @@
 *.png binary
 *.jpg binary
 *.onnx binary
+*.ico binary
