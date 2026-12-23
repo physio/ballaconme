@@ -1,0 +1,273 @@
+/**
+ * The screens around a round, for the teacher: home (paste a URL), preparation, ready (choose
+ * the camera and the dance trim) and results.
+ */
+
+import type { CameraInfo } from "../ipc/contract";
+import { JUDGEMENT_LEVELS, LEVEL_EMOJI, STREAK_EMOJI } from "../feedback/emoji";
+import { formatClock, formatSegments, progressView } from "../i18n/format";
+import type { Strings } from "../i18n/strings";
+import type { Screen } from "../flow/app-flow";
+import type { RoundChoice } from "../flow/round-choice";
+import { personColor } from "../overlay/skeleton";
+import { button, el, setMessage } from "./dom";
+
+type ScreenOf<N extends Screen["name"]> = Extract<Screen, { name: N }>;
+
+function title(strings: Strings): HTMLHeadingElement {
+  return el("h1", "app-title", strings.appName);
+}
+
+/** The home screen: paste a video URL. */
+export class HomeView {
+  readonly root = el("section", "screen home-screen");
+  private readonly input = el("input", "url-input");
+  private readonly error = el("p", "error");
+
+  constructor(
+    strings: Strings,
+    screen: ScreenOf<"home">,
+    actions: { prepare(url: string): void; switchLanguage(): void },
+  ) {
+    const form = el("form", "url-form");
+    const label = el("label", "field-label", strings.urlLabel);
+    this.input.type = "url";
+    this.input.id = "video-url";
+    this.input.placeholder = strings.urlPlaceholder;
+    this.input.value = screen.url;
+    this.input.autocomplete = "off";
+    this.input.spellcheck = false;
+    label.htmlFor = this.input.id;
+    const submit = el("button", "primary", strings.prepare);
+    submit.type = "submit";
+    form.addEventListener("submit", (event) => {
+      event.preventDefault();
+      actions.prepare(this.input.value);
+    });
+    const row = el("div", "url-row");
+    row.append(this.input, submit);
+    form.append(label, row, this.error);
+    const footer = el("footer", "screen-footer");
+    footer.append(
+      el("span", "hint", strings.fullscreenHint),
+      button("link-button", strings.otherLanguage, () => actions.switchLanguage()),
+    );
+    this.root.append(title(strings), el("p", "tagline", strings.tagline), form, footer);
+    this.update(strings, screen);
+  }
+
+  update(strings: Strings, screen: ScreenOf<"home">): void {
+    setMessage(this.error, screen.error === null ? "" : strings.errors[screen.error]);
+  }
+
+  /** Puts the cursor in the URL field. */
+  focus(): void {
+    this.input.focus();
+  }
+}
+
+/** The preparation screen: progress and cancel. */
+export class PreparingView {
+  readonly root = el("section", "screen preparing-screen");
+  private readonly label = el("p", "progress-label");
+  private readonly detail = el("p", "progress-detail");
+  private readonly track = el("div", "progress-track");
+  private readonly bar = el("div", "progress-bar");
+  private readonly cancel: HTMLButtonElement;
+
+  constructor(strings: Strings, screen: ScreenOf<"preparing">, actions: { cancel(): void }) {
+    this.cancel = button("secondary", strings.cancel, () => actions.cancel());
+    this.track.append(this.bar);
+    this.root.append(
+      el("h2", "screen-title", strings.preparingTitle),
+      el("p", "url-echo", screen.url),
+      this.label,
+      this.track,
+      this.detail,
+      this.cancel,
+    );
+    this.update(strings, screen);
+  }
+
+  update(strings: Strings, screen: ScreenOf<"preparing">): void {
+    const view = progressView(screen.progress, strings);
+    this.label.textContent = view.label;
+    setMessage(this.detail, view.detail);
+    this.track.classList.toggle("indeterminate", view.fraction === null);
+    this.bar.style.transform = view.fraction === null ? "" : `scaleX(${view.fraction})`;
+    this.track.setAttribute("role", "progressbar");
+    if (view.fraction === null) {
+      this.track.removeAttribute("aria-valuenow");
+    } else {
+      this.track.setAttribute("aria-valuenow", String(Math.round(view.fraction * 100)));
+    }
+    this.cancel.disabled = screen.cancelling;
+    this.cancel.textContent = screen.cancelling ? strings.cancelling : strings.cancel;
+  }
+}
+
+/** What the ready screen asks of the flow. */
+export interface ReadyActions {
+  start(choice: RoundChoice): void;
+  reloadCameras(): void;
+  newVideo(): void;
+}
+
+/** The ready screen: what was prepared, the camera, the dance trim and mirroring. */
+export class ReadyView {
+  readonly root = el("section", "screen ready-screen");
+  private readonly cameraSelect = el("select", "camera-select");
+  private readonly cameraMessage = el("p", "camera-message");
+  private readonly trimStart = el("input", "time-input");
+  private readonly trimEnd = el("input", "time-input");
+  private readonly mirrored = el("input");
+  private readonly error = el("p", "error");
+  private readonly notice = el("p", "notice");
+  private readonly start: HTMLButtonElement;
+  private shownCameras: readonly CameraInfo[] | null | undefined;
+
+  constructor(strings: Strings, screen: ScreenOf<"ready">, actions: ReadyActions) {
+    const { prepared, choice } = screen.setup;
+    const info = el("ul", "video-info");
+    info.append(el("li", "", strings.videoLength(formatClock(prepared.durationSecs))));
+    if (prepared.fromStore) {
+      info.append(el("li", "", strings.fromStore));
+    }
+    info.append(
+      prepared.danceSegments.length > 0
+        ? el("li", "", strings.danceSegments(formatSegments(prepared.danceSegments)))
+        : el("li", "warning", strings.noDanceSegments),
+    );
+
+    const cameraField = el("div", "field");
+    const cameraLabel = el("label", "field-label", strings.cameraLabel);
+    this.cameraSelect.id = "camera";
+    cameraLabel.htmlFor = this.cameraSelect.id;
+    const cameraRow = el("div", "camera-row");
+    cameraRow.append(
+      this.cameraSelect,
+      button("secondary small", strings.reloadCameras, () => actions.reloadCameras()),
+    );
+    cameraField.append(cameraLabel, cameraRow, this.cameraMessage);
+
+    const trim = el("fieldset", "trim");
+    trim.append(el("legend", "field-label", strings.trimLegend));
+    for (const [input, text, value, id] of [
+      [this.trimStart, strings.trimStart, choice.trimStart, "trim-start"],
+      [this.trimEnd, strings.trimEnd, choice.trimEnd, "trim-end"],
+    ] as const) {
+      const label = el("label", "time-label", text);
+      input.id = id;
+      input.inputMode = "decimal";
+      input.placeholder = strings.trimPlaceholder;
+      input.value = value;
+      label.htmlFor = id;
+      trim.append(label, input);
+    }
+
+    const mirroredLabel = el("label", "check");
+    this.mirrored.type = "checkbox";
+    this.mirrored.checked = choice.mirrored;
+    mirroredLabel.append(this.mirrored, el("span", "", strings.mirroredLabel));
+
+    this.start = button("primary big", strings.start, () => actions.start(this.choice()));
+    const buttons = el("div", "button-row");
+    buttons.append(this.start, button("secondary", strings.newVideo, () => actions.newVideo()));
+
+    this.root.append(
+      el("h2", "screen-title", strings.readyTitle),
+      info,
+      cameraField,
+      trim,
+      mirroredLabel,
+      this.notice,
+      this.error,
+      buttons,
+    );
+    this.update(strings, screen);
+  }
+
+  /** The choices as they stand in the form. */
+  choice(): RoundChoice {
+    const index = Number.parseInt(this.cameraSelect.value, 10);
+    return {
+      cameraIndex: Number.isInteger(index) ? index : null,
+      trimStart: this.trimStart.value,
+      trimEnd: this.trimEnd.value,
+      mirrored: this.mirrored.checked,
+    };
+  }
+
+  update(strings: Strings, screen: ScreenOf<"ready">): void {
+    const { cameras, choice } = screen.setup;
+    if (cameras !== this.shownCameras) {
+      this.shownCameras = cameras;
+      this.cameraSelect.replaceChildren(
+        ...(cameras ?? []).map((camera) => {
+          const option = el("option", "", camera.name);
+          option.value = String(camera.index);
+          return option;
+        }),
+      );
+      if (choice.cameraIndex !== null) {
+        this.cameraSelect.value = String(choice.cameraIndex);
+      }
+    }
+    this.cameraSelect.hidden = cameras === null || cameras.length === 0;
+    setMessage(
+      this.cameraMessage,
+      screen.camerasLoading ? strings.camerasLoading : cameras?.length === 0 ? strings.noCamera : "",
+    );
+    setMessage(this.error, screen.error === null ? "" : strings.errors[screen.error]);
+    setMessage(this.notice, screen.stopped ? strings.roundStopped : "");
+    this.start.disabled = screen.camerasLoading || cameras?.length === 0;
+  }
+
+  /** Puts the focus on the start button. */
+  focus(): void {
+    this.start.focus();
+  }
+}
+
+/** The results screen: score, best streak and moves per level for each player. */
+export class ResultsView {
+  readonly root = el("section", "screen results-screen");
+
+  constructor(
+    strings: Strings,
+    screen: ScreenOf<"results">,
+    actions: { playAgain(): void; settings(): void; newVideo(): void },
+  ) {
+    const cards = el("div", "result-cards");
+    screen.players.forEach((player, index) => {
+      const card = el("article", "result-card");
+      card.style.setProperty("--player-color", personColor(index));
+      if (screen.players.length > 1) {
+        card.append(el("h3", "player-name", strings.player(index + 1)));
+      }
+      const counts = el("ul", "judgement-counts");
+      for (const level of JUDGEMENT_LEVELS) {
+        const item = el("li", `count count-${level}`);
+        const emoji = el("span", "count-emoji", LEVEL_EMOJI[level]);
+        emoji.setAttribute("role", "img");
+        emoji.setAttribute("aria-label", level);
+        item.append(emoji, el("span", "count-number", String(player.counts[level])));
+        counts.append(item);
+      }
+      card.append(
+        el("div", "final-score", String(player.scorecard.score)),
+        el("div", "final-score-label", strings.points),
+        el("div", "best-streak", `${strings.bestStreak}: ${STREAK_EMOJI} ${player.scorecard.bestStreak}`),
+        counts,
+      );
+      cards.append(card);
+    });
+    const buttons = el("div", "button-row");
+    buttons.append(
+      button("primary big", strings.playAgain, () => actions.playAgain()),
+      button("secondary", strings.settings, () => actions.settings()),
+      button("secondary", strings.newVideo, () => actions.newVideo()),
+    );
+    this.root.append(el("h2", "screen-title results-title", strings.resultsTitle), cards, buttons);
+  }
+}

@@ -87,6 +87,8 @@ Code, issues and discussions use these terms. Add a term here before using it in
 | **Skipped move** | A move that a seek jumped over or into before it was fully played. It is not judged, so it leaves the score and the streak as they are. |
 | **Results** | The final scorecard of a finished round, shown once every move has been judged or skipped. A stopped round has a scorecard but no results. |
 | **Round event** | What a round tells the UI: countdown ticks, the end of the countdown, each judged or skipped move with the updated scorecard, pause and resume, and the end of the round. |
+| **Judgement emoji** | How the UI shows a judgement on the projector: a big emoji picked at random among those of its level, never the same one twice in a row for a player. A MISS is shown with gentle irony about the move, never about the player. The emoji of each level are listed in one module of the UI (`src/feedback/emoji.ts`). |
+| **Miss run** | The moves a player missed in a row, counted by the UI. Any other judgement ends it; a skipped move leaves it as it is. When it reaches the **miss run length** (3 by default), the UI shows the miss run emoji 💩 instead of a miss emoji, and the miss run starts again from zero. |
 
 ## Bounded contexts
 

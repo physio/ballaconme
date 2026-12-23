@@ -1,0 +1,296 @@
+/**
+ * Every text the UI shows, in Italian (the default: the classes are Italian) and English.
+ * Emoji are not here: they live in `feedback/emoji.ts`.
+ */
+
+import { ERROR_CODES, type ErrorCode } from "../ipc/contract";
+
+/** The languages of the UI. */
+export const LANGUAGES = ["it", "en"] as const;
+
+/** A language of the UI. */
+export type Language = (typeof LANGUAGES)[number];
+
+/** The language when nothing else is known. */
+export const DEFAULT_LANGUAGE: Language = "it";
+
+/** Problems the UI finds by itself, before asking the engine. */
+export const LOCAL_ERROR_CODES = ["emptyUrl", "trimText"] as const;
+
+/** What went wrong, as the UI explains it: an engine error code or a local one. */
+export type UiErrorCode = ErrorCode | (typeof LOCAL_ERROR_CODES)[number];
+
+/** Every error code the UI must explain. */
+export const UI_ERROR_CODES: readonly UiErrorCode[] = [...ERROR_CODES, ...LOCAL_ERROR_CODES];
+
+/** The texts of one language. */
+export interface Strings {
+  readonly language: Language;
+  /** The locale numbers are formatted in. */
+  readonly locale: string;
+  readonly appName: string;
+  readonly tagline: string;
+  readonly otherLanguage: string;
+  readonly fullscreenHint: string;
+
+  readonly urlLabel: string;
+  readonly urlPlaceholder: string;
+  readonly prepare: string;
+
+  readonly preparingTitle: string;
+  readonly preparationStarting: string;
+  readonly downloading: string;
+  readonly downloadedOf: (downloaded: string, total: string) => string;
+  readonly preparingPoseModels: string;
+  readonly preparingPoseModelsDetail: string;
+  readonly extracting: string;
+  readonly extractedOf: (reached: string, duration: string) => string;
+  readonly cancel: string;
+  readonly cancelling: string;
+
+  readonly readyTitle: string;
+  readonly videoLength: (duration: string) => string;
+  readonly fromStore: string;
+  readonly danceSegments: (segments: string) => string;
+  readonly noDanceSegments: string;
+  readonly trimLegend: string;
+  readonly trimStart: string;
+  readonly trimEnd: string;
+  readonly trimPlaceholder: string;
+  readonly cameraLabel: string;
+  readonly camerasLoading: string;
+  readonly noCamera: string;
+  readonly reloadCameras: string;
+  readonly mirroredLabel: string;
+  readonly start: string;
+  readonly startingRound: string;
+  readonly roundStopped: string;
+  readonly newVideo: string;
+
+  readonly go: string;
+  readonly stop: string;
+  readonly roundPaused: string;
+  readonly pauseHint: string;
+  readonly tapToPlay: string;
+  readonly cameraStalled: string;
+  readonly cameraFailedHint: string;
+
+  readonly resultsTitle: string;
+  readonly player: (number: number) => string;
+  readonly points: string;
+  readonly bestStreak: string;
+  readonly playAgain: string;
+  readonly settings: string;
+
+  readonly errors: Readonly<Record<UiErrorCode, string>>;
+}
+
+const italian: Strings = {
+  language: "it",
+  locale: "it-IT",
+  appName: "Ballaconme",
+  tagline: "Balla con il video: la webcam guarda i tuoi passi e ti dà i punti",
+  otherLanguage: "English",
+  fullscreenHint: "F11 schermo intero · Esc esci",
+
+  urlLabel: "Incolla l'indirizzo del video",
+  urlPlaceholder: "https://www.youtube.com/watch?v=…",
+  prepare: "Prepara",
+
+  preparingTitle: "Preparo il video…",
+  preparationStarting: "Inizio…",
+  downloading: "Scarico il video",
+  downloadedOf: (downloaded, total) => `${downloaded} di ${total}`,
+  preparingPoseModels: "Preparo il riconoscimento dei movimenti",
+  preparingPoseModelsDetail: "La prima volta può volerci qualche minuto",
+  extracting: "Studio i passi del ballerino",
+  extractedOf: (reached, duration) => `${reached} di ${duration}`,
+  cancel: "Annulla",
+  cancelling: "Annullo…",
+
+  readyTitle: "Pronti a ballare!",
+  videoLength: (duration) => `Durata del video: ${duration}`,
+  fromStore: "Passi già studiati in precedenza",
+  danceSegments: (segments) => `Parti da ballare: ${segments}`,
+  noDanceSegments: "Non ho trovato parti da ballare: scrivi tu dove iniziare e finire.",
+  trimLegend: "Inizio e fine (facoltativi)",
+  trimStart: "Inizio",
+  trimEnd: "Fine",
+  trimPlaceholder: "m:ss",
+  cameraLabel: "Webcam",
+  camerasLoading: "Cerco le webcam…",
+  noCamera: "Nessuna webcam trovata: collegane una e cerca di nuovo.",
+  reloadCameras: "Cerca di nuovo",
+  mirroredLabel: "A specchio: chi balla copia il video come davanti a uno specchio",
+  start: "Si balla!",
+  startingRound: "Accendo la webcam…",
+  roundStopped: "Partita interrotta.",
+  newVideo: "Nuovo video",
+
+  go: "VIA!",
+  stop: "Stop",
+  roundPaused: "Pausa",
+  pauseHint: "Spazio: pausa",
+  tapToPlay: "▶ Fai partire il video",
+  cameraStalled: "La webcam non risponde…",
+  cameraFailedHint: "Premi Stop e riprova.",
+
+  resultsTitle: "Che ballo!",
+  player: (number) => `Giocatore ${number}`,
+  points: "punti",
+  bestStreak: "Serie migliore",
+  playAgain: "Balla ancora",
+  settings: "Impostazioni",
+
+  errors: {
+    notImplemented: "Questa parte del gioco non è ancora pronta.",
+    invalidRequest: "Qualcosa non ha funzionato. Riprova.",
+    invalidUrl: "Questo non è un indirizzo web: copialo dalla barra del browser (inizia con https://).",
+    invalidTrim:
+      "Inizio e fine non vanno bene: la fine deve venire dopo l'inizio, ed entrambi dentro il video.",
+    invalidSettings: "Un'impostazione della partita non è valida.",
+    busy: "Sto ancora lavorando: aspetta che finisca, oppure annulla.",
+    cancelled: "Preparazione annullata.",
+    videoUnsupported: "Da questo indirizzo non riesco a prendere un video.",
+    videoUnavailable:
+      "Questo video non si può scaricare: è privato, rimosso, bloccato o vietato ai minori.",
+    network: "La connessione a internet si è interrotta. Controlla la rete e riprova.",
+    toolMissing: "Manca un programma che serve al gioco (yt-dlp o ffmpeg): va installato.",
+    downloadFailed: "Il download non è riuscito. Riprova tra poco.",
+    videoUnreadable: "Il video scaricato non si riesce a leggere. Prova con un altro video.",
+    poseModelUnavailable:
+      "Non riesco a caricare il riconoscimento dei movimenti. La prima volta serve internet.",
+    poseEstimationFailed: "Il riconoscimento dei movimenti si è bloccato. Riprova.",
+    noDancerFound: "In questo video non ho trovato nessuno che balla. Prova con un altro video.",
+    extractionFailed: "Non sono riuscito a studiare i passi di questo video. Riprova o scegline un altro.",
+    noChoreography: "Prima prepara un video.",
+    noDanceSegment: "Non c'è niente da ballare: scrivi tu dove iniziare e finire.",
+    cameraNotFound: "Non trovo la webcam. Collegala e premi «Cerca di nuovo».",
+    cameraUnavailable: "La webcam è occupata da un altro programma. Chiudilo e riprova.",
+    cameraFailed: "La webcam ha smesso di funzionare. Controlla il cavo e riprova.",
+    internal: "C'è stato un errore imprevisto. Riprova.",
+    emptyUrl: "Incolla prima l'indirizzo di un video.",
+    trimText: "Scrivi i tempi come 1:30 oppure in secondi, come 90.",
+  },
+};
+
+const english: Strings = {
+  language: "en",
+  locale: "en-GB",
+  appName: "Ballaconme",
+  tagline: "Dance along with the video: the webcam watches your moves and scores them",
+  otherLanguage: "Italiano",
+  fullscreenHint: "F11 full screen · Esc leave",
+
+  urlLabel: "Paste the address of the video",
+  urlPlaceholder: "https://www.youtube.com/watch?v=…",
+  prepare: "Get ready",
+
+  preparingTitle: "Getting the video ready…",
+  preparationStarting: "Starting…",
+  downloading: "Downloading the video",
+  downloadedOf: (downloaded, total) => `${downloaded} of ${total}`,
+  preparingPoseModels: "Getting movement recognition ready",
+  preparingPoseModelsDetail: "The first time it can take a few minutes",
+  extracting: "Learning the dancer's moves",
+  extractedOf: (reached, duration) => `${reached} of ${duration}`,
+  cancel: "Cancel",
+  cancelling: "Cancelling…",
+
+  readyTitle: "Ready to dance!",
+  videoLength: (duration) => `Video length: ${duration}`,
+  fromStore: "Moves already learnt before",
+  danceSegments: (segments) => `Parts to dance: ${segments}`,
+  noDanceSegments: "No parts to dance were found: write where to start and end.",
+  trimLegend: "Start and end (optional)",
+  trimStart: "Start",
+  trimEnd: "End",
+  trimPlaceholder: "m:ss",
+  cameraLabel: "Webcam",
+  camerasLoading: "Looking for webcams…",
+  noCamera: "No webcam found: plug one in and look again.",
+  reloadCameras: "Look again",
+  mirroredLabel: "Mirror: dancers copy the video as if in front of a mirror",
+  start: "Let's dance!",
+  startingRound: "Turning the webcam on…",
+  roundStopped: "Round stopped.",
+  newVideo: "New video",
+
+  go: "GO!",
+  stop: "Stop",
+  roundPaused: "Paused",
+  pauseHint: "Space: pause",
+  tapToPlay: "▶ Start the video",
+  cameraStalled: "The webcam is not responding…",
+  cameraFailedHint: "Press Stop and try again.",
+
+  resultsTitle: "What a dance!",
+  player: (number) => `Player ${number}`,
+  points: "points",
+  bestStreak: "Best streak",
+  playAgain: "Dance again",
+  settings: "Settings",
+
+  errors: {
+    notImplemented: "This part of the game is not ready yet.",
+    invalidRequest: "Something went wrong. Try again.",
+    invalidUrl: "This is not a web address: copy it from the browser's address bar (it starts with https://).",
+    invalidTrim:
+      "The start and end do not fit: the end must come after the start, and both inside the video.",
+    invalidSettings: "A round setting is not valid.",
+    busy: "Still working: wait for it to finish, or cancel.",
+    cancelled: "Preparation cancelled.",
+    videoUnsupported: "No video can be taken from this address.",
+    videoUnavailable:
+      "This video cannot be downloaded: it is private, removed, blocked or age-restricted.",
+    network: "The internet connection dropped. Check the network and try again.",
+    toolMissing: "A program the game needs (yt-dlp or ffmpeg) is missing: it must be installed.",
+    downloadFailed: "The download failed. Try again in a moment.",
+    videoUnreadable: "The downloaded video cannot be read. Try another video.",
+    poseModelUnavailable:
+      "Movement recognition cannot be loaded. The first time it needs the internet.",
+    poseEstimationFailed: "Movement recognition got stuck. Try again.",
+    noDancerFound: "Nobody dancing was found in this video. Try another video.",
+    extractionFailed: "The moves of this video could not be learnt. Try again or pick another one.",
+    noChoreography: "Get a video ready first.",
+    noDanceSegment: "There is nothing to dance: write where to start and end.",
+    cameraNotFound: "The webcam cannot be found. Plug it in and press “Look again”.",
+    cameraUnavailable: "Another program is using the webcam. Close it and try again.",
+    cameraFailed: "The webcam stopped working. Check its cable and try again.",
+    internal: "Something unexpected went wrong. Try again.",
+    emptyUrl: "Paste the address of a video first.",
+    trimText: "Write times like 1:30, or in seconds, like 90.",
+  },
+};
+
+const STRINGS: Readonly<Record<Language, Strings>> = { it: italian, en: english };
+
+/** The texts of `language`. */
+export function stringsFor(language: Language): Strings {
+  return STRINGS[language];
+}
+
+/** Whether `value` names a language of the UI. */
+export function isLanguage(value: unknown): value is Language {
+  return typeof value === "string" && (LANGUAGES as readonly string[]).includes(value);
+}
+
+/**
+ * The language to start in: the one chosen last time, else English when the system prefers
+ * it, else Italian.
+ */
+export function chooseLanguage(
+  stored: string | null | undefined,
+  preferred: readonly string[],
+): Language {
+  if (isLanguage(stored)) {
+    return stored;
+  }
+  const first = preferred[0]?.toLowerCase() ?? "";
+  return first === "en" || first.startsWith("en-") ? "en" : DEFAULT_LANGUAGE;
+}
+
+/** The other language, for the language switch. */
+export function otherLanguage(language: Language): Language {
+  return language === "it" ? "en" : "it";
+}

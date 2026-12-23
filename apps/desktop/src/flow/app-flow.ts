@@ -1,0 +1,402 @@
+/**
+ * The flow of the game, from pasting a video URL to the results, driven by the engine and the
+ * teacher's actions. It knows nothing about the DOM: the view renders its screens and calls its
+ * actions, and the `<video>` element is behind the `VideoPort`.
+ */
+
+import type { CameraInfo, PreparationProgress, PreparedChoreography, RoundEvent, RoundStarted } from "../ipc/contract";
+import { EngineError, videoSource, type Engine } from "../ipc/engine";
+import type { Random } from "../feedback/emoji";
+import type { UiErrorCode } from "../i18n/strings";
+import {
+  initialRoundState,
+  reduceRound,
+  withRoundStarted,
+  type PlayerView,
+  type RoundState,
+} from "../round/round-state";
+import { DEFAULT_ROUND_CHOICE, startRoundRequest, type RoundChoice } from "./round-choice";
+
+/** What the flow needs from the `<video>` element. */
+export interface VideoPort {
+  /** Loads the video at `src`, paused at the start. */
+  load(src: string): void;
+  /** Removes the video. */
+  unload(): void;
+  /** Pauses at the start. */
+  rewind(): void;
+  /** Plays from the start. Rejects like `HTMLMediaElement.play`. */
+  playFromStart(): Promise<void>;
+  /** Plays from where it is. Rejects like `HTMLMediaElement.play`. */
+  resume(): Promise<void>;
+  pause(): void;
+  readonly paused: boolean;
+}
+
+/** What is set up for rounds: the prepared video, the cameras and the teacher's choices. */
+export interface Setup {
+  readonly prepared: PreparedChoreography;
+  /** The cameras found, or `null` when they could not be listed. */
+  readonly cameras: readonly CameraInfo[] | null;
+  readonly choice: RoundChoice;
+}
+
+/** The screen on show, with everything it needs. */
+export type Screen =
+  | { readonly name: "home"; readonly url: string; readonly error: UiErrorCode | null }
+  | {
+      readonly name: "preparing";
+      readonly url: string;
+      /** The last progress, or `null` before the first. */
+      readonly progress: PreparationProgress | null;
+      readonly cancelling: boolean;
+    }
+  | {
+      readonly name: "ready";
+      readonly setup: Setup;
+      readonly camerasLoading: boolean;
+      readonly error: UiErrorCode | null;
+      /** Whether the last round was stopped before its end. */
+      readonly stopped: boolean;
+    }
+  | {
+      readonly name: "round";
+      readonly setup: Setup;
+      /** The answer of `start_round`, or `null` until it comes. */
+      readonly started: RoundStarted | null;
+      readonly round: RoundState;
+      /** Whether the video could not start by itself and waits for a click. */
+      readonly needsTap: boolean;
+      readonly stopping: boolean;
+    }
+  | { readonly name: "results"; readonly setup: Setup; readonly players: readonly PlayerView[] };
+
+/** The name of a screen. */
+export type ScreenName = Screen["name"];
+
+/** What the flow is made of. */
+export interface AppFlowOptions {
+  readonly engine: Engine;
+  readonly video: VideoPort;
+  readonly random?: Random;
+  /** The URL the video element plays a prepared video from. */
+  readonly videoSource?: (prepared: PreparedChoreography) => string;
+  /** Where problems that the screens do not show are written. */
+  readonly log?: (message: string, detail?: unknown) => void;
+}
+
+function errorCode(reason: unknown): UiErrorCode {
+  return EngineError.from(reason).code;
+}
+
+function isAutoplayRefusal(reason: unknown): boolean {
+  return (
+    typeof reason === "object" &&
+    reason !== null &&
+    (reason as { name?: unknown }).name === "NotAllowedError"
+  );
+}
+
+/** The game flow. Listeners hear every screen change, synchronously. */
+export class AppFlow {
+  private readonly engine: Engine;
+  private readonly video: VideoPort;
+  private readonly random: Random;
+  private readonly videoSource: (prepared: PreparedChoreography) => string;
+  private readonly log: (message: string, detail?: unknown) => void;
+  private readonly listeners = new Set<(screen: Screen) => void>();
+  private current: Screen = { name: "home", url: "", error: null };
+  /** Changes with each preparation, round and new video, so that late answers are ignored. */
+  private generation = 0;
+
+  constructor(options: AppFlowOptions) {
+    this.engine = options.engine;
+    this.video = options.video;
+    this.random = options.random ?? Math.random;
+    this.videoSource = options.videoSource ?? ((prepared) => videoSource(prepared));
+    this.log = options.log ?? ((message, detail) => console.warn(message, detail));
+  }
+
+  /** The screen on show. */
+  get screen(): Screen {
+    return this.current;
+  }
+
+  /** Calls `listener` on every screen change; returns a function that stops it. */
+  subscribe(listener: (screen: Screen) => void): () => void {
+    this.listeners.add(listener);
+    return () => this.listeners.delete(listener);
+  }
+
+  /** Whether a round runs, so that playback is worth reporting. */
+  get isRoundRunning(): boolean {
+    return this.current.name === "round";
+  }
+
+  private show(screen: Screen): void {
+    this.current = screen;
+    for (const listener of this.listeners) {
+      listener(screen);
+    }
+  }
+
+  private nextGeneration(): number {
+    this.generation += 1;
+    return this.generation;
+  }
+
+  /** Prepares the video at `url`, then shows the ready screen. Only from the home screen. */
+  async prepare(url: string): Promise<void> {
+    if (this.current.name !== "home") {
+      return;
+    }
+    const trimmed = url.trim();
+    if (trimmed === "") {
+      this.show({ name: "home", url, error: "emptyUrl" });
+      return;
+    }
+    const generation = this.nextGeneration();
+    this.show({ name: "preparing", url: trimmed, progress: null, cancelling: false });
+    try {
+      const prepared = await this.engine.prepareChoreography({ url: trimmed }, (progress) => {
+        if (generation === this.generation && this.current.name === "preparing") {
+          this.show({ ...this.current, progress });
+        }
+      });
+      if (generation !== this.generation) {
+        return;
+      }
+      if (prepared.storeProblems.length > 0) {
+        this.log("choreography store problems", prepared.storeProblems);
+      }
+      this.video.load(this.videoSource(prepared));
+      this.show({
+        name: "ready",
+        setup: { prepared, cameras: null, choice: DEFAULT_ROUND_CHOICE },
+        camerasLoading: true,
+        error: null,
+        stopped: false,
+      });
+      await this.reloadCameras();
+    } catch (reason) {
+      if (generation !== this.generation) {
+        return;
+      }
+      const code = errorCode(reason);
+      this.show({ name: "home", url: trimmed, error: code === "cancelled" ? null : code });
+    }
+  }
+
+  /** Cancels the preparation in progress. */
+  async cancelPreparation(): Promise<void> {
+    if (this.current.name !== "preparing" || this.current.cancelling) {
+      return;
+    }
+    this.show({ ...this.current, cancelling: true });
+    try {
+      await this.engine.cancelPreparation();
+    } catch (reason) {
+      this.log("cancelling the preparation failed", reason);
+      if (this.current.name === "preparing") {
+        this.show({ ...this.current, cancelling: false });
+      }
+    }
+  }
+
+  /** Lists the cameras again, keeping the chosen one when it is still there. */
+  async reloadCameras(): Promise<void> {
+    if (this.current.name !== "ready") {
+      return;
+    }
+    const generation = this.generation;
+    this.show({ ...this.current, camerasLoading: true, error: null });
+    let cameras: CameraInfo[] | null = null;
+    let error: UiErrorCode | null = null;
+    try {
+      cameras = await this.engine.listCameras();
+    } catch (reason) {
+      error = errorCode(reason);
+    }
+    if (generation !== this.generation || this.current.name !== "ready") {
+      return;
+    }
+    const { setup } = this.current;
+    const chosen = setup.choice.cameraIndex;
+    const cameraIndex =
+      cameras === null || cameras.some((camera) => camera.index === chosen)
+        ? chosen
+        : (cameras[0]?.index ?? null);
+    this.show({
+      ...this.current,
+      setup: { ...setup, cameras, choice: { ...setup.choice, cameraIndex } },
+      camerasLoading: false,
+      error,
+    });
+  }
+
+  /** Starts a round with `choice`, from the ready or results screen. */
+  async startRound(choice: RoundChoice): Promise<void> {
+    const from = this.current;
+    if (from.name !== "ready" && from.name !== "results") {
+      return;
+    }
+    const setup: Setup = { ...from.setup, choice };
+    const request = startRoundRequest(choice);
+    if (request === undefined) {
+      this.show({ name: "ready", setup, camerasLoading: false, error: "trimText", stopped: false });
+      return;
+    }
+    const generation = this.nextGeneration();
+    this.video.rewind();
+    this.show({
+      name: "round",
+      setup,
+      started: null,
+      round: initialRoundState(),
+      needsTap: false,
+      stopping: false,
+    });
+    try {
+      const started = await this.engine.startRound(request, (event) =>
+        this.onRoundEvent(generation, event),
+      );
+      if (generation === this.generation && this.current.name === "round") {
+        this.show({ ...this.current, started, round: withRoundStarted(this.current.round, started) });
+      }
+    } catch (reason) {
+      if (generation !== this.generation) {
+        return;
+      }
+      this.nextGeneration();
+      this.video.rewind();
+      this.show({ name: "ready", setup, camerasLoading: false, error: errorCode(reason), stopped: false });
+    }
+  }
+
+  private onRoundEvent(generation: number, event: RoundEvent): void {
+    const screen = this.current;
+    if (generation !== this.generation || screen.name !== "round") {
+      return;
+    }
+    const round = reduceRound(screen.round, event, this.random);
+    switch (event.type) {
+      case "countdownFinished":
+        this.show({ ...screen, round });
+        this.playFromStart(generation);
+        return;
+      case "finished":
+        this.nextGeneration();
+        this.video.pause();
+        this.show({ name: "results", setup: screen.setup, players: round.players });
+        return;
+      case "stopped":
+        this.nextGeneration();
+        this.video.rewind();
+        this.show({ name: "ready", setup: screen.setup, camerasLoading: false, error: null, stopped: true });
+        return;
+      default:
+        if (round !== screen.round) {
+          this.show({ ...screen, round });
+        }
+    }
+  }
+
+  private playFromStart(generation: number): void {
+    this.video.playFromStart().catch((reason: unknown) => {
+      if (generation !== this.generation || this.current.name !== "round") {
+        return;
+      }
+      if (isAutoplayRefusal(reason)) {
+        this.show({ ...this.current, needsTap: true });
+      } else {
+        this.log("the video cannot be played", reason);
+      }
+    });
+  }
+
+  /** Starts the video by hand when it could not start by itself. */
+  tapToPlay(): void {
+    if (this.current.name !== "round" || !this.current.needsTap) {
+      return;
+    }
+    this.show({ ...this.current, needsTap: false });
+    this.video.resume().catch((reason: unknown) => this.log("the video cannot be played", reason));
+  }
+
+  /** Pauses or resumes the video while the round plays. The engine follows the video. */
+  togglePause(): void {
+    if (this.current.name !== "round") {
+      return;
+    }
+    const { phase } = this.current.round;
+    if (phase !== "playing" && phase !== "paused") {
+      return;
+    }
+    if (this.video.paused) {
+      this.video.resume().catch((reason: unknown) => this.log("the video cannot be played", reason));
+    } else {
+      this.video.pause();
+    }
+  }
+
+  /** Stops the round. The engine answers with `stopped`, which leads back to the ready screen. */
+  async stopRound(): Promise<void> {
+    if (this.current.name !== "round" || this.current.stopping) {
+      return;
+    }
+    const generation = this.generation;
+    this.show({ ...this.current, stopping: true });
+    this.video.pause();
+    try {
+      await this.engine.stopRound();
+    } catch (reason) {
+      if (generation !== this.generation || this.current.name !== "round") {
+        return;
+      }
+      this.nextGeneration();
+      this.video.rewind();
+      this.show({
+        name: "ready",
+        setup: this.current.setup,
+        camerasLoading: false,
+        error: errorCode(reason),
+        stopped: true,
+      });
+    }
+  }
+
+  /** Dances the same video again with the same choices, from the results. */
+  async playAgain(): Promise<void> {
+    if (this.current.name === "results") {
+      await this.startRound(this.current.setup.choice);
+    }
+  }
+
+  /** Goes back from the results to the ready screen, to change the choices. */
+  openSettings(): void {
+    if (this.current.name === "results") {
+      this.show({
+        name: "ready",
+        setup: this.current.setup,
+        camerasLoading: false,
+        error: null,
+        stopped: false,
+      });
+    }
+  }
+
+  /** Forgets the prepared video and goes back to the home screen. */
+  async newVideo(): Promise<void> {
+    if (this.current.name !== "ready" && this.current.name !== "results") {
+      return;
+    }
+    this.nextGeneration();
+    this.video.unload();
+    this.show({ name: "home", url: "", error: null });
+    try {
+      await this.engine.discardChoreography();
+    } catch (reason) {
+      this.log("discarding the choreography failed", reason);
+    }
+  }
+}

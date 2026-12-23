@@ -1,0 +1,135 @@
+import { describe, expect, it } from "vitest";
+
+import type { PreparationProgress, RoundEvent } from "../ipc/contract";
+import { EngineError } from "../ipc/engine";
+import {
+  DEMO_MOVES,
+  DemoEngine,
+  demoJudgement,
+  nextScorecard,
+  wavingPeople,
+  type DemoTimers,
+} from "./demo-engine";
+
+/** Timers that run only when the test says so. */
+class ManualTimers implements DemoTimers {
+  private readonly callbacks = new Map<number, () => void>();
+  private next = 1;
+
+  setInterval(callback: () => void): unknown {
+    const handle = this.next++;
+    this.callbacks.set(handle, callback);
+    return handle;
+  }
+
+  clearInterval(handle: unknown): void {
+    this.callbacks.delete(handle as number);
+  }
+
+  get running(): number {
+    return this.callbacks.size;
+  }
+
+  /** Runs every interval `times` times. */
+  run(times: number): void {
+    for (let i = 0; i < times; i += 1) {
+      for (const callback of [...this.callbacks.values()]) {
+        callback();
+      }
+    }
+  }
+}
+
+describe("demoJudgement", () => {
+  it("covers every level across the random range", () => {
+    expect([0, 0.4, 0.7, 0.9].map(demoJudgement)).toEqual(["perfect", "good", "ok", "miss"]);
+  });
+});
+
+describe("nextScorecard", () => {
+  const start = { player: 0, score: 0, streak: 0, bestStreak: 0 };
+
+  it("adds points and grows the streak on good moves", () => {
+    const card = nextScorecard(nextScorecard(start, "perfect"), "good");
+    expect(card).toEqual({ player: 0, score: 170, streak: 2, bestStreak: 2 });
+  });
+
+  it("breaks the streak on an ok or a miss, keeping the best", () => {
+    const card = nextScorecard(nextScorecard(start, "perfect"), "ok");
+    expect(card).toEqual({ player: 0, score: 140, streak: 0, bestStreak: 1 });
+    expect(nextScorecard(card, "miss").score).toBe(140);
+  });
+});
+
+describe("wavingPeople", () => {
+  it("moves the arms and keeps 17 keypoints per person", () => {
+    const still = wavingPeople(0);
+    const moved = wavingPeople(0.3);
+    expect(still.every((person) => person.keypoints.length === 17)).toBe(true);
+    expect(moved[0]!.keypoints[9]!.y).not.toBe(still[0]!.keypoints[9]!.y);
+    expect(moved[0]!.keypoints[0]).toEqual(still[0]!.keypoints[0]);
+  });
+});
+
+describe("DemoEngine", () => {
+  it("prepares a video through every stage", async () => {
+    const timers = new ManualTimers();
+    const engine = new DemoEngine(() => 0, timers);
+    const progress: PreparationProgress["type"][] = [];
+    const prepared = engine.prepareChoreography({ url: "x" }, (p) => progress.push(p.type));
+    timers.run(30);
+    const result = await prepared;
+    expect(new Set(progress)).toEqual(new Set(["downloading", "preparingPoseModels", "extracting"]));
+    expect(result.videoPath).toBe("");
+    expect(timers.running).toBe(0);
+  });
+
+  it("cancels a preparation", async () => {
+    const timers = new ManualTimers();
+    const engine = new DemoEngine(() => 0, timers);
+    const prepared = engine.prepareChoreography({ url: "x" }, () => undefined);
+    await engine.cancelPreparation();
+    await expect(prepared).rejects.toEqual(new EngineError("cancelled", "the demo preparation was cancelled"));
+    expect(timers.running).toBe(0);
+  });
+
+  it("plays a round from countdown to results, with a miss run", async () => {
+    const timers = new ManualTimers();
+    const engine = new DemoEngine(() => 0, timers);
+    const events: RoundEvent[] = [];
+    await engine.startRound({}, (event) => events.push(event));
+    await expect(engine.startRound({}, () => undefined)).rejects.toBeInstanceOf(EngineError);
+    timers.run((4 + DEMO_MOVES) * 10 + 10);
+    const types = events.filter((event) => event.type !== "livePoses").map((event) => event.type);
+    expect(types.slice(0, 3)).toEqual(["countdownTick", "countdownTick", "countdownFinished"]);
+    expect(types.filter((type) => type === "moveJudged")).toHaveLength(DEMO_MOVES);
+    expect(events.at(-1)?.type).toBe("finished");
+    const judgements = events.flatMap((event) => (event.type === "moveJudged" ? [event.judgement] : []));
+    expect(judgements.slice(8, 11)).toEqual(["miss", "miss", "miss"]);
+    expect(timers.running).toBe(0);
+  });
+
+  it("stops a round with the scorecard so far", async () => {
+    const timers = new ManualTimers();
+    const engine = new DemoEngine(() => 0, timers);
+    const events: RoundEvent[] = [];
+    await engine.startRound({}, (event) => events.push(event));
+    // Three seconds of countdown, then a move judged at 4 s and at 5 s.
+    timers.run(50);
+    await engine.stopRound();
+    expect(events.at(-1)).toEqual({
+      type: "stopped",
+      scorecards: [{ player: 0, score: 200, streak: 2, bestStreak: 2 }],
+    });
+    await engine.stopRound();
+    expect(events.filter((event) => event.type === "stopped")).toHaveLength(1);
+  });
+
+  it("answers the other commands without doing anything", async () => {
+    const engine = new DemoEngine(() => 0, new ManualTimers());
+    await expect(engine.listCameras()).resolves.toHaveLength(2);
+    await expect(engine.reportPlayback({ type: "playing", positionSecs: 0 })).resolves.toBeUndefined();
+    await expect(engine.discardChoreography()).resolves.toBeUndefined();
+    await expect(engine.cancelPreparation()).resolves.toBeUndefined();
+  });
+});
