@@ -6,3 +6,11 @@
 //!
 //! This crate is pure. Cameras, pose estimators and the UI are reached through
 //! ports implemented in `crates/adapters` and the desktop app.
+
+mod round;
+mod round_event;
+mod round_settings;
+
+pub use round::{InvalidTransition, Round, RoundCommand, RoundError, RoundPhase};
+pub use round_event::RoundEvent;
+pub use round_settings::{CountdownDuration, CountdownDurationError, RoundSettings};

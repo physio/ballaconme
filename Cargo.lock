@@ -613,6 +613,11 @@ dependencies = [
 [[package]]
 name = "session"
 version = "0.1.0"
+dependencies = [
+ "body",
+ "choreography",
+ "scoring",
+]
 
 [[package]]
 name = "shlex"
