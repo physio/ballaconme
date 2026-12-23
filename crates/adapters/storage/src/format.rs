@@ -10,6 +10,7 @@
 //!   "sampling_rate": 10.0,
 //!   "timeline_ns": [0, 100000000, 200000000],
 //!   "reference_dancer": 3,
+//!   "reference_mirroring": "mirrored",
 //!   "candidates": [
 //!     {
 //!       "track_id": 3,
@@ -25,7 +26,9 @@
 //! `timeline_ns` holds every sampled timestamp. Each candidate is a person track, in rank order,
 //! best first; each of its poses names the index of its timestamp in `timeline_ns`, and a sampled
 //! frame without a pose of the track is a gap. `reference_dancer` is the track id the teacher
-//! chose. Each keypoint is `[x, y, confidence]` in normalized image coordinates, in COCO
+//! chose. `reference_mirroring` is how the players copy them, `"mirrored"` or `"as_is"`, as the
+//! teacher chose it; it came after the first files of version 2, so a file without it gets the
+//! default reference mirroring instead of being extracted again. Each keypoint is `[x, y, confidence]` in normalized image coordinates, in COCO
 //! landmark order. Times are whole nanoseconds, so they round-trip exactly. The file holds pose
 //! data only: never frames, pictures or sound.
 //!
@@ -37,8 +40,8 @@ use core::time::Duration;
 
 use body::{Keypoint, Landmark, Pose};
 use choreography::{
-    Cast, ChoreographyStoreError, FrameRate, PersonTrack, Timestamp, TrackId, VideoInfo,
-    VideoSourceId,
+    Cast, ChoreographyStoreError, FrameRate, PersonTrack, ReferenceMirroring, Timestamp, TrackId,
+    VideoInfo, VideoSourceId,
 };
 use serde::{Deserialize, Serialize};
 
@@ -59,7 +62,36 @@ struct CastFile {
     sampling_rate: f64,
     timeline_ns: Vec<u128>,
     reference_dancer: u32,
+    /// Left out by the files written before the teacher could choose it.
+    #[serde(default)]
+    reference_mirroring: Option<MirroringDto>,
     candidates: Vec<TrackDto>,
+}
+
+/// How the players copy the reference dancer.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+enum MirroringDto {
+    AsIs,
+    Mirrored,
+}
+
+impl From<ReferenceMirroring> for MirroringDto {
+    fn from(mirroring: ReferenceMirroring) -> Self {
+        match mirroring {
+            ReferenceMirroring::AsIs => Self::AsIs,
+            ReferenceMirroring::Mirrored => Self::Mirrored,
+        }
+    }
+}
+
+impl From<MirroringDto> for ReferenceMirroring {
+    fn from(mirroring: MirroringDto) -> Self {
+        match mirroring {
+            MirroringDto::AsIs => Self::AsIs,
+            MirroringDto::Mirrored => Self::Mirrored,
+        }
+    }
 }
 
 #[derive(Debug, Serialize, Deserialize)]
@@ -124,6 +156,7 @@ pub fn encode(source: &VideoSourceId, cast: &Cast) -> Result<Vec<u8>, Choreograp
             .map(|timestamp| timestamp.offset().as_nanos())
             .collect(),
         reference_dancer: cast.reference_dancer().value(),
+        reference_mirroring: Some(cast.reference_mirroring().into()),
         candidates,
     };
     serde_json::to_vec(&file).map_err(|error| {
@@ -143,7 +176,8 @@ fn encode_pose(pose: &Pose) -> [KeypointDto; Landmark::COUNT] {
 }
 
 /// The cast stored in `json` for `source`, or `None` when the file belongs to another video
-/// source or was written in an older format.
+/// source or was written in an older format. A file without a reference mirroring gets the
+/// default one.
 ///
 /// # Errors
 ///
@@ -186,7 +220,12 @@ pub fn decode(source: &VideoSourceId, json: &[u8]) -> Result<Option<Cast>, Chore
         candidates,
         TrackId::new(file.reference_dancer),
     )
-    .map(Some)
+    .map(|cast| {
+        let mirroring = file
+            .reference_mirroring
+            .map_or_else(ReferenceMirroring::default, ReferenceMirroring::from);
+        Some(cast.with_reference_mirroring(mirroring))
+    })
     .map_err(corrupted)
 }
 
@@ -286,6 +325,56 @@ mod tests {
     }
 
     #[test]
+    fn round_trips_the_teachers_choice_of_reference_mirroring() {
+        for mirroring in ReferenceMirroring::ALL {
+            let chosen = cast_with_two_candidates().with_reference_mirroring(mirroring);
+            let json = encode(&source(), &chosen).unwrap();
+            let decoded = decode(&source(), &json).unwrap().unwrap();
+            assert_eq!(decoded.reference_mirroring(), mirroring);
+            assert_eq!(decoded, chosen);
+        }
+    }
+
+    #[test]
+    fn writes_each_reference_mirroring_by_name() {
+        let as_is = cast_with_two_candidates().with_reference_mirroring(ReferenceMirroring::AsIs);
+        assert_eq!(encoded_value(&as_is)["reference_mirroring"], json!("as_is"));
+        let mirrored =
+            cast_with_two_candidates().with_reference_mirroring(ReferenceMirroring::Mirrored);
+        assert_eq!(
+            encoded_value(&mirrored)["reference_mirroring"],
+            json!("mirrored")
+        );
+    }
+
+    #[test]
+    fn gives_a_file_written_before_the_reference_mirroring_the_default_one() {
+        let mut value = encoded_value(
+            &cast_with_two_candidates().with_reference_mirroring(ReferenceMirroring::AsIs),
+        );
+        value.as_object_mut().unwrap().remove("reference_mirroring");
+        let decoded = decode_value(&value).unwrap().unwrap();
+        assert_eq!(decoded.reference_mirroring(), ReferenceMirroring::default());
+        assert_eq!(decoded, cast_with_two_candidates());
+
+        let mut value = sample();
+        value["reference_mirroring"] = Value::Null;
+        assert_eq!(
+            decode_value(&value).unwrap().unwrap().reference_mirroring(),
+            ReferenceMirroring::default()
+        );
+    }
+
+    #[test]
+    fn rejects_an_unknown_reference_mirroring() {
+        for mirroring in [json!("sideways"), json!(true), json!("asIs"), json!(1)] {
+            let mut value = sample();
+            value["reference_mirroring"] = mirroring.clone();
+            assert_corrupted(&value, &mirroring.to_string());
+        }
+    }
+
+    #[test]
     fn writes_the_documented_shape() {
         let value = sample();
         assert_eq!(value["format_version"], json!(2));
@@ -294,6 +383,7 @@ mod tests {
         assert_eq!(value["sampling_rate"], json!(10.0));
         assert_eq!(value["timeline_ns"][1], json!(100_000_000));
         assert_eq!(value["reference_dancer"], json!(5));
+        assert_eq!(value["reference_mirroring"], json!("mirrored"));
         assert_eq!(value["candidates"][0]["track_id"], json!(5));
         assert_eq!(value["candidates"][1]["track_id"], json!(2));
         let first = &value["candidates"][0]["poses"][0];
@@ -314,6 +404,7 @@ mod tests {
                 "candidates",
                 "format_version",
                 "reference_dancer",
+                "reference_mirroring",
                 "sampling_rate",
                 "timeline_ns",
                 "video",

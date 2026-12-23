@@ -100,6 +100,24 @@ describe("TauriEngine", () => {
     expect(events).toEqual([roundEventSamples.countdownTick[0]]);
   });
 
+  it("selects the reference mirroring with the request", async () => {
+    const answer = commandSamples.select_reference_mirroring.results[0];
+    const { bindings, invocations } = fakeBindings(async () => answer);
+    const selected = await new TauriEngine(bindings).selectReferenceMirroring({ mirroring: "asIs" });
+    expect(selected).toEqual(answer);
+    expect(invocations).toEqual([
+      { command: "select_reference_mirroring", args: { request: { mirroring: "asIs" } } },
+    ]);
+  });
+
+  it("rejects a refused reference mirroring with the engine's error", async () => {
+    const { bindings } = fakeBindings(() =>
+      Promise.reject({ code: "noChoreography", message: "nothing is prepared" }),
+    );
+    const rejection = new TauriEngine(bindings).selectReferenceMirroring({ mirroring: "mirrored" });
+    await expect(rejection).rejects.toMatchObject({ code: "noChoreography" });
+  });
+
   it("invokes the commands without arguments with an empty object", async () => {
     const { bindings, invocations } = fakeBindings(async ({ command }) =>
       command === "list_cameras" ? [] : null,

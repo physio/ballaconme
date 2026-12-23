@@ -63,6 +63,9 @@ pub enum Dancer {
     /// Swings their arms in every sampled frame, next to a large poster of a person, which is
     /// found in every frame too, reported first.
     WithPoster,
+    /// Sways from side to side with their left arm raised: the whole video is danced, always
+    /// in the same, lopsided pose.
+    LeftArmUp,
 }
 
 /// How the fake camera behaves.
@@ -116,6 +119,8 @@ pub struct FakePorts {
     pub camera: Mutex<CameraScript>,
     /// How many cameras are open.
     pub cameras_open: Arc<AtomicUsize>,
+    /// The pose of the player the camera films.
+    pub player_pose: Mutex<Pose>,
 }
 
 impl FakePorts {
@@ -136,6 +141,7 @@ impl FakePorts {
             cameras: Mutex::new(Ok(vec!["Front camera".into()])),
             camera: Mutex::new(CameraScript::default()),
             cameras_open: Arc::new(AtomicUsize::new(0)),
+            player_pose: Mutex::new(person(false)),
         }
     }
 
@@ -210,7 +216,9 @@ impl EnginePorts for FakePorts {
         if let Some(error) = self.live_models_error.lock().unwrap().clone() {
             return Err(error);
         }
-        Ok(FakeEstimator::Live)
+        Ok(FakeEstimator::Live(
+            self.player_pose.lock().unwrap().clone(),
+        ))
     }
 
     fn camera_names(&self) -> Result<Vec<String>, CameraError> {
@@ -323,6 +331,21 @@ pub fn person(raised: bool) -> Pose {
     })
 }
 
+/// A person standing `shift` right of the centre with their left arm raised high and out to
+/// their side, and the right arm down.
+pub fn left_arm_up(shift: f32) -> Pose {
+    let standing = person(false);
+    Pose::from_fn(|landmark| {
+        let keypoint = standing.keypoint(landmark);
+        let (x, y) = match landmark {
+            Landmark::LeftElbow => (0.4, 0.25),
+            Landmark::LeftWrist => (0.35, 0.05),
+            _ => (keypoint.position().x(), keypoint.position().y()),
+        };
+        Keypoint::from_raw(x + shift, y, 0.9).unwrap()
+    })
+}
+
 /// The fake pose estimator.
 pub enum FakeEstimator {
     /// Finds the reference dancer in each frame of the reference video.
@@ -332,8 +355,8 @@ pub enum FakeEstimator {
         /// The frames estimated so far.
         frames: u64,
     },
-    /// Finds one person standing in front of the camera.
-    Live,
+    /// Finds one person in front of the camera, always in this pose.
+    Live(Pose),
 }
 
 impl PoseEstimator for FakeEstimator {
@@ -346,9 +369,12 @@ impl PoseEstimator for FakeEstimator {
                     Dancer::Still => vec![person(false)],
                     Dancer::Absent => Vec::new(),
                     Dancer::WithPoster => vec![poster(), person(*frames % 2 == 0)],
+                    Dancer::LeftArmUp => {
+                        vec![left_arm_up(if *frames % 2 == 0 { 0.05 } else { -0.05 })]
+                    }
                 })
             }
-            Self::Live => Ok(vec![person(false)]),
+            Self::Live(pose) => Ok(vec![pose.clone()]),
         }
     }
 }

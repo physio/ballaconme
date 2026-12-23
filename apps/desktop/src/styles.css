@@ -301,7 +301,7 @@ button:disabled {
 .field,
 .trim,
 .players,
-.check {
+.mirror {
   width: min(90vw, 50rem);
 }
 
@@ -468,19 +468,78 @@ button:disabled {
   color: var(--muted);
 }
 
-.check {
-  display: flex;
+/* The reference mirroring: a big on/off switch, with what it means for the players. */
+
+.mirror {
+  border: none;
+  margin: 0;
+  padding: 0;
+}
+
+.mirror legend {
+  width: 100%;
+  padding: 0;
+}
+
+.switch {
+  display: inline-flex;
   gap: 0.8rem;
   align-items: center;
-  justify-content: center;
   font-size: clamp(1rem, 2.6vh, 1.6rem);
+  font-weight: 700;
   cursor: pointer;
 }
 
-.check input {
-  width: 1.4em;
-  height: 1.4em;
-  accent-color: var(--accent);
+.switch-input {
+  position: absolute;
+  opacity: 0;
+  pointer-events: none;
+}
+
+.switch-track {
+  position: relative;
+  width: 3.2em;
+  height: 1.7em;
+  border-radius: 999px;
+  background: rgba(255, 255, 255, 0.15);
+  border: 3px solid rgba(255, 255, 255, 0.2);
+  transition: background 0.15s;
+}
+
+.switch-track::after {
+  content: "";
+  position: absolute;
+  top: 0.15em;
+  left: 0.15em;
+  width: 1.15em;
+  height: 1.15em;
+  border-radius: 50%;
+  background: var(--text);
+  transition: transform 0.15s;
+}
+
+.switch-input:checked + .switch-track {
+  border-color: var(--accent);
+  background: rgba(255, 79, 163, 0.45);
+}
+
+.switch-input:checked + .switch-track::after {
+  transform: translateX(1.5em);
+}
+
+.switch-input:focus-visible + .switch-track {
+  outline: 3px solid var(--accent-2);
+  outline-offset: 2px;
+}
+
+.switch-input:disabled + .switch-track {
+  opacity: 0.5;
+}
+
+.mirror .hint {
+  margin: 1vh 0 0;
+  color: var(--muted);
+  font-size: clamp(0.95rem, 2.2vh, 1.3rem);
 }
 
 /* ---------------------------------------------------------------------------------------- */

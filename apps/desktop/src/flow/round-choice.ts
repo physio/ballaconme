@@ -1,5 +1,7 @@
 /**
- * What the teacher chooses on the ready screen, and the `start_round` request it makes.
+ * What the teacher chooses on the ready screen for each round, and the `start_round` request it
+ * makes. The reference mirroring is not here: it belongs to the choreography, and the engine
+ * keeps it (`select_reference_mirroring`).
  */
 
 import { MAX_PLAYERS, type DanceTrim, type StartRoundRequest } from "../ipc/contract";
@@ -14,8 +16,6 @@ export interface RoundChoice {
   readonly trimStart: string;
   /** The dance trim end as typed, or `""`. */
   readonly trimEnd: string;
-  /** Whether players copy the reference like a mirror. */
-  readonly mirrored: boolean;
 }
 
 /** The choices before the teacher changes anything. */
@@ -24,7 +24,6 @@ export const DEFAULT_ROUND_CHOICE: RoundChoice = {
   players: 1,
   trimStart: "",
   trimEnd: "",
-  mirrored: false,
 };
 
 /**
@@ -71,10 +70,7 @@ export function startRoundRequest(choice: RoundChoice): StartRoundRequest | unde
   if (startSecs === undefined || endSecs === undefined) {
     return undefined;
   }
-  const request: StartRoundRequest = {
-    players: playerCount(choice.players),
-    settings: { mirroring: choice.mirrored ? "mirrored" : "asIs" },
-  };
+  const request: StartRoundRequest = { players: playerCount(choice.players) };
   if (choice.cameraIndex !== null) {
     request.cameraIndex = choice.cameraIndex;
   }

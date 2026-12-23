@@ -1,5 +1,5 @@
-//! The cast of a reference video: the person tracks of its candidates, and the reference
-//! dancer chosen among them.
+//! The cast of a reference video: the person tracks of its candidates, the reference dancer
+//! chosen among them, and how the players copy them.
 
 use core::fmt;
 use core::time::Duration;
@@ -7,7 +7,10 @@ use core::time::Duration;
 use body::Pose;
 
 use crate::choreography::ChoreographyBuilder;
-use crate::{Choreography, ChoreographyError, FrameRate, PoseSample, Timestamp, VideoInfo};
+use crate::{
+    Choreography, ChoreographyError, FrameRate, PoseSample, ReferenceMirroring, Timestamp,
+    VideoInfo,
+};
 
 /// Identifies a person track within the cast of one reference video.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, PartialOrd, Ord)]
@@ -178,11 +181,13 @@ impl PersonTrack {
 }
 
 /// The cast of a reference video: the person tracks of the candidates, ranked best first, the
-/// timeline of sampled timestamps they lie on, and the reference dancer chosen among them.
+/// timeline of sampled timestamps they lie on, the reference dancer chosen among them, and the
+/// reference mirroring.
 ///
 /// It is what choreography extraction produces and what the choreography store keeps, so that
-/// choosing another reference dancer never needs the video again. The choreography is derived
-/// from the reference dancer's track.
+/// choosing another reference dancer never needs the video again, and the teacher's choices
+/// hold for every round of the video. The choreography is derived from the reference dancer's
+/// track.
 ///
 /// Invariants, checked on construction:
 /// - timestamps strictly increase and lie within the video duration;
@@ -196,11 +201,13 @@ pub struct Cast {
     timeline: Vec<Timestamp>,
     candidates: Vec<PersonTrack>,
     reference_dancer: TrackId,
+    reference_mirroring: ReferenceMirroring,
 }
 
 impl Cast {
     /// The cast of `video`, sampled at `sampling_rate` at the timestamps of `timeline`, with
-    /// `candidates` ranked best first. The best candidate is the reference dancer.
+    /// `candidates` ranked best first. The best candidate is the reference dancer, and the
+    /// reference mirroring is the default one.
     ///
     /// # Errors
     ///
@@ -265,6 +272,7 @@ impl Cast {
             timeline,
             candidates,
             reference_dancer,
+            reference_mirroring: ReferenceMirroring::default(),
         };
         cast.choose_reference_dancer(reference_dancer)?;
         Ok(cast)
@@ -324,6 +332,27 @@ impl Cast {
         }
         self.reference_dancer = id;
         Ok(())
+    }
+
+    /// The same cast with `reference_mirroring`, as the teacher chose it.
+    #[must_use]
+    pub fn with_reference_mirroring(self, reference_mirroring: ReferenceMirroring) -> Self {
+        Self {
+            reference_mirroring,
+            ..self
+        }
+    }
+
+    /// Whether the players copy the reference dancer as they are or like a mirror.
+    #[must_use]
+    pub const fn reference_mirroring(&self) -> ReferenceMirroring {
+        self.reference_mirroring
+    }
+
+    /// Chooses how the players copy the reference dancer. Any reference mirroring may be
+    /// chosen; the reference dancer and the choreography stay as they are.
+    pub const fn choose_reference_mirroring(&mut self, reference_mirroring: ReferenceMirroring) {
+        self.reference_mirroring = reference_mirroring;
     }
 
     /// The choreography of the reference dancer: a pose sample at every sampled timestamp,
@@ -439,6 +468,53 @@ mod tests {
             ),
             Err(CastError::UnknownCandidate(TrackId::new(4)))
         );
+    }
+
+    #[test]
+    fn mirrors_a_new_cast_by_default() {
+        let cast = cast(vec![track(0, &[0], 0.5)]).unwrap();
+        assert_eq!(cast.reference_mirroring(), ReferenceMirroring::Mirrored);
+        let restored = Cast::with_reference_dancer(
+            video_of_secs(1),
+            rate(10.0),
+            timeline(10),
+            vec![track(0, &[0], 0.5)],
+            TrackId::new(0),
+        )
+        .unwrap();
+        assert_eq!(restored.reference_mirroring(), ReferenceMirroring::Mirrored);
+    }
+
+    #[test]
+    fn lets_the_teacher_switch_the_reference_mirroring_back_and_forth() {
+        let mut cast = cast(vec![track(0, &[0, 1], 0.5), track(1, &[2], 1.0)]).unwrap();
+        let choreography = cast.choreography();
+        cast.choose_reference_mirroring(ReferenceMirroring::AsIs);
+        assert_eq!(cast.reference_mirroring(), ReferenceMirroring::AsIs);
+        assert_eq!(
+            cast.choreography(),
+            choreography,
+            "the poses are kept as they are"
+        );
+        assert_eq!(cast.reference_dancer(), TrackId::new(0));
+        cast.choose_reference_mirroring(ReferenceMirroring::AsIs);
+        assert_eq!(cast.reference_mirroring(), ReferenceMirroring::AsIs);
+        cast.choose_reference_mirroring(ReferenceMirroring::Mirrored);
+        assert_eq!(cast.reference_mirroring(), ReferenceMirroring::Mirrored);
+    }
+
+    #[test]
+    fn keeps_the_reference_mirroring_when_another_reference_dancer_is_chosen() {
+        let mut cast = cast(vec![track(0, &[0], 0.5), track(1, &[1], 1.0)])
+            .unwrap()
+            .with_reference_mirroring(ReferenceMirroring::AsIs);
+        cast.choose_reference_dancer(TrackId::new(1)).unwrap();
+        assert_eq!(cast.reference_mirroring(), ReferenceMirroring::AsIs);
+        assert_eq!(
+            cast.choose_reference_dancer(TrackId::new(9)),
+            Err(CastError::UnknownCandidate(TrackId::new(9)))
+        );
+        assert_eq!(cast.reference_mirroring(), ReferenceMirroring::AsIs);
     }
 
     #[test]

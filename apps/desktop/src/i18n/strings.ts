@@ -67,7 +67,11 @@ export interface Strings {
   readonly camerasLoading: string;
   readonly noCamera: string;
   readonly reloadCameras: string;
-  readonly mirroredLabel: string;
+  readonly mirrorLegend: string;
+  readonly mirrorOn: string;
+  readonly mirrorOff: string;
+  readonly mirrorOnHint: string;
+  readonly mirrorOffHint: string;
   readonly playersLegend: string;
   readonly playerCount: (count: number) => string;
   readonly playersHint: string;
@@ -139,7 +143,13 @@ const italian: Strings = {
   camerasLoading: "Cerco le webcam…",
   noCamera: "Nessuna webcam trovata: collegane una e cerca di nuovo.",
   reloadCameras: "Cerca di nuovo",
-  mirroredLabel: "A specchio: chi balla copia il video come davanti a uno specchio",
+  mirrorLegend: "Specchio",
+  mirrorOn: "Acceso",
+  mirrorOff: "Spento",
+  mirrorOnHint:
+    "Copiate il video come davanti a uno specchio: se chi balla alza il braccio sinistro, voi alzate il destro. Va bene per quasi tutti i video dei giochi di ballo.",
+  mirrorOffHint:
+    "Usate lo stesso braccio di chi balla: se alza il sinistro, alzate il sinistro anche voi. Per i tutorial che lo chiedono.",
   playersLegend: "Quanti giocatori?",
   playerCount: (count) => (count === 1 ? "1 giocatore" : `${count} giocatori`),
   playersHint:
@@ -241,7 +251,13 @@ const english: Strings = {
   camerasLoading: "Looking for webcams…",
   noCamera: "No webcam found: plug one in and look again.",
   reloadCameras: "Look again",
-  mirroredLabel: "Mirror: dancers copy the video as if in front of a mirror",
+  mirrorLegend: "Mirror",
+  mirrorOn: "On",
+  mirrorOff: "Off",
+  mirrorOnHint:
+    "Copy the video as if in front of a mirror: when the dancer raises their left arm, you raise your right. Best for almost every dance-game video.",
+  mirrorOffHint:
+    "Use the same arm as the dancer: when they raise their left arm, you raise your left too. For tutorials that ask for it.",
   playersLegend: "How many players?",
   playerCount: (count) => (count === 1 ? "1 player" : `${count} players`),
   playersHint:

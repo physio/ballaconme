@@ -124,6 +124,7 @@ export class AppView {
           {
             start: (choice) => void flow.startRound(choice),
             selectReferenceDancer: (trackId) => void flow.selectReferenceDancer(trackId),
+            selectReferenceMirroring: (mirroring) => void flow.selectReferenceMirroring(mirroring),
             reloadCameras: () => void flow.reloadCameras(),
             newVideo: () => void flow.newVideo(),
           },

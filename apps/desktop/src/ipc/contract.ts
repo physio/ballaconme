@@ -67,14 +67,22 @@ export interface SelectReferenceDancerRequest {
   trackId: number;
 }
 
+/**
+ * Whether players copy the reference dancer as they are (`asIs`: their right is your right) or
+ * like a mirror (`mirrored`: you move the arm you see on your side of the screen).
+ */
+export type Mirroring = "asIs" | "mirrored";
+
+/** `select_reference_mirroring`: how the teacher wants the players to copy the reference dancer. */
+export interface SelectReferenceMirroringRequest {
+  mirroring: Mirroring;
+}
+
 /** The start and end of dancing as the teacher sets them, in seconds. Both optional. */
 export interface DanceTrim {
   startSecs?: number;
   endSecs?: number;
 }
-
-/** Whether players copy the reference as it is or like a mirror. */
-export type Mirroring = "asIs" | "mirrored";
 
 /** The round settings that differ from the engine's defaults. */
 export interface RoundSettings {
@@ -82,10 +90,8 @@ export interface RoundSettings {
   countdownSecs?: number;
   /** From 0.1 to 5 s; 1 s by default. */
   moveLengthSecs?: number;
-  /** From 0 to 2 s; 0.5 s by default. */
+  /** From 0 to 2 s; 0.5 s by default. The reference mirroring is the choreography's. */
   lagToleranceSecs?: number;
-  /** `asIs` by default. */
-  mirroring?: Mirroring;
 }
 
 /** The most players a round can have. */
@@ -157,6 +163,8 @@ export interface PreparedChoreography {
   candidates: Candidate[];
   /** The `trackId` of the reference dancer: the proposed one, or the teacher's last choice. */
   referenceDancer: number;
+  /** How players copy the reference dancer: `mirrored`, unless the teacher chose otherwise before. */
+  mirroring: Mirroring;
   /** Choreography store failures that were worked around, in English. Informational. */
   storeProblems: string[];
 }
@@ -166,6 +174,13 @@ export interface ReferenceDancerSelected {
   referenceDancer: number;
   /** Detected for the new reference dancer, before any dance trim. May be empty. */
   danceSegments: DanceSegment[];
+  /** Choreography store failures met while remembering the choice, in English. Informational. */
+  storeProblems: string[];
+}
+
+/** `select_reference_mirroring`: every round of the prepared choreography uses this mirroring. */
+export interface ReferenceMirroringSelected {
+  mirroring: Mirroring;
   /** Choreography store failures met while remembering the choice, in English. Informational. */
   storeProblems: string[];
 }
@@ -303,6 +318,10 @@ export interface Commands {
     args: { request: SelectReferenceDancerRequest };
     result: ReferenceDancerSelected;
   };
+  select_reference_mirroring: {
+    args: { request: SelectReferenceMirroringRequest };
+    result: ReferenceMirroringSelected;
+  };
   discard_choreography: { args: Record<string, never>; result: null };
   list_cameras: { args: Record<string, never>; result: CameraInfo[] };
   start_round: { args: { request: StartRoundRequest }; result: RoundStarted };
@@ -324,6 +343,7 @@ export const COMMAND_NAMES = [
   "prepare_choreography",
   "cancel_preparation",
   "select_reference_dancer",
+  "select_reference_mirroring",
   "discard_choreography",
   "list_cameras",
   "start_round",

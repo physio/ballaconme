@@ -1,19 +1,9 @@
 //! Comparing a player's pose with the reference pose.
 
 use body::{Angle, Confidence, Joint, JointAngles, Landmark, Limb, Pose};
+use choreography::ReferenceMirroring;
 
 use crate::{MismatchAngle, PoseSimilarity, SimilarityWeights};
-
-/// Whether the reference is mirrored before comparing, because players copy it like a mirror.
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Default)]
-pub enum ReferenceMirroring {
-    /// The players copy the reference as it is: its left side matches the players' left side.
-    #[default]
-    AsIs,
-    /// The players copy the reference like a mirror: its left side matches the players'
-    /// right side.
-    Mirrored,
-}
 
 /// Measures the pose similarity between a reference pose and a player's pose.
 ///
@@ -561,11 +551,6 @@ mod tests {
                 }
             }
         }
-    }
-
-    #[test]
-    fn does_not_mirror_by_default() {
-        assert_eq!(ReferenceMirroring::default(), ReferenceMirroring::AsIs);
     }
 
     #[test]

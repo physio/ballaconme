@@ -153,4 +153,15 @@ describe("DemoEngine", () => {
     await expect(engine.discardChoreography()).resolves.toBeUndefined();
     await expect(engine.cancelPreparation()).resolves.toBeUndefined();
   });
+
+  it("takes any reference mirroring the teacher chooses", async () => {
+    const engine = new DemoEngine(() => 0, new ManualTimers());
+    await expect(engine.selectReferenceMirroring({ mirroring: "asIs" })).resolves.toEqual({
+      mirroring: "asIs",
+      storeProblems: [],
+    });
+    await expect(engine.selectReferenceMirroring({ mirroring: "mirrored" })).resolves.toMatchObject({
+      mirroring: "mirrored",
+    });
+  });
 });

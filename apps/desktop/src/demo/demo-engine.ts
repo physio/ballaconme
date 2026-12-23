@@ -14,10 +14,12 @@ import type {
   PrepareChoreographyRequest,
   PreparedChoreography,
   ReferenceDancerSelected,
+  ReferenceMirroringSelected,
   RoundEvent,
   RoundStarted,
   Scorecard,
   SelectReferenceDancerRequest,
+  SelectReferenceMirroringRequest,
   StartRoundRequest,
 } from "../ipc/contract";
 import { commandSamples, roundEventSamples } from "../ipc/contract.fixtures";
@@ -147,6 +149,12 @@ export class DemoEngine implements Engine {
   selectReferenceDancer(request: SelectReferenceDancerRequest): Promise<ReferenceDancerSelected> {
     const sample = structuredClone(commandSamples.select_reference_dancer.results[0]!);
     return Promise.resolve({ ...sample, referenceDancer: request.trackId });
+  }
+
+  selectReferenceMirroring(
+    request: SelectReferenceMirroringRequest,
+  ): Promise<ReferenceMirroringSelected> {
+    return Promise.resolve({ mirroring: request.mirroring, storeProblems: [] });
   }
 
   discardChoreography(): Promise<void> {

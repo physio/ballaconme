@@ -4,7 +4,14 @@
  * actions, and the `<video>` element is behind the `VideoPort`.
  */
 
-import type { CameraInfo, PreparationProgress, PreparedChoreography, RoundEvent, RoundStarted } from "../ipc/contract";
+import type {
+  CameraInfo,
+  Mirroring,
+  PreparationProgress,
+  PreparedChoreography,
+  RoundEvent,
+  RoundStarted,
+} from "../ipc/contract";
 import { EngineError, videoSource, type Engine } from "../ipc/engine";
 import type { Random } from "../feedback/emoji";
 import type { UiErrorCode } from "../i18n/strings";
@@ -57,6 +64,8 @@ export type Screen =
       readonly camerasLoading: boolean;
       /** The track id of the candidate being made the reference dancer, or `null`. */
       readonly selecting: number | null;
+      /** The reference mirroring being chosen, until the engine has it, or `null`. */
+      readonly savingMirroring: Mirroring | null;
       readonly error: UiErrorCode | null;
       /** Whether the last round was stopped before its end. */
       readonly stopped: boolean;
@@ -177,6 +186,7 @@ export class AppFlow {
         setup: { prepared, cameras: null, choice: DEFAULT_ROUND_CHOICE },
         camerasLoading: true,
         selecting: null,
+        savingMirroring: null,
         error: null,
         stopped: false,
       });
@@ -242,7 +252,7 @@ export class AppFlow {
    * segments shown follow the new reference dancer.
    */
   async selectReferenceDancer(trackId: number): Promise<void> {
-    if (this.current.name !== "ready" || this.current.selecting !== null) {
+    if (this.current.name !== "ready" || this.isChoosing(this.current)) {
       return;
     }
     const { prepared } = this.current.setup;
@@ -283,13 +293,53 @@ export class AppFlow {
     }
   }
 
+  /** Whether the ready screen waits for the engine to take a choice of the teacher. */
+  private isChoosing(screen: Extract<Screen, { name: "ready" }>): boolean {
+    return screen.selecting !== null || screen.savingMirroring !== null;
+  }
+
+  /**
+   * Chooses how the players copy the reference dancer, from the ready screen: for every round
+   * of the video, and the next time it is prepared.
+   */
+  async selectReferenceMirroring(mirroring: Mirroring): Promise<void> {
+    if (this.current.name !== "ready" || this.isChoosing(this.current)) {
+      return;
+    }
+    if (this.current.setup.prepared.mirroring === mirroring) {
+      return;
+    }
+    const generation = this.generation;
+    this.show({ ...this.current, savingMirroring: mirroring, error: null, stopped: false });
+    try {
+      const selected = await this.engine.selectReferenceMirroring({ mirroring });
+      if (generation !== this.generation || this.current.name !== "ready") {
+        return;
+      }
+      if (selected.storeProblems.length > 0) {
+        this.log("choreography store problems", selected.storeProblems);
+      }
+      const { setup } = this.current;
+      this.show({
+        ...this.current,
+        setup: { ...setup, prepared: { ...setup.prepared, mirroring: selected.mirroring } },
+        savingMirroring: null,
+      });
+    } catch (reason) {
+      if (generation !== this.generation || this.current.name !== "ready") {
+        return;
+      }
+      this.show({ ...this.current, savingMirroring: null, error: errorCode(reason) });
+    }
+  }
+
   /** Starts a round with `choice`, from the ready or results screen. */
   async startRound(choice: RoundChoice): Promise<void> {
     const from = this.current;
     if (from.name !== "ready" && from.name !== "results") {
       return;
     }
-    if (from.name === "ready" && from.selecting !== null) {
+    if (from.name === "ready" && this.isChoosing(from)) {
       return;
     }
     const setup: Setup = { ...from.setup, choice };
@@ -300,6 +350,7 @@ export class AppFlow {
         setup,
         camerasLoading: false,
         selecting: null,
+        savingMirroring: null,
         error: "trimText",
         stopped: false,
       });
@@ -333,6 +384,7 @@ export class AppFlow {
         setup,
         camerasLoading: false,
         selecting: null,
+        savingMirroring: null,
         error: errorCode(reason),
         stopped: false,
       });
@@ -363,6 +415,7 @@ export class AppFlow {
           setup: screen.setup,
           camerasLoading: false,
           selecting: null,
+          savingMirroring: null,
           error: null,
           stopped: true,
         });
@@ -433,6 +486,7 @@ export class AppFlow {
         setup: this.current.setup,
         camerasLoading: false,
         selecting: null,
+        savingMirroring: null,
         error: errorCode(reason),
         stopped: true,
       });
@@ -454,6 +508,7 @@ export class AppFlow {
         setup: this.current.setup,
         camerasLoading: false,
         selecting: null,
+        savingMirroring: null,
         error: null,
         stopped: false,
       });

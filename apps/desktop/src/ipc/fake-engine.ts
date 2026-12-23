@@ -16,10 +16,12 @@ import type {
   PrepareChoreographyRequest,
   PreparedChoreography,
   ReferenceDancerSelected,
+  ReferenceMirroringSelected,
   RoundEvent,
   RoundStarted,
   Scorecard,
   SelectReferenceDancerRequest,
+  SelectReferenceMirroringRequest,
   StartRoundRequest,
 } from "./contract";
 import { EngineError, type Engine } from "./engine";
@@ -29,6 +31,7 @@ export type EngineCall =
   | { command: "prepare_choreography"; request: PrepareChoreographyRequest }
   | { command: "cancel_preparation" }
   | { command: "select_reference_dancer"; request: SelectReferenceDancerRequest }
+  | { command: "select_reference_mirroring"; request: SelectReferenceMirroringRequest }
   | { command: "discard_choreography" }
   | { command: "list_cameras" }
   | { command: "start_round"; request: StartRoundRequest }
@@ -76,7 +79,14 @@ export class FakeEngine implements Engine {
    * dancer. It resolves at once unless `holdSelections` is set.
    */
   referenceDancerSelected: ReferenceDancerSelected = sampleReferenceDancerSelected();
-  /** Whether selections wait for `finishSelection`. */
+  /**
+   * What `selectReferenceMirroring` answers, with the requested mirroring. It resolves at once
+   * unless `holdSelections` is set.
+   */
+  referenceMirroringSelected: ReferenceMirroringSelected = sample(
+    commandSamples.select_reference_mirroring.results[0],
+  );
+  /** Whether selections of the reference dancer or mirroring wait for `finishSelection`. */
   holdSelections = false;
   private heldSelection: (() => void) | undefined;
 
@@ -174,6 +184,23 @@ export class FakeEngine implements Engine {
       return Promise.reject(failure);
     }
     const answer = { ...structuredClone(this.referenceDancerSelected), referenceDancer: request.trackId };
+    if (!this.holdSelections) {
+      return Promise.resolve(answer);
+    }
+    return new Promise((resolve) => {
+      this.heldSelection = () => resolve(answer);
+    });
+  }
+
+  selectReferenceMirroring(
+    request: SelectReferenceMirroringRequest,
+  ): Promise<ReferenceMirroringSelected> {
+    this.calls.push({ command: "select_reference_mirroring", request });
+    const failure = this.takeFailure("select_reference_mirroring");
+    if (failure) {
+      return Promise.reject(failure);
+    }
+    const answer = { ...structuredClone(this.referenceMirroringSelected), mirroring: request.mirroring };
     if (!this.holdSelections) {
       return Promise.resolve(answer);
     }

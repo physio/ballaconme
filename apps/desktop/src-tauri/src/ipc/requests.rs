@@ -6,8 +6,8 @@
 
 use core::time::Duration;
 
-use choreography::{DanceTrim, MoveLength, Timestamp, TrackId, VideoUrl};
-use scoring::{LagTolerance, MoveJudge, ReferenceMirroring};
+use choreography::{DanceTrim, MoveLength, ReferenceMirroring, Timestamp, TrackId, VideoUrl};
+use scoring::{LagTolerance, MoveJudge};
 use serde::{Deserialize, Serialize};
 use session::{CountdownDuration, PlayerCount, RoundSettings};
 
@@ -48,6 +48,22 @@ impl SelectReferenceDancerRequest {
     }
 }
 
+/// `select_reference_mirroring`: how the teacher wants the players to copy the reference dancer.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+pub struct SelectReferenceMirroringRequest {
+    /// The reference mirroring of the prepared choreography from now on.
+    pub mirroring: MirroringDto,
+}
+
+impl SelectReferenceMirroringRequest {
+    /// The chosen reference mirroring.
+    #[must_use]
+    pub fn reference_mirroring(self) -> ReferenceMirroring {
+        self.mirroring.into()
+    }
+}
+
 /// The dance trim the teacher set, in seconds from the start of the video. Both ends are
 /// optional.
 #[derive(Debug, Clone, Copy, PartialEq, Default, Serialize, Deserialize)]
@@ -83,7 +99,7 @@ impl DanceTrimRequest {
     }
 }
 
-/// Whether the players copy the reference as it is or like a mirror.
+/// Whether the players copy the reference dancer as they are or like a mirror.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub enum MirroringDto {
@@ -124,9 +140,6 @@ pub struct RoundSettingsRequest {
     /// The lag tolerance, from 0 to 2 s.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub lag_tolerance_secs: Option<f64>,
-    /// The reference mirroring.
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub mirroring: Option<MirroringDto>,
 }
 
 impl RoundSettingsRequest {
@@ -153,9 +166,6 @@ impl RoundSettingsRequest {
                 LagTolerance::new(duration("lag tolerance", seconds)?).map_err(invalid_settings)?;
             let judge = MoveJudge::new(lag_tolerance, settings.judge().thresholds());
             settings = settings.with_judge(judge);
-        }
-        if let Some(mirroring) = self.mirroring {
-            settings = settings.with_mirroring(mirroring.into());
         }
         Ok(settings)
     }
@@ -381,7 +391,6 @@ mod tests {
             countdown_secs: Some(5.0),
             move_length_secs: Some(0.5),
             lag_tolerance_secs: Some(0.25),
-            mirroring: Some(MirroringDto::Mirrored),
         };
         let settings = request.apply_to(base_settings()).unwrap();
         assert_eq!(settings.countdown().duration(), Duration::from_secs(5));
@@ -397,7 +406,7 @@ mod tests {
             settings.judge().thresholds(),
             base_settings().judge().thresholds()
         );
-        assert_eq!(settings.mirroring(), ReferenceMirroring::Mirrored);
+        assert_eq!(settings.mirroring(), base_settings().mirroring());
     }
 
     #[test]
@@ -406,7 +415,6 @@ mod tests {
             countdown_secs: Some(0.0),
             move_length_secs: Some(5.0),
             lag_tolerance_secs: Some(2.0),
-            mirroring: None,
         };
         let settings = request.apply_to(base_settings()).unwrap();
         assert_eq!(settings.countdown(), CountdownDuration::NONE);
@@ -445,7 +453,7 @@ mod tests {
 
     #[test]
     fn maps_mirroring_both_ways() {
-        for mirroring in [ReferenceMirroring::AsIs, ReferenceMirroring::Mirrored] {
+        for mirroring in ReferenceMirroring::ALL {
             assert_eq!(
                 ReferenceMirroring::from(MirroringDto::from(mirroring)),
                 mirroring
@@ -455,6 +463,46 @@ mod tests {
             serde_json::to_value(MirroringDto::AsIs).unwrap(),
             json!("asIs")
         );
+        assert_eq!(
+            serde_json::to_value(MirroringDto::Mirrored).unwrap(),
+            json!("mirrored")
+        );
+    }
+
+    #[test]
+    fn reads_the_reference_mirroring_the_teacher_chose() {
+        for (wire, mirroring) in [
+            ("asIs", ReferenceMirroring::AsIs),
+            ("mirrored", ReferenceMirroring::Mirrored),
+        ] {
+            let request: SelectReferenceMirroringRequest =
+                serde_json::from_value(json!({ "mirroring": wire })).unwrap();
+            assert_eq!(request.reference_mirroring(), mirroring);
+        }
+    }
+
+    #[test]
+    fn rejects_an_unknown_or_missing_reference_mirroring() {
+        for value in [
+            json!({}),
+            json!({ "mirroring": "sideways" }),
+            json!({ "mirroring": "as_is" }),
+            json!({ "mirroring": true }),
+            json!({ "mirroring": "mirrored", "extra": 1 }),
+        ] {
+            assert!(
+                serde_json::from_value::<SelectReferenceMirroringRequest>(value.clone()).is_err(),
+                "{value}"
+            );
+        }
+    }
+
+    #[test]
+    fn no_longer_takes_the_mirroring_with_the_round_settings() {
+        let request = serde_json::from_value::<StartRoundRequest>(json!({
+            "settings": { "mirroring": "mirrored" }
+        }));
+        assert!(request.is_err(), "it belongs to the choreography now");
     }
 
     #[test]
