@@ -1,6 +1,12 @@
 import { describe, expect, it } from "vitest";
 
-import { DEFAULT_ROUND_CHOICE, parseTime, startRoundRequest } from "./round-choice";
+import {
+  DEFAULT_ROUND_CHOICE,
+  PLAYER_COUNTS,
+  parseTime,
+  playerCount,
+  startRoundRequest,
+} from "./round-choice";
 
 describe("parseTime", () => {
   it("reads seconds, minutes and hours", () => {
@@ -34,14 +40,24 @@ describe("parseTime", () => {
 
 describe("startRoundRequest", () => {
   it("leaves the camera and trim to the engine when nothing is chosen", () => {
-    expect(startRoundRequest(DEFAULT_ROUND_CHOICE)).toEqual({ settings: { mirroring: "asIs" } });
+    expect(startRoundRequest(DEFAULT_ROUND_CHOICE)).toEqual({
+      players: 1,
+      settings: { mirroring: "asIs" },
+    });
   });
 
   it("asks for the chosen camera, trim and mirroring", () => {
     expect(
-      startRoundRequest({ cameraIndex: 1, trimStart: "0:05", trimEnd: "2:00", mirrored: true }),
+      startRoundRequest({
+        cameraIndex: 1,
+        players: 3,
+        trimStart: "0:05",
+        trimEnd: "2:00",
+        mirrored: true,
+      }),
     ).toEqual({
       cameraIndex: 1,
+      players: 3,
       trim: { startSecs: 5, endSecs: 120 },
       settings: { mirroring: "mirrored" },
     });
@@ -57,7 +73,36 @@ describe("startRoundRequest", () => {
     expect(startRoundRequest({ ...DEFAULT_ROUND_CHOICE, trimEnd: "1:99" })).toBeUndefined();
   });
 
+  it("asks for one to four players", () => {
+    for (const players of [1, 2, 3, 4]) {
+      expect(startRoundRequest({ ...DEFAULT_ROUND_CHOICE, players })?.players).toBe(players);
+    }
+  });
+
+  it("falls back to one player for a number of players the engine would refuse", () => {
+    for (const players of [0, 5, -1, 2.5, Number.NaN]) {
+      expect(startRoundRequest({ ...DEFAULT_ROUND_CHOICE, players })?.players, String(players)).toBe(1);
+    }
+  });
+
   it("keeps camera 0 as an explicit choice", () => {
     expect(startRoundRequest({ ...DEFAULT_ROUND_CHOICE, cameraIndex: 0 })?.cameraIndex).toBe(0);
+  });
+});
+
+describe("playerCount", () => {
+  it("offers one to four players", () => {
+    expect(PLAYER_COUNTS).toEqual([1, 2, 3, 4]);
+  });
+
+  it("keeps a whole number of players from one to four", () => {
+    expect(playerCount(1)).toBe(1);
+    expect(playerCount(4)).toBe(4);
+  });
+
+  it("makes anything else one player", () => {
+    expect(playerCount(0)).toBe(1);
+    expect(playerCount(5)).toBe(1);
+    expect(playerCount(Number.POSITIVE_INFINITY)).toBe(1);
   });
 });

@@ -1,6 +1,6 @@
 //! The poses found in one camera frame.
 
-use body::{MostProminentPerson, Pose};
+use body::Pose;
 use choreography::Timestamp;
 use scoring::PlayerPose;
 
@@ -9,8 +9,9 @@ use crate::MonotonicInstant;
 /// The poses the pose estimator found in one camera frame, with its capture instant and, when
 /// it falls inside the playback span, the timestamp of the reference video at that instant.
 ///
-/// They are not yet assigned to players. Without a timestamp they can still be drawn, for
-/// example while the players take their places, but never scored.
+/// They are not yet assigned to players: [`PlayerZones`](crate::PlayerZones) does that. Without
+/// a timestamp they can still be drawn, for example while the players take their places, but
+/// never scored.
 #[derive(Debug, Clone, PartialEq)]
 pub struct LivePoses {
     captured_at: MonotonicInstant,
@@ -60,14 +61,6 @@ impl LivePoses {
         self.poses
     }
 
-    /// Player assignment for a round of one player: the index, in [`poses`](Self::poses), of
-    /// the person who is the player, the most prominent person under `rule`. `None` when
-    /// nobody in view can be the player. Everyone else in view is no player.
-    #[must_use]
-    pub fn assign_one_player(&self, rule: MostProminentPerson) -> Option<usize> {
-        rule.most_prominent(&self.poses)
-    }
-
     /// The player pose of the person at `person`, which can be scored, or `None` when the
     /// frame was captured outside the playback span or there is no such person.
     #[must_use]
@@ -89,21 +82,13 @@ mod tests {
         Pose::from_fn(|_| keypoint)
     }
 
-    /// A person standing at `x`, `height` tall, every keypoint at `confidence`.
-    fn person(x: f32, height: f32, confidence: f32) -> Pose {
+    /// A pose whose keypoints all differ.
+    fn spread_pose() -> Pose {
         Pose::from_fn(|landmark| {
             #[expect(clippy::cast_precision_loss, reason = "a landmark index is below 17")]
-            let share = landmark.index() as f32 / 16.0;
-            let side = if landmark.index() % 2 == 0 { 0.2 } else { -0.2 };
-            Keypoint::new(
-                Position::new(x + side * height, share * height).unwrap(),
-                Confidence::new(confidence).unwrap(),
-            )
+            let x = landmark.index() as f32 / 20.0;
+            Keypoint::from_raw(x, 0.5, 0.9).unwrap()
         })
-    }
-
-    fn rule() -> MostProminentPerson {
-        MostProminentPerson::new(Confidence::new(0.3).unwrap())
     }
 
     #[test]
@@ -137,33 +122,15 @@ mod tests {
     }
 
     #[test]
-    fn assigns_the_most_prominent_person_to_the_player() {
-        let live = LivePoses::new(
-            MonotonicInstant::START,
-            None,
-            vec![person(0.2, 0.3, 0.9), person(0.8, 0.9, 0.9)],
-        );
-        assert_eq!(live.assign_one_player(rule()), Some(1));
-    }
-
-    #[test]
-    fn assigns_nobody_when_nobody_is_reliable_or_in_view() {
-        let faint = LivePoses::new(MonotonicInstant::START, None, vec![person(0.5, 1.0, 0.1)]);
-        assert_eq!(faint.assign_one_player(rule()), None);
-        let empty = LivePoses::new(MonotonicInstant::START, None, Vec::new());
-        assert_eq!(empty.assign_one_player(rule()), None);
-    }
-
-    #[test]
     fn gives_the_player_pose_with_the_frame_timestamp() {
         let live = LivePoses::new(
             MonotonicInstant::from_millis(900),
             Some(Timestamp::from_millis(2_500)),
-            vec![pose(), person(0.5, 0.8, 0.9)],
+            vec![pose(), spread_pose()],
         );
         let player = live.player_pose(1).unwrap();
         assert_eq!(player.timestamp(), Timestamp::from_millis(2_500));
-        assert_eq!(*player.pose(), person(0.5, 0.8, 0.9));
+        assert_eq!(*player.pose(), spread_pose());
     }
 
     #[test]

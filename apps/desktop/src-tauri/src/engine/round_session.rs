@@ -9,14 +9,10 @@
 use core::time::Duration;
 use std::sync::Arc;
 
-use body::MostProminentPerson;
 use media::{LiveEvent, SharedPlaybackClock};
-use session::{LivePoses, MonotonicInstant, Round, RoundEvent, RoundPhase};
+use session::{LivePoses, MonotonicInstant, PlayerZones, Round, RoundEvent, RoundPhase};
 
 use crate::ipc::{EventSink, IpcError, PersonDto, PlaybackReport, RoundEventDto};
-
-/// The index of the round's one player.
-const PLAYER: u8 = 0;
 
 /// How the camera is doing, as last told to the UI.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -35,7 +31,7 @@ pub struct RoundSession {
     round: Round,
     clock: SharedPlaybackClock,
     events: Arc<dyn EventSink<RoundEventDto>>,
-    assignment: MostProminentPerson,
+    zones: PlayerZones,
     live_poses_interval: Duration,
     last_live_poses: Option<MonotonicInstant>,
     camera: CameraState,
@@ -44,20 +40,22 @@ pub struct RoundSession {
 
 impl RoundSession {
     /// The session of `round`, whose live poses are stamped by `clock`, sending its events to
-    /// `events`. The most prominent person under `assignment` is the player, and live poses
-    /// are sent at most once per `live_poses_interval` of capture time.
+    /// `events`. The people in view are assigned to the players by `zones`, which must have as
+    /// many players as the round, and live poses are sent at most once per
+    /// `live_poses_interval` of capture time.
     pub fn new(
         round: Round,
         clock: SharedPlaybackClock,
         events: Arc<dyn EventSink<RoundEventDto>>,
-        assignment: MostProminentPerson,
+        zones: PlayerZones,
         live_poses_interval: Duration,
     ) -> Self {
+        debug_assert_eq!(round.players(), zones.players());
         Self {
             round,
             clock,
             events,
-            assignment,
+            zones,
             live_poses_interval,
             last_live_poses: None,
             camera: CameraState::Filming,
@@ -166,8 +164,9 @@ impl RoundSession {
         self.end();
     }
 
-    /// Feeds the player's pose to the round, and sends the live poses unless one was sent
-    /// less than the live poses interval before.
+    /// Assigns the people in view to the players, feeds each player's pose to the round, and
+    /// sends the live poses, each person marked with their player, unless some were sent less
+    /// than the live poses interval before.
     fn live_poses(&mut self, live: &LivePoses) {
         if self.over || self.camera == CameraState::Failed {
             return;
@@ -176,9 +175,11 @@ impl RoundSession {
             self.camera = CameraState::Filming;
             self.send(RoundEventDto::CameraRecovered);
         }
-        let player = live.assign_one_player(self.assignment);
-        if let Some(pose) = player.and_then(|person| live.player_pose(person)) {
-            self.round.add_player_pose(pose);
+        let assignment = self.zones.assign(live.poses());
+        for (player, person) in assignment.assigned() {
+            if let Some(pose) = live.player_pose(person) {
+                self.round.add_player_pose(player, pose);
+            }
         }
         let captured_at = live.captured_at();
         let due = self.last_live_poses.is_none_or(|last| {
@@ -194,7 +195,7 @@ impl RoundSession {
             .poses()
             .iter()
             .enumerate()
-            .map(|(person, pose)| PersonDto::new(pose, (player == Some(person)).then_some(PLAYER)))
+            .map(|(person, pose)| PersonDto::new(pose, assignment.player_of(person)))
             .collect();
         self.send(RoundEventDto::live_poses(live.timestamp(), people));
     }
@@ -233,13 +234,13 @@ impl RoundSession {
 mod tests {
     use core::time::Duration;
 
-    use body::{Confidence, Keypoint, Pose, PoseEstimatorError};
+    use body::{Confidence, Keypoint, MostProminentPerson, Pose, PoseEstimatorError};
     use choreography::{
         Choreography, DanceSegment, DanceSegments, FrameRate, PoseSample, Timestamp, VideoInfo,
     };
     use media::LiveError;
     use scoring::PoseComparison;
-    use session::{CameraError, RoundSettings};
+    use session::{CameraError, FrameAspect, PlayerCount, RoundSettings};
 
     use super::*;
     use crate::ipc::{ErrorCode, JudgementDto, RecordingSink};
@@ -265,9 +266,9 @@ mod tests {
         })
     }
 
-    /// A round of a 4 s video whose dancer stands still from 0 to 4 s, dancing from 1 to 3 s:
-    /// two moves, [1, 2) and [2, 3).
-    fn round(countdown_secs: u64) -> Round {
+    /// A round of `players` on a 4 s video whose dancer stands still from 0 to 4 s, dancing
+    /// from 1 to 3 s: two moves, [1, 2) and [2, 3).
+    fn round(countdown_secs: u64, players: PlayerCount) -> Round {
         let video = VideoInfo::new(Duration::from_secs(4), FrameRate::new(30.0).unwrap());
         let samples = (0..40)
             .map(|tenth| PoseSample::found(Timestamp::from_millis(tenth * 100), person(0.5, 0.9)))
@@ -282,7 +283,17 @@ mod tests {
         let settings = RoundSettings::new(PoseComparison::new(threshold())).with_countdown(
             session::CountdownDuration::new(Duration::from_secs(countdown_secs)).unwrap(),
         );
-        Round::new(choreography, &segments, settings).unwrap()
+        Round::new(choreography, &segments, settings, players).unwrap()
+    }
+
+    /// The zones of `players` in camera frames twice as wide as high: x runs from 0 to 2, and
+    /// the players' left is the right of the camera image.
+    fn zones(players: PlayerCount) -> PlayerZones {
+        PlayerZones::new(
+            players,
+            FrameAspect::new(2.0).unwrap(),
+            MostProminentPerson::new(threshold()),
+        )
     }
 
     struct Fixture {
@@ -294,14 +305,18 @@ mod tests {
 
     impl Fixture {
         fn new(countdown_secs: u64) -> Self {
+            Self::of_players(countdown_secs, PlayerCount::ONE)
+        }
+
+        fn of_players(countdown_secs: u64, players: PlayerCount) -> Self {
             let time = Arc::new(ManualClock::default());
             let clock = SharedPlaybackClock::new(time.clone());
             let sink = Arc::new(RecordingSink::new());
             let session = RoundSession::new(
-                round(countdown_secs),
+                round(countdown_secs, players),
                 clock.clone(),
                 sink.clone(),
-                MostProminentPerson::new(threshold()),
+                zones(players),
                 INTERVAL,
             );
             Self {
@@ -314,7 +329,12 @@ mod tests {
 
         /// A session past its countdown, playing from 0.
         fn playing() -> Self {
-            let mut fixture = Self::new(0);
+            Self::playing_with(PlayerCount::ONE)
+        }
+
+        /// A session of `players` past its countdown, playing from 0.
+        fn playing_with(players: PlayerCount) -> Self {
+            let mut fixture = Self::of_players(0, players);
             fixture.session.advance_countdown(Duration::ZERO);
             fixture.report(PlaybackReport::Playing { position_secs: 0.0 });
             fixture.sink_events();
@@ -624,6 +644,74 @@ mod tests {
     }
 
     #[test]
+    fn marks_each_person_with_the_player_of_their_zone() {
+        let mut fixture = Fixture::of_players(3, PlayerCount::new(2).unwrap());
+        // The players' left is the right of the camera image: x = 1.5 is player 1's zone.
+        fixture.frame(
+            0,
+            vec![person(1.5, 0.9), person(0.5, 0.9), person(1.3, 0.3)],
+        );
+        let events = fixture.sink_events();
+        let [RoundEventDto::LivePoses { people, .. }] = &events[..] else {
+            panic!("{events:?}");
+        };
+        let players: Vec<_> = people.iter().map(|person| person.player).collect();
+        assert_eq!(players, [Some(0), Some(1), None]);
+    }
+
+    #[test]
+    fn judges_every_player_from_the_person_in_their_zone() {
+        let mut fixture = Fixture::playing_with(PlayerCount::new(2).unwrap());
+        // Player 1 copies the dancer; nobody stands in player 2's zone.
+        for millis in (1_100..3_100).step_by(50) {
+            fixture.frame(millis, vec![person(1.5, 0.9)]);
+        }
+        fixture.report(PlaybackReport::Ended { position_secs: 4.0 });
+        let events = fixture.sink_events();
+        let judged: Vec<_> = events
+            .iter()
+            .filter_map(|event| match event {
+                RoundEventDto::MoveJudged {
+                    dance_move,
+                    judgement,
+                    scorecard,
+                    ..
+                } => Some((dance_move.index, scorecard.player, *judgement)),
+                _ => None,
+            })
+            .collect();
+        assert_eq!(
+            judged,
+            [
+                (0, 0, JudgementDto::Perfect),
+                (0, 1, JudgementDto::Miss),
+                (1, 0, JudgementDto::Perfect),
+                (1, 1, JudgementDto::Miss),
+            ]
+        );
+        let Some(RoundEventDto::Finished { scorecards }) = events.last() else {
+            panic!("{events:?}");
+        };
+        let scores: Vec<_> = scorecards
+            .iter()
+            .map(|card| (card.player, card.score))
+            .collect();
+        assert_eq!(scores, [(0, 200), (1, 0)]);
+    }
+
+    #[test]
+    fn stops_with_the_scorecard_of_every_player() {
+        let mut fixture = Fixture::playing_with(PlayerCount::MAX);
+        fixture.session.stop();
+        let events = fixture.sink_events();
+        let [RoundEventDto::Stopped { scorecards }] = &events[..] else {
+            panic!("{events:?}");
+        };
+        let players: Vec<_> = scorecards.iter().map(|card| card.player).collect();
+        assert_eq!(players, [0, 1, 2, 3]);
+    }
+
+    #[test]
     fn sends_live_poses_with_their_timestamp_while_playing() {
         let mut fixture = Fixture::playing();
         fixture.frame(1_500, vec![person(0.5, 0.9)]);
@@ -631,7 +719,10 @@ mod tests {
             fixture.sink_events(),
             [RoundEventDto::live_poses(
                 Some(secs(1.5)),
-                vec![PersonDto::new(&person(0.5, 0.9), Some(0))]
+                vec![PersonDto::new(
+                    &person(0.5, 0.9),
+                    Some(session::Player::FIRST)
+                )]
             )]
         );
     }

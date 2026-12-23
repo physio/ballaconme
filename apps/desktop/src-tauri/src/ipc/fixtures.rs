@@ -100,8 +100,12 @@ fn person(player: Option<u8>, shift: f32) -> PersonDto {
 }
 
 fn scorecard(score: u32, streak: u32, best_streak: u32) -> ScorecardDto {
+    scorecard_of(0, score, streak, best_streak)
+}
+
+fn scorecard_of(player: u8, score: u32, streak: u32, best_streak: u32) -> ScorecardDto {
     ScorecardDto {
-        player: 0,
+        player,
         score,
         streak,
         best_streak,
@@ -140,6 +144,7 @@ fn start_round_requests() -> Vec<StartRoundRequest> {
         StartRoundRequest::default(),
         StartRoundRequest {
             camera_index: Some(1),
+            players: Some(2),
             trim: Some(DanceTrimRequest {
                 start_secs: Some(5.0),
                 end_secs: Some(120.0),
@@ -153,6 +158,7 @@ fn start_round_requests() -> Vec<StartRoundRequest> {
         },
         StartRoundRequest {
             camera_index: None,
+            players: None,
             trim: Some(DanceTrimRequest {
                 start_secs: None,
                 end_secs: Some(90.0),
@@ -263,7 +269,7 @@ fn camera_lists() -> Vec<Vec<CameraInfo>> {
 }
 
 fn rounds_started() -> Vec<RoundStarted> {
-    vec![RoundStarted {
+    let one_player = RoundStarted {
         dance_segments: dance_segments(),
         moves: vec![
             first_move(),
@@ -274,12 +280,18 @@ fn rounds_started() -> Vec<RoundStarted> {
             },
         ],
         countdown_secs: 3.0,
+        players: 1,
         camera: CameraFormatDto {
             width: 1280,
             height: 720,
             frames_per_second: 30,
         },
-    }]
+    };
+    let two_players = RoundStarted {
+        players: 2,
+        ..one_player.clone()
+    };
+    vec![one_player, two_players]
 }
 
 fn preparation_progress() -> Vec<PreparationProgress> {
@@ -340,6 +352,16 @@ fn round_events() -> Vec<RoundEventDto> {
             points: 0,
             scorecard: scorecard(210, 0, 2),
         },
+        RoundEventDto::MoveJudged {
+            dance_move: MoveDto {
+                index: 3,
+                start_secs: 7.5,
+                end_secs: 8.5,
+            },
+            judgement: JudgementDto::Perfect,
+            points: 100,
+            scorecard: scorecard_of(1, 340, 3, 3),
+        },
         RoundEventDto::MoveSkipped {
             dance_move: MoveDto {
                 index: 4,
@@ -352,6 +374,9 @@ fn round_events() -> Vec<RoundEventDto> {
         RoundEventDto::Finished {
             scorecards: vec![scorecard(210, 0, 2)],
         },
+        RoundEventDto::Finished {
+            scorecards: vec![scorecard(210, 0, 2), scorecard_of(1, 340, 3, 3)],
+        },
         RoundEventDto::Stopped {
             scorecards: vec![scorecard(0, 0, 0)],
         },
@@ -362,6 +387,16 @@ fn round_events() -> Vec<RoundEventDto> {
         RoundEventDto::LivePoses {
             timestamp_secs: None,
             people: vec![],
+        },
+        // Two players in their zones, as the players see them: player 1 on their left, the
+        // right of the camera image.
+        RoundEventDto::LivePoses {
+            timestamp_secs: Some(7.0),
+            people: vec![
+                person(Some(1), -0.4375),
+                person(Some(0), 0.4375),
+                person(None, 0.75),
+            ],
         },
         RoundEventDto::CameraStalled,
         RoundEventDto::CameraRecovered,

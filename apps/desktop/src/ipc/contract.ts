@@ -88,10 +88,15 @@ export interface RoundSettings {
   mirroring?: Mirroring;
 }
 
+/** The most players a round can have. */
+export const MAX_PLAYERS = 4;
+
 /** `start_round`: everything is optional. */
 export interface StartRoundRequest {
   /** The index of a camera from `list_cameras`; the first camera when left out. */
   cameraIndex?: number;
+  /** How many players dance, each in their own zone: 1 to `MAX_PLAYERS`; 1 when left out. */
+  players?: number;
   trim?: DanceTrim;
   settings?: RoundSettings;
 }
@@ -185,6 +190,11 @@ export interface RoundStarted {
   /** Never empty. */
   moves: Move[];
   countdownSecs: number;
+  /**
+   * How many players dance, from 1 to `MAX_PLAYERS`. Player `n` dances in the `n`-th of as many
+   * equal columns, from the left of the players' view (the camera image mirrored).
+   */
+  players: number;
   /** Keypoints run from 0 to `width / height` in x and from 0 to 1 in y. */
   camera: CameraFormat;
 }
@@ -206,7 +216,7 @@ export type PreparationProgress =
 /** The verdict on one move. */
 export type Judgement = "perfect" | "good" | "ok" | "miss";
 
-/** A player's scorecard. `player` is the index in the round, always 0 with one player. */
+/** A player's scorecard. `player` is the index in the round, from 0 (player 1). */
 export interface Scorecard {
   player: number;
   score: number;
@@ -252,7 +262,7 @@ export type Landmark = (typeof LANDMARKS)[number];
 
 /** A person the camera sees: keypoints only, never the image. */
 export interface Person {
-  /** The player this person was assigned to, or `null` for anyone else in view. */
+  /** The index of the player this person was assigned to, from 0, or `null` for anyone else. */
   player: number | null;
   /** Always 17 keypoints, indexed like `LANDMARKS`. */
   keypoints: Keypoint[];

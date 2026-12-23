@@ -111,10 +111,11 @@ it is domain logic. The UI owns playback and the screens; the engine owns everyt
   feeds the pipeline's events to the **round session**. The round session holds the `Round`, the
   `SharedPlaybackClock` and the channel, behind a mutex shared with `report_playback`, so that
   round events leave in the order they happen and nothing follows `finished` or `stopped`.
-- **The round session** assigns the most prominent person of each live poses to player 0 (player
-  assignment), feeds their pose to the round when it has a timestamp, and sends the keypoints of
-  everyone in view as `livePoses`, at most 25 times per second of capture time (every frame is
-  still scored). It turns a camera stall into `cameraStalled` and the next poses into
+- **The round session** assigns the people of each live poses to the players by zone (player
+  assignment, through `PlayerZones`, laid out on the camera's frame aspect), feeds each player's
+  pose to the round when it has a timestamp, and sends the keypoints of everyone in view as
+  `livePoses`, each person marked with their player, at most 25 times per second of capture time
+  (every frame is still scored). It turns a camera stall into `cameraStalled` and the next poses into
   `cameraRecovered`, and the pipeline's failure into `cameraFailed`. Playback reports drive the
   playback clock and the round as the table of `docs/ipc.md` says; reports that do not fit the
   round phase are ignored, so nothing is judged before the first `playing` report. When the UI
@@ -277,9 +278,9 @@ settings are a first estimate, to be tuned on real videos. See `docs/domain.md` 
 
 Before the first dance segment the UI shows a "get ready" countdown instead of scoring.
 
-## Round lifecycle (one player)
+## Round lifecycle
 
-`Round` (application layer in `session`) coordinates the round of one player. It is a plain value: it never
+`Round` (application layer in `session`) coordinates the round of 1 to 4 players. It is a plain value: it never
 reads a clock or a camera, and returns the round events each call causes, which the desktop app forwards to the
 UI. Returning events, rather than pushing them into an event sink port, keeps the round free of I/O and lets
 tests read the events directly.
@@ -297,18 +298,55 @@ tests read the events directly.
 ```
 
 - **Inputs.** The caller reports the time elapsed since the countdown began, the playback time owned by the UI,
-  and the player's poses, already timestamped on the playback timeline by the live pose pipeline. These reports
+  and each player's poses, already timestamped on the playback timeline by the live pose pipeline. These reports
   come from independent streams that may race with the teacher's commands, so a report that does not fit the
   round phase is ignored. Commands (pause, resume, seek, end of playback, stop) are checked, and rejected in a
   phase that does not accept them.
 - **Judging.** The dance segments are split into moves when the round is set up. A round with no dance segment
-  refuses to start: the teacher sets a dance trim instead. Player poses are buffered while their move may still
-  be judged; each move is judged once the playback passes the end of its lag-tolerance window, or reaches the end
-  of the video, and the judgement is recorded on the scorecard. Poses that can no longer match a move left are
-  dropped, so the buffer holds at most a move and its lag window.
+  refuses to start: the teacher sets a dance trim instead. Each player has their own pose buffer and scorecard.
+  Player poses are buffered while their move may still be judged; each move is judged once the playback passes
+  the end of its lag-tolerance window, or reaches the end of the video, for every player in turn, from player 1,
+  each from their own poses, and each judgement is recorded on that player's scorecard (one `MoveJudged` event
+  per player). A player with no pose for a move, because they left their zone, gets a MISS. A move without any
+  reference pose is judged for nobody. Poses that can no longer match a move left are dropped, so each buffer
+  holds at most a move and its lag window. The 1-player round is the same round with one buffer.
 - **Seeking.** A seek, explicit or a playback time that goes backwards, judges at once the moves fully played
   before it, skips the moves it jumps over or into, and drops the buffered poses. Moves already judged stay
   judged and are never judged again, even when played again; a skipped move leaves the score and streak as they
   are. A forward jump of the playback time without a seek counts as played.
 - **End.** The round finishes, with its results, once every move is judged or skipped, or when the UI reports the
-  end of the video. Stopping keeps the scorecard so far, without results.
+  end of the video. Stopping keeps the scorecards so far, without results.
+
+## Player slots by zone
+
+With several players, each player is identified by where they stand: the players' view (the camera image
+mirrored, as the projector shows the skeletons) is split into as many equal vertical zones as players, player 1
+on the players' left. `PlayerZones` (in `session`) assigns each camera frame's people to the players:
+
+```
+ players' view (the camera image mirrored), 3 players
+
+ │◄──── zone 1 ────►│◄──── zone 2 ────►│◄──── zone 3 ────►│
+ │     player 1     │     player 2     │     player 3     │
+                  ◄─┼─►              ◄─┼─►
+          zone margin on each side of a boundary (hysteresis)
+```
+
+- **Where a person stands** is their body centre: the mean of their reliable shoulders and hips (the torso moves
+  less than the arms and legs, so an outstretched arm does not move the player), or their body box centre.
+  People without a body box with an area are ignored.
+- **Their zone** is the one their body centre lies in. The outer zones reach beyond the frame edges, so a player
+  half out of the frame still dances in their zone.
+- **Hysteresis.** Within the zone margin (4 % of the frame width) of a boundary, a person goes to the zone whose
+  player was last seen nearest them, if within the margin: a player dancing on the boundary keeps their slot until
+  they cross it by more than the margin, so they never flicker between two slots. A player last seen far away
+  does not attract a newcomer near the boundary. When a player walks into the next zone, where they were last
+  seen is forgotten, so that coming back a little does not flip them again.
+- **Two people in one zone:** the most prominent (largest body box: the one nearest the camera) is the player;
+  the other is a bystander, drawn faintly and never scored. The zones are not tracking: a passer-by bigger than
+  the player in their zone takes their slot for as long as they are there.
+- **A player leaving the frame** has no pose while away: their moves become MISS, and they are assigned again as
+  soon as they are back in their zone.
+- **One player:** the whole frame is the zone, so the player is the most prominent person in view, exactly as
+  before zones existed. This keeps a single player free to move anywhere.
+

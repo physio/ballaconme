@@ -144,18 +144,27 @@ choreography, which starts counting down.
 
 - `request: StartRoundRequest`, every field optional:
   - `cameraIndex`: from `list_cameras`; the first camera (0) when left out;
+  - `players`: how many players dance, 1 to 4 (`MAX_PLAYERS`), each in their own zone; 1 when left
+    out. Anything else is `invalidSettings` (a number that is not a whole number from 0 to 255 is
+    `invalidRequest`);
   - `trim: { startSecs?, endSecs? }`: the dance trim, applied to the detected dance segments;
   - `settings: { countdownSecs?, moveLengthSecs?, lagToleranceSecs?, mirroring? }`: countdown
     0–10 s (default 3), move length 0.1–5 s (default 1), lag tolerance 0–2 s (default 0.5),
     mirroring `"asIs"` (default) or `"mirrored"`.
 - Result `RoundStarted`: `danceSegments` (trim applied, never empty), `moves: { index, startSecs,
-  endSecs }[]` (never empty, `index` from 0 in timeline order), `countdownSecs`, and
-  `camera: { width, height, framesPerSecond }`.
+  endSecs }[]` (never empty, `index` from 0 in timeline order), `countdownSecs`, `players` (as
+  requested), and `camera: { width, height, framesPerSecond }`.
+- **Zones.** With several players, the players' view (the camera image mirrored, as the UI draws
+  the skeletons) is split into `players` equal vertical columns: player 1 (index 0) dances in the
+  leftmost, as the players see it, which is the right of the camera image. With one player the
+  whole frame is the zone. The engine assigns at most one person to each player, frame by frame
+  (see *Player slots by zone* in `architecture.md`); a player with nobody in their zone gets MISS.
 - Events through `onEvent` (see *Round events*). They may arrive **before** the promise resolves;
   the client passes the handler with the call, so none is lost.
 - Rejects with `noChoreography` when nothing is prepared, `busy` while preparing or during another
-  round, `invalidTrim` when the trim does not fit the video, `noDanceSegment` when nothing is left
-  to dance, or a camera or pose model error. Nothing is left running when it fails.
+  round, `invalidTrim` when the trim does not fit the video, `invalidSettings` for a setting or a
+  number of players out of range, `noDanceSegment` when nothing is left to dance, or a camera or
+  pose model error. Nothing is left running when it fails.
 
 ### `report_playback`
 
@@ -189,8 +198,8 @@ Sent through the `onEvent` channel of `start_round`, in the order they happen.
 |---|---|---|
 | `countdownTick` | `secondsLeft` | each new whole second of the countdown (3, 2, 1); never 0 |
 | `countdownFinished` | — | the countdown is over: **the UI plays the video from 0** |
-| `moveJudged` | `move: Move`, `judgement`, `points`, `scorecard` | a move was judged |
-| `moveSkipped` | `move: Move` | a seek jumped over or into a move: not judged |
+| `moveJudged` | `move: Move`, `judgement`, `points`, `scorecard` | a move was judged for one player (`scorecard.player`): one event per player, from player 1 |
+| `moveSkipped` | `move: Move` | a seek jumped over or into a move: not judged, for any player |
 | `paused` | — | the round paused, after a `paused` report |
 | `resumed` | — | the round resumed, after a `playing` report |
 | `finished` | `scorecards: Scorecard[]` | every move judged or skipped, or the video ended: the results |
@@ -202,10 +211,12 @@ Sent through the `onEvent` channel of `start_round`, in the order they happen.
 
 - `judgement`: `"perfect"`, `"good"`, `"ok"` or `"miss"`. `points`: what it added (100, 70, 40, 0).
 - `Scorecard`: `{ player, score, streak, bestStreak }`. `player` is the player's index in the
-  round, from 0; always 0 while a round has one player. The lists hold one scorecard per player.
+  round, from 0 (player 1) to `players - 1`. The lists of `finished` and `stopped` hold one
+  scorecard per player, in player order.
 - `Move`: `{ index, startSecs, endSecs }`, as in `RoundStarted.moves`.
 - `Person`: `{ player, keypoints }`. `player` is the index of the player the person was assigned
-  to, or `null` for anyone else in view. `keypoints` always holds **17** `{ x, y, confidence }` in
+  to (the person standing in that player's zone), or `null` for anyone else in view: at most one
+  person per player. The UI colours each player's skeleton with their colour. `keypoints` always holds **17** `{ x, y, confidence }` in
   COCO order (`LANDMARKS` in `contract.ts`). Coordinates are normalized image coordinates of the
   camera frame: both axes divided by the frame height, origin top-left, y down, so x runs from 0
   to `camera.width / camera.height`. They are **not mirrored**: the UI mirrors them to draw the
@@ -221,7 +232,9 @@ Sent through the `onEvent` channel of `start_round`, in the order they happen.
    `paused` or `resumed`. With a countdown of 0, `countdownFinished` is the first round event.
 2. `livePoses` start as soon as the camera delivers poses, during the countdown, and interleave
    with the other events. They are best effort: frames may be dropped, never queued.
-3. `moveJudged` and `moveSkipped` come in increasing `move.index` order, each move at most once.
+3. `moveJudged` and `moveSkipped` come in increasing `move.index` order. A move is skipped at most
+   once, or judged at most once per player: the `moveJudged` of one move come together, in player
+   order. A move without any reference pose is judged for nobody and sends nothing.
 4. Exactly one of `finished` and `stopped` ends every round that started, and **nothing follows
    it** on the channel, not even `livePoses`.
 5. The `moveJudged` or `moveSkipped` of every move comes before `finished`.

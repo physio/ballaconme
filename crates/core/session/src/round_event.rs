@@ -3,6 +3,8 @@
 use choreography::Move;
 use scoring::{Judgement, Scorecard};
 
+use crate::{Player, Scorecards};
+
 /// What a round tells the UI, in the order it happened.
 ///
 /// A round returns its events from the method that caused them, instead of pushing them into
@@ -18,16 +20,20 @@ pub enum RoundEvent {
     /// The countdown is over and the round is playing: the UI starts the reference video
     /// from its beginning.
     CountdownFinished,
-    /// A move was judged.
+    /// A move was judged for one player. Every player of the round is judged on the same move,
+    /// one event each, from player 1 on.
     MoveJudged {
         /// The judged move.
         dance_move: Move,
+        /// The judged player.
+        player: Player,
         /// The judgement of the player on it.
         judgement: Judgement,
-        /// The scorecard with the move recorded: score, streak and best streak.
+        /// The player's scorecard with the move recorded: score, streak and best streak.
         scorecard: Scorecard,
     },
-    /// A seek jumped over or into a move before it was fully played: the move is not judged.
+    /// A seek jumped over or into a move before it was fully played: the move is not judged,
+    /// for any player.
     MoveSkipped {
         /// The skipped move.
         dance_move: Move,
@@ -38,12 +44,12 @@ pub enum RoundEvent {
     Resumed,
     /// Every move was judged or skipped: the round is over and these are its results.
     Finished {
-        /// The final scorecard.
-        scorecard: Scorecard,
+        /// The final scorecard of every player.
+        scorecards: Scorecards,
     },
     /// The round was stopped before its end.
     Stopped {
-        /// The scorecard when the round was stopped.
-        scorecard: Scorecard,
+        /// The scorecard of every player when the round was stopped.
+        scorecards: Scorecards,
     },
 }

@@ -1,4 +1,4 @@
-//! The round of one player: countdown, playing, paused, and its end.
+//! The round of 1 to 4 players: countdown, playing, paused, and its end.
 
 use core::fmt;
 use core::time::Duration;
@@ -6,7 +6,7 @@ use core::time::Duration;
 use choreography::{Choreography, DanceSegments, Move, Timestamp};
 use scoring::{PlayerPose, Scorecard};
 
-use crate::{RoundEvent, RoundSettings};
+use crate::{Player, PlayerCount, RoundEvent, RoundSettings, Scorecards};
 
 /// Where a round is in its lifecycle.
 ///
@@ -20,9 +20,9 @@ pub enum RoundPhase {
     /// Counting down before playback starts.
     Countdown,
     /// The reference video is playing: the round follows the playback time and takes the
-    /// player's poses.
+    /// players' poses.
     Playing,
-    /// The reference video is paused: the round ignores the playback time and the player's
+    /// The reference video is paused: the round ignores the playback time and the players'
     /// poses until it resumes.
     Paused,
     /// Every move was judged or skipped: the results are final.
@@ -122,13 +122,13 @@ impl fmt::Display for RoundError {
 
 impl std::error::Error for RoundError {}
 
-/// The round of one player: a countdown, then the choreography played and judged move by move,
-/// with pauses and seeks, until the results or a stop.
+/// The round of 1 to 4 players: a countdown, then the choreography played and judged move by
+/// move, for every player, with pauses and seeks, until the results or a stop.
 ///
 /// The round never reads a clock or a camera. The caller reports, as they happen:
 /// - the time elapsed since the countdown began ([`Round::advance_countdown`]);
 /// - the playback time of the reference video, owned by the UI ([`Round::playback_at`]);
-/// - the player's poses, already timestamped on the playback timeline
+/// - each player's poses, already timestamped on the playback timeline
 ///   ([`Round::add_player_pose`]).
 ///
 /// These reports come from independent streams that may race with the teacher's commands, so
@@ -136,10 +136,11 @@ impl std::error::Error for RoundError {}
 /// seek, end of playback, stop) are checked instead, and rejected with an
 /// [`InvalidTransition`] in a phase that does not accept them.
 ///
-/// Each move is judged once, after the playback passes the end of its lag-tolerance window
-/// (or reaches the end of the video), from the player poses buffered for it. Poses that can no
-/// longer match any move left are dropped, so the buffer stays as short as a move plus the lag
-/// tolerance.
+/// Each move is judged once per player, after the playback passes the end of its lag-tolerance
+/// window (or reaches the end of the video), from the poses buffered for that player: every
+/// player has their own pose buffer and scorecard, and the players of a move are judged in
+/// order, from player 1. Poses that can no longer match any move left are dropped, so each
+/// buffer stays as short as a move plus the lag tolerance.
 ///
 /// A seek, explicit or a playback time that goes backwards, first judges the moves fully
 /// played before it, then skips the moves it jumps over or into, and drops the buffered poses.
@@ -148,13 +149,13 @@ impl std::error::Error for RoundError {}
 #[derive(Debug, Clone, PartialEq)]
 pub struct Round {
     plan: Plan,
-    scorecard: Scorecard,
+    scorecards: Scorecards,
     phase: Phase,
 }
 
 impl Round {
-    /// A round of `choreography`, dancing its dance `segments` and judging with `settings`.
-    /// It starts counting down.
+    /// A round of `players` dancing the dance `segments` of `choreography`, judged with
+    /// `settings`. It starts counting down.
     ///
     /// # Errors
     ///
@@ -165,6 +166,7 @@ impl Round {
         choreography: Choreography,
         segments: &DanceSegments,
         settings: RoundSettings,
+        players: PlayerCount,
     ) -> Result<Self, RoundError> {
         let video = choreography.video().duration();
         if segments.video_duration() != video {
@@ -183,7 +185,7 @@ impl Round {
                 moves,
                 settings,
             },
-            scorecard: Scorecard::new(),
+            scorecards: Scorecards::new(players),
             phase: Phase::Countdown { announced: None },
         })
     }
@@ -200,10 +202,22 @@ impl Round {
         }
     }
 
-    /// The player's scorecard so far.
+    /// How many players dance the round.
     #[must_use]
-    pub const fn scorecard(&self) -> Scorecard {
-        self.scorecard
+    pub const fn players(&self) -> PlayerCount {
+        self.scorecards.players()
+    }
+
+    /// Every player's scorecard so far.
+    #[must_use]
+    pub const fn scorecards(&self) -> Scorecards {
+        self.scorecards
+    }
+
+    /// The scorecard of `player` so far, or `None` when they do not dance the round.
+    #[must_use]
+    pub const fn scorecard(&self, player: Player) -> Option<Scorecard> {
+        self.scorecards.get(player)
     }
 
     /// How the round runs and judges.
@@ -251,26 +265,28 @@ impl Round {
         };
         if playback_time < playback.position {
             self.plan
-                .seek(playback, playback_time, &mut self.scorecard, &mut events);
+                .seek(playback, playback_time, &mut self.scorecards, &mut events);
         } else {
             playback.position = playback_time;
             self.plan
-                .judge_due(playback, &mut self.scorecard, &mut events);
+                .judge_due(playback, &mut self.scorecards, &mut events);
         }
         self.finish_when_every_move_is_settled(&mut events);
         events
     }
 
-    /// Adds a pose of the player, timestamped on the playback timeline, in any order.
+    /// Adds a pose of `player`, timestamped on the playback timeline, in any order.
     ///
     /// The pose is kept for the moves left only when it can still match one of them: from the
     /// start of the next move to judge, to the end of the last move's lag-tolerance window.
-    /// Ignored unless playing: a paused video has nothing to imitate.
-    pub fn add_player_pose(&mut self, pose: PlayerPose) {
+    /// Ignored unless playing, since a paused video has nothing to imitate, and when `player`
+    /// does not dance the round.
+    pub fn add_player_pose(&mut self, player: Player, pose: PlayerPose) {
         if let Phase::Playing(playback) = &mut self.phase
+            && self.scorecards.players().includes(player)
             && self.plan.may_match(playback.next_move, pose.timestamp())
         {
-            playback.poses.push(pose);
+            playback.poses[usize::from(player.index())].push(pose);
         }
     }
 
@@ -327,7 +343,7 @@ impl Round {
             return Err(self.invalid(RoundCommand::Seek));
         };
         self.plan
-            .seek(playback, playback_time, &mut self.scorecard, &mut events);
+            .seek(playback, playback_time, &mut self.scorecards, &mut events);
         self.finish_when_every_move_is_settled(&mut events);
         Ok(events)
     }
@@ -345,7 +361,7 @@ impl Round {
         };
         playback.position = playback.position.max(self.plan.video_end());
         self.plan
-            .judge_while(playback, &mut self.scorecard, &mut events, |_| true);
+            .judge_while(playback, &mut self.scorecards, &mut events, |_| true);
         self.finish_when_every_move_is_settled(&mut events);
         Ok(events)
     }
@@ -361,15 +377,17 @@ impl Round {
         }
         self.phase = Phase::Stopped;
         Ok(vec![RoundEvent::Stopped {
-            scorecard: self.scorecard,
+            scorecards: self.scorecards,
         }])
     }
 
-    /// How many player poses are buffered for the moves left.
+    /// How many player poses are buffered for the moves left, for every player together.
     #[cfg(test)]
     fn buffered_pose_count(&self) -> usize {
         match &self.phase {
-            Phase::Playing(playback) | Phase::Paused(playback) => playback.poses.len(),
+            Phase::Playing(playback) | Phase::Paused(playback) => {
+                playback.poses.iter().map(Vec::len).sum()
+            }
             _ => 0,
         }
     }
@@ -388,7 +406,7 @@ impl Round {
         {
             self.phase = Phase::Finished;
             events.push(RoundEvent::Finished {
-                scorecard: self.scorecard,
+                scorecards: self.scorecards,
             });
         }
     }
@@ -423,13 +441,13 @@ impl Plan {
     fn judge_due(
         &self,
         playback: &mut Playback,
-        scorecard: &mut Scorecard,
+        scorecards: &mut Scorecards,
         events: &mut Vec<RoundEvent>,
     ) {
         let position = playback.position;
         let video_end = self.video_end();
         let judge = self.settings.judge();
-        self.judge_while(playback, scorecard, events, |dance_move| {
+        self.judge_while(playback, scorecards, events, |dance_move| {
             position > judge.judgeable_from(dance_move) || position >= video_end
         });
     }
@@ -441,14 +459,14 @@ impl Plan {
         &self,
         playback: &mut Playback,
         to: Timestamp,
-        scorecard: &mut Scorecard,
+        scorecards: &mut Scorecards,
         events: &mut Vec<RoundEvent>,
     ) {
         if to == playback.position {
             return;
         }
         let from = playback.position;
-        self.judge_while(playback, scorecard, events, |dance_move| {
+        self.judge_while(playback, scorecards, events, |dance_move| {
             dance_move.end() <= from
         });
         while let Some(&dance_move) = self.moves.get(playback.next_move)
@@ -457,7 +475,7 @@ impl Plan {
             events.push(RoundEvent::MoveSkipped { dance_move });
             playback.next_move += 1;
         }
-        playback.poses.clear();
+        playback.clear_poses();
         playback.position = to;
     }
 
@@ -466,62 +484,74 @@ impl Plan {
     fn judge_while(
         &self,
         playback: &mut Playback,
-        scorecard: &mut Scorecard,
+        scorecards: &mut Scorecards,
         events: &mut Vec<RoundEvent>,
         due: impl Fn(Move) -> bool,
     ) {
         while let Some(&dance_move) = self.moves.get(playback.next_move)
             && due(dance_move)
         {
-            self.judge(dance_move, &playback.poses, scorecard, events);
+            self.judge(dance_move, &playback.poses, scorecards, events);
             playback.next_move += 1;
         }
         match self.moves.get(playback.next_move) {
-            Some(next) => playback
-                .poses
-                .retain(|pose| next.start() <= pose.timestamp()),
-            None => playback.poses.clear(),
+            Some(next) => {
+                for poses in &mut playback.poses {
+                    poses.retain(|pose| next.start() <= pose.timestamp());
+                }
+            }
+            None => playback.clear_poses(),
         }
     }
 
-    /// Judges `dance_move` from `poses` and records it on `scorecard`. A move without any
-    /// reference pose is not judged.
+    /// Judges `dance_move` for every player, each from their own `poses`, and records it on
+    /// their scorecard. A move without any reference pose is judged for nobody.
     fn judge(
         &self,
         dance_move: Move,
-        poses: &[PlayerPose],
-        scorecard: &mut Scorecard,
+        poses: &PlayerPoses,
+        scorecards: &mut Scorecards,
         events: &mut Vec<RoundEvent>,
     ) {
         let comparison = self.settings.comparison();
         let mirroring = self.settings.mirroring();
-        let Some(judgement) = self.settings.judge().judge(
-            &self.choreography,
-            dance_move,
-            poses,
-            |reference, player| comparison.compare_poses(reference, player, mirroring),
-        ) else {
-            return;
-        };
-        // Moves are judged once each, in timeline order, so the scorecard always accepts them.
-        if let Ok(recorded) = scorecard.record(dance_move, judgement) {
-            *scorecard = recorded;
-            events.push(RoundEvent::MoveJudged {
+        let before = *scorecards;
+        for (player, scorecard) in before.iter() {
+            let Some(judgement) = self.settings.judge().judge(
+                &self.choreography,
                 dance_move,
-                judgement,
-                scorecard: recorded,
-            });
+                &poses[usize::from(player.index())],
+                |reference, pose| comparison.compare_poses(reference, pose, mirroring),
+            ) else {
+                // Only gaps: the same for every player.
+                return;
+            };
+            // Moves are judged once per player, in timeline order, so the scorecard always
+            // accepts them.
+            if let Ok(recorded) = scorecard.record(dance_move, judgement) {
+                scorecards.set(player, recorded);
+                events.push(RoundEvent::MoveJudged {
+                    dance_move,
+                    player,
+                    judgement,
+                    scorecard: recorded,
+                });
+            }
         }
     }
 }
+
+/// The pose buffer of each player, by player index; those of players who do not dance the
+/// round stay empty.
+type PlayerPoses = [Vec<PlayerPose>; PlayerCount::MAX.get() as usize];
 
 /// The state of a round while it is playing or paused.
 #[derive(Debug, Clone, PartialEq)]
 struct Playback {
     /// The last playback time reported or sought.
     position: Timestamp,
-    /// The player poses that may still match a move left, in arrival order.
-    poses: Vec<PlayerPose>,
+    /// The poses of each player that may still match a move left, in arrival order.
+    poses: PlayerPoses,
     /// The index of the next move to judge or skip; every move before it is settled.
     next_move: usize,
 }
@@ -531,8 +561,15 @@ impl Playback {
     const fn from_the_start() -> Self {
         Self {
             position: Timestamp::ZERO,
-            poses: Vec::new(),
+            poses: [Vec::new(), Vec::new(), Vec::new(), Vec::new()],
             next_move: 0,
+        }
+    }
+
+    /// Drops every buffered pose.
+    fn clear_poses(&mut self) {
+        for poses in &mut self.poses {
+            poses.clear();
         }
     }
 }

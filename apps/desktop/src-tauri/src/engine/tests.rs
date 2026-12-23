@@ -475,7 +475,53 @@ fn refuses_a_bad_trim_or_settings_without_opening_the_camera() {
         ..StartRoundRequest::default()
     };
     assert_eq!(code(start(&engine, slow).0), ErrorCode::InvalidSettings);
+    for players in [0, 5] {
+        let crowd = StartRoundRequest {
+            players: Some(players),
+            ..no_countdown()
+        };
+        assert_eq!(code(start(&engine, crowd).0), ErrorCode::InvalidSettings);
+    }
     assert_eq!(engine.ports().open_cameras(), 0);
+}
+
+#[test]
+fn starts_a_round_of_several_players_and_judges_each_of_them() {
+    let engine = engine();
+    prepare(&engine).unwrap();
+    let pair = StartRoundRequest {
+        players: Some(2),
+        ..no_countdown()
+    };
+    let (started, events) = start(&engine, pair);
+    let started = started.unwrap();
+    assert_eq!(started.players, 2);
+    assert!(eventually(PATIENCE, || events
+        .events()
+        .contains(&RoundEventDto::CountdownFinished)));
+    engine
+        .report_playback(PlaybackReport::Playing { position_secs: 0.0 })
+        .unwrap();
+    engine
+        .report_playback(PlaybackReport::Ended {
+            position_secs: 10.0,
+        })
+        .unwrap();
+    assert!(eventually(PATIENCE, || events
+        .events()
+        .last()
+        .is_some_and(RoundEventDto::ends_the_round)));
+    let all = events.events();
+    let judged = all
+        .iter()
+        .filter(|event| matches!(event, RoundEventDto::MoveJudged { .. }))
+        .count();
+    assert_eq!(judged, 2 * started.moves.len());
+    let Some(RoundEventDto::Finished { scorecards }) = all.last() else {
+        panic!("{all:?}");
+    };
+    let players: Vec<_> = scorecards.iter().map(|card| card.player).collect();
+    assert_eq!(players, [0, 1]);
 }
 
 #[test]
@@ -538,6 +584,7 @@ fn runs_a_round_from_the_countdown_to_the_results() {
         }
     );
     assert_eq!(started.countdown_secs, 0.0);
+    assert_eq!(started.players, 1);
     assert_eq!(started.dance_segments, prepared.dance_segments);
     assert_ne!(started.moves.len(), 0);
     assert_eq!(engine.ports().open_cameras(), 1);

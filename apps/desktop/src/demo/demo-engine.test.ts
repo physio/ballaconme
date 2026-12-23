@@ -69,6 +69,13 @@ describe("wavingPeople", () => {
     expect(moved[0]!.keypoints[9]!.y).not.toBe(still[0]!.keypoints[9]!.y);
     expect(moved[0]!.keypoints[0]).toEqual(still[0]!.keypoints[0]);
   });
+
+  it("shows two players and a bystander for a round of several players", () => {
+    const players = wavingPeople(0, 3).map((person) => person.player);
+    expect(players.filter((player) => player !== null).sort()).toEqual([0, 1]);
+    expect(players).toContain(null);
+    expect(wavingPeople(0, 1).map((person) => person.player)).toEqual([0, null]);
+  });
 });
 
 describe("DemoEngine", () => {
@@ -107,6 +114,20 @@ describe("DemoEngine", () => {
     const judgements = events.flatMap((event) => (event.type === "moveJudged" ? [event.judgement] : []));
     expect(judgements.slice(8, 11)).toEqual(["miss", "miss", "miss"]);
     expect(timers.running).toBe(0);
+  });
+
+  it("judges every player of a round of several on each move", async () => {
+    const timers = new ManualTimers();
+    const engine = new DemoEngine(() => 0, timers);
+    const events: RoundEvent[] = [];
+    const started = await engine.startRound({ players: 3 }, (event) => events.push(event));
+    expect(started.players).toBe(3);
+    timers.run((4 + DEMO_MOVES) * 10 + 10);
+    const judged = events.flatMap((event) => (event.type === "moveJudged" ? [event.scorecard.player] : []));
+    expect(judged).toHaveLength(3 * DEMO_MOVES);
+    expect(judged.slice(0, 3)).toEqual([0, 1, 2]);
+    const last = events.at(-1);
+    expect(last?.type === "finished" && last.scorecards.map((card) => card.player)).toEqual([0, 1, 2]);
   });
 
   it("stops a round with the scorecard so far", async () => {

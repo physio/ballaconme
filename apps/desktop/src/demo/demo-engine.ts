@@ -23,6 +23,7 @@ import type {
 import { commandSamples, roundEventSamples } from "../ipc/contract.fixtures";
 import { EngineError, type Engine } from "../ipc/engine";
 import type { Random } from "../feedback/emoji";
+import { playerCount } from "../flow/round-choice";
 
 /** The timers the demo runs on, replaceable in tests. */
 export interface DemoTimers {
@@ -68,13 +69,20 @@ export function nextScorecard(card: Scorecard, judgement: Judgement): Scorecard 
   };
 }
 
-const BASE_PEOPLE: readonly Person[] = roundEventSamples.livePoses[0]?.people ?? [];
+/** The sample people of one player and of two players, each with a bystander. */
+const ONE_PLAYER: readonly Person[] = roundEventSamples.livePoses[0]?.people ?? [];
+const TWO_PLAYERS: readonly Person[] = roundEventSamples.livePoses[2]?.people ?? [];
 
-/** The demo people at `secs`: the sample poses with waving arms. */
-export function wavingPeople(secs: number): Person[] {
+/** The sample people of a round of `players`: the samples hold two players at most. */
+export function demoPeople(players: number): readonly Person[] {
+  return players > 1 ? TWO_PLAYERS : ONE_PLAYER;
+}
+
+/** The demo people of a round of `players` at `secs`: the sample poses with waving arms. */
+export function wavingPeople(secs: number, players = 1): Person[] {
   const wave = Math.sin(secs * Math.PI * 2 * 0.8);
   const lift: Record<number, number> = { 7: 0.08, 8: 0.08, 9: 0.2, 10: 0.2 };
-  return BASE_PEOPLE.map((person) => ({
+  return demoPeople(players).map((person) => ({
     player: person.player,
     keypoints: person.keypoints.map(
       (keypoint, index): Keypoint => ({
@@ -88,7 +96,9 @@ export function wavingPeople(secs: number): Person[] {
 /** A pretend engine for the demo. */
 export class DemoEngine implements Engine {
   private preparation: { timer: unknown; reject: (error: EngineError) => void } | undefined;
-  private round: { timer: unknown; onEvent: (event: RoundEvent) => void; card: Scorecard } | undefined;
+  private round:
+    | { timer: unknown; onEvent: (event: RoundEvent) => void; cards: Scorecard[] }
+    | undefined;
 
   constructor(
     private readonly random: Random = Math.random,
@@ -147,17 +157,24 @@ export class DemoEngine implements Engine {
   }
 
   startRound(
-    _request: StartRoundRequest,
+    request: StartRoundRequest,
     onEvent: (event: RoundEvent) => void,
   ): Promise<RoundStarted> {
     if (this.preparation || this.round) {
       return Promise.reject(new EngineError("busy", "the demo is busy"));
     }
+    const players = playerCount(request.players ?? 1);
     const tickMs = 100;
     let ticks = 0;
     const timer = this.timers.setInterval(() => this.tick((ticks += 1), tickMs), tickMs);
-    this.round = { timer, onEvent, card: { player: 0, score: 0, streak: 0, bestStreak: 0 } };
-    return Promise.resolve(structuredClone(commandSamples.start_round.results[0]!));
+    const cards = Array.from({ length: players }, (_, player) => ({
+      player,
+      score: 0,
+      streak: 0,
+      bestStreak: 0,
+    }));
+    this.round = { timer, onEvent, cards };
+    return Promise.resolve({ ...structuredClone(commandSamples.start_round.results[0]!), players });
   }
 
   /** One step of the demo round: a pose every tick, the countdown and a move every second. */
@@ -167,7 +184,11 @@ export class DemoEngine implements Engine {
       return;
     }
     const secs = (ticks * tickMs) / 1000;
-    round.onEvent({ type: "livePoses", timestampSecs: null, people: wavingPeople(secs) });
+    round.onEvent({
+      type: "livePoses",
+      timestampSecs: null,
+      people: wavingPeople(secs, round.cards.length),
+    });
     if (ticks % 10 !== 0) {
       return;
     }
@@ -178,17 +199,22 @@ export class DemoEngine implements Engine {
     }
     const index = second - 4;
     if (index >= DEMO_MOVES) {
-      this.end({ type: "finished", scorecards: [round.card] });
+      this.end({ type: "finished", scorecards: round.cards });
       return;
     }
-    const judgement = FORCED_MISSES.has(index) ? "miss" : demoJudgement(this.random());
-    round.card = nextScorecard(round.card, judgement);
-    round.onEvent({
-      type: "moveJudged",
-      move: { index, startSecs: index, endSecs: index + 1 },
-      judgement,
-      points: DEMO_POINTS[judgement],
-      scorecard: round.card,
+    round.cards = round.cards.map((card) => {
+      // Player 1 always misses the forced moves, so that the miss run shows.
+      const forced = card.player === 0 && FORCED_MISSES.has(index);
+      const judgement = forced ? "miss" : demoJudgement(this.random());
+      const next = nextScorecard(card, judgement);
+      round.onEvent({
+        type: "moveJudged",
+        move: { index, startSecs: index, endSecs: index + 1 },
+        judgement,
+        points: DEMO_POINTS[judgement],
+        scorecard: next,
+      });
+      return next;
     });
   }
 
@@ -208,7 +234,7 @@ export class DemoEngine implements Engine {
 
   stopRound(): Promise<void> {
     if (this.round) {
-      this.end({ type: "stopped", scorecards: [this.round.card] });
+      this.end({ type: "stopped", scorecards: this.round.cards });
     }
     return Promise.resolve();
   }

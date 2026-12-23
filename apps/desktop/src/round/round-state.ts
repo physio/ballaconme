@@ -5,13 +5,15 @@
  * Parts that an event does not touch keep their identity, so that the view can skip them.
  */
 
-import type {
-  ErrorCode,
-  Judgement,
-  Person,
-  RoundEvent,
-  RoundStarted,
-  Scorecard,
+import {
+  MAX_PLAYERS,
+  type ErrorCode,
+  type Judgement,
+  type Move,
+  type Person,
+  type RoundEvent,
+  type RoundStarted,
+  type Scorecard,
 } from "../ipc/contract";
 import {
   DEFAULT_FEEDBACK_OPTIONS,
@@ -59,15 +61,17 @@ export interface RoundState {
   readonly secondsLeft: number | null;
   /** Counts the ends of countdown, so that the view shows "go" once for each. */
   readonly goCount: number;
-  /** One entry per player, by player index. */
+  /** One entry per player, by player index: player 1 first. Never empty. */
   readonly players: readonly PlayerView[];
   readonly camera: CameraStatus;
   /** The people of the last camera frame. */
   readonly people: readonly Person[];
   /** The round's moves once `start_round` answered, or `null` before. */
   readonly moveCount: number | null;
-  /** The moves judged or skipped so far. */
+  /** The moves judged or skipped so far, each counted once however many players it judged. */
   readonly movesDone: number;
+  /** The index of the last move judged or skipped, or `null` before the first. */
+  readonly lastMove: number | null;
   /** The id of the next feedback. */
   readonly nextFeedbackId: number;
 }
@@ -84,17 +88,24 @@ function freshPlayer(player: number): PlayerView {
   };
 }
 
-/** A round that was just asked to start, with its first player. */
-export function initialRoundState(): RoundState {
+/** `count` players at zero, from player 1: at least one, at most `MAX_PLAYERS`. */
+function freshPlayers(count: number): PlayerView[] {
+  const players = Number.isInteger(count) ? Math.min(Math.max(count, 1), MAX_PLAYERS) : 1;
+  return Array.from({ length: players }, (_, player) => freshPlayer(player));
+}
+
+/** A round of `players` players that was just asked to start: one player unless told otherwise. */
+export function initialRoundState(players = 1): RoundState {
   return {
     phase: "starting",
     secondsLeft: null,
     goCount: 0,
-    players: [freshPlayer(0)],
+    players: freshPlayers(players),
     camera: { kind: "ok" },
     people: [],
     moveCount: null,
     movesDone: 0,
+    lastMove: null,
     nextFeedbackId: 1,
   };
 }
@@ -104,15 +115,27 @@ export function isRoundOver(state: Pick<RoundState, "phase">): boolean {
   return state.phase === "finished" || state.phase === "stopped";
 }
 
-/** Records the answer of `start_round`. Its events may have arrived already. */
+/**
+ * Records the answer of `start_round`, with a view for each of its players. Its events may have
+ * arrived already.
+ */
 export function withRoundStarted(state: RoundState, started: RoundStarted): RoundState {
   const counting = state.phase === "starting" && started.countdownSecs > 0;
+  const missing = freshPlayers(started.players).slice(state.players.length);
   return {
     ...state,
     phase: counting ? "countdown" : state.phase,
     secondsLeft: counting ? Math.ceil(started.countdownSecs) : state.secondsLeft,
     moveCount: started.moves.length,
+    players: missing.length > 0 ? [...state.players, ...missing] : state.players,
   };
+}
+
+/** Counts `move` as done, once, however many players it judged. */
+function withMoveDone(state: RoundState, move: Move): Pick<RoundState, "movesDone" | "lastMove"> {
+  return move.index === state.lastMove
+    ? { movesDone: state.movesDone, lastMove: state.lastMove }
+    : { movesDone: state.movesDone + 1, lastMove: move.index };
 }
 
 /** Puts `player` in the list, by player index, adding fresh players up to it. */
@@ -121,7 +144,7 @@ function withPlayer(
   player: number,
   update: (view: PlayerView) => PlayerView,
 ): readonly PlayerView[] {
-  if (!Number.isInteger(player) || player < 0) {
+  if (!Number.isInteger(player) || player < 0 || player >= MAX_PLAYERS) {
     return players;
   }
   const next = [...players];
@@ -175,10 +198,10 @@ export function reduceRound(
           feedback: { ...feedback, id },
         };
       });
-      return { ...state, players, movesDone: state.movesDone + 1, nextFeedbackId: id + 1 };
+      return { ...state, ...withMoveDone(state, event.move), players, nextFeedbackId: id + 1 };
     }
     case "moveSkipped":
-      return { ...state, movesDone: state.movesDone + 1 };
+      return { ...state, ...withMoveDone(state, event.move) };
     case "paused":
       return { ...state, phase: "paused" };
     case "resumed":

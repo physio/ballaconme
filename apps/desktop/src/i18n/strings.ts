@@ -68,6 +68,9 @@ export interface Strings {
   readonly noCamera: string;
   readonly reloadCameras: string;
   readonly mirroredLabel: string;
+  readonly playersLegend: string;
+  readonly playerCount: (count: number) => string;
+  readonly playersHint: string;
   readonly start: string;
   readonly startingRound: string;
   readonly roundStopped: string;
@@ -83,6 +86,7 @@ export interface Strings {
 
   readonly resultsTitle: string;
   readonly player: (number: number) => string;
+  readonly place: (place: number) => string;
   readonly points: string;
   readonly bestStreak: string;
   readonly playAgain: string;
@@ -134,6 +138,10 @@ const italian: Strings = {
   noCamera: "Nessuna webcam trovata: collegane una e cerca di nuovo.",
   reloadCameras: "Cerca di nuovo",
   mirroredLabel: "A specchio: chi balla copia il video come davanti a uno specchio",
+  playersLegend: "Quanti giocatori?",
+  playerCount: (count) => (count === 1 ? "1 giocatore" : `${count} giocatori`),
+  playersHint:
+    "Ognuno balla nella sua colonna, da sinistra a destra guardando lo schermo: il Giocatore 1 è il primo a sinistra.",
   start: "Si balla!",
   startingRound: "Accendo la webcam…",
   roundStopped: "Partita interrotta.",
@@ -149,6 +157,7 @@ const italian: Strings = {
 
   resultsTitle: "Che ballo!",
   player: (number) => `Giocatore ${number}`,
+  place: (place) => `${place}°`,
   points: "punti",
   bestStreak: "Serie migliore",
   playAgain: "Balla ancora",
@@ -229,6 +238,10 @@ const english: Strings = {
   noCamera: "No webcam found: plug one in and look again.",
   reloadCameras: "Look again",
   mirroredLabel: "Mirror: dancers copy the video as if in front of a mirror",
+  playersLegend: "How many players?",
+  playerCount: (count) => (count === 1 ? "1 player" : `${count} players`),
+  playersHint:
+    "Each one dances in their own column, from left to right as seen on the screen: Player 1 is the first on the left.",
   start: "Let's dance!",
   startingRound: "Turning the webcam on…",
   roundStopped: "Round stopped.",
@@ -244,6 +257,7 @@ const english: Strings = {
 
   resultsTitle: "What a dance!",
   player: (number) => `Player ${number}`,
+  place: (place) => `${place}${englishOrdinal(place)}`,
   points: "points",
   bestStreak: "Best streak",
   playAgain: "Dance again",
@@ -282,6 +296,15 @@ const english: Strings = {
 };
 
 const STRINGS: Readonly<Record<Language, Strings>> = { it: italian, en: english };
+
+/** The English ordinal suffix of `place`: 1st, 2nd, 3rd, 4th, 11th, 21st… */
+function englishOrdinal(place: number): string {
+  const tens = Math.abs(place) % 100;
+  if (tens >= 11 && tens <= 13) {
+    return "th";
+  }
+  return ["th", "st", "nd", "rd"][Math.abs(place) % 10] ?? "th";
+}
 
 /** The texts of `language`. */
 export function stringsFor(language: Language): Strings {
