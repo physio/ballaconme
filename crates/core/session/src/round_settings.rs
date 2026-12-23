@@ -88,7 +88,8 @@ pub struct RoundSettings {
 
 impl RoundSettings {
     /// Settings that compare poses with `comparison`, with the default countdown, move length,
-    /// move judge, and the reference copied as it is.
+    /// move judge and reference mirroring. A round of a cast takes the cast's reference
+    /// mirroring instead.
     #[must_use]
     pub fn new(comparison: PoseComparison) -> Self {
         Self {
@@ -234,7 +235,7 @@ mod tests {
         assert_eq!(settings.move_length(), MoveLength::DEFAULT);
         assert_eq!(settings.judge(), MoveJudge::default());
         assert_eq!(settings.comparison(), &comparison());
-        assert_eq!(settings.mirroring(), ReferenceMirroring::AsIs);
+        assert_eq!(settings.mirroring(), ReferenceMirroring::Mirrored);
     }
 
     #[test]
@@ -245,11 +246,11 @@ mod tests {
             .with_countdown(CountdownDuration::NONE)
             .with_move_length(move_length)
             .with_judge(judge)
-            .with_mirroring(ReferenceMirroring::Mirrored);
+            .with_mirroring(ReferenceMirroring::AsIs);
         assert_eq!(settings.countdown(), CountdownDuration::NONE);
         assert_eq!(settings.move_length(), move_length);
         assert_eq!(settings.judge(), judge);
         assert_eq!(settings.comparison(), &comparison());
-        assert_eq!(settings.mirroring(), ReferenceMirroring::Mirrored);
+        assert_eq!(settings.mirroring(), ReferenceMirroring::AsIs);
     }
 }

@@ -8,7 +8,7 @@ use choreography::{
 use media::CaptureFormat;
 use serde::{Deserialize, Serialize};
 
-use super::KeypointDto;
+use super::{KeypointDto, MirroringDto};
 
 /// A dance segment, in seconds on the video timeline. It includes its start and excludes its
 /// end.
@@ -161,6 +161,9 @@ pub struct PreparedChoreography {
     /// The track id of the reference dancer: the proposed candidate, or the one the teacher
     /// chose last time for this video.
     pub reference_dancer: u32,
+    /// Whether the players copy the reference dancer as they are or like a mirror: like a
+    /// mirror, unless the teacher chose otherwise last time for this video.
+    pub mirroring: MirroringDto,
     /// The choreography store failures that were worked around, in English. Informational.
     pub store_problems: Vec<String>,
 }
@@ -184,6 +187,7 @@ impl PreparedChoreography {
             dance_segments: DanceSegmentDto::all(segments),
             candidates: CandidateDto::all(cast),
             reference_dancer: cast.reference_dancer().value(),
+            mirroring: cast.reference_mirroring().into(),
             store_problems: problems(obtained.store_problems()),
         }
     }
@@ -215,6 +219,28 @@ impl ReferenceDancerSelected {
         Self {
             reference_dancer: cast.reference_dancer().value(),
             dance_segments: DanceSegmentDto::all(segments),
+            store_problems: problems(store_problems),
+        }
+    }
+}
+
+/// `select_reference_mirroring`: the players copy the reference dancer as chosen.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+pub struct ReferenceMirroringSelected {
+    /// The reference mirroring of the prepared choreography.
+    pub mirroring: MirroringDto,
+    /// The choreography store failures met while remembering the choice, in English.
+    /// Informational: the choice holds until the video is discarded anyway.
+    pub store_problems: Vec<String>,
+}
+
+impl ReferenceMirroringSelected {
+    /// The answer once `cast` has its reference mirroring, and saving it met `store_problems`.
+    #[must_use]
+    pub fn new(cast: &Cast, store_problems: &[ChoreographyStoreError]) -> Self {
+        Self {
+            mirroring: cast.reference_mirroring().into(),
             store_problems: problems(store_problems),
         }
     }
@@ -288,8 +314,8 @@ mod tests {
 
     use body::{Keypoint, Pose};
     use choreography::{
-        ChoreographyStore, FrameRate, MoveLength, PersonTrack, Timestamp, TrackId, VideoInfo,
-        VideoUrl, obtain_cast,
+        ChoreographyStore, FrameRate, MoveLength, PersonTrack, ReferenceMirroring, Timestamp,
+        TrackId, VideoInfo, VideoUrl, obtain_cast,
     };
     use serde_json::json;
 
@@ -407,6 +433,7 @@ mod tests {
             }]
         );
         assert_eq!(prepared.reference_dancer, 4);
+        assert_eq!(prepared.mirroring, MirroringDto::Mirrored);
         assert_eq!(prepared.candidates.len(), 2);
         assert_eq!(prepared.store_problems.len(), 1);
         assert!(prepared.store_problems[0].contains("disk full"));
@@ -451,6 +478,43 @@ mod tests {
         assert_eq!(
             selected.store_problems,
             ["the choreography storage is not available: disk full"]
+        );
+    }
+
+    #[test]
+    fn describes_the_reference_mirroring_the_teacher_chose() {
+        let url = VideoUrl::parse("https://youtu.be/abc").unwrap();
+        let source = VideoSourceId::from_url(&url);
+        let as_is = cast().with_reference_mirroring(ReferenceMirroring::AsIs);
+        let obtained = obtain_cast(&BrokenStore, &source, FrameRate::new(10.0).unwrap(), |_| {
+            Ok::<_, ()>(as_is.clone())
+        })
+        .unwrap();
+        let prepared = PreparedChoreography::new(
+            &source,
+            Path::new("C:/cache/videos/download-1/video.mp4"),
+            &obtained,
+            &segments(&[]),
+        );
+        assert_eq!(prepared.mirroring, MirroringDto::AsIs);
+        assert_eq!(
+            serde_json::to_value(&prepared).unwrap()["mirroring"],
+            json!("asIs")
+        );
+
+        let selected = ReferenceMirroringSelected::new(&as_is, &[]);
+        assert_eq!(selected.mirroring, MirroringDto::AsIs);
+        assert_eq!(selected.store_problems, Vec::<String>::new());
+        let mirrored = ReferenceMirroringSelected::new(
+            &cast(),
+            &[ChoreographyStoreError::Unavailable("disk full".into())],
+        );
+        assert_eq!(
+            serde_json::to_value(mirrored).unwrap(),
+            json!({
+                "mirroring": "mirrored",
+                "storeProblems": ["the choreography storage is not available: disk full"]
+            })
         );
     }
 

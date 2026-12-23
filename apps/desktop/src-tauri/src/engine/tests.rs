@@ -9,13 +9,13 @@ use choreography::{ChoreographyStoreError, VideoSourceError};
 use media::{LiveSettings, SystemMonotonicClock};
 use session::CameraError;
 
-use super::fakes::{CAMERA_FORMAT, Dancer, Download, FakePorts};
+use super::fakes::{CAMERA_FORMAT, Dancer, Download, FakePorts, left_arm_up};
 use super::{Engine, EngineSettings};
 use crate::ipc::{
-    CameraFormatDto, CameraInfo, DanceTrimRequest, ErrorCode, IpcError, PlaybackReport,
-    PreparationProgress, PrepareChoreographyRequest, PreparedChoreography, RecordingSink,
-    RoundEventDto, RoundSettingsRequest, RoundStarted, SelectReferenceDancerRequest,
-    StartRoundRequest,
+    CameraFormatDto, CameraInfo, DanceTrimRequest, ErrorCode, IpcError, JudgementDto, MirroringDto,
+    PlaybackReport, PreparationProgress, PrepareChoreographyRequest, PreparedChoreography,
+    RecordingSink, ReferenceMirroringSelected, RoundEventDto, RoundSettingsRequest, RoundStarted,
+    SelectReferenceDancerRequest, SelectReferenceMirroringRequest, StartRoundRequest,
 };
 use crate::test_support::eventually;
 
@@ -415,6 +415,160 @@ fn is_busy_selecting_while_preparing() {
     assert_eq!(code(select(&engine, 0)), ErrorCode::Busy);
     engine.cancel_preparation();
     assert_eq!(code(preparing.join().unwrap()), ErrorCode::Cancelled);
+}
+
+// Reference mirroring.
+
+fn mirror(
+    engine: &Engine<FakePorts>,
+    mirroring: MirroringDto,
+) -> Result<ReferenceMirroringSelected, IpcError> {
+    engine.select_reference_mirroring(SelectReferenceMirroringRequest { mirroring })
+}
+
+#[test]
+fn prepares_a_choreography_to_be_copied_like_a_mirror_by_default() {
+    let engine = engine();
+    assert_eq!(prepare(&engine).unwrap().mirroring, MirroringDto::Mirrored);
+}
+
+#[test]
+fn switches_the_reference_mirroring_and_remembers_it_for_the_next_preparation() {
+    let engine = engine();
+    prepare(&engine).unwrap();
+    let selected = mirror(&engine, MirroringDto::AsIs).unwrap();
+    assert_eq!(selected.mirroring, MirroringDto::AsIs);
+    assert_eq!(selected.store_problems, Vec::<String>::new());
+    let again = prepare(&engine).unwrap();
+    assert!(again.from_store);
+    assert_eq!(again.mirroring, MirroringDto::AsIs);
+
+    // Choosing the same again changes nothing; switching back is remembered too.
+    assert_eq!(
+        mirror(&engine, MirroringDto::AsIs).unwrap().mirroring,
+        MirroringDto::AsIs
+    );
+    mirror(&engine, MirroringDto::Mirrored).unwrap();
+    assert_eq!(prepare(&engine).unwrap().mirroring, MirroringDto::Mirrored);
+}
+
+#[test]
+fn keeps_the_reference_mirroring_when_another_reference_dancer_is_chosen() {
+    let engine = engine_with_poster();
+    prepare(&engine).unwrap();
+    mirror(&engine, MirroringDto::AsIs).unwrap();
+    select(&engine, 0).unwrap();
+    let again = prepare(&engine).unwrap();
+    assert_eq!(again.reference_dancer, 0);
+    assert_eq!(again.mirroring, MirroringDto::AsIs);
+}
+
+#[test]
+fn keeps_the_reference_mirroring_when_the_store_cannot_remember_it() {
+    let engine = engine();
+    prepare(&engine).unwrap();
+    *engine.ports().store_save_error.lock().unwrap() =
+        Some(ChoreographyStoreError::Unavailable("disk full".into()));
+    let selected = mirror(&engine, MirroringDto::AsIs).unwrap();
+    assert_eq!(selected.mirroring, MirroringDto::AsIs);
+    assert_eq!(selected.store_problems.len(), 1);
+    assert!(selected.store_problems[0].contains("disk full"));
+    // The store still holds the extracted cast, copied like a mirror.
+    let stored = engine.ports().store.lock().unwrap();
+    assert!(
+        stored
+            .values()
+            .all(|cast| cast.reference_mirroring().is_mirrored())
+    );
+}
+
+#[test]
+fn refuses_to_switch_the_reference_mirroring_without_a_choreography_or_while_busy() {
+    let engine = engine();
+    assert_eq!(
+        code(mirror(&engine, MirroringDto::AsIs)),
+        ErrorCode::NoChoreography
+    );
+    prepare(&engine).unwrap();
+    let (started, _events) = start(&engine, StartRoundRequest::default());
+    started.unwrap();
+    assert_eq!(code(mirror(&engine, MirroringDto::AsIs)), ErrorCode::Busy);
+    engine.stop_round();
+    assert_eq!(
+        mirror(&engine, MirroringDto::AsIs).unwrap().mirroring,
+        MirroringDto::AsIs
+    );
+    engine.discard().unwrap();
+    assert_eq!(
+        code(mirror(&engine, MirroringDto::Mirrored)),
+        ErrorCode::NoChoreography
+    );
+
+    let preparing = prepare_until_cancelled(&engine);
+    assert_eq!(code(mirror(&engine, MirroringDto::AsIs)), ErrorCode::Busy);
+    engine.cancel_preparation();
+    assert_eq!(code(preparing.join().unwrap()), ErrorCode::Cancelled);
+}
+
+/// Plays a round of a dancer with their left arm up, filmed by a player with their right arm
+/// up, until the first move is judged, and tells its judgement.
+fn first_judgement_of_a_player_raising_the_other_arm(mirroring: MirroringDto) -> JudgementDto {
+    let ports = FakePorts::new();
+    *ports.dancer.lock().unwrap() = Dancer::LeftArmUp;
+    *ports.player_pose.lock().unwrap() = left_arm_up(0.0).mirrored();
+    let engine = engine_with(ports);
+    prepare(&engine).unwrap();
+    mirror(&engine, mirroring).unwrap();
+    let (started, events) = start(&engine, no_countdown());
+    let first = started.unwrap().moves[0];
+    assert!(eventually(PATIENCE, || events
+        .events()
+        .contains(&RoundEventDto::CountdownFinished)));
+    engine
+        .report_playback(PlaybackReport::Playing { position_secs: 0.0 })
+        .unwrap();
+    // Film the player through the first move and its lag tolerance.
+    let judged_at = first.end_secs + 0.6;
+    assert!(eventually(PATIENCE, || events.events().iter().any(
+        |event| matches!(
+            event,
+            RoundEventDto::LivePoses {
+                timestamp_secs: Some(at),
+                ..
+            } if *at >= judged_at
+        )
+    )));
+    engine
+        .report_playback(PlaybackReport::TimeUpdate {
+            position_secs: judged_at,
+        })
+        .unwrap();
+    let judgement = events.events().into_iter().find_map(|event| match event {
+        RoundEventDto::MoveJudged {
+            dance_move,
+            judgement,
+            ..
+        } if dance_move.index == 0 => Some(judgement),
+        _ => None,
+    });
+    engine.stop_round();
+    judgement.expect("the first move is judged")
+}
+
+#[test]
+fn judges_a_mirrored_round_against_the_mirrored_reference() {
+    assert_eq!(
+        first_judgement_of_a_player_raising_the_other_arm(MirroringDto::Mirrored),
+        JudgementDto::Perfect
+    );
+}
+
+#[test]
+fn judges_a_round_as_is_against_the_reference_as_it_is() {
+    assert_ne!(
+        first_judgement_of_a_player_raising_the_other_arm(MirroringDto::AsIs),
+        JudgementDto::Perfect
+    );
 }
 
 // Cameras.

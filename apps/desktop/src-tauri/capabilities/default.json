@@ -9,6 +9,7 @@
     "allow-prepare-choreography",
     "allow-cancel-preparation",
     "allow-select-reference-dancer",
+    "allow-select-reference-mirroring",
     "allow-discard-choreography",
     "allow-list-cameras",
     "allow-start-round",

@@ -40,27 +40,26 @@ describe("parseTime", () => {
 
 describe("startRoundRequest", () => {
   it("leaves the camera and trim to the engine when nothing is chosen", () => {
-    expect(startRoundRequest(DEFAULT_ROUND_CHOICE)).toEqual({
-      players: 1,
-      settings: { mirroring: "asIs" },
-    });
+    expect(startRoundRequest(DEFAULT_ROUND_CHOICE)).toEqual({ players: 1 });
   });
 
-  it("asks for the chosen camera, trim and mirroring", () => {
+  it("asks for the chosen camera and trim", () => {
     expect(
       startRoundRequest({
         cameraIndex: 1,
         players: 3,
         trimStart: "0:05",
         trimEnd: "2:00",
-        mirrored: true,
       }),
     ).toEqual({
       cameraIndex: 1,
       players: 3,
       trim: { startSecs: 5, endSecs: 120 },
-      settings: { mirroring: "mirrored" },
     });
+  });
+
+  it("leaves the reference mirroring to the choreography", () => {
+    expect(startRoundRequest(DEFAULT_ROUND_CHOICE)?.settings).toBeUndefined();
   });
 
   it("sends only the trim bound that was typed", () => {

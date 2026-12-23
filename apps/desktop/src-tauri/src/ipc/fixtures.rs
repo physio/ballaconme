@@ -19,8 +19,9 @@ use super::{
     COMMAND_NAMES, CameraFormatDto, CameraInfo, CandidateDto, CandidatePoseDto, DanceSegmentDto,
     DanceTrimRequest, ErrorCode, IpcError, JudgementDto, KeypointDto, MirroringDto, MoveDto,
     PersonDto, PlaybackReport, PreparationProgress, PrepareChoreographyRequest,
-    PreparedChoreography, ReferenceDancerSelected, RoundEventDto, RoundSettingsRequest,
-    RoundStarted, ScorecardDto, SelectReferenceDancerRequest, StartRoundRequest,
+    PreparedChoreography, ReferenceDancerSelected, ReferenceMirroringSelected, RoundEventDto,
+    RoundSettingsRequest, RoundStarted, ScorecardDto, SelectReferenceDancerRequest,
+    SelectReferenceMirroringRequest, StartRoundRequest,
 };
 
 const UPDATE_VARIABLE: &str = "BALLACONME_UPDATE_IPC_FIXTURES";
@@ -153,7 +154,6 @@ fn start_round_requests() -> Vec<StartRoundRequest> {
                 countdown_secs: Some(5.0),
                 move_length_secs: Some(1.0),
                 lag_tolerance_secs: Some(0.5),
-                mirroring: Some(MirroringDto::Mirrored),
             }),
         },
         StartRoundRequest {
@@ -164,7 +164,7 @@ fn start_round_requests() -> Vec<StartRoundRequest> {
                 end_secs: Some(90.0),
             }),
             settings: Some(RoundSettingsRequest {
-                mirroring: Some(MirroringDto::AsIs),
+                countdown_secs: Some(0.0),
                 ..RoundSettingsRequest::default()
             }),
         },
@@ -222,6 +222,30 @@ fn references_selected() -> Vec<ReferenceDancerSelected> {
     ]
 }
 
+fn select_reference_mirroring_requests() -> Vec<SelectReferenceMirroringRequest> {
+    vec![
+        SelectReferenceMirroringRequest {
+            mirroring: MirroringDto::AsIs,
+        },
+        SelectReferenceMirroringRequest {
+            mirroring: MirroringDto::Mirrored,
+        },
+    ]
+}
+
+fn reference_mirrorings_selected() -> Vec<ReferenceMirroringSelected> {
+    vec![
+        ReferenceMirroringSelected {
+            mirroring: MirroringDto::AsIs,
+            store_problems: vec![],
+        },
+        ReferenceMirroringSelected {
+            mirroring: MirroringDto::Mirrored,
+            store_problems: vec!["the choreography storage is not available: disk full".into()],
+        },
+    ]
+}
+
 fn prepared_choreographies() -> Vec<PreparedChoreography> {
     vec![
         PreparedChoreography {
@@ -235,6 +259,7 @@ fn prepared_choreographies() -> Vec<PreparedChoreography> {
                 candidate(0, 180.0, false, &[-0.5, -0.5]),
             ],
             reference_dancer: 3,
+            mirroring: MirroringDto::Mirrored,
             store_problems: vec![],
         },
         PreparedChoreography {
@@ -245,6 +270,7 @@ fn prepared_choreographies() -> Vec<PreparedChoreography> {
             dance_segments: vec![],
             candidates: vec![candidate(0, 60.5, true, &[0.0])],
             reference_dancer: 0,
+            mirroring: MirroringDto::AsIs,
             store_problems: vec![
                 "the choreography storage is not available: disk full".into(),
             ],
@@ -457,6 +483,16 @@ fn command_samples() -> Value {
                 .collect::<Vec<_>>(),
         ),
     );
+    commands.insert(
+        "select_reference_mirroring".into(),
+        command(
+            &args("request", &select_reference_mirroring_requests()),
+            &reference_mirrorings_selected()
+                .iter()
+                .map(to_json)
+                .collect::<Vec<_>>(),
+        ),
+    );
     commands.insert("discard_choreography".into(), command(&none(), &void()));
     commands.insert(
         "list_cameras".into(),
@@ -601,6 +637,8 @@ fn every_sample_reads_back_on_the_rust_side() {
     assert_round_trips(&prepared_choreographies());
     assert_round_trips(&select_reference_dancer_requests());
     assert_round_trips(&references_selected());
+    assert_round_trips(&select_reference_mirroring_requests());
+    assert_round_trips(&reference_mirrorings_selected());
     for cameras in camera_lists() {
         assert_round_trips(&cameras);
     }
@@ -657,12 +695,37 @@ fn there_is_a_sample_of_every_variant() {
         })
         .collect();
     assert_eq!(judgements, variant_names::<JudgementDto>(unknown_unit()));
-    let mirrorings: BTreeSet<String> = start_round_requests()
-        .iter()
-        .filter_map(|request| request.settings?.mirroring)
-        .map(|mirroring| to_json(mirroring).as_str().unwrap().to_owned())
-        .collect();
-    assert_eq!(mirrorings, variant_names::<MirroringDto>(unknown_unit()));
+    let wire = |mirroring: MirroringDto| to_json(mirroring).as_str().unwrap().to_owned();
+    let mirrorings =
+        |found: Vec<MirroringDto>| -> BTreeSet<String> { found.into_iter().map(wire).collect() };
+    let every_mirroring = variant_names::<MirroringDto>(unknown_unit());
+    assert_eq!(
+        mirrorings(
+            prepared_choreographies()
+                .iter()
+                .map(|prepared| prepared.mirroring)
+                .collect()
+        ),
+        every_mirroring
+    );
+    assert_eq!(
+        mirrorings(
+            select_reference_mirroring_requests()
+                .iter()
+                .map(|request| request.mirroring)
+                .collect()
+        ),
+        every_mirroring
+    );
+    assert_eq!(
+        mirrorings(
+            reference_mirrorings_selected()
+                .iter()
+                .map(|selected| selected.mirroring)
+                .collect()
+        ),
+        every_mirroring
+    );
     let codes: BTreeSet<String> = error_samples()
         .iter()
         .map(|error| to_json(error.code).as_str().unwrap().to_owned())

@@ -121,6 +121,22 @@ mod tests {
     }
 
     #[test]
+    fn remembers_the_reference_mirroring_the_teacher_chose_last() {
+        let folder = TestFolder::new();
+        let store = JsonChoreographyStore::new(folder.path());
+        let mut cast = cast_with_two_candidates();
+        store.save(&source(), &cast).unwrap();
+        cast.choose_reference_mirroring(choreography::ReferenceMirroring::AsIs);
+        store.save(&source(), &cast).unwrap();
+        let loaded = store.load(&source()).unwrap().unwrap();
+        assert_eq!(
+            loaded.reference_mirroring(),
+            choreography::ReferenceMirroring::AsIs
+        );
+        assert_eq!(loaded, cast);
+    }
+
+    #[test]
     fn finds_nothing_for_a_source_never_saved() {
         let folder = TestFolder::new();
         let store = JsonChoreographyStore::new(folder.path());

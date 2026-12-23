@@ -129,6 +129,42 @@ describe("FakeEngine round", () => {
   });
 });
 
+describe("FakeEngine reference mirroring", () => {
+  it("answers with the requested mirroring and records the call", async () => {
+    const engine = new FakeEngine();
+    await expect(engine.selectReferenceMirroring({ mirroring: "asIs" })).resolves.toMatchObject({
+      mirroring: "asIs",
+      storeProblems: [],
+    });
+    expect(engine.calls).toEqual([
+      { command: "select_reference_mirroring", request: { mirroring: "asIs" } },
+    ]);
+  });
+
+  it("holds the answer until the test finishes the selection", async () => {
+    const engine = new FakeEngine();
+    engine.holdSelections = true;
+    let answered = false;
+    const selecting = engine.selectReferenceMirroring({ mirroring: "mirrored" }).then((answer) => {
+      answered = true;
+      return answer;
+    });
+    await Promise.resolve();
+    expect(answered).toBe(false);
+    engine.finishSelection();
+    await expect(selecting).resolves.toMatchObject({ mirroring: "mirrored" });
+  });
+
+  it("fails the next selection with the chosen code", async () => {
+    const engine = new FakeEngine();
+    engine.failNext("select_reference_mirroring", "busy");
+    await expect(engine.selectReferenceMirroring({ mirroring: "asIs" })).rejects.toMatchObject({
+      code: "busy",
+    });
+    await expect(engine.selectReferenceMirroring({ mirroring: "asIs" })).resolves.toBeDefined();
+  });
+});
+
 describe("FakeEngine failures", () => {
   it("fails only the next call of the chosen command", async () => {
     const engine = new FakeEngine();

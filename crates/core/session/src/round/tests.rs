@@ -583,7 +583,11 @@ fn judges_with_the_reference_mirrored_when_set() {
         &[(2_000, 3_000)],
         settings().with_mirroring(ReferenceMirroring::Mirrored),
     );
-    let mut as_is = playing_round(reference(), &[(2_000, 3_000)]);
+    let mut as_is = playing_round_with(
+        reference(),
+        &[(2_000, 3_000)],
+        settings().with_mirroring(ReferenceMirroring::AsIs),
+    );
     assert_eq!(
         judgements(&dance(&mut mirrored, 0, 4_000, &right_arm_up())),
         [Judgement::Perfect]

@@ -229,7 +229,6 @@ describe("the ready screen", () => {
     await toReady();
     ($("#camera") as HTMLSelectElement).value = "1";
     ($("#trim-start") as HTMLInputElement).value = "0:10";
-    ($("input[type=checkbox]") as HTMLInputElement).checked = true;
     choosePlayers(3);
     click("button.primary", it_.start);
     await settle();
@@ -239,7 +238,6 @@ describe("the ready screen", () => {
         cameraIndex: 1,
         players: 3,
         trim: { startSecs: 10 },
-        settings: { mirroring: "mirrored" },
       },
     });
     expect(root.dataset.screen).toBe("round");
@@ -269,6 +267,99 @@ describe("the ready screen", () => {
     expect(root.dataset.screen).toBe("ready");
     expect(visibleText(".error")).toBe(it_.errors.cameraUnavailable);
     expect(($("#trim-end") as HTMLInputElement).value).toBe("2:00");
+  });
+});
+
+describe("the mirror switch", () => {
+  function mirrorSwitch(): HTMLInputElement {
+    return $("#mirror") as HTMLInputElement;
+  }
+
+  function toggleMirror(): void {
+    const input = mirrorSwitch();
+    input.checked = !input.checked;
+    input.dispatchEvent(new Event("change"));
+  }
+
+  async function toReadyWith(mirroring: "asIs" | "mirrored"): Promise<void> {
+    ($("#video-url") as HTMLInputElement).value = "https://example.org/x";
+    $("form").dispatchEvent(new Event("submit", { cancelable: true }));
+    engine.finishPreparation({ ...samplePreparedChoreography(), mirroring });
+    await settle();
+  }
+
+  it("is on for a choreography copied like a mirror, and says what it means", async () => {
+    await toReadyWith("mirrored");
+    expect(visibleText(".mirror legend")).toBe(it_.mirrorLegend);
+    expect(mirrorSwitch().getAttribute("role")).toBe("switch");
+    expect(mirrorSwitch().checked).toBe(true);
+    expect(visibleText(".switch-state")).toBe(it_.mirrorOn);
+    expect(visibleText(".mirror .hint")).toBe(it_.mirrorOnHint);
+  });
+
+  it("is off for a choreography the teacher wants copied as it is", async () => {
+    await toReadyWith("asIs");
+    expect(mirrorSwitch().checked).toBe(false);
+    expect(visibleText(".switch-state")).toBe(it_.mirrorOff);
+    expect(visibleText(".mirror .hint")).toBe(it_.mirrorOffHint);
+  });
+
+  it("asks the engine to keep the new choice, and waits for it before starting", async () => {
+    await toReadyWith("mirrored");
+    engine.holdSelections = true;
+    toggleMirror();
+    await settle();
+    expect(engine.calls.at(-1)).toEqual({
+      command: "select_reference_mirroring",
+      request: { mirroring: "asIs" },
+    });
+    expect(mirrorSwitch().checked).toBe(false);
+    expect(mirrorSwitch().disabled).toBe(true);
+    expect(($("button.primary") as HTMLButtonElement).disabled).toBe(true);
+    engine.finishSelection();
+    await settle();
+    expect(mirrorSwitch().disabled).toBe(false);
+    expect(mirrorSwitch().checked).toBe(false);
+    expect(visibleText(".mirror .hint")).toBe(it_.mirrorOffHint);
+    expect(($("button.primary") as HTMLButtonElement).disabled).toBe(false);
+
+    toggleMirror();
+    await settle();
+    expect(engine.calls.at(-1)).toEqual({
+      command: "select_reference_mirroring",
+      request: { mirroring: "mirrored" },
+    });
+  });
+
+  it("goes back to the kept choice and explains why when the engine refuses", async () => {
+    await toReadyWith("mirrored");
+    engine.failNext("select_reference_mirroring", "busy");
+    toggleMirror();
+    await settle();
+    expect(mirrorSwitch().checked).toBe(true);
+    expect(visibleText(".mirror .hint")).toBe(it_.mirrorOnHint);
+    expect(visibleText(".error")).toBe(it_.errors.busy);
+  });
+
+  it("keeps the choice after a round, and sends no mirroring with the round", async () => {
+    await toReadyWith("mirrored");
+    toggleMirror();
+    await settle();
+    click("button.primary", it_.start);
+    await settle();
+    const started = engine.calls.at(-1);
+    expect(started?.command === "start_round" && started.request.settings).toBeUndefined();
+    engine.emitRoundEvent(roundEventSamples.finished[0]!);
+    click("button.secondary", it_.settings);
+    expect(mirrorSwitch().checked).toBe(false);
+  });
+
+  it("speaks English too", async () => {
+    view.setLanguage("en");
+    await toReadyWith("asIs");
+    expect(visibleText(".mirror legend")).toBe(en.mirrorLegend);
+    expect(visibleText(".switch-state")).toBe(en.mirrorOff);
+    expect(visibleText(".mirror .hint")).toBe(en.mirrorOffHint);
   });
 });
 

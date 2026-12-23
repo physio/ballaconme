@@ -3,6 +3,7 @@
 See [ADR 0001](adr/0001-language-and-stack.md) for the stack, [ADR 0002](adr/0002-pose-estimation-pipeline.md)
 for the pose estimation pipeline, [ADR 0003](adr/0003-desktop-shell-and-ipc.md) for the desktop shell,
 [ADR 0004](adr/0004-track-everyone-select-later.md) for the choice of the reference dancer,
+[ADR 0005](adr/0005-reference-mirroring-per-choreography.md) for the reference mirroring,
 [ipc.md](ipc.md) for the IPC contract and [domain.md](domain.md) for the domain model.
 
 ## Overview
@@ -97,7 +98,9 @@ it is domain logic. The UI owns playback and the screens; the engine owns everyt
   choreography: the local video, the cast, the choreography of its reference dancer and the
   detected dance segments. `select_reference_dancer` changes the reference dancer of the cast,
   derives the choreography and its dance segments again (no extraction, a few milliseconds) and
-  saves the cast, outside the lock. Each command
+  saves the cast, outside the lock. `select_reference_mirroring` sets the reference mirroring of
+  the cast and saves it the same way; `start_round` takes the round's reference mirroring from
+  the cast, so the UI never sends it with a round. Each command
   takes the engine's lock only to check and change that state, never while working, so a
   preparation or the setup of a round never blocks `report_playback` or `cancel_preparation`.
 - **Ports.** The engine reaches the outside world only through the `EnginePorts` trait: video
@@ -105,7 +108,8 @@ it is domain logic. The UI owns playback and the screens; the engine owns everyt
   itself (choreography extraction, dance segment detection, the round, the live pose pipeline)
   is the real code; the tests run it with fake ports and real threads.
 - **Threads.** The long commands (`prepare_choreography`, `select_reference_dancer`,
-  `discard_choreography`, `list_cameras`, `start_round`, `stop_round`) run on Tauri's blocking thread pool; a preparation
+  `select_reference_mirroring`, `discard_choreography`, `list_cameras`, `start_round`,
+  `stop_round`) run on Tauri's blocking thread pool; a preparation
   runs on its command's thread. A round runs on its own **round runner** thread, next to the two
   threads of the live pose pipeline: it times the countdown (waking at least every 10 ms) and
   feeds the pipeline's events to the **round session**. The round session holds the `Round`, the
@@ -191,12 +195,16 @@ picture and sound.
   instead of three times as many at the native frame rate.
 - `obtain_cast` (use case) returns the stored cast of a video source id when there is one with the same sampling
   rate, and otherwise extracts and stores it. Store failures never prevent playing: they are reported next to the
-  cast. The teacher's choice of reference dancer is part of the cast, so the store key stays the video source id
-  and the sampling rate: choosing again saves the cast again, and the next preparation starts with that choice.
+  cast. The teacher's choices of reference dancer and reference mirroring are part of the cast, so the store key
+  stays the video source id and the sampling rate: choosing again saves the cast again, and the next preparation
+  starts with those choices.
 - The `storage` adapter crate writes one JSON file per video source id. It is separate from `media`, which wraps
   external tools and devices, because it only needs the file system and serde, and keeps serde out of the core
   crates: the JSON shape lives in DTOs in the adapter. The file carries a `format_version` (2: the cast, with
-  every candidate's poses as indices into a shared timeline). A file of an older version is treated as missing,
+  every candidate's poses as indices into a shared timeline). The `reference_mirroring` field (`"mirrored"` or
+  `"as_is"`) came later without a new version: it is optional, a file without it gets the default reference
+  mirroring and keeps its poses, and older builds ignore it. An unknown value makes the file corrupted, so a
+  future third choice needs a new version. A file of an older version is treated as missing,
   so the video is extracted again and the file replaced; a file of a newer version, or that breaks the cast's
   invariants, is rejected with a clear error and also replaced. Files hold pose data only.
 
@@ -254,7 +262,7 @@ picture and sound.
 ## Pose comparison (first approach)
 
 1. Compute joint angles for both poses. Low-confidence keypoints get a low or zero weight.
-2. Optionally mirror the reference.
+2. Mirror the reference when the cast says that players copy it like a mirror (see *Reference mirroring*).
 3. Split each dance segment into moves of a fixed move length (beat-based splitting comes later).
 4. A player pose at time *t* may match a reference pose at time *r* when *r* ≤ *t* ≤ *r* + lag tolerance. For
    each reference pose of a move, keep the best similarity with the player poses in its window, so that a
@@ -262,6 +270,36 @@ picture and sound.
 5. Average these over the move's reference poses into the move similarity and map it to a judgement with
    thresholds. A move can be judged once the playback passes its end plus the lag tolerance. The judgement
    updates the player's scorecard: score, streak and best streak.
+
+## Reference mirroring
+
+See [ADR 0005](adr/0005-reference-mirroring-per-choreography.md). Students copy a projected dancer in one of two ways, and the comparison must know which:
+
+- **Like a mirror** (the default): they move the arm they see on their side of the screen. Facing a dancer who
+  faces them, that is the dancer's other arm. Dance-game coaches dance mirrored precisely so that this natural
+  way is right.
+- **As is**: they use the same arm as the dancer (their right is the dancer's right), as some tutorials ask.
+
+Both the reference poses and the player poses are measured in their own camera images, with left and right the
+person's own sides. Copying like a mirror makes the player's camera image a mirror image of the reference's,
+with the sides swapped, so the reference is mirrored (`Pose::mirrored`: sides swapped, flipped about its own
+centre line) before comparing; as is, it is compared unchanged.
+
+**Default.** Like a mirror, for every video, and no keypoint heuristic is applied:
+
+- the target videos (dance-game coaches, filmed performances on stage, school groups dancing for the camera) show
+  the dancer from the front, and students facing them copy like a mirror;
+- a dancer facing the camera looks the same in both cases: whether they mean to be mirrored (a coach) or copied
+  as is (some tutorials) is the choreographer's intent, which no pose reveals and which the app cannot read from
+  the frames it does not keep;
+- the facing direction can be measured from keypoints (a face seen, the left shoulder on the image's right), but
+  it only tells front views from back views. A dancer seen from the back, copied by students facing the screen,
+  matches neither choice: the reference would have to be flipped without swapping its sides. So facing would
+  not choose between the two either. Back views can get their own choice later.
+
+The teacher switches it on the ready screen ("Specchio", on or off, with a one-line explanation for each
+state). The choice is a property of the cast: `select_reference_mirroring` saves it in the choreography store,
+every round of the video uses it, and the next preparation of the video starts with it.
 
 ## Dance segment detection (first approach)
 

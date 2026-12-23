@@ -357,6 +357,125 @@ describe("choosing the reference dancer", () => {
   });
 });
 
+describe("choosing the reference mirroring", () => {
+  it("starts with the mirroring the engine keeps for the choreography", async () => {
+    await prepared();
+    const ready = screen("ready");
+    expect(ready.setup.prepared.mirroring).toBe("mirrored");
+    expect(ready.savingMirroring).toBeNull();
+  });
+
+  it("starts with the teacher's earlier choice for this video", async () => {
+    const preparing = flow.prepare("https://www.youtube.com/watch?v=abcdefghijk");
+    engine.finishPreparation({ ...samplePreparedChoreography(), mirroring: "asIs" });
+    await preparing;
+    expect(screen("ready").setup.prepared.mirroring).toBe("asIs");
+  });
+
+  it("asks the engine to keep the new choice and shows it once taken", async () => {
+    await prepared();
+    engine.holdSelections = true;
+    const saving = flow.selectReferenceMirroring("asIs");
+    expect(screen("ready").savingMirroring).toBe("asIs");
+    engine.finishSelection();
+    await saving;
+    const ready = screen("ready");
+    expect(ready.savingMirroring).toBeNull();
+    expect(ready.setup.prepared.mirroring).toBe("asIs");
+    expect(engine.calls.at(-1)).toEqual({
+      command: "select_reference_mirroring",
+      request: { mirroring: "asIs" },
+    });
+    engine.holdSelections = false;
+    await flow.selectReferenceMirroring("mirrored");
+    expect(screen("ready").setup.prepared.mirroring).toBe("mirrored");
+  });
+
+  it("does not ask the engine for the mirroring already chosen", async () => {
+    await prepared();
+    await flow.selectReferenceMirroring("mirrored");
+    expect(engine.calls.some((call) => call.command === "select_reference_mirroring")).toBe(false);
+  });
+
+  it("keeps the mirroring and shows the error when the engine refuses", async () => {
+    await prepared();
+    engine.failNext("select_reference_mirroring", "busy");
+    await flow.selectReferenceMirroring("asIs");
+    const ready = screen("ready");
+    expect(ready.error).toBe("busy");
+    expect(ready.savingMirroring).toBeNull();
+    expect(ready.setup.prepared.mirroring).toBe("mirrored");
+  });
+
+  it("waits for the choice to be kept before taking another or starting a round", async () => {
+    await prepared();
+    engine.holdSelections = true;
+    const saving = flow.selectReferenceMirroring("asIs");
+    await flow.selectReferenceMirroring("mirrored");
+    await flow.selectReferenceDancer(0);
+    await flow.startRound(DEFAULT_ROUND_CHOICE);
+    const commands = engine.calls.map((call) => call.command);
+    expect(commands.filter((command) => command === "select_reference_mirroring")).toHaveLength(1);
+    expect(commands).not.toContain("select_reference_dancer");
+    expect(commands).not.toContain("start_round");
+    engine.finishSelection();
+    await saving;
+    await flow.startRound(DEFAULT_ROUND_CHOICE);
+    expect(engine.calls.at(-1)?.command).toBe("start_round");
+    expect(screen("round").setup.prepared.mirroring).toBe("asIs");
+  });
+
+  it("waits for the reference dancer to be chosen before changing the mirroring", async () => {
+    await prepared();
+    engine.holdSelections = true;
+    const selecting = flow.selectReferenceDancer(0);
+    await flow.selectReferenceMirroring("asIs");
+    expect(engine.calls.some((call) => call.command === "select_reference_mirroring")).toBe(false);
+    engine.finishSelection();
+    await selecting;
+  });
+
+  it("keeps the choice for the next rounds and after the results", async () => {
+    await prepared();
+    await flow.selectReferenceMirroring("asIs");
+    await flow.startRound(DEFAULT_ROUND_CHOICE);
+    engine.emitRoundEvent(roundEventSamples.finished[0]!);
+    flow.openSettings();
+    const ready = screen("ready");
+    expect(ready.setup.prepared.mirroring).toBe("asIs");
+    expect(ready.savingMirroring).toBeNull();
+  });
+
+  it("logs store problems without bothering the teacher", async () => {
+    await prepared();
+    engine.referenceMirroringSelected = {
+      mirroring: "asIs",
+      storeProblems: ["the choreography storage is not available: disk full"],
+    };
+    await flow.selectReferenceMirroring("asIs");
+    expect(logged).toContain("choreography store problems");
+    expect(screen("ready").error).toBeNull();
+    expect(screen("ready").setup.prepared.mirroring).toBe("asIs");
+  });
+
+  it("ignores a late answer once the teacher went for a new video", async () => {
+    await prepared();
+    engine.holdSelections = true;
+    const saving = flow.selectReferenceMirroring("asIs");
+    await flow.newVideo();
+    engine.finishSelection();
+    await saving;
+    expect(screen("home").error).toBeNull();
+  });
+
+  it("is only possible on the ready screen", async () => {
+    await flow.selectReferenceMirroring("asIs");
+    await inRound();
+    await flow.selectReferenceMirroring("asIs");
+    expect(engine.calls.some((call) => call.command === "select_reference_mirroring")).toBe(false);
+  });
+});
+
 describe("a round", () => {
   it("starts with the chosen settings and rewinds the video", async () => {
     await prepared();
@@ -365,7 +484,6 @@ describe("a round", () => {
       players: 2,
       trimStart: "0:05",
       trimEnd: "",
-      mirrored: true,
     });
     expect(engine.calls.at(-1)).toEqual({
       command: "start_round",
@@ -373,7 +491,6 @@ describe("a round", () => {
         cameraIndex: 1,
         players: 2,
         trim: { startSecs: 5 },
-        settings: { mirroring: "mirrored" },
       },
     });
     const round = screen("round");
@@ -536,10 +653,10 @@ describe("after the results", () => {
 
   it("dances again with the same choices", async () => {
     await prepared();
-    await flow.startRound({ ...DEFAULT_ROUND_CHOICE, mirrored: true });
+    await flow.startRound({ ...DEFAULT_ROUND_CHOICE, players: 2 });
     engine.emitRoundEvent(roundEventSamples.finished[0]!);
     await flow.playAgain();
-    expect(screen("round").setup.choice.mirrored).toBe(true);
+    expect(screen("round").setup.choice.players).toBe(2);
     expect(engine.calls.filter((call) => call.command === "start_round")).toHaveLength(2);
     expect(screen("round").round.players[0]!.scorecard.score).toBe(0);
   });

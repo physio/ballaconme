@@ -42,7 +42,8 @@ use round_session::RoundSession;
 use crate::ipc::{
     CameraFormatDto, CameraInfo, DanceSegmentDto, EventSink, IpcError, MoveDto, PlaybackReport,
     PreparationProgress, PrepareChoreographyRequest, PreparedChoreography, ReferenceDancerSelected,
-    RoundEventDto, RoundStarted, SelectReferenceDancerRequest, StartRoundRequest,
+    ReferenceMirroringSelected, RoundEventDto, RoundStarted, SelectReferenceDancerRequest,
+    SelectReferenceMirroringRequest, StartRoundRequest,
 };
 
 /// Port: everything the engine needs from the outside world.
@@ -346,6 +347,42 @@ impl<P: EnginePorts> Engine<P> {
         ))
     }
 
+    /// `select_reference_mirroring`: chooses how the players copy the reference dancer of the
+    /// prepared choreography, for every round from now on, and saves the choice in the
+    /// choreography store, so that it holds next time too.
+    ///
+    /// # Errors
+    ///
+    /// Returns `busy` while preparing or during a round, and `noChoreography` when nothing is
+    /// prepared. Nothing changes then.
+    pub fn select_reference_mirroring(
+        &self,
+        request: SelectReferenceMirroringRequest,
+    ) -> Result<ReferenceMirroringSelected, IpcError> {
+        let (source, cast) = {
+            let mut state = self.lock_state();
+            if state.round_runs() || matches!(state.activity, Activity::Preparing(_)) {
+                return Err(IpcError::busy());
+            }
+            let prepared = state
+                .prepared
+                .as_mut()
+                .ok_or_else(IpcError::no_choreography)?;
+            prepared
+                .cast
+                .choose_reference_mirroring(request.reference_mirroring());
+            (prepared.source.clone(), prepared.cast.clone())
+        };
+        let store_problems: Vec<_> = self
+            .ports
+            .choreography_store()
+            .save(&source, &cast)
+            .err()
+            .into_iter()
+            .collect();
+        Ok(ReferenceMirroringSelected::new(&cast, &store_problems))
+    }
+
     /// `discard_choreography`: forgets the prepared choreography and deletes its video.
     ///
     /// # Errors
@@ -373,8 +410,8 @@ impl<P: EnginePorts> Engine<P> {
     }
 
     /// `start_round`: opens the camera, starts the live pose pipeline and the round of the
-    /// prepared choreography, which counts down. Round events go to `events`, possibly before
-    /// this returns.
+    /// prepared choreography, which counts down. The round compares poses with the reference
+    /// mirroring of the cast. Round events go to `events`, possibly before this returns.
     ///
     /// # Errors
     ///
@@ -407,6 +444,7 @@ impl<P: EnginePorts> Engine<P> {
                 .as_ref()
                 .ok_or_else(IpcError::no_choreography)?;
             let segments = prepared.segments.trimmed(trim)?;
+            let settings = settings.with_mirroring(prepared.cast.reference_mirroring());
             let round = Round::new(prepared.choreography.clone(), &segments, settings, players)?;
             state.activity = Activity::StartingRound;
             (round, segments, ended_round)

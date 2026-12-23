@@ -6,10 +6,12 @@
 //! `apps/desktop/src/ipc/contract.ts` and the fixtures.
 //!
 //! The commands that wait (`prepare_choreography`, `select_reference_dancer`,
-//! `discard_choreography`, `list_cameras`, `start_round`, `stop_round`) are `async` and run
-//! their work on Tauri's blocking thread pool, never on the main thread. The quick ones
-//! (`cancel_preparation`, `report_playback`) run on the main thread. Separate invokes may be handled out of order, so the UI client
-//! sends playback reports one at a time.
+//! `select_reference_mirroring`, `discard_choreography`, `list_cameras`, `start_round`,
+//! `stop_round`) are `async` and run their work on Tauri's blocking thread pool, never on the
+//! main thread. The quick ones (`cancel_preparation`, `report_playback`) run on the main
+//! thread. Separate invokes may be handled out of order, so the UI client sends playback
+//! reports one at a time, and waits for a choice of the ready screen to be answered before
+//! starting a round.
 
 use std::sync::Arc;
 
@@ -19,8 +21,8 @@ use tauri::ipc::Channel;
 use crate::engine::Engine;
 use crate::ipc::{
     CameraInfo, IpcError, PlaybackReport, PreparationProgress, PrepareChoreographyRequest,
-    PreparedChoreography, ReferenceDancerSelected, RoundEventDto, RoundStarted,
-    SelectReferenceDancerRequest, StartRoundRequest,
+    PreparedChoreography, ReferenceDancerSelected, ReferenceMirroringSelected, RoundEventDto,
+    RoundStarted, SelectReferenceDancerRequest, SelectReferenceMirroringRequest, StartRoundRequest,
 };
 use crate::system::SystemPorts;
 
@@ -83,6 +85,21 @@ pub async fn select_reference_dancer(
 ) -> Result<ReferenceDancerSelected, IpcError> {
     let engine = Arc::clone(&engine);
     blocking(move || engine.select_reference_dancer(request)).await
+}
+
+/// Chooses how the players copy the reference dancer of the prepared choreography, and
+/// remembers the choice in the choreography store.
+///
+/// # Errors
+///
+/// Rejects with the error codes listed for it in `docs/ipc.md`.
+#[tauri::command]
+pub async fn select_reference_mirroring(
+    request: SelectReferenceMirroringRequest,
+    engine: State<'_, AppEngine>,
+) -> Result<ReferenceMirroringSelected, IpcError> {
+    let engine = Arc::clone(&engine);
+    blocking(move || engine.select_reference_mirroring(request)).await
 }
 
 /// Forgets the prepared choreography and deletes the local copy of its reference video.
@@ -189,6 +206,7 @@ mod tests {
                 prepare_choreography,
                 cancel_preparation,
                 select_reference_dancer,
+                select_reference_mirroring,
                 discard_choreography,
                 list_cameras,
                 start_round,
@@ -274,6 +292,17 @@ mod tests {
         let body = json!({ "request": { "trackId": 2 } });
         let error = invoke(&window, "select_reference_dancer", body).unwrap_err();
         assert_eq!(error["code"], "noChoreography");
+    }
+
+    #[test]
+    fn refuses_to_select_a_reference_mirroring_without_a_prepared_choreography() {
+        let root = TempFolder::new();
+        let (_app, window) = app(&root);
+        let body = json!({ "request": { "mirroring": "asIs" } });
+        let error = invoke(&window, "select_reference_mirroring", body).unwrap_err();
+        assert_eq!(error["code"], "noChoreography");
+        let unknown = json!({ "request": { "mirroring": "sideways" } });
+        assert!(invoke(&window, "select_reference_mirroring", unknown).is_err());
     }
 
     #[test]

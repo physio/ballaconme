@@ -3,7 +3,7 @@
  * the camera and the dance trim) and results.
  */
 
-import type { CameraInfo, PreparedChoreography } from "../ipc/contract";
+import type { CameraInfo, Mirroring, PreparedChoreography } from "../ipc/contract";
 import { JUDGEMENT_LEVELS, LEVEL_EMOJI, STREAK_EMOJI } from "../feedback/emoji";
 import { formatClock, formatSegments, progressView } from "../i18n/format";
 import type { Strings } from "../i18n/strings";
@@ -112,13 +112,14 @@ export class PreparingView {
 export interface ReadyActions {
   start(choice: RoundChoice): void;
   selectReferenceDancer(trackId: number): void;
+  selectReferenceMirroring(mirroring: Mirroring): void;
   reloadCameras(): void;
   newVideo(): void;
 }
 
 /**
- * The ready screen: what was prepared, whom to follow when the video shows several people, how
- * many players dance, the camera, the dance trim and mirroring.
+ * The ready screen: what was prepared, whom to follow when the video shows several people,
+ * whether to copy them like a mirror, how many players dance, the camera and the dance trim.
  */
 export class ReadyView {
   readonly root = el("section", "screen ready-screen");
@@ -130,7 +131,9 @@ export class ReadyView {
   private readonly cameraMessage = el("p", "camera-message");
   private readonly trimStart = el("input", "time-input");
   private readonly trimEnd = el("input", "time-input");
-  private readonly mirrored = el("input");
+  private readonly mirror = el("input", "switch-input");
+  private readonly mirrorState = el("span", "switch-state");
+  private readonly mirrorHint = el("p", "hint");
   private readonly error = el("p", "error");
   private readonly notice = el("p", "notice");
   private readonly start: HTMLButtonElement;
@@ -192,10 +195,16 @@ export class ReadyView {
       trim.append(label, input);
     }
 
-    const mirroredLabel = el("label", "check");
-    this.mirrored.type = "checkbox";
-    this.mirrored.checked = choice.mirrored;
-    mirroredLabel.append(this.mirrored, el("span", "", strings.mirroredLabel));
+    const mirror = el("fieldset", "mirror");
+    const toggle = el("label", "switch");
+    this.mirror.type = "checkbox";
+    this.mirror.id = "mirror";
+    this.mirror.setAttribute("role", "switch");
+    this.mirror.addEventListener("change", () =>
+      actions.selectReferenceMirroring(this.mirror.checked ? "mirrored" : "asIs"),
+    );
+    toggle.append(this.mirror, el("span", "switch-track"), this.mirrorState);
+    mirror.append(el("legend", "field-label", strings.mirrorLegend), toggle, this.mirrorHint);
 
     this.start = button("primary big", strings.start, () => actions.start(this.choice()));
     const buttons = el("div", "button-row");
@@ -205,10 +214,10 @@ export class ReadyView {
       el("h2", "screen-title", strings.readyTitle),
       this.info,
       this.candidates.root,
+      mirror,
       players,
       cameraField,
       trim,
-      mirroredLabel,
       this.notice,
       this.error,
       buttons,
@@ -225,7 +234,6 @@ export class ReadyView {
       players: playerCount(Number(players)),
       trimStart: this.trimStart.value,
       trimEnd: this.trimEnd.value,
-      mirrored: this.mirrored.checked,
     };
   }
 
@@ -249,6 +257,8 @@ export class ReadyView {
       this.showInfo(strings, prepared);
     }
     this.candidates.update(prepared, screen.selecting);
+    this.showMirroring(strings, screen.savingMirroring ?? prepared.mirroring);
+    this.mirror.disabled = screen.savingMirroring !== null || screen.selecting !== null;
     if (cameras !== this.shownCameras) {
       this.shownCameras = cameras;
       this.cameraSelect.replaceChildren(
@@ -270,7 +280,18 @@ export class ReadyView {
     setMessage(this.error, screen.error === null ? "" : strings.errors[screen.error]);
     setMessage(this.notice, screen.stopped ? strings.roundStopped : "");
     this.start.disabled =
-      screen.camerasLoading || cameras?.length === 0 || screen.selecting !== null;
+      screen.camerasLoading ||
+      cameras?.length === 0 ||
+      screen.selecting !== null ||
+      screen.savingMirroring !== null;
+  }
+
+  /** Shows the switch on for `mirrored`, with what it means for the players. */
+  private showMirroring(strings: Strings, mirroring: Mirroring): void {
+    const mirrored = mirroring === "mirrored";
+    this.mirror.checked = mirrored;
+    this.mirrorState.textContent = mirrored ? strings.mirrorOn : strings.mirrorOff;
+    this.mirrorHint.textContent = mirrored ? strings.mirrorOnHint : strings.mirrorOffHint;
   }
 
   /** Puts the focus on the start button. */

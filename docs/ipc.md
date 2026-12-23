@@ -37,9 +37,9 @@ The decision behind it is [ADR 0003](adr/0003-desktop-shell-and-ipc.md); the ter
 ## Lifecycle
 
 ```
-            prepare_choreography ──(onProgress)──► PreparedChoreography ◄── select_reference_dancer
-                       │                                  │ videoPath → <video src>   (any number of
-                       ▼                                  ▼                            times, between rounds)
+            prepare_choreography ──(onProgress)──► PreparedChoreography ◄── select_reference_dancer,
+                       │                                  │ videoPath → <video src>   select_reference_mirroring
+                       ▼                                  ▼                         (any number of times, between rounds)
    start_round ──(onEvent)──► countdownTick… countdownFinished ──► UI plays the video
                                  │   livePoses (from the start)        │
                                  │                                     ▼ report_playback
@@ -61,6 +61,7 @@ same video, until it is discarded or another video is prepared.
 | `prepare_choreography` | `request: { url }`, `onProgress: Channel<PreparationProgress>` | `PreparedChoreography` | `invalidUrl`, `busy`, `cancelled`, `videoUnsupported`, `videoUnavailable`, `network`, `toolMissing`, `downloadFailed`, `videoUnreadable`, `poseModelUnavailable`, `poseEstimationFailed`, `noDancerFound`, `extractionFailed` |
 | `cancel_preparation` | — | `null` | — |
 | `select_reference_dancer` | `request: { trackId }` | `ReferenceDancerSelected` | `noChoreography`, `busy`, `invalidRequest` |
+| `select_reference_mirroring` | `request: { mirroring }` | `ReferenceMirroringSelected` | `noChoreography`, `busy` |
 | `discard_choreography` | — | `null` | `busy` |
 | `list_cameras` | — | `CameraInfo[]` | `cameraFailed` |
 | `start_round` | `request: StartRoundRequest`, `onEvent: Channel<RoundEvent>` | `RoundStarted` | `noChoreography`, `busy`, `invalidTrim`, `invalidSettings`, `noDanceSegment`, `cameraNotFound`, `cameraUnavailable`, `cameraFailed`, `poseModelUnavailable` |
@@ -101,6 +102,10 @@ and detects its dance segments.
   - `referenceDancer`: the `trackId` of the reference dancer. The proposed candidate, unless the
     teacher chose another one for this video before (the choice is remembered in the
     choreography store);
+  - `mirroring`: how the players copy the reference dancer, `"mirrored"` (like a mirror: they
+    move the arm they see on their side of the screen) or `"asIs"` (with the same arm as the
+    dancer). `"mirrored"` unless the teacher chose otherwise for this video before (remembered
+    in the choreography store). Every round of the video uses it;
   - `storeProblems: string[]`: choreography store failures that were worked around. Informational.
 - Rejects with `busy` while another preparation or a round runs, and with `cancelled` after
   `cancel_preparation`. Nothing is kept when it fails.
@@ -120,6 +125,22 @@ choreography store, so the next preparation of the same video starts with it.
 - Rejects with `noChoreography` when nothing is prepared, `busy` while a preparation or a round
   runs, and `invalidRequest` for a `trackId` that is not a candidate. The reference dancer is
   unchanged when it rejects.
+
+### `select_reference_mirroring`
+
+Chooses how the players copy the reference dancer of the prepared choreography, for every round
+from now on. The choice is saved in the choreography store with the cast, so the next preparation
+of the same video starts with it. See *Reference mirroring* in `architecture.md` for why the
+default is `"mirrored"`.
+
+- `request.mirroring`: `"asIs"` or `"mirrored"`. Choosing the current one is allowed and changes
+  nothing. Anything else is `invalidRequest`.
+- Result `ReferenceMirroringSelected`: `mirroring` (the chosen one) and `storeProblems` (the choice
+  could not be remembered; it still holds until the video is discarded).
+- Rejects with `noChoreography` when nothing is prepared and `busy` while a preparation or a round
+  runs. The reference mirroring is unchanged when it rejects.
+- The client waits for the answer before calling `start_round`: separate invokes may be handled
+  out of order.
 
 ### `cancel_preparation`
 
@@ -148,9 +169,11 @@ choreography, which starts counting down.
     out. Anything else is `invalidSettings` (a number that is not a whole number from 0 to 255 is
     `invalidRequest`);
   - `trim: { startSecs?, endSecs? }`: the dance trim, applied to the detected dance segments;
-  - `settings: { countdownSecs?, moveLengthSecs?, lagToleranceSecs?, mirroring? }`: countdown
-    0–10 s (default 3), move length 0.1–5 s (default 1), lag tolerance 0–2 s (default 0.5),
-    mirroring `"asIs"` (default) or `"mirrored"`.
+  - `settings: { countdownSecs?, moveLengthSecs?, lagToleranceSecs? }`: countdown 0–10 s
+    (default 3), move length 0.1–5 s (default 1), lag tolerance 0–2 s (default 0.5). There is no
+    mirroring setting: the round uses the reference mirroring of the prepared choreography
+    (`PreparedChoreography.mirroring`, changed with `select_reference_mirroring`), and a
+    `mirroring` field is rejected (`invalidRequest`) like any unknown field.
 - Result `RoundStarted`: `danceSegments` (trim applied, never empty), `moves: { index, startSecs,
   endSecs }[]` (never empty, `index` from 0 in timeline order), `countdownSecs`, `players` (as
   requested), and `camera: { width, height, framesPerSecond }`.

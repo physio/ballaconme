@@ -18,8 +18,10 @@ import {
   type PreparedChoreography,
   type RoundEvent,
   type ReferenceDancerSelected,
+  type ReferenceMirroringSelected,
   type RoundStarted,
   type SelectReferenceDancerRequest,
+  type SelectReferenceMirroringRequest,
   type StartRoundRequest,
 } from "./contract";
 
@@ -75,6 +77,13 @@ export interface Engine {
    * next time, and answers with its dance segments.
    */
   selectReferenceDancer(request: SelectReferenceDancerRequest): Promise<ReferenceDancerSelected>;
+  /**
+   * Chooses how the players copy the reference dancer of the prepared choreography, for every
+   * round from now on, remembered for the next time.
+   */
+  selectReferenceMirroring(
+    request: SelectReferenceMirroringRequest,
+  ): Promise<ReferenceMirroringSelected>;
   /** Forgets the prepared choreography and deletes its local video. */
   discardChoreography(): Promise<void>;
   /** The cameras the players can be filmed with. */
@@ -147,6 +156,12 @@ export class TauriEngine implements Engine {
 
   selectReferenceDancer(request: SelectReferenceDancerRequest): Promise<ReferenceDancerSelected> {
     return this.call("select_reference_dancer", { request });
+  }
+
+  selectReferenceMirroring(
+    request: SelectReferenceMirroringRequest,
+  ): Promise<ReferenceMirroringSelected> {
+    return this.call("select_reference_mirroring", { request });
   }
 
   async discardChoreography(): Promise<void> {

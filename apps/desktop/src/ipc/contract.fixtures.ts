@@ -533,6 +533,7 @@ export const commandSamples = {
         ],
         "durationSecs": 180.0,
         "fromStore": false,
+        "mirroring": "mirrored",
         "referenceDancer": 3,
         "storeProblems": [],
         "videoPath": "C:\\Users\\teacher\\AppData\\Local\\io.github.physio.ballaconme\\videos\\download-1-0\\video.mp4",
@@ -640,6 +641,7 @@ export const commandSamples = {
         "danceSegments": [],
         "durationSecs": 65.5,
         "fromStore": true,
+        "mirroring": "asIs",
         "referenceDancer": 0,
         "storeProblems": [
           "the choreography storage is not available: disk full"
@@ -718,6 +720,32 @@ export const commandSamples = {
       }
     ]
   },
+  "select_reference_mirroring": {
+    "args": [
+      {
+        "request": {
+          "mirroring": "asIs"
+        }
+      },
+      {
+        "request": {
+          "mirroring": "mirrored"
+        }
+      }
+    ],
+    "results": [
+      {
+        "mirroring": "asIs",
+        "storeProblems": []
+      },
+      {
+        "mirroring": "mirrored",
+        "storeProblems": [
+          "the choreography storage is not available: disk full"
+        ]
+      }
+    ]
+  },
   "start_round": {
     "args": [
       {
@@ -730,7 +758,6 @@ export const commandSamples = {
           "settings": {
             "countdownSecs": 5.0,
             "lagToleranceSecs": 0.5,
-            "mirroring": "mirrored",
             "moveLengthSecs": 1.0
           },
           "trim": {
@@ -742,7 +769,7 @@ export const commandSamples = {
       {
         "request": {
           "settings": {
-            "mirroring": "asIs"
+            "countdownSecs": 0.0
           },
           "trim": {
             "endSecs": 90.0
