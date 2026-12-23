@@ -24,14 +24,20 @@ jobs:
       - name: Install the pinned toolchain
         run: rustup show active-toolchain || rustup toolchain install
       - uses: Swatinem/rust-cache@v2
+        with:
+          # rust-cache hashes the members' manifests and Cargo.lock, but not the root Cargo.toml,
+          # which holds the profiles and the workspace dependencies. Without this, a profile change
+          # keeps the old key: the stale cache is restored, everything is rebuilt, and the result is
+          # never saved because the key already exists.
+          key: root-manifest-${{ hashFiles('Cargo.toml') }}
       - name: Install ffmpeg
         run: choco install ffmpeg --yes --no-progress --limit-output
       - name: Format
         run: cargo fmt --all --check
       - name: Clippy
-        run: cargo clippy --workspace --all-targets --locked -- -D warnings
+        run: cargo clippy --workspace --all-targets --locked --profile ci -- -D warnings
       - name: Test
-        run: cargo test --workspace --locked
+        run: cargo test --workspace --locked --profile ci
         env:
           # The ffmpeg frame decoder tests fail instead of skipping when ffmpeg is missing.
           BALLACONME_REQUIRE_FFMPEG: "1"

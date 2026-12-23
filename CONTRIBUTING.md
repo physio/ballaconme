@@ -58,6 +58,21 @@ checking anything; CI sets `BALLACONME_REQUIRE_FFMPEG` so that they fail there i
 - Prefer validated, immutable value objects over raw primitives.
 - Record significant decisions as ADRs in [docs/adr](docs/adr).
 
+## Continuous integration
+
+CI (`.github/workflows/ci.yml`) runs two jobs on Windows: the Rust job (format, Clippy with
+warnings as errors, and every test, the desktop crate included) and the UI job (type check, Vitest
+and build). The Rust job builds with `--profile ci`, defined in the root `Cargo.toml`: the dev
+profile without any optimization and with less debug info. CI only checks and tests, so it does not
+need the optimized dependencies of the dev profile, which make a cold build about three times
+slower. To reproduce a CI failure locally, add `--profile ci` to the clippy and test commands above.
+
+`Swatinem/rust-cache` caches the dependencies (not the workspace crates). Its key covers
+`rust-toolchain.toml`, `Cargo.lock`, the members' manifests and, through the `key` input, the root
+`Cargo.toml`. A run with a new key builds every dependency (about 5 minutes) and saves the cache; a
+run that finds its key restores it and only builds the workspace crates. A pull request reads the
+caches of `main` and saves its own only when it changes the key.
+
 ## Tests
 
 Every function comes with unit tests in the same pull request, covering:

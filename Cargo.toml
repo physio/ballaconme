@@ -36,7 +36,8 @@ module_name_repetitions = "allow"
 # dependency (ONNX Runtime bindings, the webcam, serde, Tauri). Unoptimized, they make the live
 # poses lag far behind the players. The other workspace crates, the desktop app above all, stay
 # unoptimized, so that their incremental rebuilds stay quick and they remain easy to debug.
-# Build scripts and proc macros keep the default `build-override` profile.
+# `package."*"` takes precedence over `build-override`, so the build scripts and proc macros of the
+# dependencies are optimized too.
 [profile.dev.package."*"]
 opt-level = 3
 
@@ -45,3 +46,21 @@ opt-level = 3
 
 [profile.dev.package.body]
 opt-level = 3
+
+# CI (`--profile ci`) only checks and tests, so it builds nothing optimized: optimizing every
+# dependency made a cold CI build about three times slower, and the tests do not need the speed.
+# It keeps the debug assertions and overflow checks of the dev profile, and only line tables as
+# debug info, which keeps the cached target directory small and linking quick.
+[profile.ci]
+inherits = "dev"
+debug = "line-tables-only"
+
+[profile.ci.package."*"]
+opt-level = 0
+debug = false
+
+[profile.ci.package.media]
+opt-level = 0
+
+[profile.ci.package.body]
+opt-level = 0
