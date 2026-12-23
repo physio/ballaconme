@@ -1,0 +1,2 @@
+# Names of the pose models and datasets used in the adapters' documentation.
+doc-valid-idents = ["MMPose", "RTMPose", "SimCC", "ImageNet", "YOLOX", ".."]
