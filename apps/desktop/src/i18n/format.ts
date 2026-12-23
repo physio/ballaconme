@@ -44,6 +44,22 @@ export function formatMegabytes(bytes: number, strings: Pick<Strings, "locale">)
   return `${number} MB`;
 }
 
+/**
+ * A day, from milliseconds since 1970-01-01 UTC, in the locale of `strings`, with the month
+ * written out (`23 dicembre 2026`). An invalid time shows as `""`.
+ */
+export function formatDate(epochMs: number, strings: Pick<Strings, "locale">): string {
+  const date = new Date(epochMs);
+  if (!Number.isFinite(epochMs) || Number.isNaN(date.getTime())) {
+    return "";
+  }
+  return date.toLocaleDateString(strings.locale, {
+    day: "numeric",
+    month: "long",
+    year: "numeric",
+  });
+}
+
 /** How the preparation screen shows a progress event. */
 export interface ProgressView {
   readonly label: string;

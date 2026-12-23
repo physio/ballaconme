@@ -6,6 +6,7 @@ for the pose estimation pipeline, [ADR 0003](adr/0003-desktop-shell-and-ipc.md) 
 [ADR 0005](adr/0005-reference-mirroring-per-choreography.md) for the reference mirroring,
 [ADR 0006](adr/0006-players-by-bib-colour.md) for telling players apart by bib colour,
 [ADR 0007](adr/0007-judge-after-the-pose-watermark.md) for when a move is judged,
+[ADR 0008](adr/0008-choreography-library.md) for the choreography library,
 [ipc.md](ipc.md) for the IPC contract and [domain.md](domain.md) for the domain model.
 
 ## Overview
@@ -228,9 +229,19 @@ picture and sound.
   every candidate's poses as indices into a shared timeline). The `reference_mirroring` field (`"mirrored"` or
   `"as_is"`) came later without a new version: it is optional, a file without it gets the default reference
   mirroring and keeps its poses, and older builds ignore it. An unknown value makes the file corrupted, so a
-  future third choice needs a new version. A file of an older version is treated as missing,
+  future third choice needs a new version. The `video_title` (the title yt-dlp reported) and
+  `extracted_at` (unix seconds) fields came the same way, for the choreography library: a file
+  without them reads with none, and a blank title reads as none. A file of an older version is treated as missing,
   so the video is extracted again and the file replaced; a file of a newer version, or that breaks the cast's
   invariants, is rejected with a clear error and also replaced. Files hold pose data only.
+- **The choreography library** ([ADR 0008](adr/0008-choreography-library.md)) lists the store:
+  `ChoreographyStore::list` reads every `.json` file of the folder, leaves out (and reports) the
+  damaged ones, the ones of another format version and a file whose name is not its video source
+  id's; `choreography_library` turns each cast into a library entry, the most recently extracted
+  first. Its address is derived from the video source id. Picking an entry prepares that address:
+  the cast comes from the store, so only the video is downloaded again. A download the site refuses
+  (`VideoSourceError::Refused`, from yt-dlp's HTTP 403/429 and bot-check messages) leaves the store
+  untouched. `ChoreographyStore::delete` removes one file; a missing one is not an error.
 
 ## Live camera and playback clock
 

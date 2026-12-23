@@ -8,6 +8,8 @@ use std::io;
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicU64, Ordering};
 
+use choreography::VideoTitle;
+
 /// The prefix of every download folder, so that [`VideoCache::purge`] never touches anything
 /// else.
 const FOLDER_PREFIX: &str = "download-";
@@ -113,6 +115,7 @@ impl Drop for DownloadFolder {
 #[derive(Debug)]
 pub struct CachedVideo {
     file: PathBuf,
+    title: Option<VideoTitle>,
     // Declared after the file so that it is dropped last, deleting the folder.
     folder: DownloadFolder,
 }
@@ -123,8 +126,21 @@ impl CachedVideo {
     pub fn new(folder: DownloadFolder, file_name: &str) -> Self {
         Self {
             file: folder.path().join(file_name),
+            title: None,
             folder,
         }
+    }
+
+    /// The same video, whose title is `title`.
+    #[must_use]
+    pub fn with_title(self, title: Option<VideoTitle>) -> Self {
+        Self { title, ..self }
+    }
+
+    /// The title of the video, as the video source reported it, when known.
+    #[must_use]
+    pub const fn title(&self) -> Option<&VideoTitle> {
+        self.title.as_ref()
     }
 
     /// Where the video file is.
@@ -255,6 +271,21 @@ mod tests {
         let video = CachedVideo::new(folder, "video.mp4");
         assert!(video.path().is_file());
         assert_eq!(video.path().parent(), Some(video.folder()));
+        drop(video);
+        test.assert_empty();
+    }
+
+    #[test]
+    fn keeps_the_title_with_the_video_until_it_is_deleted() {
+        let test = TestCache::new();
+        let folder = test.cache.new_download_folder().unwrap();
+        fs::write(folder.path().join("video.mp4"), b"video").unwrap();
+        let video = CachedVideo::new(folder, "video.mp4");
+        assert_eq!(video.title(), None);
+        let title = VideoTitle::new("Kids group dance").unwrap();
+        let video = video.with_title(Some(title.clone()));
+        assert_eq!(video.title(), Some(&title));
+        assert!(video.path().is_file(), "naming it keeps the file");
         drop(video);
         test.assert_empty();
     }

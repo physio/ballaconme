@@ -11,6 +11,8 @@
 //!   "timeline_ns": [0, 100000000, 200000000],
 //!   "reference_dancer": 3,
 //!   "reference_mirroring": "mirrored",
+//!   "video_title": "Kids group dance",
+//!   "extracted_at": 1798000000,
 //!   "candidates": [
 //!     {
 //!       "track_id": 3,
@@ -28,8 +30,11 @@
 //! frame without a pose of the track is a gap. `reference_dancer` is the track id the teacher
 //! chose. `reference_mirroring` is how the players copy them, `"mirrored"` or `"as_is"`, as the
 //! teacher chose it; it came after the first files of version 2, so a file without it gets the
-//! default reference mirroring instead of being extracted again. Each keypoint is `[x, y, confidence]` in normalized image coordinates, in COCO
-//! landmark order. Times are whole nanoseconds, so they round-trip exactly. The file holds pose
+//! default reference mirroring instead of being extracted again. `video_title` (the title the
+//! video source reported) and `extracted_at` (when the extraction finished, in whole seconds since
+//! 1970-01-01 UTC) are what the choreography library shows; they came later too, so either may be
+//! missing or `null`, and a title that is not a valid video title is read as none. Each keypoint
+//! is `[x, y, confidence]` in normalized image coordinates, in COCO landmark order. Times are whole nanoseconds, so they round-trip exactly. The file holds pose
 //! data only: never frames, pictures or sound.
 //!
 //! Version 1 held a single choreography, picked before the teacher could choose. Files of an
@@ -40,8 +45,8 @@ use core::time::Duration;
 
 use body::{Keypoint, Landmark, Pose};
 use choreography::{
-    Cast, ChoreographyStoreError, FrameRate, PersonTrack, ReferenceMirroring, Timestamp, TrackId,
-    VideoInfo, VideoSourceId,
+    Cast, ChoreographyStoreError, ExtractionTime, FrameRate, PersonTrack, ReferenceMirroring,
+    Timestamp, TrackId, VideoInfo, VideoSourceId, VideoTitle,
 };
 use serde::{Deserialize, Serialize};
 
@@ -65,6 +70,12 @@ struct CastFile {
     /// Left out by the files written before the teacher could choose it.
     #[serde(default)]
     reference_mirroring: Option<MirroringDto>,
+    /// Left out by the files written before the choreography library.
+    #[serde(default)]
+    video_title: Option<String>,
+    /// Left out by the files written before the choreography library.
+    #[serde(default)]
+    extracted_at: Option<u64>,
     candidates: Vec<TrackDto>,
 }
 
@@ -157,6 +168,8 @@ pub fn encode(source: &VideoSourceId, cast: &Cast) -> Result<Vec<u8>, Choreograp
             .collect(),
         reference_dancer: cast.reference_dancer().value(),
         reference_mirroring: Some(cast.reference_mirroring().into()),
+        video_title: cast.video_title().map(|title| title.as_str().to_owned()),
+        extracted_at: cast.extraction_time().map(ExtractionTime::unix_secs),
         candidates,
     };
     serde_json::to_vec(&file).map_err(|error| {
@@ -186,6 +199,32 @@ fn encode_pose(pose: &Pose) -> [KeypointDto; Landmark::COUNT] {
 /// - [`ChoreographyStoreError::Corrupted`] when the text is not a valid file of this version,
 ///   or its content breaks the cast's invariants.
 pub fn decode(source: &VideoSourceId, json: &[u8]) -> Result<Option<Cast>, ChoreographyStoreError> {
+    let Some(file) = read_file(json)? else {
+        return Ok(None);
+    };
+    if file.video_source != source.as_str() {
+        return Ok(None);
+    }
+    cast_of(&file).map(Some)
+}
+
+/// The video source id and the cast stored in `json`, whichever source it belongs to, or `None`
+/// when the file was written in an older format.
+///
+/// # Errors
+///
+/// As [`decode`], and [`ChoreographyStoreError::Corrupted`] when the stored video source id is
+/// not one.
+pub fn decode_entry(json: &[u8]) -> Result<Option<(VideoSourceId, Cast)>, ChoreographyStoreError> {
+    let Some(file) = read_file(json)? else {
+        return Ok(None);
+    };
+    let source = VideoSourceId::parse(&file.video_source).map_err(corrupted)?;
+    Ok(Some((source, cast_of(&file)?)))
+}
+
+/// The file in `json`, or `None` when it was written in an older format.
+fn read_file(json: &[u8]) -> Result<Option<CastFile>, ChoreographyStoreError> {
     let version: VersionOnly = serde_json::from_slice(json).map_err(corrupted)?;
     if version.format_version < FORMAT_VERSION {
         return Ok(None);
@@ -195,10 +234,11 @@ pub fn decode(source: &VideoSourceId, json: &[u8]) -> Result<Option<Cast>, Chore
             version.format_version,
         ));
     }
-    let file: CastFile = serde_json::from_slice(json).map_err(corrupted)?;
-    if file.video_source != source.as_str() {
-        return Ok(None);
-    }
+    serde_json::from_slice(json).map(Some).map_err(corrupted)
+}
+
+/// The cast `file` holds.
+fn cast_of(file: &CastFile) -> Result<Cast, ChoreographyStoreError> {
     let video = VideoInfo::new(
         duration_from_nanos(file.video.duration_ns)?,
         frame_rate(file.video.native_frame_rate)?,
@@ -213,20 +253,25 @@ pub fn decode(source: &VideoSourceId, json: &[u8]) -> Result<Option<Cast>, Chore
         .iter()
         .map(|track| decode_track(track, &timeline))
         .collect::<Result<Vec<_>, _>>()?;
-    Cast::with_reference_dancer(
+    let cast = Cast::with_reference_dancer(
         video,
         frame_rate(file.sampling_rate)?,
         timeline,
         candidates,
         TrackId::new(file.reference_dancer),
     )
-    .map(|cast| {
-        let mirroring = file
-            .reference_mirroring
-            .map_or_else(ReferenceMirroring::default, ReferenceMirroring::from);
-        Some(cast.with_reference_mirroring(mirroring))
-    })
-    .map_err(corrupted)
+    .map_err(corrupted)?;
+    let mirroring = file
+        .reference_mirroring
+        .map_or_else(ReferenceMirroring::default, ReferenceMirroring::from);
+    let title = file
+        .video_title
+        .as_deref()
+        .and_then(|text| VideoTitle::new(text).ok());
+    Ok(cast
+        .with_reference_mirroring(mirroring)
+        .with_video_title(title)
+        .with_extraction_time(file.extracted_at.map(ExtractionTime::from_unix_secs)))
 }
 
 fn decode_track(
@@ -279,7 +324,7 @@ fn corrupted(error: impl std::fmt::Display) -> ChoreographyStoreError {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::test_support::{cast_with_two_candidates, source};
+    use crate::test_support::{cast_with_two_candidates, described_cast, source};
     use serde_json::{Value, json};
 
     fn decode_value(value: &Value) -> Result<Option<Cast>, ChoreographyStoreError> {
@@ -366,6 +411,90 @@ mod tests {
     }
 
     #[test]
+    fn round_trips_the_video_title_and_extraction_time() {
+        let described = described_cast();
+        let value = encoded_value(&described);
+        assert_eq!(value["video_title"], json!("Kids group dance"));
+        assert_eq!(value["extracted_at"], json!(1_798_000_000_u64));
+        let json = encode(&source(), &described).unwrap();
+        assert_eq!(decode(&source(), &json), Ok(Some(described)));
+    }
+
+    #[test]
+    fn reads_a_file_written_before_the_library_without_a_title_or_time() {
+        let mut value = encoded_value(&described_cast());
+        let object = value.as_object_mut().unwrap();
+        object.remove("video_title");
+        object.remove("extracted_at");
+        let decoded = decode_value(&value).unwrap().unwrap();
+        assert_eq!(decoded.video_title(), None);
+        assert_eq!(decoded.extraction_time(), None);
+        assert_eq!(decoded, cast_with_two_candidates());
+    }
+
+    #[test]
+    fn reads_an_invalid_title_as_none_and_keeps_the_poses() {
+        for title in [json!(""), json!("  \n "), json!(null)] {
+            let mut value = encoded_value(&described_cast());
+            value["video_title"] = title.clone();
+            let decoded = decode_value(&value).unwrap().unwrap();
+            assert_eq!(decoded.video_title(), None, "{title}");
+            assert_eq!(decoded.choreography(), described_cast().choreography());
+        }
+    }
+
+    #[test]
+    fn rejects_a_title_or_time_of_the_wrong_type() {
+        for (field, wrong) in [
+            ("video_title", json!(42)),
+            ("extracted_at", json!(-1)),
+            ("extracted_at", json!("yesterday")),
+        ] {
+            let mut value = sample();
+            value[field] = wrong.clone();
+            assert_corrupted(&value, &format!("{field}: {wrong}"));
+        }
+    }
+
+    #[test]
+    fn decodes_an_entry_with_the_source_it_belongs_to() {
+        let json = encode(&source(), &described_cast()).unwrap();
+        assert_eq!(decode_entry(&json), Ok(Some((source(), described_cast()))));
+    }
+
+    #[test]
+    fn decodes_no_entry_from_a_file_of_an_older_version() {
+        assert_eq!(
+            decode_entry(br#"{"format_version": 1, "video_source": "youtube:cK-nxKOJUY8"}"#),
+            Ok(None)
+        );
+    }
+
+    #[test]
+    fn rejects_an_entry_whose_source_is_not_a_video_source_id() {
+        for wrong in ["", "youtube:short", "vimeo:1", "url:https://Example.com/v"] {
+            let mut value = sample();
+            value["video_source"] = json!(wrong);
+            let json = serde_json::to_vec(&value).unwrap();
+            assert!(
+                matches!(
+                    decode_entry(&json),
+                    Err(ChoreographyStoreError::Corrupted(_))
+                ),
+                "{wrong}"
+            );
+        }
+        assert_eq!(
+            decode_entry(br#"{"format_version": 3}"#),
+            Err(ChoreographyStoreError::UnsupportedVersion(3))
+        );
+        assert!(matches!(
+            decode_entry(b"not json"),
+            Err(ChoreographyStoreError::Corrupted(_))
+        ));
+    }
+
+    #[test]
     fn rejects_an_unknown_reference_mirroring() {
         for mirroring in [json!("sideways"), json!(true), json!("asIs"), json!(1)] {
             let mut value = sample();
@@ -384,6 +513,8 @@ mod tests {
         assert_eq!(value["timeline_ns"][1], json!(100_000_000));
         assert_eq!(value["reference_dancer"], json!(5));
         assert_eq!(value["reference_mirroring"], json!("mirrored"));
+        assert_eq!(value["video_title"], json!(null));
+        assert_eq!(value["extracted_at"], json!(null));
         assert_eq!(value["candidates"][0]["track_id"], json!(5));
         assert_eq!(value["candidates"][1]["track_id"], json!(2));
         let first = &value["candidates"][0]["poses"][0];
@@ -402,13 +533,15 @@ mod tests {
             keys,
             [
                 "candidates",
+                "extracted_at",
                 "format_version",
                 "reference_dancer",
                 "reference_mirroring",
                 "sampling_rate",
                 "timeline_ns",
                 "video",
-                "video_source"
+                "video_source",
+                "video_title"
             ]
         );
         let track_keys: Vec<_> = value["candidates"][0]

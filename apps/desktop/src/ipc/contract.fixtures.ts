@@ -25,6 +25,18 @@ export const commandSamples = {
       null
     ]
   },
+  "delete_choreography": {
+    "args": [
+      {
+        "request": {
+          "videoSourceId": "youtube:abcdefghijk"
+        }
+      }
+    ],
+    "results": [
+      null
+    ]
+  },
   "discard_choreography": {
     "args": [
       {}
@@ -49,6 +61,48 @@ export const commandSamples = {
         }
       ],
       []
+    ]
+  },
+  "list_choreographies": {
+    "args": [
+      {}
+    ],
+    "results": [
+      {
+        "entries": [
+          {
+            "candidateCount": 3,
+            "danceSegmentCount": 2,
+            "durationSecs": 180.0,
+            "extractedAt": 1798027200000,
+            "mirroring": "mirrored",
+            "referenceDancer": 3,
+            "referenceDancerRank": 1,
+            "title": "Kids group dance — Level 2",
+            "videoSourceId": "youtube:abcdefghijk",
+            "videoUrl": "https://www.youtube.com/watch?v=abcdefghijk"
+          },
+          {
+            "candidateCount": 1,
+            "danceSegmentCount": 0,
+            "durationSecs": 65.5,
+            "extractedAt": null,
+            "mirroring": "asIs",
+            "referenceDancer": 0,
+            "referenceDancerRank": 1,
+            "title": null,
+            "videoSourceId": "url:https://example.org/dance.mp4",
+            "videoUrl": "https://example.org/dance.mp4"
+          }
+        ],
+        "storeProblems": []
+      },
+      {
+        "entries": [],
+        "storeProblems": [
+          "the stored choreography is damaged: unexpected end of file"
+        ]
+      }
     ]
   },
   "prepare_choreography": {
@@ -1663,6 +1717,10 @@ export const errorSamples = {
     "code": "downloadFailed",
     "message": "a sample DownloadFailed error"
   },
+  "downloadRefused": {
+    "code": "downloadRefused",
+    "message": "a sample DownloadRefused error"
+  },
   "extractionFailed": {
     "code": "extractionFailed",
     "message": "a sample ExtractionFailed error"
@@ -1714,6 +1772,10 @@ export const errorSamples = {
   "poseModelUnavailable": {
     "code": "poseModelUnavailable",
     "message": "a sample PoseModelUnavailable error"
+  },
+  "storeUnavailable": {
+    "code": "storeUnavailable",
+    "message": "a sample StoreUnavailable error"
   },
   "toolMissing": {
     "code": "toolMissing",

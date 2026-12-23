@@ -215,6 +215,147 @@ describe("the home screen", () => {
   });
 });
 
+describe("the library on the home screen", () => {
+  function entries(): HTMLElement[] {
+    return [...root.querySelectorAll<HTMLElement>(".library-entry")];
+  }
+
+  it("lists the videos prepared before with what the teacher recognises them by", async () => {
+    await settle();
+    expect($(".library-title").textContent).toBe(it_.libraryTitle);
+    expect(texts(".library-entry-title")).toEqual([
+      "Kids group dance — Level 2",
+      "https://example.org/dance.mp4",
+    ]);
+    expect(texts(".library-entry-url")).toEqual(["https://www.youtube.com/watch?v=abcdefghijk"]);
+    expect(texts(".library-entry-details")).toEqual([
+      "Durata 3:00 · Segue la Persona 1 di 3 · Specchio acceso · 2 parti da ballare · Preparato il 23 dicembre 2026",
+      "Durata 1:05 · 1 persona · Specchio spento · Nessuna parte da ballare trovata",
+    ]);
+    expect($(".library-search").hidden).toBe(true);
+    expect(visibleText(".library-status")).toBe("");
+  });
+
+  it("says what the library is for while it is empty", async () => {
+    create();
+    engine.library = { entries: [], storeProblems: [] };
+    // The view loaded the sample library on creation; it loads again on the next home screen.
+    view.setLanguage("it");
+    await settle();
+    expect(entries()).toHaveLength(0);
+    expect(visibleText(".library-status")).toBe(it_.libraryEmpty);
+  });
+
+  it("prepares a video of the library without pasting its address", async () => {
+    await settle();
+    click(".library-dance");
+    expect(root.dataset.screen).toBe("preparing");
+    expect($(".url-echo").textContent).toBe("Kids group dance — Level 2");
+    expect(engine.calls.at(-1)).toEqual({
+      command: "prepare_choreography",
+      request: { url: "https://www.youtube.com/watch?v=abcdefghijk" },
+    });
+    engine.finishPreparation();
+    await settle();
+    expect(root.dataset.screen).toBe("ready");
+  });
+
+  it("explains a refused download on the home screen, with the library still there", async () => {
+    await settle();
+    click(".library-dance");
+    engine.failPreparation("downloadRefused");
+    await settle();
+    expect(root.dataset.screen).toBe("home");
+    expect(visibleText(".error")).toBe(it_.errors.downloadRefused);
+    expect(entries()).toHaveLength(2);
+  });
+
+  it("asks in the app before deleting a video, and keeps it when the teacher says no", async () => {
+    await settle();
+    click(".library-delete");
+    expect($(".library-confirm").getAttribute("role")).toBe("alertdialog");
+    expect($(".library-confirm-text").textContent).toBe(
+      it_.libraryConfirmDelete("Kids group dance — Level 2"),
+    );
+    expect(document.activeElement).toBe($(".library-keep"));
+    click(".library-keep");
+    expect(root.querySelector(".library-confirm")).toBeNull();
+    expect(engine.calls.some((call) => call.command === "delete_choreography")).toBe(false);
+    expect(entries()).toHaveLength(2);
+  });
+
+  it("deletes a video once the teacher confirms", async () => {
+    await settle();
+    click(".library-delete");
+    click(".library-confirm-delete");
+    await settle();
+    expect(engine.calls).toContainEqual({
+      command: "delete_choreography",
+      request: { videoSourceId: "youtube:abcdefghijk" },
+    });
+    expect(texts(".library-entry-title")).toEqual(["https://example.org/dance.mp4"]);
+  });
+
+  it("closes the confirmation with Escape", async () => {
+    await settle();
+    click(".library-delete");
+    $(".library-confirm").dispatchEvent(new KeyboardEvent("keydown", { key: "Escape", bubbles: true }));
+    expect(root.querySelector(".library-confirm")).toBeNull();
+  });
+
+  it("explains a video that cannot be deleted and keeps it", async () => {
+    await settle();
+    click(".library-delete");
+    engine.failNext("delete_choreography", "storeUnavailable");
+    click(".library-confirm-delete");
+    await settle();
+    expect(texts(".library .error")).toEqual([it_.errors.storeUnavailable]);
+    expect(entries()).toHaveLength(2);
+  });
+
+  it("searches a long library by title", async () => {
+    const titles = ["Waka Waka", "Macarena", "Gangnam Style", "Despacito", "La Bamba", "Ballo del qua qua"];
+    create();
+    engine.library = {
+      entries: titles.map((title, index) => ({
+        ...engine.library.entries[0]!,
+        videoSourceId: `youtube:abcdefghij${index}`,
+        title,
+      })),
+      storeProblems: [],
+    };
+    view.setLanguage("it");
+    await settle();
+    const search = $(".library-search") as HTMLInputElement;
+    expect(search.hidden).toBe(false);
+    search.value = "macarena";
+    search.dispatchEvent(new Event("input"));
+    expect(texts(".library-entry-title")).toEqual(["Macarena"]);
+    search.value = "tango";
+    search.dispatchEvent(new Event("input"));
+    expect(entries()).toHaveLength(0);
+    expect(visibleText(".library-status")).toBe(it_.libraryNoMatch);
+  });
+
+  it("shows the library in English too", async () => {
+    create("en");
+    await settle();
+    expect($(".library-title").textContent).toBe(en.libraryTitle);
+    expect(texts(".library-dance")).toEqual([en.libraryDance, en.libraryDance]);
+    expect(texts(".library-entry-details")[0]).toContain("Prepared on 23 December 2026");
+  });
+
+  it("loads the library again when the teacher comes back home", async () => {
+    await toReady();
+    const before = engine.calls.filter((call) => call.command === "list_choreographies").length;
+    click("button", it_.newVideo);
+    await settle();
+    const after = engine.calls.filter((call) => call.command === "list_choreographies").length;
+    expect(after).toBe(before + 1);
+    expect(entries()).toHaveLength(2);
+  });
+});
+
 describe("the preparation screen", () => {
   it("shows the stage and progress, and cancels", async () => {
     ($("#video-url") as HTMLInputElement).value = "https://example.org/x";

@@ -244,6 +244,106 @@ button:disabled {
   white-space: nowrap;
 }
 
+/* The choreography library on the home screen: a list of its own that scrolls, so that the
+   home screen keeps its URL field in view. */
+
+.library-slot {
+  width: min(90vw, 60rem);
+}
+
+.library {
+  display: flex;
+  flex-direction: column;
+  gap: 1vh;
+  text-align: left;
+}
+
+.library-title {
+  margin: 0;
+  font-size: clamp(1.1rem, 3vh, 2rem);
+  font-weight: 800;
+}
+
+.library-search {
+  width: 100%;
+}
+
+.library-status {
+  margin: 0;
+  color: var(--muted);
+  font-size: clamp(1rem, 2.4vh, 1.4rem);
+}
+
+.library-list {
+  list-style: none;
+  margin: 0;
+  padding: 0;
+  max-height: 38vh;
+  overflow-y: auto;
+  display: flex;
+  flex-direction: column;
+  gap: 0.8vh;
+}
+
+.library-entry {
+  display: flex;
+  align-items: center;
+  gap: 1rem;
+  padding: 0.8rem 1rem;
+  border-radius: 0.8rem;
+  background: var(--panel);
+  border: 2px solid rgba(255, 255, 255, 0.12);
+}
+
+.library-entry.confirming {
+  border-color: var(--danger);
+  flex-wrap: wrap;
+}
+
+.library-entry-text {
+  flex: 1 1 20rem;
+  min-width: 0;
+  display: flex;
+  flex-direction: column;
+  gap: 0.2rem;
+}
+
+.library-entry-title {
+  font-size: clamp(1rem, 2.6vh, 1.6rem);
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.library-entry-url,
+.library-entry-details {
+  color: var(--muted);
+  font-size: clamp(0.85rem, 2vh, 1.15rem);
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.library-entry-actions {
+  display: flex;
+  align-items: center;
+  gap: 0.5rem;
+}
+
+.library-confirm {
+  flex: 1 1 100%;
+}
+
+.library-confirm-text {
+  margin: 0 0 0.8vh;
+  font-weight: 700;
+}
+
+.danger {
+  background: var(--danger);
+  color: #1a1024;
+}
+
 .progress-label {
   margin: 0;
   font-size: clamp(1.3rem, 4vh, 2.6rem);

@@ -6,6 +6,8 @@
 
 import type {
   CameraInfo,
+  ChoreographyLibrary,
+  DeleteChoreographyRequest,
   Judgement,
   Keypoint,
   Person,
@@ -102,6 +104,10 @@ export class DemoEngine implements Engine {
   private round:
     | { timer: unknown; onEvent: (event: RoundEvent) => void; cards: Scorecard[] }
     | undefined;
+  /** The demo's choreography library: the sample entries, until the teacher deletes them. */
+  private library: ChoreographyLibrary = structuredClone(
+    commandSamples.list_choreographies.results[0]!,
+  );
 
   constructor(
     private readonly random: Random = Math.random,
@@ -158,6 +164,18 @@ export class DemoEngine implements Engine {
   }
 
   discardChoreography(): Promise<void> {
+    return Promise.resolve();
+  }
+
+  listChoreographies(): Promise<ChoreographyLibrary> {
+    return Promise.resolve(structuredClone(this.library));
+  }
+
+  deleteChoreography(request: DeleteChoreographyRequest): Promise<void> {
+    this.library = {
+      ...this.library,
+      entries: this.library.entries.filter((entry) => entry.videoSourceId !== request.videoSourceId),
+    };
     return Promise.resolve();
   }
 

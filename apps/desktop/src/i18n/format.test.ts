@@ -3,6 +3,7 @@ import { describe, expect, it } from "vitest";
 import { preparationProgressSamples } from "../ipc/contract.fixtures";
 import {
   formatClock,
+  formatDate,
   formatMegabytes,
   formatRemainingClock,
   formatSegments,
@@ -84,6 +85,26 @@ describe("formatMegabytes", () => {
     expect(formatMegabytes(0, en)).toBe("0.0 MB");
     expect(formatMegabytes(-5, en)).toBe("0.0 MB");
     expect(formatMegabytes(Number.NaN, en)).toBe("0.0 MB");
+  });
+});
+
+describe("formatDate", () => {
+  // Midday UTC, so that the day is the same in every time zone of the school year.
+  const NOON_23_DECEMBER_2026 = 1_798_027_200_000;
+
+  it("writes the day with the month in full, in the locale", () => {
+    expect(formatDate(NOON_23_DECEMBER_2026, stringsFor("it"))).toBe("23 dicembre 2026");
+    expect(formatDate(NOON_23_DECEMBER_2026, stringsFor("en"))).toBe("23 December 2026");
+  });
+
+  it("writes the first day of the epoch", () => {
+    expect(formatDate(43_200_000, stringsFor("en"))).toBe("1 January 1970");
+  });
+
+  it("is empty for a time that is not a date", () => {
+    for (const time of [Number.NaN, Number.POSITIVE_INFINITY, 9e15]) {
+      expect(formatDate(time, stringsFor("it"))).toBe("");
+    }
   });
 });
 

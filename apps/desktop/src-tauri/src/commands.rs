@@ -6,8 +6,8 @@
 //! `apps/desktop/src/ipc/contract.ts` and the fixtures.
 //!
 //! The commands that wait (`prepare_choreography`, `select_reference_dancer`,
-//! `select_reference_mirroring`, `discard_choreography`, `list_cameras`, `start_round`,
-//! `stop_round`) are `async` and run their work on Tauri's blocking thread pool, never on the
+//! `select_reference_mirroring`, `discard_choreography`, `list_choreographies`,
+//! `delete_choreography`, `list_cameras`, `start_round`, `stop_round`) are `async` and run their work on Tauri's blocking thread pool, never on the
 //! main thread. The quick ones (`cancel_preparation`, `report_playback`) run on the main
 //! thread. Separate invokes may be handled out of order, so the UI client sends playback
 //! reports one at a time, and waits for a choice of the ready screen to be answered before
@@ -20,9 +20,10 @@ use tauri::ipc::Channel;
 
 use crate::engine::Engine;
 use crate::ipc::{
-    CameraInfo, IpcError, PlaybackReport, PreparationProgress, PrepareChoreographyRequest,
-    PreparedChoreography, ReferenceDancerSelected, ReferenceMirroringSelected, RoundEventDto,
-    RoundStarted, SelectReferenceDancerRequest, SelectReferenceMirroringRequest, StartRoundRequest,
+    CameraInfo, ChoreographyLibraryDto, DeleteChoreographyRequest, IpcError, PlaybackReport,
+    PreparationProgress, PrepareChoreographyRequest, PreparedChoreography, ReferenceDancerSelected,
+    ReferenceMirroringSelected, RoundEventDto, RoundStarted, SelectReferenceDancerRequest,
+    SelectReferenceMirroringRequest, StartRoundRequest,
 };
 use crate::system::SystemPorts;
 
@@ -111,6 +112,34 @@ pub async fn select_reference_mirroring(
 pub async fn discard_choreography(engine: State<'_, AppEngine>) -> Result<(), IpcError> {
     let engine = Arc::clone(&engine);
     blocking(move || engine.discard()).await
+}
+
+/// The choreography library: the choreographies in the choreography store, the most recently
+/// extracted first.
+///
+/// # Errors
+///
+/// Rejects with the error codes listed for it in `docs/ipc.md`.
+#[tauri::command]
+pub async fn list_choreographies(
+    engine: State<'_, AppEngine>,
+) -> Result<ChoreographyLibraryDto, IpcError> {
+    let engine = Arc::clone(&engine);
+    blocking(move || Ok(engine.list_choreographies())).await
+}
+
+/// Deletes an entry of the choreography library.
+///
+/// # Errors
+///
+/// Rejects with the error codes listed for it in `docs/ipc.md`.
+#[tauri::command]
+pub async fn delete_choreography(
+    request: DeleteChoreographyRequest,
+    engine: State<'_, AppEngine>,
+) -> Result<(), IpcError> {
+    let engine = Arc::clone(&engine);
+    blocking(move || engine.delete_choreography(&request)).await
 }
 
 /// The cameras the players can be filmed with.
@@ -208,6 +237,8 @@ mod tests {
                 select_reference_dancer,
                 select_reference_mirroring,
                 discard_choreography,
+                list_choreographies,
+                delete_choreography,
                 list_cameras,
                 start_round,
                 report_playback,
@@ -257,6 +288,30 @@ mod tests {
         assert_eq!(invoke(&window, "stop_round", json!({})), Ok(Value::Null));
         let report = json!({ "report": { "type": "playing", "positionSecs": 1.5 } });
         assert_eq!(invoke(&window, "report_playback", report), Ok(Value::Null));
+    }
+
+    #[test]
+    fn lists_an_empty_library_and_deletes_an_entry_that_is_not_there() {
+        let root = TempFolder::new();
+        let (_app, window) = app(&root);
+        assert_eq!(
+            invoke(&window, "list_choreographies", json!({})),
+            Ok(json!({ "entries": [], "storeProblems": [] }))
+        );
+        let body = json!({ "request": { "videoSourceId": "youtube:abcdefghijk" } });
+        assert_eq!(
+            invoke(&window, "delete_choreography", body),
+            Ok(Value::Null)
+        );
+    }
+
+    #[test]
+    fn refuses_to_delete_an_entry_that_is_no_video_source_id() {
+        let root = TempFolder::new();
+        let (_app, window) = app(&root);
+        let body = json!({ "request": { "videoSourceId": "C:/Windows" } });
+        let error = invoke(&window, "delete_choreography", body).unwrap_err();
+        assert_eq!(error["code"], "invalidRequest");
     }
 
     #[test]

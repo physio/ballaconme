@@ -5,18 +5,20 @@ use std::sync::Arc;
 use std::thread;
 
 use body::{Confidence, PoseEstimatorError};
-use choreography::{ChoreographyStoreError, VideoSourceError};
+use choreography::{
+    ChoreographyStoreError, ExtractionTime, VideoSourceError, VideoSourceId, VideoTitle,
+};
 use media::{LiveSettings, SystemMonotonicClock};
 use session::CameraError;
 
-use super::fakes::{CAMERA_FORMAT, Dancer, Download, FakePorts, left_arm_up};
+use super::fakes::{CAMERA_FORMAT, Dancer, Download, FakePorts, NOW_UNIX_SECS, left_arm_up};
 use super::{Engine, EngineSettings};
 use crate::ipc::{
-    BibColourDto, CameraFormatDto, CameraInfo, DanceTrimRequest, ErrorCode, IpcError, JudgementDto,
-    MirroringDto, PlaybackReport, PreparationProgress, PrepareChoreographyRequest,
-    PreparedChoreography, RecordingSink, ReferenceMirroringSelected, RoundEventDto,
-    RoundSettingsRequest, RoundStarted, SelectReferenceDancerRequest,
-    SelectReferenceMirroringRequest, StartRoundRequest,
+    BibColourDto, CameraFormatDto, CameraInfo, DanceTrimRequest, DeleteChoreographyRequest,
+    ErrorCode, IpcError, JudgementDto, LibraryEntryDto, MirroringDto, PlaybackReport,
+    PreparationProgress, PrepareChoreographyRequest, PreparedChoreography, RecordingSink,
+    ReferenceMirroringSelected, RoundEventDto, RoundSettingsRequest, RoundStarted,
+    SelectReferenceDancerRequest, SelectReferenceMirroringRequest, StartRoundRequest,
 };
 use crate::test_support::eventually;
 
@@ -573,6 +575,279 @@ fn judges_a_round_as_is_against_the_reference_as_it_is() {
     assert_ne!(
         first_judgement_of_a_player_raising_the_other_arm(MirroringDto::AsIs),
         JudgementDto::Perfect
+    );
+}
+
+// Choreography library.
+
+fn library_entries(engine: &Engine<FakePorts>) -> Vec<LibraryEntryDto> {
+    let library = engine.list_choreographies();
+    assert_eq!(library.store_problems, Vec::<String>::new());
+    library.entries
+}
+
+fn delete(engine: &Engine<FakePorts>, video_source_id: &str) -> Result<(), IpcError> {
+    engine.delete_choreography(&DeleteChoreographyRequest {
+        video_source_id: video_source_id.into(),
+    })
+}
+
+fn source_of(url: &str) -> VideoSourceId {
+    VideoSourceId::from_url(&choreography::VideoUrl::parse(url).unwrap())
+}
+
+#[test]
+fn lists_an_empty_library_before_anything_is_prepared() {
+    assert_eq!(library_entries(&engine()), []);
+}
+
+#[test]
+fn lists_a_prepared_choreography_with_its_title_date_and_choices() {
+    let engine = engine_with_poster();
+    let prepared = prepare(&engine).unwrap();
+    mirror(&engine, MirroringDto::AsIs).unwrap();
+    let entries = library_entries(&engine);
+    assert_eq!(
+        entries,
+        [LibraryEntryDto {
+            video_source_id: "youtube:abcdefghijk".into(),
+            video_url: "https://www.youtube.com/watch?v=abcdefghijk".into(),
+            title: Some("Fake dance".into()),
+            duration_secs: 10.0,
+            candidate_count: 2,
+            reference_dancer: prepared.reference_dancer,
+            reference_dancer_rank: 1,
+            mirroring: MirroringDto::AsIs,
+            dance_segment_count: prepared.dance_segments.len().try_into().unwrap(),
+            extracted_at: Some(NOW_UNIX_SECS * 1000),
+        }]
+    );
+}
+
+#[test]
+fn prepares_a_library_entry_from_its_url_without_extracting_again() {
+    let engine = engine_with_poster();
+    let first = prepare(&engine).unwrap();
+    let other = first
+        .candidates
+        .iter()
+        .find(|candidate| !candidate.proposed)
+        .unwrap()
+        .track_id;
+    select(&engine, other).unwrap();
+    mirror(&engine, MirroringDto::AsIs).unwrap();
+    engine.discard().unwrap();
+    let entry = library_entries(&engine).remove(0);
+    assert_eq!(entry.reference_dancer, other);
+    assert_eq!(entry.reference_dancer_rank, 2);
+
+    *engine.ports().reference_models_error.lock().unwrap() = Some(
+        PoseEstimatorError::ModelUnavailable("extraction must not be needed".into()),
+    );
+    let progress = RecordingSink::new();
+    let again = engine
+        .prepare(&request(&entry.video_url), &progress)
+        .unwrap();
+    assert!(again.from_store);
+    assert_eq!(again.reference_dancer, other, "the stored choice is kept");
+    assert_eq!(again.mirroring, MirroringDto::AsIs);
+    assert!(
+        progress
+            .events()
+            .iter()
+            .all(|event| matches!(event, PreparationProgress::Downloading { .. })),
+        "only the download is reported"
+    );
+    assert_eq!(engine.ports().videos(), 1, "the video is downloaded again");
+}
+
+#[test]
+fn gives_a_choreography_stored_without_a_title_the_one_the_download_reports() {
+    let engine = engine();
+    *engine.ports().video_title.lock().unwrap() = None;
+    prepare(&engine).unwrap();
+    assert_eq!(library_entries(&engine)[0].title, None);
+
+    *engine.ports().video_title.lock().unwrap() = Some(VideoTitle::new("Now named").unwrap());
+    assert!(prepare(&engine).unwrap().from_store);
+    let entry = library_entries(&engine).remove(0);
+    assert_eq!(entry.title.as_deref(), Some("Now named"));
+    assert_eq!(
+        entry.extracted_at,
+        Some(NOW_UNIX_SECS * 1000),
+        "the extraction date stays the first one"
+    );
+}
+
+#[test]
+fn keeps_the_stored_choreography_when_the_video_site_refuses_the_download() {
+    let engine = engine();
+    prepare(&engine).unwrap();
+    engine.discard().unwrap();
+    let before = library_entries(&engine);
+    *engine.ports().download.lock().unwrap() = Download::Fails(VideoSourceError::Refused(
+        "HTTP Error 403: Forbidden".into(),
+    ));
+    let refused = engine.prepare(&request(&before[0].video_url), &RecordingSink::new());
+    assert_eq!(code(refused), ErrorCode::DownloadRefused);
+    assert_eq!(library_entries(&engine), before);
+    assert_eq!(engine.ports().videos(), 0);
+
+    // Once the site lets the video through again, the stored choreography is used.
+    *engine.ports().download.lock().unwrap() = Download::Succeeds;
+    assert!(prepare(&engine).unwrap().from_store);
+}
+
+#[test]
+fn lists_the_most_recently_extracted_choreography_first() {
+    let engine = engine();
+    prepare(&engine).unwrap();
+    *engine.ports().now.lock().unwrap() += Duration::from_secs(60);
+    engine
+        .prepare(
+            &request("https://example.com/dance.mp4"),
+            &RecordingSink::new(),
+        )
+        .unwrap();
+    let ids: Vec<String> = library_entries(&engine)
+        .into_iter()
+        .map(|entry| entry.video_source_id)
+        .collect();
+    assert_eq!(
+        ids,
+        ["url:https://example.com/dance.mp4", "youtube:abcdefghijk"]
+    );
+}
+
+#[test]
+fn reports_a_library_that_cannot_be_listed_as_empty_with_a_problem() {
+    let engine = engine();
+    prepare(&engine).unwrap();
+    *engine.ports().store_list_error.lock().unwrap() =
+        Some(ChoreographyStoreError::Unavailable("disk unplugged".into()));
+    let library = engine.list_choreographies();
+    assert_eq!(library.entries, []);
+    assert_eq!(
+        library.store_problems,
+        ["the choreography storage is not available: disk unplugged"]
+    );
+}
+
+#[test]
+fn deletes_a_library_entry() {
+    let engine = engine();
+    prepare(&engine).unwrap();
+    engine
+        .prepare(
+            &request("https://example.com/dance.mp4"),
+            &RecordingSink::new(),
+        )
+        .unwrap();
+    engine.discard().unwrap();
+    delete(&engine, "youtube:abcdefghijk").unwrap();
+    let ids: Vec<String> = library_entries(&engine)
+        .into_iter()
+        .map(|entry| entry.video_source_id)
+        .collect();
+    assert_eq!(ids, ["url:https://example.com/dance.mp4"]);
+    // Deleting it again does nothing; preparing it again extracts it again.
+    delete(&engine, "youtube:abcdefghijk").unwrap();
+    assert!(!prepare(&engine).unwrap().from_store);
+}
+
+#[test]
+fn deleting_the_prepared_choreography_discards_it_and_its_video() {
+    let engine = engine();
+    prepare(&engine).unwrap();
+    delete(&engine, "youtube:abcdefghijk").unwrap();
+    assert_eq!(engine.ports().videos(), 0);
+    assert_eq!(
+        code(mirror(&engine, MirroringDto::AsIs)),
+        ErrorCode::NoChoreography,
+        "a later choice cannot store it again"
+    );
+    assert_eq!(library_entries(&engine), []);
+}
+
+#[test]
+fn deleting_another_entry_keeps_the_prepared_choreography() {
+    let engine = engine();
+    engine
+        .prepare(
+            &request("https://example.com/dance.mp4"),
+            &RecordingSink::new(),
+        )
+        .unwrap();
+    prepare(&engine).unwrap();
+    delete(&engine, "url:https://example.com/dance.mp4").unwrap();
+    assert_eq!(engine.ports().videos(), 1);
+    assert!(mirror(&engine, MirroringDto::AsIs).is_ok());
+}
+
+#[test]
+fn refuses_to_delete_an_entry_that_is_no_video_source_id() {
+    let engine = engine();
+    prepare(&engine).unwrap();
+    for id in ["", "abcdefghijk", "youtube:abc", "url:C:/Windows"] {
+        assert_eq!(code(delete(&engine, id)), ErrorCode::InvalidRequest, "{id}");
+    }
+    assert_eq!(library_entries(&engine).len(), 1);
+}
+
+#[test]
+fn refuses_to_delete_while_preparing_or_during_a_round() {
+    let engine = engine();
+    prepare(&engine).unwrap();
+    let (started, _events) = start(&engine, no_countdown());
+    started.unwrap();
+    assert_eq!(
+        code(delete(&engine, "youtube:abcdefghijk")),
+        ErrorCode::Busy
+    );
+    engine.stop_round();
+
+    let preparing = prepare_until_cancelled(&engine);
+    assert_eq!(
+        code(delete(&engine, "youtube:abcdefghijk")),
+        ErrorCode::Busy
+    );
+    engine.cancel_preparation();
+    assert_eq!(code(preparing.join().unwrap()), ErrorCode::Cancelled);
+    assert!(
+        engine
+            .ports()
+            .store
+            .lock()
+            .unwrap()
+            .contains_key(&source_of(URL))
+    );
+}
+
+#[test]
+fn reports_an_entry_that_cannot_be_deleted_and_keeps_it() {
+    let engine = engine();
+    prepare(&engine).unwrap();
+    *engine.ports().store_delete_error.lock().unwrap() =
+        Some(ChoreographyStoreError::Unavailable("read-only".into()));
+    let error = delete(&engine, "youtube:abcdefghijk").unwrap_err();
+    assert_eq!(error.code, ErrorCode::StoreUnavailable);
+    assert!(error.message.contains("read-only"));
+    assert_eq!(library_entries(&engine).len(), 1);
+    assert_eq!(engine.ports().videos(), 1, "the prepared video is kept");
+}
+
+#[test]
+fn dates_an_extracted_choreography_with_the_wall_clock() {
+    let engine = engine();
+    prepare(&engine).unwrap();
+    let stored = engine.ports().store.lock().unwrap()[&source_of(URL)].clone();
+    assert_eq!(
+        stored.extraction_time(),
+        Some(ExtractionTime::from_unix_secs(NOW_UNIX_SECS))
+    );
+    assert_eq!(
+        stored.video_title().map(VideoTitle::as_str),
+        Some("Fake dance")
     );
 }
 

@@ -29,6 +29,7 @@ export const ERROR_CODES = [
   "videoUnsupported",
   "videoUnavailable",
   "network",
+  "downloadRefused",
   "toolMissing",
   "downloadFailed",
   "videoUnreadable",
@@ -37,6 +38,7 @@ export const ERROR_CODES = [
   "noDancerFound",
   "extractionFailed",
   "noChoreography",
+  "storeUnavailable",
   "noDanceSegment",
   "cameraNotFound",
   "cameraUnavailable",
@@ -76,6 +78,12 @@ export type Mirroring = "asIs" | "mirrored";
 /** `select_reference_mirroring`: how the teacher wants the players to copy the reference dancer. */
 export interface SelectReferenceMirroringRequest {
   mirroring: Mirroring;
+}
+
+/** `delete_choreography`: the library entry the teacher deletes. */
+export interface DeleteChoreographyRequest {
+  /** The `videoSourceId` of a `LibraryEntry`. */
+  videoSourceId: string;
 }
 
 /** The start and end of dancing as the teacher sets them, in seconds. Both optional. */
@@ -196,6 +204,42 @@ export interface ReferenceDancerSelected {
 export interface ReferenceMirroringSelected {
   mirroring: Mirroring;
   /** Choreography store failures met while remembering the choice, in English. Informational. */
+  storeProblems: string[];
+}
+
+/**
+ * An entry of the choreography library: what the teacher needs to recognise a choreography
+ * prepared before and pick it again. The poses stay in the engine.
+ */
+export interface LibraryEntry {
+  /** What `delete_choreography` takes. */
+  videoSourceId: string;
+  /** Where the video can be downloaded again: what `prepare_choreography` takes. */
+  videoUrl: string;
+  /** The video's title, or `null` for choreographies stored before titles were kept. */
+  title: string | null;
+  durationSecs: number;
+  /** How many people could be the reference dancer. At least 1. */
+  candidateCount: number;
+  /** The `trackId` of the reference dancer. */
+  referenceDancer: number;
+  /** The reference dancer's place among the candidates, from 1: the ready screen's numbering. */
+  referenceDancerRank: number;
+  mirroring: Mirroring;
+  /** How many dance segments were detected for the reference dancer. */
+  danceSegmentCount: number;
+  /**
+   * When the choreography was extracted, in milliseconds since 1970-01-01 UTC (as `Date.now()`),
+   * or `null` for choreographies stored before it was kept.
+   */
+  extractedAt: number | null;
+}
+
+/** `list_choreographies`: the choreography library. */
+export interface ChoreographyLibrary {
+  /** The most recently extracted first; those without a date last. */
+  entries: LibraryEntry[];
+  /** Entries that could not be read and are left out, in English. Informational. */
   storeProblems: string[];
 }
 
@@ -345,6 +389,8 @@ export interface Commands {
     result: ReferenceMirroringSelected;
   };
   discard_choreography: { args: Record<string, never>; result: null };
+  list_choreographies: { args: Record<string, never>; result: ChoreographyLibrary };
+  delete_choreography: { args: { request: DeleteChoreographyRequest }; result: null };
   list_cameras: { args: Record<string, never>; result: CameraInfo[] };
   start_round: { args: { request: StartRoundRequest }; result: RoundStarted };
   report_playback: { args: { report: PlaybackReport }; result: null };
@@ -367,6 +413,8 @@ export const COMMAND_NAMES = [
   "select_reference_dancer",
   "select_reference_mirroring",
   "discard_choreography",
+  "list_choreographies",
+  "delete_choreography",
   "list_cameras",
   "start_round",
   "report_playback",

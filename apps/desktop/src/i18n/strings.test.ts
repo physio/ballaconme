@@ -54,6 +54,32 @@ describe("stringsFor", () => {
       "Pose latency 21 ms · mean 25 · worst 40",
     );
   });
+
+  it("describes a library entry in each language", () => {
+    const it_ = stringsFor("it");
+    const en = stringsFor("en");
+    expect(it_.libraryPeople(1, 1)).toBe("1 persona");
+    expect(it_.libraryPeople(3, 2)).toBe("Segue la Persona 2 di 3");
+    expect(en.libraryPeople(1, 1)).toBe("1 person");
+    expect(en.libraryPeople(4, 1)).toBe("Follows Person 1 of 4");
+    expect(it_.libraryParts(0)).toBe("Nessuna parte da ballare trovata");
+    expect(it_.libraryParts(1)).toBe("1 parte da ballare");
+    expect(it_.libraryParts(5)).toBe("5 parti da ballare");
+    expect(en.libraryParts(0)).toBe("No parts to dance found");
+    expect(en.libraryParts(1)).toBe("1 part to dance");
+    expect(en.libraryParts(2)).toBe("2 parts to dance");
+    expect(it_.libraryMirror(true)).toBe("Specchio acceso");
+    expect(en.libraryMirror(false)).toBe("Mirror off");
+    expect(it_.libraryDuration("3:00")).toBe("Durata 3:00");
+    expect(en.libraryPreparedOn("23 December 2026")).toBe("Prepared on 23 December 2026");
+    expect(it_.libraryConfirmDelete("Waka")).toContain("«Waka»");
+    expect(en.libraryConfirmDelete("Waka")).toContain("“Waka”");
+  });
+
+  it("tells the teacher that a refused download keeps the saved moves", () => {
+    expect(stringsFor("it").errors.downloadRefused).toContain("restano salvati");
+    expect(stringsFor("en").errors.downloadRefused).toContain("stay saved");
+  });
 });
 
 describe("bib colours", () => {

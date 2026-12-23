@@ -7,6 +7,7 @@
 import type {
   BibColour,
   CameraInfo,
+  LibraryEntry,
   Mirroring,
   PreparationProgress,
   PreparedChoreography,
@@ -24,6 +25,7 @@ import {
   type RoundState,
 } from "../round/round-state";
 import { playerNames, type PlayerName } from "../round/player-name";
+import { LibraryFlow } from "./library";
 import { DEFAULT_ROUND_CHOICE, startRoundRequest, type RoundChoice } from "./round-choice";
 
 /** What the flow needs from the `<video>` element. */
@@ -56,6 +58,8 @@ export type Screen =
   | {
       readonly name: "preparing";
       readonly url: string;
+      /** The video's title, when it was picked from the library and has one, or `null`. */
+      readonly title: string | null;
       /** The last progress, or `null` before the first. */
       readonly progress: PreparationProgress | null;
       readonly cancelling: boolean;
@@ -122,6 +126,8 @@ function isAutoplayRefusal(reason: unknown): boolean {
 
 /** The game flow. Listeners hear every screen change, synchronously. */
 export class AppFlow {
+  /** The choreography library the home screen shows. */
+  readonly library: LibraryFlow;
   private readonly engine: Engine;
   private readonly video: VideoPort;
   private readonly random: Random;
@@ -143,6 +149,7 @@ export class AppFlow {
     this.random = options.random ?? Math.random;
     this.videoSource = options.videoSource ?? ((prepared) => videoSource(prepared));
     this.log = options.log ?? ((message, detail) => console.warn(message, detail));
+    this.library = new LibraryFlow(this.engine, this.log);
   }
 
   /** The screen on show. */
@@ -173,8 +180,11 @@ export class AppFlow {
     return this.generation;
   }
 
-  /** Prepares the video at `url`, then shows the ready screen. Only from the home screen. */
-  async prepare(url: string): Promise<void> {
+  /**
+   * Prepares the video at `url`, then shows the ready screen. Only from the home screen. `title`
+   * is shown while preparing, when known.
+   */
+  async prepare(url: string, title: string | null = null): Promise<void> {
     if (this.current.name !== "home") {
       return;
     }
@@ -184,7 +194,7 @@ export class AppFlow {
       return;
     }
     const generation = this.nextGeneration();
-    this.show({ name: "preparing", url: trimmed, progress: null, cancelling: false });
+    this.show({ name: "preparing", url: trimmed, title, progress: null, cancelling: false });
     try {
       const prepared = await this.engine.prepareChoreography({ url: trimmed }, (progress) => {
         if (generation === this.generation && this.current.name === "preparing") {
@@ -220,6 +230,15 @@ export class AppFlow {
   /** The choices a newly prepared video starts with: the last round's, without its dance trim. */
   private choiceForNewVideo(): RoundChoice {
     return { ...this.lastChoice, trimStart: "", trimEnd: "" };
+  }
+
+  /**
+   * Prepares a video of the library, from the home screen. Its choreography comes from the
+   * store, with the teacher's choices: only the video is downloaded again, since the app never
+   * keeps it. When the download fails, the entry stays in the library.
+   */
+  async prepareFromLibrary(entry: LibraryEntry): Promise<void> {
+    await this.prepare(entry.videoUrl, entry.title);
   }
 
   /** Cancels the preparation in progress. */

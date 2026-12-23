@@ -17,11 +17,12 @@ use serde_json::{Map, Value, json};
 
 use super::{
     BibColourDto, COMMAND_NAMES, CameraFormatDto, CameraInfo, CandidateDto, CandidatePoseDto,
-    DanceSegmentDto, DanceTrimRequest, ErrorCode, IpcError, JudgementDto, KeypointDto,
-    MirroringDto, MoveDto, PersonDto, PlaybackReport, PreparationProgress,
-    PrepareChoreographyRequest, PreparedChoreography, ReferenceDancerSelected,
-    ReferenceMirroringSelected, RoundEventDto, RoundSettingsRequest, RoundStarted, ScorecardDto,
-    SelectReferenceDancerRequest, SelectReferenceMirroringRequest, StartRoundRequest,
+    ChoreographyLibraryDto, DanceSegmentDto, DanceTrimRequest, DeleteChoreographyRequest,
+    ErrorCode, IpcError, JudgementDto, KeypointDto, LibraryEntryDto, MirroringDto, MoveDto,
+    PersonDto, PlaybackReport, PreparationProgress, PrepareChoreographyRequest,
+    PreparedChoreography, ReferenceDancerSelected, ReferenceMirroringSelected, RoundEventDto,
+    RoundSettingsRequest, RoundStarted, ScorecardDto, SelectReferenceDancerRequest,
+    SelectReferenceMirroringRequest, StartRoundRequest,
 };
 
 const UPDATE_VARIABLE: &str = "BALLACONME_UPDATE_IPC_FIXTURES";
@@ -293,6 +294,52 @@ fn prepared_choreographies() -> Vec<PreparedChoreography> {
     ]
 }
 
+fn choreography_libraries() -> Vec<ChoreographyLibraryDto> {
+    vec![
+        ChoreographyLibraryDto {
+            entries: vec![
+                LibraryEntryDto {
+                    video_source_id: "youtube:abcdefghijk".into(),
+                    video_url: "https://www.youtube.com/watch?v=abcdefghijk".into(),
+                    title: Some("Kids group dance — Level 2".into()),
+                    duration_secs: 180.0,
+                    candidate_count: 3,
+                    reference_dancer: 3,
+                    reference_dancer_rank: 1,
+                    mirroring: MirroringDto::Mirrored,
+                    dance_segment_count: 2,
+                    extracted_at: Some(1_798_027_200_000),
+                },
+                LibraryEntryDto {
+                    video_source_id: "url:https://example.org/dance.mp4".into(),
+                    video_url: "https://example.org/dance.mp4".into(),
+                    title: None,
+                    duration_secs: 65.5,
+                    candidate_count: 1,
+                    reference_dancer: 0,
+                    reference_dancer_rank: 1,
+                    mirroring: MirroringDto::AsIs,
+                    dance_segment_count: 0,
+                    extracted_at: None,
+                },
+            ],
+            store_problems: vec![],
+        },
+        ChoreographyLibraryDto {
+            entries: vec![],
+            store_problems: vec![
+                "the stored choreography is damaged: unexpected end of file".into(),
+            ],
+        },
+    ]
+}
+
+fn delete_choreography_requests() -> Vec<DeleteChoreographyRequest> {
+    vec![DeleteChoreographyRequest {
+        video_source_id: "youtube:abcdefghijk".into(),
+    }]
+}
+
 fn camera_lists() -> Vec<Vec<CameraInfo>> {
     vec![
         vec![
@@ -519,6 +566,20 @@ fn command_samples() -> Value {
     );
     commands.insert("discard_choreography".into(), command(&none(), &void()));
     commands.insert(
+        "list_choreographies".into(),
+        command(
+            &none(),
+            &choreography_libraries()
+                .iter()
+                .map(to_json)
+                .collect::<Vec<_>>(),
+        ),
+    );
+    commands.insert(
+        "delete_choreography".into(),
+        command(&args("request", &delete_choreography_requests()), &void()),
+    );
+    commands.insert(
         "list_cameras".into(),
         command(
             &none(),
@@ -675,6 +736,8 @@ fn every_sample_reads_back_on_the_rust_side() {
     assert_round_trips(&references_selected());
     assert_round_trips(&select_reference_mirroring_requests());
     assert_round_trips(&reference_mirrorings_selected());
+    assert_round_trips(&choreography_libraries());
+    assert_round_trips(&delete_choreography_requests());
     for cameras in camera_lists() {
         assert_round_trips(&cameras);
     }
@@ -749,6 +812,15 @@ fn there_is_a_sample_of_every_variant() {
             select_reference_mirroring_requests()
                 .iter()
                 .map(|request| request.mirroring)
+                .collect()
+        ),
+        every_mirroring
+    );
+    assert_eq!(
+        mirrorings(
+            choreography_libraries()
+                .iter()
+                .flat_map(|library| library.entries.iter().map(|entry| entry.mirroring))
                 .collect()
         ),
         every_mirroring

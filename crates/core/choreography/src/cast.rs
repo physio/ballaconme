@@ -1,5 +1,5 @@
 //! The cast of a reference video: the person tracks of its candidates, the reference dancer
-//! chosen among them, and how the players copy them.
+//! chosen among them, how the players copy them, and what the choreography library shows of it.
 
 use core::fmt;
 use core::time::Duration;
@@ -8,8 +8,8 @@ use body::Pose;
 
 use crate::choreography::ChoreographyBuilder;
 use crate::{
-    Choreography, ChoreographyError, FrameRate, PoseSample, ReferenceMirroring, Timestamp,
-    VideoInfo,
+    Choreography, ChoreographyError, ExtractionTime, FrameRate, PoseSample, ReferenceMirroring,
+    Timestamp, VideoInfo, VideoTitle,
 };
 
 /// Identifies a person track within the cast of one reference video.
@@ -182,7 +182,8 @@ impl PersonTrack {
 
 /// The cast of a reference video: the person tracks of the candidates, ranked best first, the
 /// timeline of sampled timestamps they lie on, the reference dancer chosen among them, and the
-/// reference mirroring.
+/// reference mirroring. It also holds, when known, the video title and the extraction time,
+/// which the choreography library shows.
 ///
 /// It is what choreography extraction produces and what the choreography store keeps, so that
 /// choosing another reference dancer never needs the video again, and the teacher's choices
@@ -202,6 +203,8 @@ pub struct Cast {
     candidates: Vec<PersonTrack>,
     reference_dancer: TrackId,
     reference_mirroring: ReferenceMirroring,
+    video_title: Option<VideoTitle>,
+    extraction_time: Option<ExtractionTime>,
 }
 
 impl Cast {
@@ -273,6 +276,8 @@ impl Cast {
             candidates,
             reference_dancer,
             reference_mirroring: ReferenceMirroring::default(),
+            video_title: None,
+            extraction_time: None,
         };
         cast.choose_reference_dancer(reference_dancer)?;
         Ok(cast)
@@ -353,6 +358,36 @@ impl Cast {
     /// chosen; the reference dancer and the choreography stay as they are.
     pub const fn choose_reference_mirroring(&mut self, reference_mirroring: ReferenceMirroring) {
         self.reference_mirroring = reference_mirroring;
+    }
+
+    /// The same cast with `video_title`, or without a title when it is `None`.
+    #[must_use]
+    pub fn with_video_title(self, video_title: Option<VideoTitle>) -> Self {
+        Self {
+            video_title,
+            ..self
+        }
+    }
+
+    /// The title of the reference video, as its video source reported it, when known.
+    #[must_use]
+    pub const fn video_title(&self) -> Option<&VideoTitle> {
+        self.video_title.as_ref()
+    }
+
+    /// The same cast with `extraction_time`, or without one when it is `None`.
+    #[must_use]
+    pub fn with_extraction_time(self, extraction_time: Option<ExtractionTime>) -> Self {
+        Self {
+            extraction_time,
+            ..self
+        }
+    }
+
+    /// When the choreography extraction of the cast finished, when known.
+    #[must_use]
+    pub const fn extraction_time(&self) -> Option<ExtractionTime> {
+        self.extraction_time
     }
 
     /// The choreography of the reference dancer: a pose sample at every sampled timestamp,
@@ -515,6 +550,38 @@ mod tests {
             Err(CastError::UnknownCandidate(TrackId::new(9)))
         );
         assert_eq!(cast.reference_mirroring(), ReferenceMirroring::AsIs);
+    }
+
+    #[test]
+    fn has_no_title_or_extraction_time_until_told() {
+        let cast = cast(vec![track(0, &[0], 0.5)]).unwrap();
+        assert_eq!(cast.video_title(), None);
+        assert_eq!(cast.extraction_time(), None);
+    }
+
+    #[test]
+    fn keeps_the_video_title_and_extraction_time_apart_from_the_poses() {
+        let plain = cast(vec![track(0, &[0, 1], 0.5), track(1, &[2], 1.0)]).unwrap();
+        let title = VideoTitle::new("Group dance").unwrap();
+        let time = ExtractionTime::from_unix_secs(1_798_000_000);
+        let mut described = plain
+            .clone()
+            .with_video_title(Some(title.clone()))
+            .with_extraction_time(Some(time));
+        assert_eq!(described.video_title(), Some(&title));
+        assert_eq!(described.extraction_time(), Some(time));
+        assert_eq!(described.choreography(), plain.choreography());
+        described.choose_reference_dancer(TrackId::new(1)).unwrap();
+        described.choose_reference_mirroring(ReferenceMirroring::AsIs);
+        assert_eq!(
+            described.video_title(),
+            Some(&title),
+            "choices keep the title"
+        );
+        assert_eq!(described.extraction_time(), Some(time));
+        let cleared = described.with_video_title(None).with_extraction_time(None);
+        assert_eq!(cleared.video_title(), None);
+        assert_eq!(cleared.extraction_time(), None);
     }
 
     #[test]

@@ -118,6 +118,32 @@ describe("TauriEngine", () => {
     await expect(rejection).rejects.toMatchObject({ code: "noChoreography" });
   });
 
+  it("lists the choreography library", async () => {
+    const answer = commandSamples.list_choreographies.results[0];
+    const { bindings, invocations } = fakeBindings(async () => answer);
+    expect(await new TauriEngine(bindings).listChoreographies()).toEqual(answer);
+    expect(invocations).toEqual([{ command: "list_choreographies", args: {} }]);
+  });
+
+  it("deletes a library entry with the request and resolves to nothing", async () => {
+    const { bindings, invocations } = fakeBindings(async () => null);
+    const deleted = await new TauriEngine(bindings).deleteChoreography({
+      videoSourceId: "youtube:abcdefghijk",
+    });
+    expect(deleted).toBeUndefined();
+    expect(invocations).toEqual([
+      { command: "delete_choreography", args: { request: { videoSourceId: "youtube:abcdefghijk" } } },
+    ]);
+  });
+
+  it("rejects a library entry that cannot be deleted with the engine's error", async () => {
+    const { bindings } = fakeBindings(() =>
+      Promise.reject({ code: "storeUnavailable", message: "read-only" }),
+    );
+    const rejection = new TauriEngine(bindings).deleteChoreography({ videoSourceId: "youtube:x" });
+    await expect(rejection).rejects.toMatchObject({ code: "storeUnavailable" });
+  });
+
   it("invokes the commands without arguments with an empty object", async () => {
     const { bindings, invocations } = fakeBindings(async ({ command }) =>
       command === "list_cameras" ? [] : null,

@@ -2,7 +2,11 @@ import { beforeEach, describe, expect, it } from "vitest";
 
 import type { Judgement, RoundEvent } from "../ipc/contract";
 import { preparationProgressSamples, roundEventSamples } from "../ipc/contract.fixtures";
-import { FakeEngine, samplePreparedChoreography } from "../ipc/fake-engine";
+import {
+  FakeEngine,
+  sampleChoreographyLibrary,
+  samplePreparedChoreography,
+} from "../ipc/fake-engine";
 import { JUDGEMENT_EMOJI, MISS_RUN_EMOJI } from "../feedback/emoji";
 import { DEFAULT_ROUND_CHOICE } from "./round-choice";
 import { AppFlow, type Screen, type VideoPort } from "./app-flow";
@@ -111,6 +115,57 @@ function judged(judgement: Judgement, score = 0): RoundEvent {
 
 beforeEach(() => create());
 
+describe("preparing a video of the library", () => {
+  it("prepares the entry's address, showing its title while preparing", async () => {
+    const [entry] = sampleChoreographyLibrary().entries;
+    const preparing = flow.prepareFromLibrary(entry!);
+    expect(screen("preparing").title).toBe(entry!.title);
+    expect(screen("preparing").url).toBe(entry!.videoUrl);
+    expect(engine.calls).toEqual([
+      { command: "prepare_choreography", request: { url: entry!.videoUrl } },
+    ]);
+    engine.emitPreparationProgress(preparationProgressSamples.downloading[0]!);
+    engine.finishPreparation({ ...samplePreparedChoreography(), fromStore: true, mirroring: "asIs" });
+    await preparing;
+    const ready = screen("ready");
+    expect(ready.setup.prepared.fromStore).toBe(true);
+    expect(ready.setup.prepared.mirroring).toBe("asIs");
+  });
+
+  it("shows the address of an entry without a title while preparing", () => {
+    const untitled = sampleChoreographyLibrary().entries[1]!;
+    expect(untitled.title).toBeNull();
+    void flow.prepareFromLibrary(untitled);
+    expect(screen("preparing").title).toBeNull();
+    expect(screen("preparing").url).toBe(untitled.videoUrl);
+  });
+
+  it("goes back home with a friendly error when the video site refuses the download", async () => {
+    const [entry] = sampleChoreographyLibrary().entries;
+    const preparing = flow.prepareFromLibrary(entry!);
+    engine.failPreparation("downloadRefused");
+    await preparing;
+    expect(screen("home")).toEqual({
+      name: "home",
+      url: entry!.videoUrl,
+      error: "downloadRefused",
+    });
+  });
+
+  it("prepares nothing from the library away from the home screen", async () => {
+    await prepared();
+    const calls = engine.calls.length;
+    await flow.prepareFromLibrary(sampleChoreographyLibrary().entries[0]!);
+    expect(engine.calls).toHaveLength(calls);
+    expect(flow.screen.name).toBe("ready");
+  });
+
+  it("shares the engine with its library", async () => {
+    await flow.library.refresh();
+    expect(flow.library.state.entries).toEqual(sampleChoreographyLibrary().entries);
+  });
+});
+
 describe("preparing a video", () => {
   it("starts on the home screen", () => {
     expect(screen("home")).toEqual({ name: "home", url: "", error: null });
@@ -125,6 +180,7 @@ describe("preparing a video", () => {
   it("shows progress, then the ready screen with the video loaded and the cameras", async () => {
     const preparing = flow.prepare("  https://www.youtube.com/watch?v=abcdefghijk ");
     expect(screen("preparing").progress).toBeNull();
+    expect(screen("preparing").title).toBeNull();
     expect(engine.calls[0]).toEqual({
       command: "prepare_choreography",
       request: { url: "https://www.youtube.com/watch?v=abcdefghijk" },

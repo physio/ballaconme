@@ -11,6 +11,8 @@
     "allow-select-reference-dancer",
     "allow-select-reference-mirroring",
     "allow-discard-choreography",
+    "allow-list-choreographies",
+    "allow-delete-choreography",
     "allow-list-cameras",
     "allow-start-round",
     "allow-report-playback",

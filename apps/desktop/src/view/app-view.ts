@@ -9,6 +9,7 @@ import { el } from "./dom";
 import type { Repeat } from "./candidate-picker";
 import type { ProgressSource } from "../playback/follow-playback";
 import { RoundView, type FrameScheduler } from "./round-view";
+import { LibraryView } from "./library-view";
 import { HomeView, PreparingView, ReadyView, ResultsView } from "./setup-views";
 
 /** A screen on show: its name, its root element and how to update it. */
@@ -110,11 +111,26 @@ export class AppView {
           prepare: (url) => void flow.prepare(url),
           switchLanguage: () => this.setLanguage(otherLanguage(strings.language)),
         });
+        // The library: loaded again each time the home screen shows, since every preparation
+        // and every choice of the teacher may have changed it.
+        const library = flow.library;
+        library.cancelDelete();
+        const libraryView = new LibraryView(strings, library.state, {
+          pick: (entry) => void flow.prepareFromLibrary(entry),
+          setQuery: (query) => library.setQuery(query),
+          askToDelete: (id) => library.askToDelete(id),
+          confirmDelete: () => void library.confirmDelete(),
+          cancelDelete: () => library.cancelDelete(),
+        });
+        view.librarySlot.append(libraryView.root);
+        const stopListening = library.subscribe((state) => libraryView.update(strings, state));
+        void library.refresh();
         return {
           name: screen.name,
           root: view.root,
           update: (next) => next.name === "home" && view.update(strings, next),
           focus: () => view.focus(),
+          dispose: () => stopListening(),
         };
       }
       case "preparing": {

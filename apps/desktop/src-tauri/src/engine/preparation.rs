@@ -1,11 +1,13 @@
 //! Preparation: getting a reference video ready to dance.
 
 use std::path::Path;
+use std::time::{SystemTime, UNIX_EPOCH};
 
 use body::Confidence;
 use choreography::{
     Cancellation, Cast, CastError, Choreography, ChoreographyExtractor, DEFAULT_SAMPLING_FPS,
-    DanceSegmentDetector, DanceSegments, FrameRate, TrackId, VideoSourceId, VideoUrl, obtain_cast,
+    DanceSegmentDetector, DanceSegments, ExtractionTime, FrameRate, TrackId, VideoSourceId,
+    VideoTitle, VideoUrl, obtain_cast,
 };
 
 use super::EnginePorts;
@@ -15,12 +17,29 @@ use crate::ipc::{EventSink, IpcError, PreparationProgress, PreparedChoreography}
 pub trait LocalVideo {
     /// Where the video file is.
     fn path(&self) -> &Path;
+
+    /// The title of the video, as the video source reported it, when known.
+    fn title(&self) -> Option<&VideoTitle>;
 }
 
 impl LocalVideo for media::CachedVideo {
     fn path(&self) -> &Path {
         Self::path(self)
     }
+
+    fn title(&self) -> Option<&VideoTitle> {
+        Self::title(self)
+    }
+}
+
+/// The extraction time of a cast extracted at `now`: the whole seconds since the epoch, or the
+/// epoch itself for a clock set before it.
+#[must_use]
+pub fn extraction_time(now: SystemTime) -> ExtractionTime {
+    ExtractionTime::from_unix_secs(
+        now.duration_since(UNIX_EPOCH)
+            .map_or(0, |since| since.as_secs()),
+    )
 }
 
 /// A prepared reference video: its local copy, kept for playback, its cast, and the
@@ -62,6 +81,11 @@ impl<V> Prepared<V> {
 /// store or by extraction, and detects the dance segments of its reference dancer. Keypoints
 /// are reliable from `threshold` up. Progress goes to `progress`.
 ///
+/// The cast keeps the title the download reported, and a freshly extracted one the time its
+/// extraction finished, for the choreography library. A stored cast is never extracted again:
+/// preparing a library entry only downloads the video. When the download fails (the video site
+/// refusing it, for example), the stored cast is left as it is.
+///
 /// The UI no longer listening cancels the preparation, since nobody would get its result.
 ///
 /// # Errors
@@ -91,6 +115,7 @@ pub fn prepare<P: EnginePorts + ?Sized>(
         ports.choreography_store(),
         &source,
         sampling_rate,
+        video.title(),
         |sampling_rate| -> Result<Cast, IpcError> {
             send(PreparationProgress::PreparingPoseModels);
             let mut estimator = ports.reference_pose_estimator()?;
@@ -100,11 +125,12 @@ pub fn prepare<P: EnginePorts + ?Sized>(
             let decoder = ports.frame_decoder();
             let mut extractor = ChoreographyExtractor::new(&*decoder, &mut estimator, threshold)
                 .with_sampling_rate(sampling_rate);
-            Ok(extractor.extract(
+            let cast = extractor.extract(
                 video.path(),
                 &mut |extracted| send(extracted.into()),
                 cancellation,
-            )?)
+            )?;
+            Ok(cast.with_extraction_time(Some(extraction_time(ports.now()))))
         },
     )?;
     if cancellation.is_cancelled() {
@@ -121,4 +147,30 @@ pub fn prepare<P: EnginePorts + ?Sized>(
         segments,
     };
     Ok((prepared, answer))
+}
+
+#[cfg(test)]
+mod tests {
+    use core::time::Duration;
+
+    use super::*;
+
+    #[test]
+    fn dates_an_extraction_in_whole_seconds_since_the_epoch() {
+        let now = UNIX_EPOCH + Duration::from_millis(1_798_000_000_999);
+        assert_eq!(
+            extraction_time(now),
+            ExtractionTime::from_unix_secs(1_798_000_000)
+        );
+        assert_eq!(
+            extraction_time(UNIX_EPOCH),
+            ExtractionTime::from_unix_secs(0)
+        );
+    }
+
+    #[test]
+    fn dates_an_extraction_at_the_epoch_when_the_clock_is_set_before_it() {
+        let before = UNIX_EPOCH - Duration::from_secs(3600);
+        assert_eq!(extraction_time(before), ExtractionTime::from_unix_secs(0));
+    }
 }

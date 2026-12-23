@@ -28,13 +28,14 @@ pub use events::{
     ScorecardDto,
 };
 pub use requests::{
-    BibColourDto, DanceTrimRequest, MirroringDto, PlaybackReport, PrepareChoreographyRequest,
-    RoundSettingsRequest, SelectReferenceDancerRequest, SelectReferenceMirroringRequest,
-    StartRoundRequest,
+    BibColourDto, DanceTrimRequest, DeleteChoreographyRequest, MirroringDto, PlaybackReport,
+    PrepareChoreographyRequest, RoundSettingsRequest, SelectReferenceDancerRequest,
+    SelectReferenceMirroringRequest, StartRoundRequest,
 };
 pub use responses::{
-    CameraFormatDto, CameraInfo, CandidateDto, CandidatePoseDto, DanceSegmentDto, MoveDto,
-    PreparedChoreography, ReferenceDancerSelected, ReferenceMirroringSelected, RoundStarted,
+    CameraFormatDto, CameraInfo, CandidateDto, CandidatePoseDto, ChoreographyLibraryDto,
+    DanceSegmentDto, LibraryEntryDto, MoveDto, PreparedChoreography, ReferenceDancerSelected,
+    ReferenceMirroringSelected, RoundStarted,
 };
 #[cfg(test)]
 pub use sink::RecordingSink;

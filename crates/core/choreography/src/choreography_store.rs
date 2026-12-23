@@ -2,7 +2,7 @@
 
 use core::fmt;
 
-use crate::{Cast, FrameRate, VideoSourceId};
+use crate::{Cast, FrameRate, VideoSourceId, VideoTitle};
 
 /// Why the choreography store could not load or save a choreography.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -35,12 +35,44 @@ impl fmt::Display for ChoreographyStoreError {
 
 impl std::error::Error for ChoreographyStoreError {}
 
+/// Every cast in the choreography store that could be read, with its video source id, and the
+/// entries that could not be read.
+#[derive(Debug, Clone, PartialEq, Default)]
+pub struct StoredCasts {
+    casts: Vec<(VideoSourceId, Cast)>,
+    problems: Vec<ChoreographyStoreError>,
+}
+
+impl StoredCasts {
+    /// The casts that could be read, in no particular order, and why the others could not.
+    #[must_use]
+    pub const fn new(
+        casts: Vec<(VideoSourceId, Cast)>,
+        problems: Vec<ChoreographyStoreError>,
+    ) -> Self {
+        Self { casts, problems }
+    }
+
+    /// The casts that could be read, with their video source ids, in no particular order.
+    #[must_use]
+    pub fn casts(&self) -> &[(VideoSourceId, Cast)] {
+        &self.casts
+    }
+
+    /// Why some entries could not be read: damaged, in an unknown format, or unreadable.
+    #[must_use]
+    pub fn problems(&self) -> &[ChoreographyStoreError] {
+        &self.problems
+    }
+}
+
 /// Port: keeps the cast of each reference video between runs, keyed by video source id, so
 /// that a video is processed only once.
 ///
 /// A cast holds the person tracks of every candidate and the reference dancer the teacher
 /// chose, so choosing another reference dancer later needs no new extraction, and the choice is
-/// remembered: saving the cast again after a choice replaces the entry.
+/// remembered: saving the cast again after a choice replaces the entry. Its entries make the
+/// choreography library: they can be listed and deleted.
 pub trait ChoreographyStore {
     /// The cast stored for `source`, or `None` when there is none.
     ///
@@ -56,6 +88,24 @@ pub trait ChoreographyStore {
     ///
     /// Returns a [`ChoreographyStoreError`] when the storage cannot be written.
     fn save(&self, source: &VideoSourceId, cast: &Cast) -> Result<(), ChoreographyStoreError>;
+
+    /// Every stored cast that can be read, with its video source id. An entry that cannot be
+    /// read (damaged, in an unknown format, unreadable) is left out and listed among the
+    /// problems; an entry of an older format version, which would be processed again, is left
+    /// out silently.
+    ///
+    /// # Errors
+    ///
+    /// Returns [`ChoreographyStoreError::Unavailable`] when the storage cannot be listed at
+    /// all. An empty store is not an error.
+    fn list(&self) -> Result<StoredCasts, ChoreographyStoreError>;
+
+    /// Deletes the cast stored for `source`. Deleting a cast that is not stored does nothing.
+    ///
+    /// # Errors
+    ///
+    /// Returns [`ChoreographyStoreError::Unavailable`] when the entry cannot be deleted.
+    fn delete(&self, source: &VideoSourceId) -> Result<(), ChoreographyStoreError>;
 }
 
 /// A cast, whether it came from the choreography store, and the store failures that were
@@ -99,10 +149,15 @@ impl ObtainedCast {
 /// through `extract`, which receives the sampling rate to use. A freshly extracted cast is
 /// saved in `store`.
 ///
+/// `video_title` is the title the video source reported while downloading the video, if any. A
+/// freshly extracted cast gets it. A stored cast whose title differs (casts stored before the
+/// title was kept have none) gets it too, and is saved again, so that the choreography library
+/// shows it; without a reported title, the stored one is kept.
+///
 /// The store only saves time: its failures never prevent getting a cast. A stored
 /// entry with another sampling rate, damaged, written in an unknown format or unreadable is
 /// extracted again and replaced, and failures are listed in
-/// [`ObtainedChoreography::store_problems`].
+/// [`ObtainedCast::store_problems`].
 ///
 /// # Errors
 ///
@@ -111,6 +166,7 @@ pub fn obtain_cast<S, E>(
     store: &S,
     source: &VideoSourceId,
     sampling_rate: FrameRate,
+    video_title: Option<&VideoTitle>,
     extract: impl FnOnce(FrameRate) -> Result<Cast, E>,
 ) -> Result<ObtainedCast, E>
 where
@@ -119,8 +175,18 @@ where
     let mut store_problems = Vec::new();
     match store.load(source) {
         Ok(Some(stored)) if stored.sampling_rate() == sampling_rate => {
+            let cast = match video_title {
+                Some(title) if stored.video_title() != Some(title) => {
+                    let renamed = stored.with_video_title(Some(title.clone()));
+                    if let Err(problem) = store.save(source, &renamed) {
+                        store_problems.push(problem);
+                    }
+                    renamed
+                }
+                _ => stored,
+            };
             return Ok(ObtainedCast {
-                cast: stored,
+                cast,
                 from_store: true,
                 store_problems,
             });
@@ -128,7 +194,10 @@ where
         Ok(_) => {}
         Err(problem) => store_problems.push(problem),
     }
-    let cast = extract(sampling_rate)?;
+    let mut cast = extract(sampling_rate)?;
+    if let Some(title) = video_title {
+        cast = cast.with_video_title(Some(title.clone()));
+    }
     if let Err(problem) = store.save(source, &cast) {
         store_problems.push(problem);
     }
@@ -174,6 +243,21 @@ mod tests {
                 .insert(source.clone(), cast.clone());
             Ok(())
         }
+
+        fn list(&self) -> Result<StoredCasts, ChoreographyStoreError> {
+            let casts = self
+                .entries
+                .borrow()
+                .iter()
+                .map(|(source, cast)| (source.clone(), cast.clone()))
+                .collect();
+            Ok(StoredCasts::new(casts, Vec::new()))
+        }
+
+        fn delete(&self, source: &VideoSourceId) -> Result<(), ChoreographyStoreError> {
+            self.entries.borrow_mut().remove(source);
+            Ok(())
+        }
     }
 
     fn source(text: &str) -> VideoSourceId {
@@ -200,7 +284,7 @@ mod tests {
         result: Result<Cast, &'static str>,
         extractions: &Cell<usize>,
     ) -> Result<ObtainedCast, &'static str> {
-        obtain_cast(store, source, rate(sampling_fps), |sampling_rate| {
+        obtain_cast(store, source, rate(sampling_fps), None, |sampling_rate| {
             extractions.set(extractions.get() + 1);
             assert_eq!(sampling_rate, rate(sampling_fps));
             result
@@ -357,6 +441,92 @@ mod tests {
         .unwrap();
         assert!(!obtained.from_store());
         assert_eq!(store.entries.borrow().len(), 2);
+    }
+
+    fn title(text: &str) -> VideoTitle {
+        VideoTitle::new(text).unwrap()
+    }
+
+    #[test]
+    fn gives_a_freshly_extracted_cast_the_reported_title() {
+        let store = FakeStore::default();
+        let id = source("https://youtu.be/cK-nxKOJUY8");
+        let obtained = obtain_cast(&store, &id, rate(10.0), Some(&title("Kids dance")), |_| {
+            Ok::<_, ()>(cast(10.0, 0.5))
+        })
+        .unwrap();
+        assert_eq!(obtained.cast().video_title(), Some(&title("Kids dance")));
+        let saved = store.entries.borrow().get(&id).cloned().unwrap();
+        assert_eq!(saved.video_title(), Some(&title("Kids dance")));
+    }
+
+    #[test]
+    fn gives_a_stored_cast_without_a_title_the_reported_one_and_saves_it() {
+        let store = FakeStore::default();
+        let id = source("https://youtu.be/cK-nxKOJUY8");
+        store.save(&id, &cast(10.0, 0.3)).unwrap();
+        let obtained = obtain_cast(&store, &id, rate(10.0), Some(&title("Kids dance")), |_| {
+            Err("no extraction expected")
+        })
+        .unwrap();
+        assert!(obtained.from_store());
+        assert_eq!(obtained.cast().video_title(), Some(&title("Kids dance")));
+        assert_eq!(store.saves.get(), 2, "saved again with the title");
+        assert_eq!(
+            store.entries.borrow().get(&id).unwrap().video_title(),
+            Some(&title("Kids dance"))
+        );
+    }
+
+    #[test]
+    fn keeps_a_stored_title_when_none_is_reported_or_it_is_the_same() {
+        let store = FakeStore::default();
+        let id = source("https://youtu.be/cK-nxKOJUY8");
+        let titled = cast(10.0, 0.3).with_video_title(Some(title("Kids dance")));
+        store.save(&id, &titled).unwrap();
+        for reported in [None, Some(title("Kids dance"))] {
+            let obtained = obtain_cast(&store, &id, rate(10.0), reported.as_ref(), |_| {
+                Err("no extraction expected")
+            })
+            .unwrap();
+            assert_eq!(obtained.cast(), &titled);
+        }
+        assert_eq!(store.saves.get(), 1, "nothing changed, nothing saved");
+    }
+
+    #[test]
+    fn reports_a_failure_to_save_a_new_title_but_still_uses_it() {
+        let store = FakeStore::default();
+        let id = source("https://youtu.be/cK-nxKOJUY8");
+        store.save(&id, &cast(10.0, 0.3)).unwrap();
+        let store = FakeStore {
+            save_error: Some(ChoreographyStoreError::Unavailable("read-only".into())),
+            entries: store.entries,
+            ..FakeStore::default()
+        };
+        let obtained = obtain_cast(&store, &id, rate(10.0), Some(&title("Renamed")), |_| {
+            Err("no extraction expected")
+        })
+        .unwrap();
+        assert_eq!(obtained.cast().video_title(), Some(&title("Renamed")));
+        assert_eq!(
+            obtained.store_problems(),
+            &[ChoreographyStoreError::Unavailable("read-only".into())]
+        );
+    }
+
+    #[test]
+    fn lists_and_deletes_stored_casts_through_the_port() {
+        let store = FakeStore::default();
+        let id = source("https://youtu.be/cK-nxKOJUY8");
+        assert_eq!(store.list().unwrap(), StoredCasts::default());
+        store.save(&id, &cast(10.0, 0.3)).unwrap();
+        let listed = store.list().unwrap();
+        assert_eq!(listed.casts(), &[(id.clone(), cast(10.0, 0.3))]);
+        assert_eq!(listed.problems(), &[]);
+        store.delete(&id).unwrap();
+        store.delete(&id).unwrap();
+        assert_eq!(store.list().unwrap().casts(), &[]);
     }
 
     #[test]

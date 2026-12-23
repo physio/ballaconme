@@ -24,7 +24,9 @@ The decision behind it is [ADR 0003](adr/0003-desktop-shell-and-ipc.md); the ter
   (`{ "type": "countdownTick", "secondsLeft": 3 }`). Enumerations are `camelCase` strings
   (`"perfect"`, `"asIs"`).
 - **Times** are seconds on the reference video's timeline (or durations in seconds), as JSON
-  numbers, in fields whose names end in `Secs`. They match `<video>.currentTime`.
+  numbers, in fields whose names end in `Secs`. They match `<video>.currentTime`. A wall-clock
+  date is a whole number of **milliseconds** since 1970-01-01 UTC, in a field whose name ends in
+  `At` (`extractedAt`): `new Date(extractedAt)` reads it.
 - **Optional request fields** may be left out; the engine then uses its default. Unknown request
   fields are rejected (`invalidRequest`), so that a typo fails loudly.
 - **Response and event fields** are always present; a missing value is `null`.
@@ -59,11 +61,13 @@ same video, until it is discarded or another video is prepared.
 
 | Command | Arguments | Result | Errors |
 |---|---|---|---|
-| `prepare_choreography` | `request: { url }`, `onProgress: Channel<PreparationProgress>` | `PreparedChoreography` | `invalidUrl`, `busy`, `cancelled`, `videoUnsupported`, `videoUnavailable`, `network`, `toolMissing`, `downloadFailed`, `videoUnreadable`, `poseModelUnavailable`, `poseEstimationFailed`, `noDancerFound`, `extractionFailed` |
+| `prepare_choreography` | `request: { url }`, `onProgress: Channel<PreparationProgress>` | `PreparedChoreography` | `invalidUrl`, `busy`, `cancelled`, `videoUnsupported`, `videoUnavailable`, `network`, `downloadRefused`, `toolMissing`, `downloadFailed`, `videoUnreadable`, `poseModelUnavailable`, `poseEstimationFailed`, `noDancerFound`, `extractionFailed` |
 | `cancel_preparation` | — | `null` | — |
 | `select_reference_dancer` | `request: { trackId }` | `ReferenceDancerSelected` | `noChoreography`, `busy`, `invalidRequest` |
 | `select_reference_mirroring` | `request: { mirroring }` | `ReferenceMirroringSelected` | `noChoreography`, `busy` |
 | `discard_choreography` | — | `null` | `busy` |
+| `list_choreographies` | — | `ChoreographyLibrary` | — |
+| `delete_choreography` | `request: { videoSourceId }` | `null` | `invalidRequest`, `busy`, `storeUnavailable` |
 | `list_cameras` | — | `CameraInfo[]` | `cameraFailed` |
 | `start_round` | `request: StartRoundRequest`, `onEvent: Channel<RoundEvent>` | `RoundStarted` | `noChoreography`, `busy`, `invalidTrim`, `invalidSettings`, `noDanceSegment`, `cameraNotFound`, `cameraUnavailable`, `cameraFailed`, `poseModelUnavailable` |
 | `report_playback` | `report: PlaybackReport` | `null` | `invalidRequest` |
@@ -110,6 +114,14 @@ and detects its dance segments.
   - `storeProblems: string[]`: choreography store failures that were worked around. Informational.
 - Rejects with `busy` while another preparation or a round runs, and with `cancelled` after
   `cancel_preparation`. Nothing is kept when it fails.
+- **From the library:** the UI prepares an entry of `list_choreographies` by sending its
+  `videoUrl`. Its cast comes from the store with the teacher's choices, so only `downloading` is
+  reported and `fromStore` is `true`: the video is downloaded again because the app never keeps
+  it. When the video site refuses the download (`downloadRefused`, e.g. YouTube after the same
+  video was downloaded many times in a row), nothing is extracted and the stored choreography
+  stays in the library: the teacher tries again later.
+- When the download reports the video's title, it is kept with the cast for the library, also
+  when the cast comes from the store and had no title (or another one) before.
 
 ### `select_reference_dancer`
 
@@ -153,6 +165,42 @@ Does nothing, successfully, when nothing is being prepared.
 Forgets the prepared choreography and deletes the local copy of its video. Does nothing when none
 is prepared. Rejects with `busy` while a round runs. Closing the app has the same effect, and the
 engine purges leftover videos at start.
+
+### `list_choreographies`
+
+The choreography library: the choreographies in the store, for the home screen. Never rejects and
+never waits for a preparation or a round: a store that cannot be read gives an empty library with
+a problem.
+
+- Result `ChoreographyLibrary`:
+  - `entries: LibraryEntry[]`: the most recently extracted first; entries without `extractedAt`
+    (stored by older versions) last, by `videoSourceId`. Each has:
+    - `videoSourceId`: the key of the stored choreography, for `delete_choreography`;
+    - `videoUrl`: the address to prepare it again with, derived from `videoSourceId` (the watch
+      page of a YouTube video, or the stored address);
+    - `title`: the video's title as the video site reported it, or `null` for choreographies
+      stored before titles were kept (the UI then shows `videoUrl`);
+    - `durationSecs`: the video's length, from its sampled timeline;
+    - `candidateCount`, `referenceDancer` (its `trackId`) and `referenceDancerRank` (its place
+      among the candidates, from 1);
+    - `mirroring`: the reference mirroring the teacher chose last;
+    - `danceSegmentCount`: the dance segments detected for the reference dancer, before any dance
+      trim;
+    - `extractedAt`: when the choreography was extracted, in milliseconds since 1970-01-01 UTC, or
+      `null` for choreographies stored before it was kept.
+  - `storeProblems: string[]`: stored choreographies that could not be read (damaged, another
+    format version) and are left out, or why the store could not be listed. Informational.
+
+### `delete_choreography`
+
+Deletes a choreography from the store, after the teacher confirmed it in the UI. Deleting one that
+is not stored does nothing, successfully. When it is the prepared choreography, it is discarded
+too (with its video), as by `discard_choreography`.
+
+- `request.videoSourceId`: an entry's `videoSourceId`. Anything that is not a video source id is
+  `invalidRequest`.
+- Rejects with `busy` while a preparation or a round runs, and with `storeUnavailable` when the
+  stored file cannot be deleted. The library is unchanged when it rejects.
 
 ### `list_cameras`
 
@@ -296,6 +344,7 @@ Sent through the `onEvent` channel of `start_round`, in the order they happen.
 | `videoUnsupported` | the address does not point to a supported video |
 | `videoUnavailable` | the video is private, removed, blocked or age-restricted |
 | `network` | the network failed during the download |
+| `downloadRefused` | the video site refused the download for now (HTTP 403 or 429, bot check): try again later |
 | `toolMissing` | yt-dlp or ffmpeg is not installed |
 | `downloadFailed` | the download failed for another reason |
 | `videoUnreadable` | the downloaded video cannot be read |
@@ -304,6 +353,7 @@ Sent through the `onEvent` channel of `start_round`, in the order they happen.
 | `noDancerFound` | nobody was found dancing in the video |
 | `extractionFailed` | choreography extraction failed for another reason |
 | `noChoreography` | no choreography is prepared |
+| `storeUnavailable` | the choreography store cannot be changed (a stored file cannot be deleted) |
 | `noDanceSegment` | nothing is danced: set a dance trim |
 | `cameraNotFound` | no camera, or none at that index |
 | `cameraUnavailable` | the camera cannot be opened, e.g. another app uses it |

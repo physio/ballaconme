@@ -6,7 +6,8 @@ use std::sync::atomic::{AtomicU64, Ordering};
 
 use body::{Keypoint, Pose};
 use choreography::{
-    Cast, FrameRate, PersonTrack, Timestamp, TrackId, VideoInfo, VideoSourceId, VideoUrl,
+    Cast, ExtractionTime, FrameRate, PersonTrack, Timestamp, TrackId, VideoInfo, VideoSourceId,
+    VideoTitle, VideoUrl,
 };
 
 /// The video source id of the address `text`.
@@ -60,6 +61,14 @@ pub fn cast_with_two_candidates() -> Cast {
         vec![dancer, passer_by],
     )
     .unwrap()
+}
+
+/// [`cast_with_two_candidates`] with the video title "Kids group dance", extracted at
+/// 1 798 000 000 s after the epoch.
+pub fn described_cast() -> Cast {
+    cast_with_two_candidates()
+        .with_video_title(Some(VideoTitle::new("Kids group dance").unwrap()))
+        .with_extraction_time(Some(ExtractionTime::from_unix_secs(1_798_000_000)))
 }
 
 /// A one-second cast with a single candidate seen once, told apart by `shift`.

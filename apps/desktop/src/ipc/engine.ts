@@ -9,8 +9,10 @@ import { Channel, convertFileSrc, invoke } from "@tauri-apps/api/core";
 import {
   ERROR_CODES,
   type CameraInfo,
+  type ChoreographyLibrary,
   type CommandName,
   type Commands,
+  type DeleteChoreographyRequest,
   type ErrorCode,
   type PlaybackReport,
   type PreparationProgress,
@@ -86,6 +88,13 @@ export interface Engine {
   ): Promise<ReferenceMirroringSelected>;
   /** Forgets the prepared choreography and deletes its local video. */
   discardChoreography(): Promise<void>;
+  /**
+   * The choreography library: the choreographies prepared before, the most recent first. Pick
+   * one by preparing its `videoUrl`: only the video is downloaded again.
+   */
+  listChoreographies(): Promise<ChoreographyLibrary>;
+  /** Deletes an entry of the choreography library. */
+  deleteChoreography(request: DeleteChoreographyRequest): Promise<void>;
   /** The cameras the players can be filmed with. */
   listCameras(): Promise<CameraInfo[]>;
   /**
@@ -166,6 +175,14 @@ export class TauriEngine implements Engine {
 
   async discardChoreography(): Promise<void> {
     await this.call("discard_choreography", {});
+  }
+
+  listChoreographies(): Promise<ChoreographyLibrary> {
+    return this.call("list_choreographies", {});
+  }
+
+  async deleteChoreography(request: DeleteChoreographyRequest): Promise<void> {
+    await this.call("delete_choreography", { request });
   }
 
   listCameras(): Promise<CameraInfo[]> {

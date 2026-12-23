@@ -4,8 +4,8 @@ use core::fmt;
 
 use body::PoseEstimatorError;
 use choreography::{
-    CastError, DanceTrimError, ExtractionError, FrameDecoderError, TimelineError, VideoSourceError,
-    VideoUrlError,
+    CastError, ChoreographyStoreError, DanceTrimError, ExtractionError, FrameDecoderError,
+    TimelineError, VideoSourceError, VideoUrlError,
 };
 use media::LiveError;
 use serde::{Deserialize, Serialize};
@@ -39,6 +39,10 @@ pub enum ErrorCode {
     VideoUnavailable,
     /// The network failed while downloading the video.
     Network,
+    /// The video site refused the download for now, for example after the same video was
+    /// downloaded many times in a row. Trying again later often works; a stored choreography
+    /// of the video is kept.
+    DownloadRefused,
     /// A tool the engine relies on (yt-dlp, ffmpeg) is not installed.
     ToolMissing,
     /// The video download failed for another reason.
@@ -55,6 +59,8 @@ pub enum ErrorCode {
     ExtractionFailed,
     /// No choreography is prepared, so no round can start.
     NoChoreography,
+    /// The choreography store cannot be changed: an entry cannot be deleted.
+    StoreUnavailable,
     /// Nothing in the video is danced: the teacher sets a dance trim instead.
     NoDanceSegment,
     /// There is no camera, or none at the requested index.
@@ -69,7 +75,7 @@ pub enum ErrorCode {
 
 impl ErrorCode {
     /// Every error code, in declaration order.
-    pub const ALL: [Self; 23] = [
+    pub const ALL: [Self; 25] = [
         Self::NotImplemented,
         Self::InvalidRequest,
         Self::InvalidUrl,
@@ -80,6 +86,7 @@ impl ErrorCode {
         Self::VideoUnsupported,
         Self::VideoUnavailable,
         Self::Network,
+        Self::DownloadRefused,
         Self::ToolMissing,
         Self::DownloadFailed,
         Self::VideoUnreadable,
@@ -88,6 +95,7 @@ impl ErrorCode {
         Self::NoDancerFound,
         Self::ExtractionFailed,
         Self::NoChoreography,
+        Self::StoreUnavailable,
         Self::NoDanceSegment,
         Self::CameraNotFound,
         Self::CameraUnavailable,
@@ -184,6 +192,7 @@ impl From<VideoSourceError> for IpcError {
             VideoSourceError::Unsupported => ErrorCode::VideoUnsupported,
             VideoSourceError::Unavailable(_) => ErrorCode::VideoUnavailable,
             VideoSourceError::Network(_) => ErrorCode::Network,
+            VideoSourceError::Refused(_) => ErrorCode::DownloadRefused,
             VideoSourceError::ToolMissing => ErrorCode::ToolMissing,
             VideoSourceError::Cancelled => ErrorCode::Cancelled,
             VideoSourceError::Failed(_) => ErrorCode::DownloadFailed,
@@ -238,6 +247,12 @@ impl From<CastError> for IpcError {
             _ => ErrorCode::Internal,
         };
         Self::new(code, error.to_string())
+    }
+}
+
+impl From<ChoreographyStoreError> for IpcError {
+    fn from(error: ChoreographyStoreError) -> Self {
+        Self::new(ErrorCode::StoreUnavailable, error.to_string())
     }
 }
 
@@ -376,6 +391,10 @@ mod tests {
                 VideoSourceError::Network("offline".into()),
                 ErrorCode::Network,
             ),
+            (
+                VideoSourceError::Refused("HTTP Error 403: Forbidden".into()),
+                ErrorCode::DownloadRefused,
+            ),
             (VideoSourceError::ToolMissing, ErrorCode::ToolMissing),
             (VideoSourceError::Cancelled, ErrorCode::Cancelled),
             (
@@ -446,6 +465,19 @@ mod tests {
             ErrorCode::InvalidRequest
         );
         assert_eq!(code_of(CastError::NoCandidate), ErrorCode::Internal);
+    }
+
+    #[test]
+    fn maps_every_choreography_store_failure_to_store_unavailable() {
+        for failure in [
+            ChoreographyStoreError::Unavailable("access denied".into()),
+            ChoreographyStoreError::Corrupted("bad json".into()),
+            ChoreographyStoreError::UnsupportedVersion(9),
+        ] {
+            let error = IpcError::from(failure.clone());
+            assert_eq!(error.code, ErrorCode::StoreUnavailable);
+            assert_eq!(error.message, failure.to_string());
+        }
     }
 
     #[test]
