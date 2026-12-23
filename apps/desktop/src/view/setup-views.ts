@@ -3,13 +3,14 @@
  * the camera and the dance trim) and results.
  */
 
-import type { CameraInfo } from "../ipc/contract";
+import type { CameraInfo, PreparedChoreography } from "../ipc/contract";
 import { JUDGEMENT_LEVELS, LEVEL_EMOJI, STREAK_EMOJI } from "../feedback/emoji";
 import { formatClock, formatSegments, progressView } from "../i18n/format";
 import type { Strings } from "../i18n/strings";
 import type { Screen } from "../flow/app-flow";
 import type { RoundChoice } from "../flow/round-choice";
 import { personColor } from "../overlay/skeleton";
+import { CandidatePicker, type Repeat } from "./candidate-picker";
 import { button, el, setMessage } from "./dom";
 
 type ScreenOf<N extends Screen["name"]> = Extract<Screen, { name: N }>;
@@ -109,13 +110,20 @@ export class PreparingView {
 /** What the ready screen asks of the flow. */
 export interface ReadyActions {
   start(choice: RoundChoice): void;
+  selectReferenceDancer(trackId: number): void;
   reloadCameras(): void;
   newVideo(): void;
 }
 
-/** The ready screen: what was prepared, the camera, the dance trim and mirroring. */
+/**
+ * The ready screen: what was prepared, whom to follow when the video shows several people, the
+ * camera, the dance trim and mirroring.
+ */
 export class ReadyView {
   readonly root = el("section", "screen ready-screen");
+  private readonly info = el("ul", "video-info");
+  private readonly candidates: CandidatePicker;
+  private shownPrepared: PreparedChoreography | undefined;
   private readonly cameraSelect = el("select", "camera-select");
   private readonly cameraMessage = el("p", "camera-message");
   private readonly trimStart = el("input", "time-input");
@@ -126,17 +134,17 @@ export class ReadyView {
   private readonly start: HTMLButtonElement;
   private shownCameras: readonly CameraInfo[] | null | undefined;
 
-  constructor(strings: Strings, screen: ScreenOf<"ready">, actions: ReadyActions) {
-    const { prepared, choice } = screen.setup;
-    const info = el("ul", "video-info");
-    info.append(el("li", "", strings.videoLength(formatClock(prepared.durationSecs))));
-    if (prepared.fromStore) {
-      info.append(el("li", "", strings.fromStore));
-    }
-    info.append(
-      prepared.danceSegments.length > 0
-        ? el("li", "", strings.danceSegments(formatSegments(prepared.danceSegments)))
-        : el("li", "warning", strings.noDanceSegments),
+  constructor(
+    strings: Strings,
+    screen: ScreenOf<"ready">,
+    actions: ReadyActions,
+    repeat?: Repeat,
+  ) {
+    const { choice } = screen.setup;
+    this.candidates = new CandidatePicker(
+      strings,
+      (trackId) => actions.selectReferenceDancer(trackId),
+      repeat,
     );
 
     const cameraField = el("div", "field");
@@ -176,7 +184,8 @@ export class ReadyView {
 
     this.root.append(
       el("h2", "screen-title", strings.readyTitle),
-      info,
+      this.info,
+      this.candidates.root,
       cameraField,
       trim,
       mirroredLabel,
@@ -198,8 +207,26 @@ export class ReadyView {
     };
   }
 
+  private showInfo(strings: Strings, prepared: PreparedChoreography): void {
+    const items = [el("li", "", strings.videoLength(formatClock(prepared.durationSecs)))];
+    if (prepared.fromStore) {
+      items.push(el("li", "", strings.fromStore));
+    }
+    items.push(
+      prepared.danceSegments.length > 0
+        ? el("li", "", strings.danceSegments(formatSegments(prepared.danceSegments)))
+        : el("li", "warning", strings.noDanceSegments),
+    );
+    this.info.replaceChildren(...items);
+  }
+
   update(strings: Strings, screen: ScreenOf<"ready">): void {
-    const { cameras, choice } = screen.setup;
+    const { cameras, choice, prepared } = screen.setup;
+    if (prepared !== this.shownPrepared) {
+      this.shownPrepared = prepared;
+      this.showInfo(strings, prepared);
+    }
+    this.candidates.update(prepared, screen.selecting);
     if (cameras !== this.shownCameras) {
       this.shownCameras = cameras;
       this.cameraSelect.replaceChildren(
@@ -220,7 +247,8 @@ export class ReadyView {
     );
     setMessage(this.error, screen.error === null ? "" : strings.errors[screen.error]);
     setMessage(this.notice, screen.stopped ? strings.roundStopped : "");
-    this.start.disabled = screen.camerasLoading || cameras?.length === 0;
+    this.start.disabled =
+      screen.camerasLoading || cameras?.length === 0 || screen.selecting !== null;
   }
 
   /** Puts the focus on the start button. */

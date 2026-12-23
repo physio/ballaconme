@@ -29,10 +29,11 @@ pub use events::{
 };
 pub use requests::{
     DanceTrimRequest, MirroringDto, PlaybackReport, PrepareChoreographyRequest,
-    RoundSettingsRequest, StartRoundRequest,
+    RoundSettingsRequest, SelectReferenceDancerRequest, StartRoundRequest,
 };
 pub use responses::{
-    CameraFormatDto, CameraInfo, DanceSegmentDto, MoveDto, PreparedChoreography, RoundStarted,
+    CameraFormatDto, CameraInfo, CandidateDto, CandidatePoseDto, DanceSegmentDto, MoveDto,
+    PreparedChoreography, ReferenceDancerSelected, RoundStarted,
 };
 #[cfg(test)]
 pub use sink::RecordingSink;

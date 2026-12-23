@@ -55,6 +55,8 @@ export type Screen =
       readonly name: "ready";
       readonly setup: Setup;
       readonly camerasLoading: boolean;
+      /** The track id of the candidate being made the reference dancer, or `null`. */
+      readonly selecting: number | null;
       readonly error: UiErrorCode | null;
       /** Whether the last round was stopped before its end. */
       readonly stopped: boolean;
@@ -174,6 +176,7 @@ export class AppFlow {
         name: "ready",
         setup: { prepared, cameras: null, choice: DEFAULT_ROUND_CHOICE },
         camerasLoading: true,
+        selecting: null,
         error: null,
         stopped: false,
       });
@@ -234,16 +237,72 @@ export class AppFlow {
     });
   }
 
+  /**
+   * Makes the candidate `trackId` the reference dancer, from the ready screen. The dance
+   * segments shown follow the new reference dancer.
+   */
+  async selectReferenceDancer(trackId: number): Promise<void> {
+    if (this.current.name !== "ready" || this.current.selecting !== null) {
+      return;
+    }
+    const { prepared } = this.current.setup;
+    if (
+      prepared.referenceDancer === trackId ||
+      !prepared.candidates.some((candidate) => candidate.trackId === trackId)
+    ) {
+      return;
+    }
+    const generation = this.generation;
+    this.show({ ...this.current, selecting: trackId, error: null, stopped: false });
+    try {
+      const selected = await this.engine.selectReferenceDancer({ trackId });
+      if (generation !== this.generation || this.current.name !== "ready") {
+        return;
+      }
+      if (selected.storeProblems.length > 0) {
+        this.log("choreography store problems", selected.storeProblems);
+      }
+      const { setup } = this.current;
+      this.show({
+        ...this.current,
+        setup: {
+          ...setup,
+          prepared: {
+            ...setup.prepared,
+            referenceDancer: selected.referenceDancer,
+            danceSegments: selected.danceSegments,
+          },
+        },
+        selecting: null,
+      });
+    } catch (reason) {
+      if (generation !== this.generation || this.current.name !== "ready") {
+        return;
+      }
+      this.show({ ...this.current, selecting: null, error: errorCode(reason) });
+    }
+  }
+
   /** Starts a round with `choice`, from the ready or results screen. */
   async startRound(choice: RoundChoice): Promise<void> {
     const from = this.current;
     if (from.name !== "ready" && from.name !== "results") {
       return;
     }
+    if (from.name === "ready" && from.selecting !== null) {
+      return;
+    }
     const setup: Setup = { ...from.setup, choice };
     const request = startRoundRequest(choice);
     if (request === undefined) {
-      this.show({ name: "ready", setup, camerasLoading: false, error: "trimText", stopped: false });
+      this.show({
+        name: "ready",
+        setup,
+        camerasLoading: false,
+        selecting: null,
+        error: "trimText",
+        stopped: false,
+      });
       return;
     }
     const generation = this.nextGeneration();
@@ -269,7 +328,14 @@ export class AppFlow {
       }
       this.nextGeneration();
       this.video.rewind();
-      this.show({ name: "ready", setup, camerasLoading: false, error: errorCode(reason), stopped: false });
+      this.show({
+        name: "ready",
+        setup,
+        camerasLoading: false,
+        selecting: null,
+        error: errorCode(reason),
+        stopped: false,
+      });
     }
   }
 
@@ -292,7 +358,14 @@ export class AppFlow {
       case "stopped":
         this.nextGeneration();
         this.video.rewind();
-        this.show({ name: "ready", setup: screen.setup, camerasLoading: false, error: null, stopped: true });
+        this.show({
+          name: "ready",
+          setup: screen.setup,
+          camerasLoading: false,
+          selecting: null,
+          error: null,
+          stopped: true,
+        });
         return;
       default:
         if (round !== screen.round) {
@@ -359,6 +432,7 @@ export class AppFlow {
         name: "ready",
         setup: this.current.setup,
         camerasLoading: false,
+        selecting: null,
         error: errorCode(reason),
         stopped: true,
       });
@@ -379,6 +453,7 @@ export class AppFlow {
         name: "ready",
         setup: this.current.setup,
         camerasLoading: false,
+        selecting: null,
         error: null,
         stopped: false,
       });

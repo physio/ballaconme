@@ -9,9 +9,9 @@ use std::sync::{Arc, Mutex};
 
 use body::{Frame, Keypoint, Landmark, Pose, PoseEstimator, PoseEstimatorError};
 use choreography::{
-    Cancellation, Choreography, ChoreographyStore, ChoreographyStoreError, DecodedFrame,
-    DownloadProgress, FrameDecoder, FrameDecoderError, FrameRate, Timestamp, VideoInfo,
-    VideoSourceError, VideoSourceId, VideoUrl,
+    Cancellation, Cast, ChoreographyStore, ChoreographyStoreError, DecodedFrame, DownloadProgress,
+    FrameDecoder, FrameDecoderError, FrameRate, Timestamp, VideoInfo, VideoSourceError,
+    VideoSourceId, VideoUrl,
 };
 use media::CaptureFormat;
 use session::{Camera, CameraError};
@@ -60,6 +60,9 @@ pub enum Dancer {
     Still,
     /// Is never found.
     Absent,
+    /// Swings their arms in every sampled frame, next to a large poster of a person, which is
+    /// found in every frame too, reported first.
+    WithPoster,
 }
 
 /// How the fake camera behaves.
@@ -95,8 +98,10 @@ pub struct FakePorts {
     /// How many downloaded videos exist.
     pub videos_alive: Arc<AtomicUsize>,
     downloads: AtomicUsize,
-    /// The choreographies stored.
-    pub store: Mutex<HashMap<VideoSourceId, Choreography>>,
+    /// The casts stored.
+    pub store: Mutex<HashMap<VideoSourceId, Cast>>,
+    /// Why saving in the store fails, if it does.
+    pub store_save_error: Mutex<Option<ChoreographyStoreError>>,
     /// How long the reference video lasts, in seconds.
     pub video_secs: u64,
     /// What the reference dancer does.
@@ -123,6 +128,7 @@ impl FakePorts {
             videos_alive: Arc::new(AtomicUsize::new(0)),
             downloads: AtomicUsize::new(0),
             store: Mutex::new(HashMap::new()),
+            store_save_error: Mutex::new(None),
             video_secs: 10,
             dancer: Mutex::new(Dancer::Dancing),
             reference_models_error: Mutex::new(None),
@@ -235,19 +241,18 @@ impl EnginePorts for FakePorts {
 }
 
 impl ChoreographyStore for FakePorts {
-    fn load(&self, source: &VideoSourceId) -> Result<Option<Choreography>, ChoreographyStoreError> {
+    fn load(&self, source: &VideoSourceId) -> Result<Option<Cast>, ChoreographyStoreError> {
         Ok(self.store.lock().unwrap().get(source).cloned())
     }
 
-    fn save(
-        &self,
-        source: &VideoSourceId,
-        choreography: &Choreography,
-    ) -> Result<(), ChoreographyStoreError> {
+    fn save(&self, source: &VideoSourceId, cast: &Cast) -> Result<(), ChoreographyStoreError> {
+        if let Some(error) = self.store_save_error.lock().unwrap().clone() {
+            return Err(error);
+        }
         self.store
             .lock()
             .unwrap()
-            .insert(source.clone(), choreography.clone());
+            .insert(source.clone(), cast.clone());
         Ok(())
     }
 }
@@ -290,6 +295,20 @@ impl FrameDecoder for FakeDecoder {
     }
 }
 
+/// A large poster of a person on the left: the same pose in every frame.
+pub fn poster() -> Pose {
+    Pose::from_fn(|landmark| {
+        #[expect(clippy::cast_precision_loss, reason = "a landmark index is below 17")]
+        let y = landmark.index() as f32 * 0.058;
+        let side = if landmark.index() % 2 == 0 {
+            0.15
+        } else {
+            -0.15
+        };
+        Keypoint::from_raw(0.25 + side, y, 0.9).unwrap()
+    })
+}
+
 /// A person standing at the centre, with their wrists `raised` or not.
 pub fn person(raised: bool) -> Pose {
     Pose::from_fn(|landmark| {
@@ -326,6 +345,7 @@ impl PoseEstimator for FakeEstimator {
                     Dancer::Dancing => vec![person(*frames % 2 == 0)],
                     Dancer::Still => vec![person(false)],
                     Dancer::Absent => Vec::new(),
+                    Dancer::WithPoster => vec![poster(), person(*frames % 2 == 0)],
                 })
             }
             Self::Live => Ok(vec![person(false)]),

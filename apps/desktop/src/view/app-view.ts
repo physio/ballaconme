@@ -6,6 +6,7 @@
 import type { AppFlow, Screen } from "../flow/app-flow";
 import { otherLanguage, stringsFor, type Language, type Strings } from "../i18n/strings";
 import { el } from "./dom";
+import type { Repeat } from "./candidate-picker";
 import { RoundView, type FrameScheduler } from "./round-view";
 import { HomeView, PreparingView, ReadyView, ResultsView } from "./setup-views";
 
@@ -26,6 +27,8 @@ export interface AppViewOptions {
   /** Called when the teacher switches language, to remember it. */
   readonly onLanguageChange?: (language: Language) => void;
   readonly scheduleFrame?: FrameScheduler;
+  /** Animates the candidates' thumbnails; `setInterval` by default. */
+  readonly repeat?: Repeat;
 }
 
 /** The whole UI. */
@@ -35,6 +38,7 @@ export class AppView {
   private readonly layer = el("div", "screen-layer");
   private readonly onLanguageChange: (language: Language) => void;
   private readonly scheduleFrame: FrameScheduler;
+  private readonly repeat: Repeat | undefined;
   private strings: Strings;
   private shown: ShownScreen | undefined;
 
@@ -45,6 +49,7 @@ export class AppView {
     this.onLanguageChange = options.onLanguageChange ?? (() => undefined);
     this.scheduleFrame =
       options.scheduleFrame ?? ((draw) => void window.requestAnimationFrame(() => draw()));
+    this.repeat = options.repeat;
     options.video.classList.add("stage-video");
     this.root.replaceChildren(options.video, this.layer);
     document.documentElement.lang = this.strings.language;
@@ -104,11 +109,17 @@ export class AppView {
         };
       }
       case "ready": {
-        const view = new ReadyView(strings, screen, {
-          start: (choice) => void flow.startRound(choice),
-          reloadCameras: () => void flow.reloadCameras(),
-          newVideo: () => void flow.newVideo(),
-        });
+        const view = new ReadyView(
+          strings,
+          screen,
+          {
+            start: (choice) => void flow.startRound(choice),
+            selectReferenceDancer: (trackId) => void flow.selectReferenceDancer(trackId),
+            reloadCameras: () => void flow.reloadCameras(),
+            newVideo: () => void flow.newVideo(),
+          },
+          this.repeat,
+        );
         return {
           name: screen.name,
           root: view.root,

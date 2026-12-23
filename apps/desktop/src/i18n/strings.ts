@@ -53,6 +53,12 @@ export interface Strings {
   readonly fromStore: string;
   readonly danceSegments: (segments: string) => string;
   readonly noDanceSegments: string;
+  readonly candidatesLegend: string;
+  readonly candidatesHint: string;
+  readonly candidate: (number: number) => string;
+  readonly proposedCandidate: string;
+  readonly candidateScreenTime: (duration: string) => string;
+  readonly selectingCandidate: string;
   readonly trimLegend: string;
   readonly trimStart: string;
   readonly trimEnd: string;
@@ -113,6 +119,12 @@ const italian: Strings = {
   fromStore: "Passi già studiati in precedenza",
   danceSegments: (segments) => `Parti da ballare: ${segments}`,
   noDanceSegments: "Non ho trovato parti da ballare: scrivi tu dove iniziare e finire.",
+  candidatesLegend: "Chi seguiamo?",
+  candidatesHint: "Nel video ci sono più persone: scegli quella da imitare.",
+  candidate: (number) => `Persona ${number}`,
+  proposedCandidate: "Consigliata",
+  candidateScreenTime: (duration) => `In video per ${duration}`,
+  selectingCandidate: "Cambio la persona da seguire…",
   trimLegend: "Inizio e fine (facoltativi)",
   trimStart: "Inizio",
   trimEnd: "Fine",
@@ -202,6 +214,12 @@ const english: Strings = {
   fromStore: "Moves already learnt before",
   danceSegments: (segments) => `Parts to dance: ${segments}`,
   noDanceSegments: "No parts to dance were found: write where to start and end.",
+  candidatesLegend: "Who do we follow?",
+  candidatesHint: "There are several people in the video: pick the one to copy.",
+  candidate: (number) => `Person ${number}`,
+  proposedCandidate: "Suggested",
+  candidateScreenTime: (duration) => `On screen for ${duration}`,
+  selectingCandidate: "Switching to the new person…",
   trimLegend: "Start and end (optional)",
   trimStart: "Start",
   trimEnd: "End",

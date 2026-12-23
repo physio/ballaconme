@@ -4,7 +4,7 @@
 use core::fmt;
 use core::time::Duration;
 
-use body::{Confidence, Landmark, Pose};
+use body::{BodyBox, Confidence, Landmark, Pose};
 
 use crate::{Choreography, DanceSegment, DanceSegments, PoseSample, Timestamp};
 
@@ -346,23 +346,9 @@ impl DanceSegmentDetector {
             >= self.min_reliable_keypoints
     }
 
-    /// The body size of `pose`: the diagonal of the box spanned by its reliable keypoints.
+    /// The body size of `pose`: the diagonal of its body box.
     fn body_size(self, pose: &Pose) -> f32 {
-        let mut reliable = Landmark::ALL
-            .iter()
-            .filter_map(|&landmark| pose.reliable_position(landmark, self.threshold));
-        let Some(first) = reliable.next() else {
-            return 0.0;
-        };
-        let (mut left, mut right, mut top, mut bottom) =
-            (first.x(), first.x(), first.y(), first.y());
-        for position in reliable {
-            left = left.min(position.x());
-            right = right.max(position.x());
-            top = top.min(position.y());
-            bottom = bottom.max(position.y());
-        }
-        (right - left).hypot(bottom - top)
+        BodyBox::of(pose, self.threshold).map_or(0.0, BodyBox::diagonal)
     }
 
     /// How fast the keypoints reliable in both poses moved from `previous` to `current`, in

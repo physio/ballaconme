@@ -5,10 +5,10 @@
 //! must not change without updating `docs/ipc.md`, the TypeScript types in
 //! `apps/desktop/src/ipc/contract.ts` and the fixtures.
 //!
-//! The commands that wait (`prepare_choreography`, `discard_choreography`, `list_cameras`,
-//! `start_round`, `stop_round`) are `async` and run their work on Tauri's blocking thread
-//! pool, never on the main thread. The quick ones (`cancel_preparation`, `report_playback`)
-//! run on the main thread. Separate invokes may be handled out of order, so the UI client
+//! The commands that wait (`prepare_choreography`, `select_reference_dancer`,
+//! `discard_choreography`, `list_cameras`, `start_round`, `stop_round`) are `async` and run
+//! their work on Tauri's blocking thread pool, never on the main thread. The quick ones
+//! (`cancel_preparation`, `report_playback`) run on the main thread. Separate invokes may be handled out of order, so the UI client
 //! sends playback reports one at a time.
 
 use std::sync::Arc;
@@ -19,7 +19,8 @@ use tauri::ipc::Channel;
 use crate::engine::Engine;
 use crate::ipc::{
     CameraInfo, IpcError, PlaybackReport, PreparationProgress, PrepareChoreographyRequest,
-    PreparedChoreography, RoundEventDto, RoundStarted, StartRoundRequest,
+    PreparedChoreography, ReferenceDancerSelected, RoundEventDto, RoundStarted,
+    SelectReferenceDancerRequest, StartRoundRequest,
 };
 use crate::system::SystemPorts;
 
@@ -67,6 +68,21 @@ pub async fn prepare_choreography(
 pub fn cancel_preparation(engine: State<'_, AppEngine>) -> Result<(), IpcError> {
     engine.cancel_preparation();
     Ok(())
+}
+
+/// Chooses the request's candidate as the reference dancer of the prepared choreography,
+/// remembers the choice in the choreography store, and detects the new dance segments.
+///
+/// # Errors
+///
+/// Rejects with the error codes listed for it in `docs/ipc.md`.
+#[tauri::command]
+pub async fn select_reference_dancer(
+    request: SelectReferenceDancerRequest,
+    engine: State<'_, AppEngine>,
+) -> Result<ReferenceDancerSelected, IpcError> {
+    let engine = Arc::clone(&engine);
+    blocking(move || engine.select_reference_dancer(request)).await
 }
 
 /// Forgets the prepared choreography and deletes the local copy of its reference video.
@@ -172,6 +188,7 @@ mod tests {
             .invoke_handler(tauri::generate_handler![
                 prepare_choreography,
                 cancel_preparation,
+                select_reference_dancer,
                 discard_choreography,
                 list_cameras,
                 start_round,
@@ -247,6 +264,15 @@ mod tests {
         let (_app, window) = app(&root);
         let body = json!({ "request": {}, "onEvent": "__CHANNEL__:7" });
         let error = invoke(&window, "start_round", body).unwrap_err();
+        assert_eq!(error["code"], "noChoreography");
+    }
+
+    #[test]
+    fn refuses_to_select_a_reference_dancer_without_a_prepared_choreography() {
+        let root = TempFolder::new();
+        let (_app, window) = app(&root);
+        let body = json!({ "request": { "trackId": 2 } });
+        let error = invoke(&window, "select_reference_dancer", body).unwrap_err();
         assert_eq!(error["code"], "noChoreography");
     }
 

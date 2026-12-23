@@ -62,6 +62,7 @@ pub fn run() {
         .invoke_handler(tauri::generate_handler![
             commands::prepare_choreography,
             commands::cancel_preparation,
+            commands::select_reference_dancer,
             commands::discard_choreography,
             commands::list_cameras,
             commands::start_round,

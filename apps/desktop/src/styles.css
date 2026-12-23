@@ -330,6 +330,85 @@ button:disabled {
   font-variant-numeric: tabular-nums;
 }
 
+/* The choice of the reference dancer: one skeleton thumbnail per candidate. */
+
+.candidates {
+  border: none;
+  margin: 0;
+  padding: 0;
+  width: min(92vw, 70rem);
+}
+
+.candidates legend {
+  width: 100%;
+  padding: 0;
+}
+
+.candidates .hint {
+  margin: 0 0 1.5vh;
+  color: var(--muted);
+  font-size: clamp(0.95rem, 2.2vh, 1.3rem);
+}
+
+.candidate-row {
+  display: flex;
+  gap: 1rem;
+  justify-content: center;
+  flex-wrap: wrap;
+}
+
+.candidate {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 0.3rem;
+  width: clamp(7rem, 16vh, 11rem);
+  padding: 0.6rem 0.6rem 0.8rem;
+  background: rgba(255, 255, 255, 0.08);
+  border: 3px solid rgba(255, 255, 255, 0.2);
+  color: var(--text);
+  cursor: pointer;
+}
+
+.candidate.selected {
+  border-color: var(--accent);
+  background: rgba(255, 79, 163, 0.18);
+}
+
+.candidate.pending {
+  border-style: dashed;
+  border-color: var(--accent-2);
+}
+
+.candidate-skeleton {
+  width: 100%;
+  aspect-ratio: 3 / 4;
+  border-radius: 0.5rem;
+  background: rgba(0, 0, 0, 0.35);
+}
+
+.candidate-name {
+  font-weight: 700;
+}
+
+.candidate-badge {
+  font-size: 0.75em;
+  font-weight: 700;
+  padding: 0.1em 0.6em;
+  border-radius: 999px;
+  background: linear-gradient(135deg, var(--accent), var(--accent-2));
+}
+
+.candidate-time {
+  font-size: 0.75em;
+  color: var(--muted);
+}
+
+.candidate-status {
+  margin: 1vh 0 0;
+  color: var(--muted);
+}
+
 .check {
   display: flex;
   gap: 0.8rem;

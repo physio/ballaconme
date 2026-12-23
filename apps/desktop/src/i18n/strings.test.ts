@@ -41,6 +41,8 @@ describe("stringsFor", () => {
   it("fills in the numbers of parametrised texts", () => {
     expect(stringsFor("it").player(2)).toBe("Giocatore 2");
     expect(stringsFor("en").downloadedOf("1 MB", "2 MB")).toBe("1 MB of 2 MB");
+    expect(stringsFor("it").candidate(3)).toBe("Persona 3");
+    expect(stringsFor("en").candidateScreenTime("2:30")).toBe("On screen for 2:30");
   });
 });
 

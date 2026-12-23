@@ -1,7 +1,7 @@
 //! The poses found in one camera frame.
 
-use body::Pose;
-use choreography::{MostProminentPerson, Timestamp};
+use body::{MostProminentPerson, Pose};
+use choreography::Timestamp;
 use scoring::PlayerPose;
 
 use crate::MonotonicInstant;

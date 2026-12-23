@@ -218,10 +218,6 @@ impl ChoreographyBuilder {
         Ok(())
     }
 
-    pub(crate) fn is_empty(&self) -> bool {
-        self.samples.is_empty()
-    }
-
     pub(crate) fn finish(self) -> Result<Choreography, ChoreographyError> {
         if self.samples.iter().all(PoseSample::is_gap) {
             return Err(ChoreographyError::NoPose);
@@ -381,13 +377,11 @@ mod tests {
     #[test]
     fn builder_leaves_samples_unchanged_after_a_rejected_push() {
         let mut builder = ChoreographyBuilder::new(video_of_secs(1), rate(10.0));
-        assert!(builder.is_empty());
         builder
             .push(PoseSample::found(at(500), pose_at(0.5, 1.0)))
             .unwrap();
         assert!(builder.push(PoseSample::gap(at(400))).is_err());
         assert!(builder.push(PoseSample::gap(at(1500))).is_err());
-        assert!(!builder.is_empty());
         let choreography = builder.finish().unwrap();
         assert_eq!(choreography.samples().len(), 1);
     }

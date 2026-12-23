@@ -5,7 +5,7 @@ use std::sync::Arc;
 use std::thread;
 
 use body::{Confidence, PoseEstimatorError};
-use choreography::VideoSourceError;
+use choreography::{ChoreographyStoreError, VideoSourceError};
 use media::{LiveSettings, SystemMonotonicClock};
 use session::CameraError;
 
@@ -14,7 +14,8 @@ use super::{Engine, EngineSettings};
 use crate::ipc::{
     CameraFormatDto, CameraInfo, DanceTrimRequest, ErrorCode, IpcError, PlaybackReport,
     PreparationProgress, PrepareChoreographyRequest, PreparedChoreography, RecordingSink,
-    RoundEventDto, RoundSettingsRequest, RoundStarted, StartRoundRequest,
+    RoundEventDto, RoundSettingsRequest, RoundStarted, SelectReferenceDancerRequest,
+    StartRoundRequest,
 };
 use crate::test_support::eventually;
 
@@ -286,6 +287,134 @@ fn prepares_a_video_without_dance_segments_that_needs_a_trim_to_dance() {
     assert_eq!(started.dance_segments.len(), 1);
     assert_eq!(started.moves.len(), 2);
     engine.stop_round();
+}
+
+// Reference dancer.
+
+fn select(
+    engine: &Engine<FakePorts>,
+    track_id: u32,
+) -> Result<crate::ipc::ReferenceDancerSelected, IpcError> {
+    engine.select_reference_dancer(SelectReferenceDancerRequest { track_id })
+}
+
+fn engine_with_poster() -> Arc<Engine<FakePorts>> {
+    let ports = FakePorts::new();
+    *ports.dancer.lock().unwrap() = Dancer::WithPoster;
+    engine_with(ports)
+}
+
+#[test]
+fn lists_a_single_dancer_as_the_only_proposed_candidate() {
+    let engine = engine();
+    let prepared = prepare(&engine).unwrap();
+    assert_eq!(prepared.candidates.len(), 1);
+    let candidate = &prepared.candidates[0];
+    assert!(candidate.proposed);
+    assert_eq!(prepared.reference_dancer, candidate.track_id);
+    assert!((candidate.screen_time_secs - 10.0).abs() < 1e-6);
+    assert_eq!(candidate.poses.len(), 8);
+}
+
+#[test]
+fn proposes_the_dancer_over_a_poster_and_lists_both() {
+    let engine = engine_with_poster();
+    let prepared = prepare(&engine).unwrap();
+    let ids: Vec<u32> = prepared.candidates.iter().map(|c| c.track_id).collect();
+    // The poster is found first, so it is track 0; the dancer, track 1, ranks first.
+    assert_eq!(ids, [1, 0]);
+    assert!(prepared.candidates[0].proposed);
+    assert!(!prepared.candidates[1].proposed);
+    assert_eq!(prepared.reference_dancer, 1);
+    assert_ne!(prepared.dance_segments, []);
+}
+
+#[test]
+fn selects_another_reference_dancer_without_extracting_again() {
+    let engine = engine_with_poster();
+    let prepared = prepare(&engine).unwrap();
+
+    let poster = select(&engine, 0).unwrap();
+    assert_eq!(poster.reference_dancer, 0);
+    assert_eq!(poster.dance_segments, [], "a poster does not dance");
+    assert_eq!(poster.store_problems, Vec::<String>::new());
+    // The round follows the new reference dancer.
+    assert_eq!(
+        code(start(&engine, no_countdown()).0),
+        ErrorCode::NoDanceSegment
+    );
+
+    let dancer = select(&engine, 1).unwrap();
+    assert_eq!(dancer.reference_dancer, 1);
+    assert_eq!(dancer.dance_segments, prepared.dance_segments);
+    let (started, _events) = start(&engine, no_countdown());
+    assert_eq!(started.unwrap().dance_segments, prepared.dance_segments);
+    engine.stop_round();
+}
+
+#[test]
+fn remembers_the_teachers_choice_for_the_next_preparation() {
+    let engine = engine_with_poster();
+    prepare(&engine).unwrap();
+    select(&engine, 0).unwrap();
+    let again = prepare(&engine).unwrap();
+    assert!(again.from_store);
+    assert_eq!(again.reference_dancer, 0);
+    assert!(
+        again.candidates[0].proposed,
+        "the proposal stays the best ranked"
+    );
+    assert_eq!(again.candidates[0].track_id, 1);
+    assert_eq!(again.dance_segments, []);
+}
+
+#[test]
+fn keeps_the_choice_when_the_store_cannot_remember_it() {
+    let engine = engine_with_poster();
+    prepare(&engine).unwrap();
+    *engine.ports().store_save_error.lock().unwrap() =
+        Some(ChoreographyStoreError::Unavailable("disk full".into()));
+    let selected = select(&engine, 0).unwrap();
+    assert_eq!(selected.reference_dancer, 0);
+    assert_eq!(selected.store_problems.len(), 1);
+    assert!(selected.store_problems[0].contains("disk full"));
+    assert_eq!(
+        code(start(&engine, no_countdown()).0),
+        ErrorCode::NoDanceSegment
+    );
+}
+
+#[test]
+fn refuses_an_unknown_candidate_and_keeps_the_reference_dancer() {
+    let engine = engine_with_poster();
+    let prepared = prepare(&engine).unwrap();
+    assert_eq!(code(select(&engine, 7)), ErrorCode::InvalidRequest);
+    let (started, _events) = start(&engine, no_countdown());
+    assert_eq!(started.unwrap().dance_segments, prepared.dance_segments);
+    engine.stop_round();
+}
+
+#[test]
+fn refuses_to_select_without_a_choreography_or_during_a_round() {
+    let engine = engine();
+    assert_eq!(code(select(&engine, 0)), ErrorCode::NoChoreography);
+    prepare(&engine).unwrap();
+    let (started, _events) = start(&engine, StartRoundRequest::default());
+    started.unwrap();
+    assert_eq!(code(select(&engine, 0)), ErrorCode::Busy);
+    engine.stop_round();
+    assert_eq!(select(&engine, 0).unwrap().reference_dancer, 0);
+    engine.discard().unwrap();
+    assert_eq!(code(select(&engine, 0)), ErrorCode::NoChoreography);
+}
+
+#[test]
+fn is_busy_selecting_while_preparing() {
+    let engine = engine();
+    let preparing = prepare_until_cancelled(&engine);
+    assert_eq!(code(select(&engine, 0)), ErrorCode::Busy);
+    engine.cancel_preparation();
+    assert_eq!(code(preparing.join().unwrap()), ErrorCode::Cancelled);
 }
 
 // Cameras.
