@@ -1,0 +1,85 @@
+/**
+ * Turns numbers of the contract (seconds, bytes, progress) into what the screens show.
+ */
+
+import type { DanceSegment, PreparationProgress } from "../ipc/contract";
+import type { Strings } from "./strings";
+
+/** A time as `m:ss` (or `h:mm:ss` from one hour). Negative or non-finite times show as `0:00`. */
+export function formatClock(secs: number): string {
+  const whole = Number.isFinite(secs) && secs > 0 ? Math.floor(secs) : 0;
+  const hours = Math.floor(whole / 3600);
+  const minutes = Math.floor((whole % 3600) / 60);
+  const seconds = String(whole % 60).padStart(2, "0");
+  return hours > 0
+    ? `${hours}:${String(minutes).padStart(2, "0")}:${seconds}`
+    : `${minutes}:${seconds}`;
+}
+
+/** Dance segments as `0:04–1:32, 1:36–2:51`. */
+export function formatSegments(segments: readonly DanceSegment[]): string {
+  return segments
+    .map((segment) => `${formatClock(segment.startSecs)}–${formatClock(segment.endSecs)}`)
+    .join(", ");
+}
+
+/** A size in megabytes with one decimal, in the locale of `strings`. */
+export function formatMegabytes(bytes: number, strings: Pick<Strings, "locale">): string {
+  const megabytes = Number.isFinite(bytes) && bytes > 0 ? bytes / (1024 * 1024) : 0;
+  const number = megabytes.toLocaleString(strings.locale, {
+    minimumFractionDigits: 1,
+    maximumFractionDigits: 1,
+  });
+  return `${number} MB`;
+}
+
+/** How the preparation screen shows a progress event. */
+export interface ProgressView {
+  readonly label: string;
+  /** Extra detail, or `""`. */
+  readonly detail: string;
+  /** From 0 to 1, or `null` when the progress is unknown. */
+  readonly fraction: number | null;
+}
+
+function fractionOf(part: number, whole: number | null): number | null {
+  if (whole === null || !Number.isFinite(whole) || whole <= 0 || !Number.isFinite(part)) {
+    return null;
+  }
+  return Math.min(Math.max(part / whole, 0), 1);
+}
+
+/** What the preparation screen shows for `progress`; `null` before the first event. */
+export function progressView(progress: PreparationProgress | null, strings: Strings): ProgressView {
+  if (progress === null) {
+    return { label: strings.preparationStarting, detail: "", fraction: null };
+  }
+  switch (progress.type) {
+    case "downloading": {
+      const downloaded = formatMegabytes(progress.downloadedBytes, strings);
+      const fraction = fractionOf(progress.downloadedBytes, progress.totalBytes);
+      const detail =
+        fraction === null || progress.totalBytes === null
+          ? downloaded
+          : strings.downloadedOf(downloaded, formatMegabytes(progress.totalBytes, strings));
+      return { label: strings.downloading, detail, fraction };
+    }
+    case "preparingPoseModels":
+      return {
+        label: strings.preparingPoseModels,
+        detail: strings.preparingPoseModelsDetail,
+        fraction: null,
+      };
+    case "extracting": {
+      const fraction = fractionOf(progress.reachedSecs, progress.durationSecs);
+      const detail =
+        fraction === null
+          ? formatClock(progress.reachedSecs)
+          : strings.extractedOf(
+              formatClock(progress.reachedSecs),
+              formatClock(progress.durationSecs),
+            );
+      return { label: strings.extracting, detail, fraction };
+    }
+  }
+}

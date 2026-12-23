@@ -1,0 +1,444 @@
+import { beforeEach, describe, expect, it } from "vitest";
+
+import type { Judgement, RoundEvent } from "../ipc/contract";
+import { preparationProgressSamples, roundEventSamples } from "../ipc/contract.fixtures";
+import { FakeEngine, samplePreparedChoreography } from "../ipc/fake-engine";
+import { JUDGEMENT_EMOJI, MISS_RUN_EMOJI } from "../feedback/emoji";
+import { DEFAULT_ROUND_CHOICE } from "./round-choice";
+import { AppFlow, type Screen, type VideoPort } from "./app-flow";
+
+/** Lets pending promise callbacks run. */
+async function settle(): Promise<void> {
+  for (let i = 0; i < 5; i += 1) {
+    await Promise.resolve();
+  }
+}
+
+class FakeVideo implements VideoPort {
+  readonly calls: string[] = [];
+  paused = true;
+  src = "";
+  /** What the next `playFromStart` rejects with, if anything. */
+  playFailure: unknown;
+
+  load(src: string): void {
+    this.calls.push(`load ${src}`);
+    this.src = src;
+  }
+  unload(): void {
+    this.calls.push("unload");
+    this.src = "";
+  }
+  rewind(): void {
+    this.calls.push("rewind");
+    this.paused = true;
+  }
+  playFromStart(): Promise<void> {
+    this.calls.push("playFromStart");
+    const failure = this.playFailure;
+    this.playFailure = undefined;
+    if (failure) {
+      return Promise.reject(failure);
+    }
+    this.paused = false;
+    return Promise.resolve();
+  }
+  resume(): Promise<void> {
+    this.calls.push("resume");
+    this.paused = false;
+    return Promise.resolve();
+  }
+  pause(): void {
+    this.calls.push("pause");
+    this.paused = true;
+  }
+}
+
+let engine: FakeEngine;
+let video: FakeVideo;
+let flow: AppFlow;
+let logged: string[];
+let screens: Screen["name"][];
+
+function create(random = () => 0): void {
+  engine = new FakeEngine();
+  video = new FakeVideo();
+  logged = [];
+  flow = new AppFlow({
+    engine,
+    video,
+    random,
+    videoSource: (prepared) => `asset://${prepared.videoPath}`,
+    log: (message) => logged.push(message),
+  });
+  screens = [];
+  flow.subscribe((screen) => {
+    if (screens.at(-1) !== screen.name) {
+      screens.push(screen.name);
+    }
+  });
+}
+
+function screen<N extends Screen["name"]>(name: N): Extract<Screen, { name: N }> {
+  expect(flow.screen.name).toBe(name);
+  return flow.screen as Extract<Screen, { name: N }>;
+}
+
+/** Prepares the sample video and lists the cameras. */
+async function prepared(): Promise<void> {
+  const preparing = flow.prepare("https://www.youtube.com/watch?v=abcdefghijk");
+  engine.finishPreparation();
+  await preparing;
+}
+
+/** Prepares and starts a round, answered by the engine. */
+async function inRound(): Promise<void> {
+  await prepared();
+  await flow.startRound(DEFAULT_ROUND_CHOICE);
+}
+
+let moveIndex = 0;
+function judged(judgement: Judgement, score = 0): RoundEvent {
+  const index = moveIndex++;
+  return {
+    type: "moveJudged",
+    move: { index, startSecs: index, endSecs: index + 1 },
+    judgement,
+    points: 0,
+    scorecard: { player: 0, score, streak: 0, bestStreak: 0 },
+  };
+}
+
+beforeEach(() => create());
+
+describe("preparing a video", () => {
+  it("starts on the home screen", () => {
+    expect(screen("home")).toEqual({ name: "home", url: "", error: null });
+  });
+
+  it("asks for a URL before preparing", async () => {
+    await flow.prepare("   ");
+    expect(screen("home").error).toBe("emptyUrl");
+    expect(engine.calls).toEqual([]);
+  });
+
+  it("shows progress, then the ready screen with the video loaded and the cameras", async () => {
+    const preparing = flow.prepare("  https://www.youtube.com/watch?v=abcdefghijk ");
+    expect(screen("preparing").progress).toBeNull();
+    expect(engine.calls[0]).toEqual({
+      command: "prepare_choreography",
+      request: { url: "https://www.youtube.com/watch?v=abcdefghijk" },
+    });
+    for (const progress of [
+      ...preparationProgressSamples.downloading,
+      ...preparationProgressSamples.preparingPoseModels,
+      ...preparationProgressSamples.extracting,
+    ]) {
+      engine.emitPreparationProgress(progress);
+      expect(screen("preparing").progress).toEqual(progress);
+    }
+    engine.finishPreparation();
+    await preparing;
+    const ready = screen("ready");
+    expect(ready.setup.prepared).toEqual(samplePreparedChoreography());
+    expect(ready.setup.cameras).toEqual(engine.cameras);
+    expect(ready.setup.choice.cameraIndex).toBe(0);
+    expect(ready.camerasLoading).toBe(false);
+    expect(video.calls).toEqual([`load asset://${samplePreparedChoreography().videoPath}`]);
+    expect(screens).toEqual(["preparing", "ready"]);
+  });
+
+  it("goes back home with the URL and a friendly error code when preparation fails", async () => {
+    for (const code of ["invalidUrl", "videoUnavailable", "network", "noDancerFound"] as const) {
+      create();
+      const preparing = flow.prepare("https://example.org/x");
+      engine.failPreparation(code);
+      await preparing;
+      expect(screen("home")).toEqual({ name: "home", url: "https://example.org/x", error: code });
+      expect(video.calls).toEqual([]);
+    }
+  });
+
+  it("goes back home without an error when cancelled", async () => {
+    const preparing = flow.prepare("https://example.org/x");
+    const cancelling = flow.cancelPreparation();
+    expect(screen("preparing").cancelling).toBe(true);
+    await cancelling;
+    await preparing;
+    expect(screen("home").error).toBeNull();
+    expect(engine.calls.map((call) => call.command)).toEqual(["prepare_choreography", "cancel_preparation"]);
+  });
+
+  it("lets the teacher cancel again when cancelling failed", async () => {
+    const preparing = flow.prepare("https://example.org/x");
+    // The fake engine cancels the preparation even when the command fails: make it fail alone.
+    const original = engine.cancelPreparation.bind(engine);
+    engine.cancelPreparation = () => {
+      engine.calls.push({ command: "cancel_preparation" });
+      return Promise.reject(new Error("boom"));
+    };
+    await flow.cancelPreparation();
+    expect(screen("preparing").cancelling).toBe(false);
+    expect(logged).toContain("cancelling the preparation failed");
+    engine.cancelPreparation = original;
+    engine.finishPreparation();
+    await preparing;
+  });
+
+  it("logs choreography store problems without bothering the teacher", async () => {
+    const preparing = flow.prepare("https://example.org/x");
+    engine.finishPreparation({ ...samplePreparedChoreography(), storeProblems: ["disk full"] });
+    await preparing;
+    expect(screen("ready").error).toBeNull();
+    expect(logged).toContain("choreography store problems");
+  });
+
+  it("ignores preparing again while a preparation runs", async () => {
+    const preparing = flow.prepare("https://example.org/x");
+    await flow.prepare("https://example.org/y");
+    expect(engine.calls).toHaveLength(1);
+    engine.finishPreparation();
+    await preparing;
+  });
+});
+
+describe("the ready screen", () => {
+  it("shows a camera error and no camera choice when cameras cannot be listed", async () => {
+    engine.failNext("list_cameras", "cameraFailed");
+    await prepared();
+    const ready = screen("ready");
+    expect(ready.error).toBe("cameraFailed");
+    expect(ready.setup.cameras).toBeNull();
+    expect(ready.setup.choice.cameraIndex).toBeNull();
+  });
+
+  it("chooses no camera when none is plugged in", async () => {
+    engine.cameras = [];
+    await prepared();
+    expect(screen("ready").setup.cameras).toEqual([]);
+    expect(screen("ready").setup.choice.cameraIndex).toBeNull();
+  });
+
+  it("keeps the chosen camera when looking again, or picks the first one when it is gone", async () => {
+    await prepared();
+    await flow.startRound({ ...DEFAULT_ROUND_CHOICE, cameraIndex: 1 });
+    await flow.stopRound();
+    await flow.reloadCameras();
+    expect(screen("ready").setup.choice.cameraIndex).toBe(1);
+    engine.cameras = [{ index: 4, name: "Other" }];
+    await flow.reloadCameras();
+    expect(screen("ready").setup.choice.cameraIndex).toBe(4);
+  });
+
+  it("refuses times it cannot read, without asking the engine", async () => {
+    await prepared();
+    await flow.startRound({ ...DEFAULT_ROUND_CHOICE, trimEnd: "later" });
+    expect(screen("ready").error).toBe("trimText");
+    expect(screen("ready").setup.choice.trimEnd).toBe("later");
+    expect(engine.calls.some((call) => call.command === "start_round")).toBe(false);
+  });
+
+  it("forgets the video when the teacher wants a new one", async () => {
+    await prepared();
+    await flow.newVideo();
+    expect(screen("home")).toEqual({ name: "home", url: "", error: null });
+    expect(video.calls.at(-1)).toBe("unload");
+    expect(engine.calls.at(-1)).toEqual({ command: "discard_choreography" });
+  });
+
+  it("goes home even when discarding fails", async () => {
+    await prepared();
+    engine.failNext("discard_choreography", "busy");
+    await flow.newVideo();
+    expect(screen("home").error).toBeNull();
+    expect(logged).toContain("discarding the choreography failed");
+  });
+});
+
+describe("a round", () => {
+  it("starts with the chosen settings and rewinds the video", async () => {
+    await prepared();
+    await flow.startRound({ cameraIndex: 1, trimStart: "0:05", trimEnd: "", mirrored: true });
+    expect(engine.calls.at(-1)).toEqual({
+      command: "start_round",
+      request: { cameraIndex: 1, trim: { startSecs: 5 }, settings: { mirroring: "mirrored" } },
+    });
+    const round = screen("round");
+    expect(round.started).toEqual(engine.roundStarted);
+    expect(round.round.phase).toBe("countdown");
+    expect(video.calls.at(-1)).toBe("rewind");
+  });
+
+  it("counts down, then plays the video from the start", async () => {
+    await inRound();
+    engine.emitRoundEvent({ type: "countdownTick", secondsLeft: 2 });
+    expect(screen("round").round.secondsLeft).toBe(2);
+    engine.emitRoundEvent({ type: "countdownFinished" });
+    expect(screen("round").round.phase).toBe("playing");
+    expect(video.calls.at(-1)).toBe("playFromStart");
+  });
+
+  it("asks for a click when the video may not start by itself", async () => {
+    await inRound();
+    video.playFailure = new DOMException("no autoplay", "NotAllowedError");
+    engine.emitRoundEvent({ type: "countdownFinished" });
+    await settle();
+    expect(screen("round").needsTap).toBe(true);
+    flow.tapToPlay();
+    expect(screen("round").needsTap).toBe(false);
+    expect(video.calls.at(-1)).toBe("resume");
+  });
+
+  it("only logs other playback failures", async () => {
+    await inRound();
+    video.playFailure = new DOMException("no source", "NotSupportedError");
+    engine.emitRoundEvent({ type: "countdownFinished" });
+    await settle();
+    expect(screen("round").needsTap).toBe(false);
+    expect(logged).toContain("the video cannot be played");
+    flow.tapToPlay();
+    expect(video.calls.at(-1)).toBe("playFromStart");
+  });
+
+  it("shows judgements as emoji and a miss run as the miss run emoji", async () => {
+    await inRound();
+    engine.emitRoundEvents([{ type: "countdownFinished" }, judged("perfect", 100)]);
+    const first = screen("round").round.players[0]!;
+    expect(JUDGEMENT_EMOJI.perfect).toContain(first.feedback?.emoji);
+    expect(first.scorecard.score).toBe(100);
+    engine.emitRoundEvents([judged("miss"), judged("miss"), judged("miss")]);
+    expect(screen("round").round.players[0]!.feedback?.emoji).toBe(MISS_RUN_EMOJI);
+  });
+
+  it("keeps the events that come before start_round answers", async () => {
+    await prepared();
+    engine.startRound = (request, onEvent) => {
+      engine.calls.push({ command: "start_round", request });
+      onEvent({ type: "countdownTick", secondsLeft: 3 });
+      onEvent({ type: "countdownTick", secondsLeft: 2 });
+      return Promise.resolve(engine.roundStarted);
+    };
+    await flow.startRound(DEFAULT_ROUND_CHOICE);
+    expect(screen("round").round.secondsLeft).toBe(2);
+    expect(screen("round").started).not.toBeNull();
+  });
+
+  it("pauses and resumes the video while playing, but not during the countdown", async () => {
+    await inRound();
+    flow.togglePause();
+    expect(video.calls.at(-1)).toBe("rewind");
+    engine.emitRoundEvent({ type: "countdownFinished" });
+    flow.togglePause();
+    expect(video.calls.at(-1)).toBe("pause");
+    engine.emitRoundEvent({ type: "paused" });
+    expect(screen("round").round.phase).toBe("paused");
+    flow.togglePause();
+    expect(video.calls.at(-1)).toBe("resume");
+  });
+
+  it("shows the results when the round finishes, and pauses the video", async () => {
+    await inRound();
+    engine.emitRoundEvents([{ type: "countdownFinished" }, ...roundEventSamples.moveJudged]);
+    engine.emitRoundEvent(roundEventSamples.finished[0]!);
+    const results = screen("results");
+    expect(results.players[0]!.scorecard).toEqual(roundEventSamples.finished[0]!.scorecards[0]);
+    expect(results.players[0]!.counts).toEqual({ perfect: 1, good: 1, ok: 1, miss: 1 });
+    expect(video.calls.at(-1)).toBe("pause");
+  });
+
+  it("goes back to the ready screen when stopped", async () => {
+    await inRound();
+    await flow.stopRound();
+    expect(screen("ready").stopped).toBe(true);
+    expect(engine.isRoundRunning).toBe(false);
+    expect(video.calls.slice(-2)).toEqual(["pause", "rewind"]);
+  });
+
+  it("goes back to the ready screen when stopping fails", async () => {
+    await inRound();
+    engine.failNext("stop_round", "internal");
+    await flow.stopRound();
+    expect(screen("ready").error).toBe("internal");
+  });
+
+  it("goes back to the ready screen with the error when the round cannot start", async () => {
+    for (const code of ["cameraNotFound", "cameraUnavailable", "noDanceSegment", "invalidTrim"] as const) {
+      create();
+      await prepared();
+      engine.failNext("start_round", code);
+      await flow.startRound({ ...DEFAULT_ROUND_CHOICE, trimEnd: "1:00" });
+      const ready = screen("ready");
+      expect(ready.error).toBe(code);
+      expect(ready.setup.choice.trimEnd).toBe("1:00");
+      expect(video.calls.at(-1)).toBe("rewind");
+    }
+  });
+
+  it("tells the teacher when the camera stalls or fails, without stopping", async () => {
+    await inRound();
+    engine.emitRoundEvent({ type: "cameraStalled" });
+    expect(screen("round").round.camera.kind).toBe("stalled");
+    engine.emitRoundEvent(roundEventSamples.cameraFailed[0]!);
+    expect(screen("round").round.camera).toEqual({ kind: "failed", code: "cameraFailed" });
+    expect(engine.isRoundRunning).toBe(true);
+  });
+
+  it("notifies on live poses without touching the players", async () => {
+    await inRound();
+    const before = screen("round").round.players;
+    engine.emitRoundEvent(roundEventSamples.livePoses[0]!);
+    expect(screen("round").round.people).toHaveLength(2);
+    expect(screen("round").round.players).toBe(before);
+  });
+
+  it("reports that a round runs only on the round screen", async () => {
+    expect(flow.isRoundRunning).toBe(false);
+    await inRound();
+    expect(flow.isRoundRunning).toBe(true);
+    await flow.stopRound();
+    expect(flow.isRoundRunning).toBe(false);
+  });
+});
+
+describe("after the results", () => {
+  async function results(): Promise<void> {
+    await inRound();
+    engine.emitRoundEvent(roundEventSamples.finished[0]!);
+  }
+
+  it("dances again with the same choices", async () => {
+    await prepared();
+    await flow.startRound({ ...DEFAULT_ROUND_CHOICE, mirrored: true });
+    engine.emitRoundEvent(roundEventSamples.finished[0]!);
+    await flow.playAgain();
+    expect(screen("round").setup.choice.mirrored).toBe(true);
+    expect(engine.calls.filter((call) => call.command === "start_round")).toHaveLength(2);
+    expect(screen("round").round.players[0]!.scorecard.score).toBe(0);
+  });
+
+  it("opens the settings on the ready screen", async () => {
+    await results();
+    flow.openSettings();
+    expect(screen("ready").stopped).toBe(false);
+  });
+
+  it("starts over with a new video", async () => {
+    await results();
+    await flow.newVideo();
+    expect(screen("home").url).toBe("");
+  });
+
+  it("ignores actions of other screens", async () => {
+    await results();
+    flow.togglePause();
+    flow.tapToPlay();
+    await flow.stopRound();
+    await flow.cancelPreparation();
+    await flow.prepare("https://example.org/x");
+    await flow.reloadCameras();
+    expect(screen("results")).toBeDefined();
+    flow.openSettings();
+    await flow.playAgain();
+    expect(screen("ready")).toBeDefined();
+  });
+});

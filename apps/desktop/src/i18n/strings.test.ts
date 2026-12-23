@@ -1,0 +1,79 @@
+import { describe, expect, it } from "vitest";
+
+import { ERROR_CODES } from "../ipc/contract";
+import {
+  DEFAULT_LANGUAGE,
+  LANGUAGES,
+  UI_ERROR_CODES,
+  chooseLanguage,
+  isLanguage,
+  otherLanguage,
+  stringsFor,
+} from "./strings";
+
+describe("stringsFor", () => {
+  it("gives every language its own texts", () => {
+    expect(stringsFor("it").language).toBe("it");
+    expect(stringsFor("en").language).toBe("en");
+    expect(stringsFor("it").start).not.toBe(stringsFor("en").start);
+  });
+
+  it("explains every error code of the contract and of the UI, in every language", () => {
+    for (const language of LANGUAGES) {
+      const errors = stringsFor(language).errors;
+      for (const code of UI_ERROR_CODES) {
+        expect(errors[code], `${language}: ${code}`).toMatch(/\S/);
+      }
+      expect(Object.keys(errors).sort()).toEqual([...UI_ERROR_CODES].sort());
+    }
+    expect(UI_ERROR_CODES).toEqual(expect.arrayContaining([...ERROR_CODES]));
+  });
+
+  it("explains each error in a full sentence, never with the raw code", () => {
+    for (const language of LANGUAGES) {
+      for (const code of UI_ERROR_CODES) {
+        expect(stringsFor(language).errors[code]).not.toBe(code);
+        expect(stringsFor(language).errors[code]).toMatch(/[.!]$/);
+      }
+    }
+  });
+
+  it("fills in the numbers of parametrised texts", () => {
+    expect(stringsFor("it").player(2)).toBe("Giocatore 2");
+    expect(stringsFor("en").downloadedOf("1 MB", "2 MB")).toBe("1 MB of 2 MB");
+  });
+});
+
+describe("chooseLanguage", () => {
+  it("keeps the language chosen last time", () => {
+    expect(chooseLanguage("en", ["it-IT"])).toBe("en");
+    expect(chooseLanguage("it", ["en-US"])).toBe("it");
+  });
+
+  it("follows an English system when nothing was chosen", () => {
+    expect(chooseLanguage(null, ["en-US", "it"])).toBe("en");
+    expect(chooseLanguage(undefined, ["EN"])).toBe("en");
+  });
+
+  it("defaults to Italian otherwise", () => {
+    expect(DEFAULT_LANGUAGE).toBe("it");
+    expect(chooseLanguage(null, [])).toBe("it");
+    expect(chooseLanguage(null, ["de-DE", "en"])).toBe("it");
+    expect(chooseLanguage("fr", ["it-IT"])).toBe("it");
+    expect(chooseLanguage("", ["english"])).toBe("it");
+  });
+});
+
+describe("isLanguage and otherLanguage", () => {
+  it("recognises only the languages of the UI", () => {
+    expect(isLanguage("it")).toBe(true);
+    expect(isLanguage("en")).toBe(true);
+    expect(isLanguage("EN")).toBe(false);
+    expect(isLanguage(null)).toBe(false);
+  });
+
+  it("switches between the two languages", () => {
+    expect(otherLanguage("it")).toBe("en");
+    expect(otherLanguage("en")).toBe("it");
+  });
+});

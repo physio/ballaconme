@@ -35,7 +35,13 @@ npm ci
 npm run typecheck   # also checks the IPC contract fixtures against contract.ts
 npm test            # Vitest
 npm run tauri dev   # opens the app, with the UI reloaded on change
+npm run dev         # the UI alone in a browser: open http://localhost:1420/?demo
 ```
+
+With `?demo`, a pretend engine (`src/demo/demo-engine.ts`, left out of production builds) fakes
+a preparation and a round with random judgements and a waving skeleton, so that the screens can be
+tried without the engine, a camera or a video. The judgement emoji and the miss run length are
+in `src/feedback/emoji.ts`; every UI text, in Italian and English, is in `src/i18n/strings.ts`.
 
 After changing the IPC DTOs in Rust, regenerate the fixtures with
 `BALLACONME_UPDATE_IPC_FIXTURES=1 cargo test -p desktop`, then follow [docs/ipc.md](docs/ipc.md).

@@ -1,0 +1,142 @@
+/**
+ * Renders the screens of the flow into the page, and turns clicks into flow actions.
+ * The `<video>` element stays in place across screens; the round screen is drawn over it.
+ */
+
+import type { AppFlow, Screen } from "../flow/app-flow";
+import { otherLanguage, stringsFor, type Language, type Strings } from "../i18n/strings";
+import { el } from "./dom";
+import { RoundView, type FrameScheduler } from "./round-view";
+import { HomeView, PreparingView, ReadyView, ResultsView } from "./setup-views";
+
+/** A screen on show: its name, its root element and how to update it. */
+interface ShownScreen {
+  readonly name: Screen["name"];
+  readonly root: HTMLElement;
+  update(screen: Screen): void;
+  focus?(): void;
+}
+
+/** What the view is made of. */
+export interface AppViewOptions {
+  readonly root: HTMLElement;
+  readonly flow: AppFlow;
+  readonly video: HTMLVideoElement;
+  readonly language: Language;
+  /** Called when the teacher switches language, to remember it. */
+  readonly onLanguageChange?: (language: Language) => void;
+  readonly scheduleFrame?: FrameScheduler;
+}
+
+/** The whole UI. */
+export class AppView {
+  private readonly root: HTMLElement;
+  private readonly flow: AppFlow;
+  private readonly layer = el("div", "screen-layer");
+  private readonly onLanguageChange: (language: Language) => void;
+  private readonly scheduleFrame: FrameScheduler;
+  private strings: Strings;
+  private shown: ShownScreen | undefined;
+
+  constructor(options: AppViewOptions) {
+    this.root = options.root;
+    this.flow = options.flow;
+    this.strings = stringsFor(options.language);
+    this.onLanguageChange = options.onLanguageChange ?? (() => undefined);
+    this.scheduleFrame =
+      options.scheduleFrame ?? ((draw) => void window.requestAnimationFrame(() => draw()));
+    options.video.classList.add("stage-video");
+    this.root.replaceChildren(options.video, this.layer);
+    document.documentElement.lang = this.strings.language;
+    this.flow.subscribe((screen) => this.render(screen));
+    this.render(this.flow.screen);
+  }
+
+  /** The language on show. */
+  get language(): Language {
+    return this.strings.language;
+  }
+
+  /** Switches to `language` and draws the screen again. */
+  setLanguage(language: Language): void {
+    this.strings = stringsFor(language);
+    document.documentElement.lang = language;
+    this.shown = undefined;
+    this.render(this.flow.screen);
+    this.onLanguageChange(language);
+  }
+
+  private render(screen: Screen): void {
+    this.root.dataset.screen = screen.name;
+    if (this.shown?.name === screen.name) {
+      this.shown.update(screen);
+      return;
+    }
+    this.shown = this.create(screen);
+    this.layer.replaceChildren(this.shown.root);
+    this.shown.focus?.();
+  }
+
+  private create(screen: Screen): ShownScreen {
+    const strings = this.strings;
+    const flow = this.flow;
+    switch (screen.name) {
+      case "home": {
+        const view = new HomeView(strings, screen, {
+          prepare: (url) => void flow.prepare(url),
+          switchLanguage: () => this.setLanguage(otherLanguage(strings.language)),
+        });
+        return {
+          name: screen.name,
+          root: view.root,
+          update: (next) => next.name === "home" && view.update(strings, next),
+          focus: () => view.focus(),
+        };
+      }
+      case "preparing": {
+        const view = new PreparingView(strings, screen, {
+          cancel: () => void flow.cancelPreparation(),
+        });
+        return {
+          name: screen.name,
+          root: view.root,
+          update: (next) => next.name === "preparing" && view.update(strings, next),
+        };
+      }
+      case "ready": {
+        const view = new ReadyView(strings, screen, {
+          start: (choice) => void flow.startRound(choice),
+          reloadCameras: () => void flow.reloadCameras(),
+          newVideo: () => void flow.newVideo(),
+        });
+        return {
+          name: screen.name,
+          root: view.root,
+          update: (next) => next.name === "ready" && view.update(strings, next),
+          focus: () => view.focus(),
+        };
+      }
+      case "round": {
+        const view = new RoundView(
+          strings,
+          { stop: () => void flow.stopRound(), tapToPlay: () => flow.tapToPlay() },
+          this.scheduleFrame,
+        );
+        view.update(screen);
+        return {
+          name: screen.name,
+          root: view.root,
+          update: (next) => next.name === "round" && view.update(next),
+        };
+      }
+      case "results": {
+        const view = new ResultsView(strings, screen, {
+          playAgain: () => void flow.playAgain(),
+          settings: () => flow.openSettings(),
+          newVideo: () => void flow.newVideo(),
+        });
+        return { name: screen.name, root: view.root, update: () => undefined };
+      }
+    }
+  }
+}

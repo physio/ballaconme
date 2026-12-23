@@ -1,0 +1,329 @@
+// @vitest-environment happy-dom
+
+import { beforeEach, describe, expect, it } from "vitest";
+
+import type { Judgement, RoundEvent } from "../ipc/contract";
+import { roundEventSamples } from "../ipc/contract.fixtures";
+import { FakeEngine, samplePreparedChoreography } from "../ipc/fake-engine";
+import { JUDGEMENT_EMOJI, LEVEL_EMOJI, MISS_RUN_EMOJI } from "../feedback/emoji";
+import { stringsFor, type Language } from "../i18n/strings";
+import { AppFlow, type VideoPort } from "../flow/app-flow";
+import { AppView } from "./app-view";
+
+const it_ = stringsFor("it");
+const en = stringsFor("en");
+
+class SilentVideo implements VideoPort {
+  paused = true;
+  load(): void {}
+  unload(): void {}
+  rewind(): void {
+    this.paused = true;
+  }
+  playFromStart(): Promise<void> {
+    this.paused = false;
+    return Promise.resolve();
+  }
+  resume(): Promise<void> {
+    this.paused = false;
+    return Promise.resolve();
+  }
+  pause(): void {
+    this.paused = true;
+  }
+}
+
+let engine: FakeEngine;
+let flow: AppFlow;
+let root: HTMLElement;
+let view: AppView;
+let languages: Language[];
+let frames: (() => void)[];
+
+function create(language: Language = "it"): void {
+  engine = new FakeEngine();
+  flow = new AppFlow({
+    engine,
+    video: new SilentVideo(),
+    random: () => 0,
+    videoSource: () => "",
+    log: () => undefined,
+  });
+  root = document.createElement("main");
+  document.body.replaceChildren(root);
+  languages = [];
+  frames = [];
+  view = new AppView({
+    root,
+    flow,
+    video: document.createElement("video"),
+    language,
+    onLanguageChange: (next) => languages.push(next),
+    scheduleFrame: (draw) => frames.push(draw),
+  });
+}
+
+function $(selector: string): HTMLElement {
+  const element = root.querySelector<HTMLElement>(selector);
+  if (!element) {
+    throw new Error(`nothing matches ${selector}`);
+  }
+  return element;
+}
+
+function visibleText(selector: string): string {
+  const element = $(selector);
+  return element.hidden ? "" : (element.textContent ?? "");
+}
+
+function click(selector: string, text?: string): void {
+  const buttons = [...root.querySelectorAll<HTMLButtonElement>(selector)];
+  const target = text === undefined ? buttons[0] : buttons.find((b) => b.textContent === text);
+  if (!target) {
+    throw new Error(`no button ${selector} ${text ?? ""}`);
+  }
+  target.click();
+}
+
+async function settle(): Promise<void> {
+  for (let i = 0; i < 5; i += 1) {
+    await Promise.resolve();
+  }
+}
+
+async function toReady(): Promise<void> {
+  ($("#video-url") as HTMLInputElement).value = "https://www.youtube.com/watch?v=abcdefghijk";
+  $("form").dispatchEvent(new Event("submit", { cancelable: true }));
+  engine.finishPreparation();
+  await settle();
+}
+
+async function toRound(): Promise<void> {
+  await toReady();
+  click("button.primary", it_.start);
+  await settle();
+}
+
+let move = 0;
+function judged(judgement: Judgement, score: number, streak = 0): RoundEvent {
+  const index = move++;
+  return {
+    type: "moveJudged",
+    move: { index, startSecs: index, endSecs: index + 1 },
+    judgement,
+    points: 0,
+    scorecard: { player: 0, score, streak, bestStreak: streak },
+  };
+}
+
+beforeEach(() => create());
+
+describe("the home screen", () => {
+  it("is in Italian by default, with the video element in place", () => {
+    expect(root.dataset.screen).toBe("home");
+    expect($("h1").textContent).toBe("Ballaconme");
+    expect($("label").textContent).toBe(it_.urlLabel);
+    expect(root.querySelectorAll("video")).toHaveLength(1);
+    expect(document.documentElement.lang).toBe("it");
+  });
+
+  it("asks for a URL in a friendly way", async () => {
+    $("form").dispatchEvent(new Event("submit", { cancelable: true }));
+    await settle();
+    expect(visibleText(".error")).toBe(it_.errors.emptyUrl);
+  });
+
+  it("switches to English and remembers it", () => {
+    click(".link-button");
+    expect($("label").textContent).toBe(en.urlLabel);
+    expect(view.language).toBe("en");
+    expect(languages).toEqual(["en"]);
+    expect(document.documentElement.lang).toBe("en");
+  });
+
+  it("explains a failed preparation and keeps the URL", async () => {
+    ($("#video-url") as HTMLInputElement).value = "https://example.org/private";
+    $("form").dispatchEvent(new Event("submit", { cancelable: true }));
+    engine.failPreparation("videoUnavailable");
+    await settle();
+    expect(visibleText(".error")).toBe(it_.errors.videoUnavailable);
+    expect(($("#video-url") as HTMLInputElement).value).toBe("https://example.org/private");
+  });
+});
+
+describe("the preparation screen", () => {
+  it("shows the stage and progress, and cancels", async () => {
+    ($("#video-url") as HTMLInputElement).value = "https://example.org/x";
+    $("form").dispatchEvent(new Event("submit", { cancelable: true }));
+    expect(root.dataset.screen).toBe("preparing");
+    expect($(".progress-track").classList.contains("indeterminate")).toBe(true);
+    engine.emitPreparationProgress({ type: "extracting", reachedSecs: 90, durationSecs: 180 });
+    expect($(".progress-label").textContent).toBe(it_.extracting);
+    expect($(".progress-detail").textContent).toBe("1:30 di 3:00");
+    expect($(".progress-bar").style.transform).toBe("scaleX(0.5)");
+    expect($(".progress-track").getAttribute("aria-valuenow")).toBe("50");
+    click("button.secondary");
+    await settle();
+    expect(root.dataset.screen).toBe("home");
+    expect(visibleText(".error")).toBe("");
+  });
+});
+
+describe("the ready screen", () => {
+  it("shows the video, its dance segments and the cameras", async () => {
+    await toReady();
+    expect(root.dataset.screen).toBe("ready");
+    const info = $(".video-info").textContent ?? "";
+    expect(info).toContain("3:00");
+    expect(info).toContain("0:04–1:32, 1:36–2:51");
+    const options = [...root.querySelectorAll("option")].map((option) => option.textContent);
+    expect(options).toEqual(["Integrated Camera", "USB Camera"]);
+  });
+
+  it("warns when no dance segment was found", async () => {
+    ($("#video-url") as HTMLInputElement).value = "https://example.org/x";
+    $("form").dispatchEvent(new Event("submit", { cancelable: true }));
+    engine.finishPreparation({ ...samplePreparedChoreography(), danceSegments: [] });
+    await settle();
+    expect($(".warning").textContent).toBe(it_.noDanceSegments);
+  });
+
+  it("cannot start without a camera", async () => {
+    engine.cameras = [];
+    await toReady();
+    expect(visibleText(".camera-message")).toBe(it_.noCamera);
+    expect(($("button.primary") as HTMLButtonElement).disabled).toBe(true);
+  });
+
+  it("starts the round with what the teacher chose", async () => {
+    await toReady();
+    ($("#camera") as HTMLSelectElement).value = "1";
+    ($("#trim-start") as HTMLInputElement).value = "0:10";
+    ($("input[type=checkbox]") as HTMLInputElement).checked = true;
+    click("button.primary", it_.start);
+    await settle();
+    expect(engine.calls.at(-1)).toEqual({
+      command: "start_round",
+      request: { cameraIndex: 1, trim: { startSecs: 10 }, settings: { mirroring: "mirrored" } },
+    });
+    expect(root.dataset.screen).toBe("round");
+  });
+
+  it("explains why a round cannot start, keeping what was typed", async () => {
+    await toReady();
+    engine.failNext("start_round", "cameraUnavailable");
+    ($("#trim-end") as HTMLInputElement).value = "2:00";
+    click("button.primary", it_.start);
+    await settle();
+    expect(root.dataset.screen).toBe("ready");
+    expect(visibleText(".error")).toBe(it_.errors.cameraUnavailable);
+    expect(($("#trim-end") as HTMLInputElement).value).toBe("2:00");
+  });
+});
+
+describe("the round screen", () => {
+  it("counts down, then shows go", async () => {
+    await toRound();
+    expect($(".countdown-number").textContent).toBe("3");
+    engine.emitRoundEvent({ type: "countdownTick", secondsLeft: 2 });
+    expect($(".countdown-number").textContent).toBe("2");
+    engine.emitRoundEvent({ type: "countdownFinished" });
+    expect($(".countdown-number").textContent).toBe(it_.go);
+  });
+
+  it("shows judgements as emoji, the score and the streak", async () => {
+    await toRound();
+    engine.emitRoundEvents([{ type: "countdownFinished" }, judged("perfect", 100, 1)]);
+    expect(JUDGEMENT_EMOJI.perfect).toContain($(".judgement").textContent);
+    expect($(".score").textContent).toBe("100");
+    expect(visibleText(".streak")).toBe("");
+    engine.emitRoundEvent(judged("good", 170, 2));
+    expect(JUDGEMENT_EMOJI.good).toContain($(".judgement").textContent);
+    expect(root.querySelectorAll(".judgement")).toHaveLength(1);
+    expect(visibleText(".streak")).toBe("🔥 2");
+  });
+
+  it("shows the miss run emoji after three misses in a row", async () => {
+    await toRound();
+    engine.emitRoundEvents([judged("miss", 0), judged("miss", 0)]);
+    expect($(".judgement").textContent).not.toBe(MISS_RUN_EMOJI);
+    engine.emitRoundEvent(judged("miss", 0));
+    expect($(".judgement").textContent).toBe(MISS_RUN_EMOJI);
+    expect($(".judgement").classList.contains("miss-run")).toBe(true);
+  });
+
+  it("tells the teacher about the camera", async () => {
+    await toRound();
+    engine.emitRoundEvent({ type: "cameraStalled" });
+    expect(visibleText(".camera-banner")).toContain(it_.cameraStalled);
+    engine.emitRoundEvent({ type: "cameraRecovered" });
+    expect(visibleText(".camera-banner")).toBe("");
+    engine.emitRoundEvent(roundEventSamples.cameraFailed[0]!);
+    expect(visibleText(".camera-banner")).toContain(it_.errors.cameraFailed);
+  });
+
+  it("shows the pause", async () => {
+    await toRound();
+    engine.emitRoundEvents([{ type: "countdownFinished" }, { type: "paused" }]);
+    expect($(".paused-badge").hidden).toBe(false);
+    engine.emitRoundEvent({ type: "resumed" });
+    expect($(".paused-badge").hidden).toBe(true);
+  });
+
+  it("draws live poses once per frame, however many arrive", async () => {
+    await toRound();
+    engine.emitRoundEvents([roundEventSamples.livePoses[0]!, roundEventSamples.livePoses[1]!]);
+    expect(frames).toHaveLength(1);
+    frames[0]!();
+    engine.emitRoundEvent(roundEventSamples.livePoses[0]!);
+    expect(frames).toHaveLength(2);
+  });
+
+  it("never shows an image of the players", async () => {
+    await toRound();
+    engine.emitRoundEvent(roundEventSamples.livePoses[0]!);
+    expect(root.querySelectorAll("img, video:not(.stage-video)")).toHaveLength(0);
+  });
+
+  it("stops and goes back to the ready screen", async () => {
+    await toRound();
+    click(".stop-button");
+    await settle();
+    expect(root.dataset.screen).toBe("ready");
+    expect(visibleText(".notice")).toBe(it_.roundStopped);
+  });
+});
+
+describe("the results screen", () => {
+  it("shows the score, best streak and moves per level with their emoji", async () => {
+    await toRound();
+    engine.emitRoundEvents([
+      { type: "countdownFinished" },
+      ...roundEventSamples.moveJudged,
+      roundEventSamples.finished[0]!,
+    ]);
+    expect(root.dataset.screen).toBe("results");
+    expect($(".final-score").textContent).toBe("210");
+    expect($(".best-streak").textContent).toBe(`${it_.bestStreak}: 🔥 2`);
+    expect($(".count-perfect").textContent).toBe(`${LEVEL_EMOJI.perfect}1`);
+    expect($(".count-miss").textContent).toBe(`${LEVEL_EMOJI.miss}1`);
+  });
+
+  it("dances again", async () => {
+    await toRound();
+    engine.emitRoundEvent(roundEventSamples.finished[0]!);
+    click("button.primary", it_.playAgain);
+    await settle();
+    expect(root.dataset.screen).toBe("round");
+  });
+
+  it("goes back to the settings or to a new video", async () => {
+    await toRound();
+    engine.emitRoundEvent(roundEventSamples.finished[0]!);
+    click("button.secondary", it_.settings);
+    expect(root.dataset.screen).toBe("ready");
+    click("button.secondary", it_.newVideo);
+    await settle();
+    expect(root.dataset.screen).toBe("home");
+  });
+});
