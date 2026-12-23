@@ -1,0 +1,592 @@
+//! Contract fixtures: a sample of every command, event and error, as the Rust side writes and
+//! reads it, saved as TypeScript for the UI's type check.
+//!
+//! `contract.fixtures.ts` is checked in. The test below fails when it differs from what the
+//! Rust DTOs produce; run the tests with `BALLACONME_UPDATE_IPC_FIXTURES=1` to rewrite it. The
+//! TypeScript type check (`npm run typecheck`) then verifies every sample against the types in
+//! `contract.ts`, and that every TypeScript command, event and error code has a sample. Since
+//! the samples cover every Rust variant too (checked below), neither side can change alone.
+
+use std::collections::{BTreeMap, BTreeSet};
+use std::fmt::Write as _;
+use std::path::PathBuf;
+
+use serde::Serialize;
+use serde::de::DeserializeOwned;
+use serde_json::{Map, Value, json};
+
+use super::{
+    COMMAND_NAMES, CameraFormatDto, CameraInfo, DanceSegmentDto, DanceTrimRequest, ErrorCode,
+    IpcError, JudgementDto, KeypointDto, MirroringDto, MoveDto, PersonDto, PlaybackReport,
+    PreparationProgress, PrepareChoreographyRequest, PreparedChoreography, RoundEventDto,
+    RoundSettingsRequest, RoundStarted, ScorecardDto, StartRoundRequest,
+};
+
+const UPDATE_VARIABLE: &str = "BALLACONME_UPDATE_IPC_FIXTURES";
+
+fn fixtures_file() -> PathBuf {
+    PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../src/ipc/contract.fixtures.ts")
+}
+
+fn to_json(value: impl Serialize) -> Value {
+    serde_json::to_value(value).unwrap()
+}
+
+/// The wire names of the variants of `T`, read from serde's error for an unknown variant, so
+/// that a variant added in Rust without a sample fails the tests.
+fn variant_names<T: DeserializeOwned + core::fmt::Debug>(probe: Value) -> BTreeSet<String> {
+    let error = serde_json::from_value::<T>(probe).unwrap_err().to_string();
+    let expected = error
+        .split_once("expected one of ")
+        .or_else(|| error.split_once("expected "))
+        .unwrap_or_else(|| panic!("no variant list in: {error}"))
+        .1;
+    expected
+        .split('`')
+        .skip(1)
+        .step_by(2)
+        .map(ToOwned::to_owned)
+        .collect()
+}
+
+fn unknown_tag() -> Value {
+    json!({ "type": "\u{1}unknown" })
+}
+
+fn unknown_unit() -> Value {
+    json!("\u{1}unknown")
+}
+
+fn person(player: Option<u8>, shift: f32) -> PersonDto {
+    // A person standing with the arms down, in COCO order, in a 16:9 frame. The values are
+    // exact in binary, so that the samples read the same in Rust and TypeScript.
+    let points: [(f32, f32); 17] = [
+        (0.875, 0.1875),
+        (0.890_625, 0.171_875),
+        (0.859_375, 0.171_875),
+        (0.906_25, 0.1875),
+        (0.843_75, 0.1875),
+        (0.9375, 0.281_25),
+        (0.8125, 0.281_25),
+        (0.968_75, 0.375),
+        (0.781_25, 0.375),
+        (0.984_375, 0.468_75),
+        (0.765_625, 0.468_75),
+        (0.921_875, 0.5),
+        (0.828_125, 0.5),
+        (0.921_875, 0.656_25),
+        (0.828_125, 0.656_25),
+        (0.921_875, 0.8125),
+        (0.828_125, 0.8125),
+    ];
+    PersonDto {
+        player,
+        keypoints: points
+            .iter()
+            .enumerate()
+            .map(|(index, &(x, y))| KeypointDto {
+                x: x + shift,
+                y,
+                // The ears are often hidden: show a low and a zero confidence.
+                confidence: match index {
+                    3 => 0.25,
+                    4 => 0.0,
+                    _ => 0.875,
+                },
+            })
+            .collect(),
+    }
+}
+
+fn scorecard(score: u32, streak: u32, best_streak: u32) -> ScorecardDto {
+    ScorecardDto {
+        player: 0,
+        score,
+        streak,
+        best_streak,
+    }
+}
+
+fn dance_segments() -> Vec<DanceSegmentDto> {
+    vec![
+        DanceSegmentDto {
+            start_secs: 4.5,
+            end_secs: 92.0,
+        },
+        DanceSegmentDto {
+            start_secs: 96.0,
+            end_secs: 171.5,
+        },
+    ]
+}
+
+fn first_move() -> MoveDto {
+    MoveDto {
+        index: 0,
+        start_secs: 4.5,
+        end_secs: 5.5,
+    }
+}
+
+fn prepare_choreography_requests() -> Vec<PrepareChoreographyRequest> {
+    vec![PrepareChoreographyRequest {
+        url: "https://www.youtube.com/watch?v=abcdefghijk".into(),
+    }]
+}
+
+fn start_round_requests() -> Vec<StartRoundRequest> {
+    vec![
+        StartRoundRequest::default(),
+        StartRoundRequest {
+            camera_index: Some(1),
+            trim: Some(DanceTrimRequest {
+                start_secs: Some(5.0),
+                end_secs: Some(120.0),
+            }),
+            settings: Some(RoundSettingsRequest {
+                countdown_secs: Some(5.0),
+                move_length_secs: Some(1.0),
+                lag_tolerance_secs: Some(0.5),
+                mirroring: Some(MirroringDto::Mirrored),
+            }),
+        },
+        StartRoundRequest {
+            camera_index: None,
+            trim: Some(DanceTrimRequest {
+                start_secs: None,
+                end_secs: Some(90.0),
+            }),
+            settings: Some(RoundSettingsRequest {
+                mirroring: Some(MirroringDto::AsIs),
+                ..RoundSettingsRequest::default()
+            }),
+        },
+    ]
+}
+
+fn playback_reports() -> Vec<PlaybackReport> {
+    vec![
+        PlaybackReport::Playing { position_secs: 0.0 },
+        PlaybackReport::TimeUpdate {
+            position_secs: 12.25,
+        },
+        PlaybackReport::Paused {
+            position_secs: 30.5,
+        },
+        PlaybackReport::Seeked {
+            position_secs: 10.0,
+        },
+        PlaybackReport::Ended {
+            position_secs: 180.0,
+        },
+    ]
+}
+
+fn prepared_choreographies() -> Vec<PreparedChoreography> {
+    vec![
+        PreparedChoreography {
+            video_source_id: "youtube:abcdefghijk".into(),
+            video_path: "C:\\Users\\teacher\\AppData\\Local\\io.github.physio.ballaconme\\videos\\download-1-0\\video.mp4".into(),
+            duration_secs: 180.0,
+            from_store: false,
+            dance_segments: dance_segments(),
+            store_problems: vec![],
+        },
+        PreparedChoreography {
+            video_source_id: "https://example.org/dance.mp4".into(),
+            video_path: "C:\\videos\\download-1-1\\dance.mp4".into(),
+            duration_secs: 65.5,
+            from_store: true,
+            dance_segments: vec![],
+            store_problems: vec![
+                "the choreography storage is not available: disk full".into(),
+            ],
+        },
+    ]
+}
+
+fn camera_lists() -> Vec<Vec<CameraInfo>> {
+    vec![
+        vec![
+            CameraInfo {
+                index: 0,
+                name: "Integrated Camera".into(),
+            },
+            CameraInfo {
+                index: 1,
+                name: "USB Camera".into(),
+            },
+        ],
+        vec![],
+    ]
+}
+
+fn rounds_started() -> Vec<RoundStarted> {
+    vec![RoundStarted {
+        dance_segments: dance_segments(),
+        moves: vec![
+            first_move(),
+            MoveDto {
+                index: 1,
+                start_secs: 5.5,
+                end_secs: 6.5,
+            },
+        ],
+        countdown_secs: 3.0,
+        camera: CameraFormatDto {
+            width: 1280,
+            height: 720,
+            frames_per_second: 30,
+        },
+    }]
+}
+
+fn preparation_progress() -> Vec<PreparationProgress> {
+    vec![
+        PreparationProgress::Downloading {
+            downloaded_bytes: 1_048_576,
+            total_bytes: Some(20_971_520),
+        },
+        PreparationProgress::Downloading {
+            downloaded_bytes: 0,
+            total_bytes: None,
+        },
+        PreparationProgress::PreparingPoseModels,
+        PreparationProgress::Extracting {
+            reached_secs: 42.5,
+            duration_secs: 180.0,
+        },
+    ]
+}
+
+fn round_events() -> Vec<RoundEventDto> {
+    vec![
+        RoundEventDto::CountdownTick { seconds_left: 3 },
+        RoundEventDto::CountdownFinished,
+        RoundEventDto::MoveJudged {
+            dance_move: first_move(),
+            judgement: JudgementDto::Perfect,
+            points: 100,
+            scorecard: scorecard(100, 1, 1),
+        },
+        RoundEventDto::MoveJudged {
+            dance_move: MoveDto {
+                index: 1,
+                start_secs: 5.5,
+                end_secs: 6.5,
+            },
+            judgement: JudgementDto::Good,
+            points: 70,
+            scorecard: scorecard(170, 2, 2),
+        },
+        RoundEventDto::MoveJudged {
+            dance_move: MoveDto {
+                index: 2,
+                start_secs: 6.5,
+                end_secs: 7.5,
+            },
+            judgement: JudgementDto::Ok,
+            points: 40,
+            scorecard: scorecard(210, 0, 2),
+        },
+        RoundEventDto::MoveJudged {
+            dance_move: MoveDto {
+                index: 3,
+                start_secs: 7.5,
+                end_secs: 8.5,
+            },
+            judgement: JudgementDto::Miss,
+            points: 0,
+            scorecard: scorecard(210, 0, 2),
+        },
+        RoundEventDto::MoveSkipped {
+            dance_move: MoveDto {
+                index: 4,
+                start_secs: 8.5,
+                end_secs: 9.5,
+            },
+        },
+        RoundEventDto::Paused,
+        RoundEventDto::Resumed,
+        RoundEventDto::Finished {
+            scorecards: vec![scorecard(210, 0, 2)],
+        },
+        RoundEventDto::Stopped {
+            scorecards: vec![scorecard(0, 0, 0)],
+        },
+        RoundEventDto::LivePoses {
+            timestamp_secs: Some(6.75),
+            people: vec![person(Some(0), 0.0), person(None, 0.5)],
+        },
+        RoundEventDto::LivePoses {
+            timestamp_secs: None,
+            people: vec![],
+        },
+        RoundEventDto::CameraStalled,
+        RoundEventDto::CameraRecovered,
+        RoundEventDto::CameraFailed {
+            error: IpcError::new(ErrorCode::CameraFailed, "the camera was disconnected"),
+        },
+    ]
+}
+
+fn error_samples() -> Vec<IpcError> {
+    ErrorCode::ALL
+        .iter()
+        .map(|&code| IpcError::new(code, format!("a sample {code:?} error")))
+        .collect()
+}
+
+/// Groups tagged samples by their `type`.
+fn by_type<T: Serialize>(samples: &[T]) -> Value {
+    let mut groups: BTreeMap<String, Vec<Value>> = BTreeMap::new();
+    for sample in samples {
+        let value = to_json(sample);
+        let tag = value["type"].as_str().unwrap().to_owned();
+        groups.entry(tag).or_default().push(value);
+    }
+    to_json(groups)
+}
+
+fn args<T: Serialize>(name: &str, values: &[T]) -> Vec<Value> {
+    values.iter().map(|value| json!({ name: value })).collect()
+}
+
+fn command(args: &[Value], results: &[Value]) -> Value {
+    json!({ "args": args, "results": results })
+}
+
+fn command_samples() -> Value {
+    let none = || vec![json!({})];
+    let void = || vec![Value::Null];
+    let mut commands = Map::new();
+    commands.insert(
+        "prepare_choreography".into(),
+        command(
+            &args("request", &prepare_choreography_requests()),
+            &prepared_choreographies()
+                .iter()
+                .map(to_json)
+                .collect::<Vec<_>>(),
+        ),
+    );
+    commands.insert("cancel_preparation".into(), command(&none(), &void()));
+    commands.insert("discard_choreography".into(), command(&none(), &void()));
+    commands.insert(
+        "list_cameras".into(),
+        command(
+            &none(),
+            &camera_lists().iter().map(to_json).collect::<Vec<_>>(),
+        ),
+    );
+    commands.insert(
+        "start_round".into(),
+        command(
+            &args("request", &start_round_requests()),
+            &rounds_started().iter().map(to_json).collect::<Vec<_>>(),
+        ),
+    );
+    commands.insert(
+        "report_playback".into(),
+        command(&args("report", &playback_reports()), &void()),
+    );
+    commands.insert("stop_round".into(), command(&none(), &void()));
+    Value::Object(commands)
+}
+
+fn unit_samples<T: Serialize>(values: &[T]) -> Value {
+    let map: BTreeMap<String, Value> = values
+        .iter()
+        .map(|value| {
+            let wire = to_json(value);
+            (wire.as_str().unwrap().to_owned(), wire)
+        })
+        .collect();
+    to_json(map)
+}
+
+fn error_samples_by_code() -> Value {
+    let map: BTreeMap<String, Value> = error_samples()
+        .iter()
+        .map(|error| {
+            (
+                to_json(error.code).as_str().unwrap().to_owned(),
+                to_json(error),
+            )
+        })
+        .collect();
+    to_json(map)
+}
+
+fn pretty(value: &Value) -> String {
+    serde_json::to_string_pretty(value).unwrap()
+}
+
+/// The TypeScript source of the fixtures.
+fn fixtures_source() -> String {
+    let constants = [
+        ("commandSamples", "CommandSamples", command_samples()),
+        (
+            "preparationProgressSamples",
+            "SamplesByType<PreparationProgress>",
+            by_type(&preparation_progress()),
+        ),
+        (
+            "roundEventSamples",
+            "SamplesByType<RoundEvent>",
+            by_type(&round_events()),
+        ),
+        (
+            "playbackReportSamples",
+            "SamplesByType<PlaybackReport>",
+            by_type(&playback_reports()),
+        ),
+        (
+            "judgementSamples",
+            "UnitSamples<Judgement>",
+            unit_samples(&[
+                JudgementDto::Perfect,
+                JudgementDto::Good,
+                JudgementDto::Ok,
+                JudgementDto::Miss,
+            ]),
+        ),
+        (
+            "mirroringSamples",
+            "UnitSamples<Mirroring>",
+            unit_samples(&[MirroringDto::AsIs, MirroringDto::Mirrored]),
+        ),
+        ("errorSamples", "ErrorSamples", error_samples_by_code()),
+    ];
+    let mut source = String::from(
+        "// Generated by the Rust tests of the desktop crate (src-tauri/src/ipc/fixtures.rs) from\n\
+         // the Rust DTOs. Do not edit: run `cargo test -p desktop` with\n\
+         // BALLACONME_UPDATE_IPC_FIXTURES=1 to regenerate it. `npm run typecheck` checks every\n\
+         // sample against the types of contract.ts.\n\n\
+         import type {\n  CommandSamples,\n  ErrorSamples,\n  Judgement,\n  Mirroring,\n  \
+         PlaybackReport,\n  PreparationProgress,\n  RoundEvent,\n  SamplesByType,\n  \
+         UnitSamples,\n} from \"./contract\";\n",
+    );
+    for (name, type_name, value) in constants {
+        let value = pretty(&value);
+        writeln!(
+            source,
+            "\nexport const {name} = {value} satisfies {type_name};"
+        )
+        .unwrap();
+    }
+    source
+}
+
+#[test]
+fn the_typescript_fixtures_match_the_rust_dtos() {
+    let path = fixtures_file();
+    let expected = fixtures_source();
+    if std::env::var_os(UPDATE_VARIABLE).is_some() {
+        std::fs::write(&path, &expected).unwrap();
+    }
+    let actual = std::fs::read_to_string(&path)
+        .unwrap_or_default()
+        .replace("\r\n", "\n");
+    assert!(
+        actual == expected,
+        "{} is out of date: run the tests with {UPDATE_VARIABLE}=1, then update contract.ts \
+         and docs/ipc.md to match",
+        path.display()
+    );
+}
+
+/// Every sample reads back as the value it was written from.
+fn assert_round_trips<T>(samples: &[T])
+where
+    T: Serialize + DeserializeOwned + PartialEq + core::fmt::Debug,
+{
+    for sample in samples {
+        let read: T = serde_json::from_value(to_json(sample)).unwrap();
+        assert_eq!(&read, sample);
+    }
+}
+
+#[test]
+fn every_sample_reads_back_on_the_rust_side() {
+    assert_round_trips(&prepare_choreography_requests());
+    assert_round_trips(&start_round_requests());
+    assert_round_trips(&playback_reports());
+    assert_round_trips(&prepared_choreographies());
+    for cameras in camera_lists() {
+        assert_round_trips(&cameras);
+    }
+    assert_round_trips(&rounds_started());
+    assert_round_trips(&preparation_progress());
+    assert_round_trips(&round_events());
+    assert_round_trips(&error_samples());
+}
+
+#[test]
+fn there_is_a_sample_of_every_command() {
+    let samples = command_samples();
+    let names: Vec<&str> = samples
+        .as_object()
+        .unwrap()
+        .keys()
+        .map(String::as_str)
+        .collect();
+    let mut expected = COMMAND_NAMES.to_vec();
+    expected.sort_unstable();
+    let mut names = names;
+    names.sort_unstable();
+    assert_eq!(names, expected);
+}
+
+fn tags<T: Serialize>(samples: &[T]) -> BTreeSet<String> {
+    samples
+        .iter()
+        .map(|sample| to_json(sample)["type"].as_str().unwrap().to_owned())
+        .collect()
+}
+
+#[test]
+fn there_is_a_sample_of_every_variant() {
+    assert_eq!(
+        tags(&preparation_progress()),
+        variant_names::<PreparationProgress>(unknown_tag())
+    );
+    assert_eq!(
+        tags(&round_events()),
+        variant_names::<RoundEventDto>(unknown_tag())
+    );
+    assert_eq!(
+        tags(&playback_reports()),
+        variant_names::<PlaybackReport>(unknown_tag())
+    );
+    let judgements: BTreeSet<String> = round_events()
+        .iter()
+        .filter_map(|event| match event {
+            RoundEventDto::MoveJudged { judgement, .. } => {
+                Some(to_json(judgement).as_str().unwrap().to_owned())
+            }
+            _ => None,
+        })
+        .collect();
+    assert_eq!(judgements, variant_names::<JudgementDto>(unknown_unit()));
+    let mirrorings: BTreeSet<String> = start_round_requests()
+        .iter()
+        .filter_map(|request| request.settings?.mirroring)
+        .map(|mirroring| to_json(mirroring).as_str().unwrap().to_owned())
+        .collect();
+    assert_eq!(mirrorings, variant_names::<MirroringDto>(unknown_unit()));
+    let codes: BTreeSet<String> = error_samples()
+        .iter()
+        .map(|error| to_json(error.code).as_str().unwrap().to_owned())
+        .collect();
+    assert_eq!(codes, variant_names::<ErrorCode>(unknown_unit()));
+}
+
+#[test]
+fn reads_the_variant_names_of_an_enum() {
+    let names = variant_names::<MirroringDto>(unknown_unit());
+    assert_eq!(
+        names,
+        BTreeSet::from(["asIs".to_owned(), "mirrored".to_owned()])
+    );
+}

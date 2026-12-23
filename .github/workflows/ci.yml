@@ -17,7 +17,7 @@ env:
 
 jobs:
   rust:
-    name: fmt, clippy, test (Windows)
+    name: fmt, clippy, test (Windows, includes the desktop crate)
     runs-on: windows-latest
     steps:
       - uses: actions/checkout@v5
@@ -35,3 +35,25 @@ jobs:
         env:
           # The ffmpeg frame decoder tests fail instead of skipping when ffmpeg is missing.
           BALLACONME_REQUIRE_FFMPEG: "1"
+
+  ui:
+    name: UI type check, tests and build (Windows)
+    runs-on: windows-latest
+    defaults:
+      run:
+        working-directory: apps/desktop
+    steps:
+      - uses: actions/checkout@v5
+      - uses: actions/setup-node@v7
+        with:
+          node-version: 24
+          cache: npm
+          cache-dependency-path: apps/desktop/package-lock.json
+      - name: Install
+        run: npm ci
+      - name: Type check (including the IPC contract fixtures)
+        run: npm run typecheck
+      - name: Test
+        run: npm test
+      - name: Build
+        run: npm run build

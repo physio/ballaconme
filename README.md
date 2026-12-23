@@ -15,6 +15,9 @@ with feedback overlaid on the video (*PERFECT!*, *GOOD!*, *OK*, *MISS*).
 - [Architecture](docs/architecture.md): how the pieces fit together
 - [Domain model](docs/domain.md): ubiquitous language and bounded contexts
 - [ADR 0001](docs/adr/0001-language-and-stack.md): why Rust, ONNX Runtime and Tauri
+- [ADR 0002](docs/adr/0002-pose-estimation-pipeline.md): the pose estimation pipeline
+- [ADR 0003](docs/adr/0003-desktop-shell-and-ipc.md): the desktop shell and its IPC contract
+- [IPC contract](docs/ipc.md): every command and event between the UI and the engine
 - [Contributing](CONTRIBUTING.md): workflow, commit conventions, testing rules
 
 ## Principles

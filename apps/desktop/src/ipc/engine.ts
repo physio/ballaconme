@@ -1,0 +1,177 @@
+/**
+ * The typed client of the engine: every command of the contract as a method, and the errors
+ * they reject with. The UI depends on the `Engine` interface only, so that tests can use the
+ * `FakeEngine` instead of Tauri.
+ */
+
+import { Channel, convertFileSrc, invoke } from "@tauri-apps/api/core";
+
+import {
+  ERROR_CODES,
+  type CameraInfo,
+  type CommandName,
+  type Commands,
+  type ErrorCode,
+  type PlaybackReport,
+  type PreparationProgress,
+  type PrepareChoreographyRequest,
+  type PreparedChoreography,
+  type RoundEvent,
+  type RoundStarted,
+  type StartRoundRequest,
+} from "./contract";
+
+/** A command failed. `code` says why; `message` is an English explanation for logs. */
+export class EngineError extends Error {
+  readonly code: ErrorCode;
+
+  constructor(code: ErrorCode, message: string) {
+    super(message);
+    this.name = "EngineError";
+    this.code = code;
+  }
+
+  /** The error a command rejected with. Anything but a contract error becomes `internal`. */
+  static from(reason: unknown): EngineError {
+    if (reason instanceof EngineError) {
+      return reason;
+    }
+    if (isErrorPayload(reason)) {
+      return new EngineError(reason.code, reason.message);
+    }
+    const message = reason instanceof Error ? reason.message : String(reason);
+    return new EngineError("internal", message);
+  }
+}
+
+function isErrorPayload(value: unknown): value is { code: ErrorCode; message: string } {
+  if (typeof value !== "object" || value === null) {
+    return false;
+  }
+  const { code, message } = value as Record<string, unknown>;
+  return (
+    typeof message === "string" &&
+    typeof code === "string" &&
+    (ERROR_CODES as readonly string[]).includes(code)
+  );
+}
+
+/** The engine, as the UI sees it. Every method rejects with an `EngineError`. */
+export interface Engine {
+  /**
+   * Downloads the video, obtains its choreography and detects its dance segments. Progress
+   * goes to `onProgress` until the promise settles. Discards any earlier choreography.
+   */
+  prepareChoreography(
+    request: PrepareChoreographyRequest,
+    onProgress: (progress: PreparationProgress) => void,
+  ): Promise<PreparedChoreography>;
+  /** Cancels the preparation in progress, which then rejects with `cancelled`. */
+  cancelPreparation(): Promise<void>;
+  /** Forgets the prepared choreography and deletes its local video. */
+  discardChoreography(): Promise<void>;
+  /** The cameras the players can be filmed with. */
+  listCameras(): Promise<CameraInfo[]>;
+  /**
+   * Starts a round of the prepared choreography. Its events go to `onEvent`, and may arrive
+   * before the promise resolves; `finished` or `stopped` is the last one.
+   */
+  startRound(
+    request: StartRoundRequest,
+    onEvent: (event: RoundEvent) => void,
+  ): Promise<RoundStarted>;
+  /** Tells the engine what the `<video>` element just did. Reports are sent one at a time. */
+  reportPlayback(report: PlaybackReport): Promise<void>;
+  /** Stops the round, if any: its last event is `stopped`. */
+  stopRound(): Promise<void>;
+}
+
+/** What the Tauri engine needs from `@tauri-apps/api`, replaceable in tests. */
+export interface TauriBindings {
+  invoke(command: string, args: Record<string, unknown>): Promise<unknown>;
+  /** A channel argument that passes each message to `onMessage`. */
+  channel<T>(onMessage: (message: T) => void): unknown;
+}
+
+/** The real bindings: Tauri's `invoke` and `Channel`. */
+export const tauriBindings: TauriBindings = {
+  invoke: (command, args) => invoke(command, args),
+  channel<T>(onMessage: (message: T) => void) {
+    const channel = new Channel<T>();
+    channel.onmessage = onMessage;
+    return channel;
+  },
+};
+
+/** The engine behind Tauri's IPC. */
+export class TauriEngine implements Engine {
+  private readonly bindings: TauriBindings;
+  /** The last playback report sent, so that the next one waits for it. */
+  private playbackQueue: Promise<unknown> = Promise.resolve();
+
+  constructor(bindings: TauriBindings = tauriBindings) {
+    this.bindings = bindings;
+  }
+
+  private async call<K extends CommandName>(
+    command: K,
+    args: Commands[K]["args"] & Record<string, unknown>,
+  ): Promise<Commands[K]["result"]> {
+    try {
+      return (await this.bindings.invoke(command, args)) as Commands[K]["result"];
+    } catch (reason) {
+      throw EngineError.from(reason);
+    }
+  }
+
+  prepareChoreography(
+    request: PrepareChoreographyRequest,
+    onProgress: (progress: PreparationProgress) => void,
+  ): Promise<PreparedChoreography> {
+    return this.call("prepare_choreography", {
+      request,
+      onProgress: this.bindings.channel(onProgress),
+    });
+  }
+
+  async cancelPreparation(): Promise<void> {
+    await this.call("cancel_preparation", {});
+  }
+
+  async discardChoreography(): Promise<void> {
+    await this.call("discard_choreography", {});
+  }
+
+  listCameras(): Promise<CameraInfo[]> {
+    return this.call("list_cameras", {});
+  }
+
+  startRound(
+    request: StartRoundRequest,
+    onEvent: (event: RoundEvent) => void,
+  ): Promise<RoundStarted> {
+    return this.call("start_round", { request, onEvent: this.bindings.channel(onEvent) });
+  }
+
+  reportPlayback(report: PlaybackReport): Promise<void> {
+    // Separate invokes may be handled out of order: wait for the previous report first.
+    const sent = this.playbackQueue.then(() => this.call("report_playback", { report }));
+    this.playbackQueue = sent.catch(() => undefined);
+    return sent.then(() => undefined);
+  }
+
+  async stopRound(): Promise<void> {
+    await this.call("stop_round", {});
+  }
+}
+
+/**
+ * The URL the `<video>` element plays the prepared video from: Tauri's asset protocol, which
+ * serves only the engine's video cache folder (see ADR 0003).
+ */
+export function videoSource(
+  prepared: Pick<PreparedChoreography, "videoPath">,
+  convert: (path: string) => string = convertFileSrc,
+): string {
+  return convert(prepared.videoPath);
+}

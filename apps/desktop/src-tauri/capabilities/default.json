@@ -1,0 +1,17 @@
+{
+  "$schema": "../gen/schemas/desktop-schema.json",
+  "identifier": "default",
+  "description": "What the main window may do: the IPC commands of the contract (docs/ipc.md) and full screen for the projector. Nothing else: no file system, shell, HTTP or event plugins.",
+  "windows": ["main"],
+  "permissions": [
+    "core:window:allow-set-fullscreen",
+    "core:window:allow-is-fullscreen",
+    "allow-prepare-choreography",
+    "allow-cancel-preparation",
+    "allow-discard-choreography",
+    "allow-list-cameras",
+    "allow-start-round",
+    "allow-report-playback",
+    "allow-stop-round"
+  ]
+}

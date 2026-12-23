@@ -1,0 +1,141 @@
+import { describe, expect, it } from "vitest";
+
+import { roundEventSamples } from "./contract.fixtures";
+import type { PreparationProgress, RoundEvent } from "./contract";
+import { EngineError } from "./engine";
+import { FakeEngine, samplePreparedChoreography, sampleRoundStarted } from "./fake-engine";
+
+describe("FakeEngine preparation", () => {
+  it("streams progress, then resolves with the sample choreography", async () => {
+    const engine = new FakeEngine();
+    const progress: PreparationProgress[] = [];
+    const prepared = engine.prepareChoreography({ url: "https://youtu.be/abc" }, (update) =>
+      progress.push(update),
+    );
+    expect(engine.isPreparing).toBe(true);
+    engine.emitPreparationProgress({ type: "preparingPoseModels" });
+    engine.finishPreparation();
+    await expect(prepared).resolves.toEqual(samplePreparedChoreography());
+    expect(progress).toEqual([{ type: "preparingPoseModels" }]);
+    expect(engine.isPreparing).toBe(false);
+    expect(engine.calls).toEqual([
+      { command: "prepare_choreography", request: { url: "https://youtu.be/abc" } },
+    ]);
+  });
+
+  it("fails the preparation with the chosen code", async () => {
+    const engine = new FakeEngine();
+    const prepared = engine.prepareChoreography({ url: "x" }, () => undefined);
+    engine.failPreparation("noDancerFound");
+    await expect(prepared).rejects.toMatchObject({ code: "noDancerFound" });
+  });
+
+  it("rejects a cancelled preparation with cancelled", async () => {
+    const engine = new FakeEngine();
+    const prepared = engine.prepareChoreography({ url: "x" }, () => undefined);
+    await engine.cancelPreparation();
+    await expect(prepared).rejects.toMatchObject({ code: "cancelled" });
+  });
+
+  it("cancels nothing when nothing is being prepared", async () => {
+    const engine = new FakeEngine();
+    await expect(engine.cancelPreparation()).resolves.toBeUndefined();
+  });
+
+  it("is busy while another preparation runs", async () => {
+    const engine = new FakeEngine();
+    void engine.prepareChoreography({ url: "x" }, () => undefined);
+    await expect(engine.prepareChoreography({ url: "y" }, () => undefined)).rejects.toMatchObject({
+      code: "busy",
+    });
+  });
+
+  it("refuses progress when no preparation is in progress", () => {
+    const engine = new FakeEngine();
+    expect(() => engine.emitPreparationProgress({ type: "preparingPoseModels" })).toThrow();
+    expect(() => engine.finishPreparation()).toThrow();
+  });
+});
+
+describe("FakeEngine round", () => {
+  it("starts a round and delivers its events synchronously", async () => {
+    const engine = new FakeEngine();
+    const events: RoundEvent[] = [];
+    const started = await engine.startRound({}, (event) => events.push(event));
+    expect(started).toEqual(sampleRoundStarted());
+    expect(engine.isRoundRunning).toBe(true);
+    engine.emitRoundEvents([{ type: "countdownTick", secondsLeft: 3 }, { type: "countdownFinished" }]);
+    expect(events.map((event) => event.type)).toEqual(["countdownTick", "countdownFinished"]);
+  });
+
+  it("ends the round on finished and refuses events after it", async () => {
+    const engine = new FakeEngine();
+    await engine.startRound({}, () => undefined);
+    engine.emitRoundEvent(roundEventSamples.finished[0]!);
+    expect(engine.isRoundRunning).toBe(false);
+    expect(() => engine.emitRoundEvent({ type: "paused" })).toThrow();
+  });
+
+  it("stops the round with the latest scorecard", async () => {
+    const engine = new FakeEngine();
+    const events: RoundEvent[] = [];
+    await engine.startRound({}, (event) => events.push(event));
+    const judged = roundEventSamples.moveJudged[1]!;
+    engine.emitRoundEvent(judged);
+    await engine.stopRound();
+    expect(events.at(-1)).toEqual({ type: "stopped", scorecards: [judged.scorecard] });
+    expect(engine.isRoundRunning).toBe(false);
+  });
+
+  it("stops nothing when no round is running", async () => {
+    const engine = new FakeEngine();
+    await expect(engine.stopRound()).resolves.toBeUndefined();
+    expect(engine.calls).toEqual([{ command: "stop_round" }]);
+  });
+
+  it("is busy while a round runs", async () => {
+    const engine = new FakeEngine();
+    await engine.startRound({}, () => undefined);
+    await expect(engine.startRound({}, () => undefined)).rejects.toMatchObject({ code: "busy" });
+    await expect(engine.prepareChoreography({ url: "x" }, () => undefined)).rejects.toMatchObject({
+      code: "busy",
+    });
+  });
+
+  it("records playback reports in order", async () => {
+    const engine = new FakeEngine();
+    await engine.reportPlayback({ type: "playing", positionSecs: 0 });
+    await engine.reportPlayback({ type: "paused", positionSecs: 2 });
+    expect(engine.playbackReports).toEqual([
+      { type: "playing", positionSecs: 0 },
+      { type: "paused", positionSecs: 2 },
+    ]);
+  });
+});
+
+describe("FakeEngine failures", () => {
+  it("fails only the next call of the chosen command", async () => {
+    const engine = new FakeEngine();
+    engine.failNext("list_cameras", "cameraFailed");
+    const failed = engine.listCameras();
+    await expect(failed).rejects.toBeInstanceOf(EngineError);
+    await expect(failed).rejects.toMatchObject({ code: "cameraFailed" });
+    await expect(engine.listCameras()).resolves.toEqual(engine.cameras);
+  });
+
+  it("fails a round start without starting the round", async () => {
+    const engine = new FakeEngine();
+    engine.failNext("start_round", "noDanceSegment");
+    await expect(engine.startRound({}, () => undefined)).rejects.toMatchObject({
+      code: "noDanceSegment",
+    });
+    expect(engine.isRoundRunning).toBe(false);
+  });
+
+  it("answers with copies, so that tests cannot change its samples", async () => {
+    const engine = new FakeEngine();
+    const cameras = await engine.listCameras();
+    cameras.pop();
+    expect(await engine.listCameras()).toHaveLength(engine.cameras.length);
+  });
+});

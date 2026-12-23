@@ -1,0 +1,221 @@
+/**
+ * A fake engine for UI tests: it records every command, answers with the contract samples,
+ * and lets the test drive preparation progress and round events by hand.
+ *
+ * Unlike Tauri channels, it delivers events synchronously, inside the `emit…` call, so that a
+ * test can check the UI right after emitting.
+ */
+
+import { commandSamples } from "./contract.fixtures";
+import type {
+  CameraInfo,
+  CommandName,
+  ErrorCode,
+  PlaybackReport,
+  PreparationProgress,
+  PrepareChoreographyRequest,
+  PreparedChoreography,
+  RoundEvent,
+  RoundStarted,
+  Scorecard,
+  StartRoundRequest,
+} from "./contract";
+import { EngineError, type Engine } from "./engine";
+
+/** A command the fake engine received, with its arguments. */
+export type EngineCall =
+  | { command: "prepare_choreography"; request: PrepareChoreographyRequest }
+  | { command: "cancel_preparation" }
+  | { command: "discard_choreography" }
+  | { command: "list_cameras" }
+  | { command: "start_round"; request: StartRoundRequest }
+  | { command: "report_playback"; report: PlaybackReport }
+  | { command: "stop_round" };
+
+interface PendingPreparation {
+  onProgress: (progress: PreparationProgress) => void;
+  resolve: (prepared: PreparedChoreography) => void;
+  reject: (error: EngineError) => void;
+}
+
+function sample<T>(value: T | undefined): T {
+  if (value === undefined) {
+    throw new Error("the contract fixtures lack a sample");
+  }
+  return structuredClone(value);
+}
+
+/** A sample prepared choreography, from the contract fixtures. */
+export function samplePreparedChoreography(): PreparedChoreography {
+  return sample(commandSamples.prepare_choreography.results[0]);
+}
+
+/** A sample started round, from the contract fixtures. */
+export function sampleRoundStarted(): RoundStarted {
+  return sample(commandSamples.start_round.results[0]);
+}
+
+/** A fake engine driven by the test. */
+export class FakeEngine implements Engine {
+  /** Every command received, in order. */
+  readonly calls: EngineCall[] = [];
+  /** What `listCameras` answers. */
+  cameras: CameraInfo[] = sample(commandSamples.list_cameras.results[0]);
+  /** What `startRound` answers. */
+  roundStarted: RoundStarted = sampleRoundStarted();
+
+  private readonly failures = new Map<CommandName, EngineError>();
+  private preparation: PendingPreparation | undefined;
+  private roundListener: ((event: RoundEvent) => void) | undefined;
+  private scorecards: Scorecard[] = [];
+
+  /** Makes the next call of `command` reject with `code`. */
+  failNext(command: CommandName, code: ErrorCode, message = `fake ${code} error`): void {
+    this.failures.set(command, new EngineError(code, message));
+  }
+
+  /** Whether a preparation is waiting to be finished or failed. */
+  get isPreparing(): boolean {
+    return this.preparation !== undefined;
+  }
+
+  /** Whether a round is running: started, and neither finished nor stopped. */
+  get isRoundRunning(): boolean {
+    return this.roundListener !== undefined;
+  }
+
+  /** The playback reports received so far, in order. */
+  get playbackReports(): PlaybackReport[] {
+    return this.calls.flatMap((call) => (call.command === "report_playback" ? [call.report] : []));
+  }
+
+  private takeFailure(command: CommandName): EngineError | undefined {
+    const failure = this.failures.get(command);
+    this.failures.delete(command);
+    return failure;
+  }
+
+  private settle(command: CommandName): Promise<void> {
+    const failure = this.takeFailure(command);
+    return failure ? Promise.reject(failure) : Promise.resolve();
+  }
+
+  prepareChoreography(
+    request: PrepareChoreographyRequest,
+    onProgress: (progress: PreparationProgress) => void,
+  ): Promise<PreparedChoreography> {
+    this.calls.push({ command: "prepare_choreography", request });
+    const failure = this.takeFailure("prepare_choreography");
+    if (failure) {
+      return Promise.reject(failure);
+    }
+    if (this.preparation || this.roundListener) {
+      return Promise.reject(new EngineError("busy", "fake engine is busy"));
+    }
+    return new Promise((resolve, reject) => {
+      this.preparation = { onProgress, resolve, reject };
+    });
+  }
+
+  private pendingPreparation(): PendingPreparation {
+    if (!this.preparation) {
+      throw new Error("no preparation is in progress");
+    }
+    return this.preparation;
+  }
+
+  /** Sends `progress` to the preparation in progress. */
+  emitPreparationProgress(progress: PreparationProgress): void {
+    this.pendingPreparation().onProgress(progress);
+  }
+
+  /** Resolves the preparation in progress with `prepared`. */
+  finishPreparation(prepared: PreparedChoreography = samplePreparedChoreography()): void {
+    const preparation = this.pendingPreparation();
+    this.preparation = undefined;
+    preparation.resolve(prepared);
+  }
+
+  /** Rejects the preparation in progress with `code`. */
+  failPreparation(code: ErrorCode, message = `fake ${code} error`): void {
+    const preparation = this.pendingPreparation();
+    this.preparation = undefined;
+    preparation.reject(new EngineError(code, message));
+  }
+
+  cancelPreparation(): Promise<void> {
+    this.calls.push({ command: "cancel_preparation" });
+    if (this.preparation) {
+      this.failPreparation("cancelled", "the preparation was cancelled");
+    }
+    return this.settle("cancel_preparation");
+  }
+
+  discardChoreography(): Promise<void> {
+    this.calls.push({ command: "discard_choreography" });
+    return this.settle("discard_choreography");
+  }
+
+  listCameras(): Promise<CameraInfo[]> {
+    this.calls.push({ command: "list_cameras" });
+    return this.settle("list_cameras").then(() => structuredClone(this.cameras));
+  }
+
+  startRound(
+    request: StartRoundRequest,
+    onEvent: (event: RoundEvent) => void,
+  ): Promise<RoundStarted> {
+    this.calls.push({ command: "start_round", request });
+    const failure = this.takeFailure("start_round");
+    if (failure) {
+      return Promise.reject(failure);
+    }
+    if (this.preparation || this.roundListener) {
+      return Promise.reject(new EngineError("busy", "fake engine is busy"));
+    }
+    this.roundListener = onEvent;
+    this.scorecards = [{ player: 0, score: 0, streak: 0, bestStreak: 0 }];
+    return Promise.resolve(structuredClone(this.roundStarted));
+  }
+
+  /** Sends `event` to the running round. `finished` and `stopped` end it. */
+  emitRoundEvent(event: RoundEvent): void {
+    const listener = this.roundListener;
+    if (!listener) {
+      throw new Error("no round is running");
+    }
+    if (event.type === "moveJudged") {
+      this.scorecards = this.scorecards.map((card) =>
+        card.player === event.scorecard.player ? event.scorecard : card,
+      );
+    }
+    if (event.type === "finished" || event.type === "stopped") {
+      this.roundListener = undefined;
+    }
+    listener(event);
+  }
+
+  /** Sends each of `events` to the running round, in order. */
+  emitRoundEvents(events: readonly RoundEvent[]): void {
+    for (const event of events) {
+      this.emitRoundEvent(event);
+    }
+  }
+
+  reportPlayback(report: PlaybackReport): Promise<void> {
+    this.calls.push({ command: "report_playback", report });
+    return this.settle("report_playback");
+  }
+
+  stopRound(): Promise<void> {
+    this.calls.push({ command: "stop_round" });
+    const failure = this.takeFailure("stop_round");
+    if (failure) {
+      return Promise.reject(failure);
+    }
+    if (this.roundListener) {
+      this.emitRoundEvent({ type: "stopped", scorecards: structuredClone(this.scorecards) });
+    }
+    return Promise.resolve();
+  }
+}
