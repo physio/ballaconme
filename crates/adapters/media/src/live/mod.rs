@@ -3,8 +3,10 @@
 //! A capture thread reads the camera as fast as it delivers frames, stamps each frame with its
 //! capture instant and leaves it in a one-slot mailbox, replacing the frame still waiting there
 //! (frame dropping). An estimation thread takes the newest frame, runs the pose estimator on it,
-//! looks up the playback timestamp of its capture instant and sends the live poses out. Frames
-//! stay in memory and are dropped as soon as their poses are known.
+//! looks up the playback timestamp of its capture instant and sends the live poses out. With
+//! player identification by bib colour, it also samples each person's torso colour from the
+//! frame. Frames stay in memory and are dropped as soon as their poses and torso colours are
+//! known: only those leave the estimation thread.
 
 mod clock;
 mod mailbox;
@@ -17,8 +19,8 @@ use std::sync::mpsc::{self, Receiver, Sender};
 use std::thread::{self, JoinHandle};
 use std::time::Instant;
 
-use body::{Frame, PoseEstimator, PoseEstimatorError};
-use session::{Camera, CameraError, LivePoses, MonotonicInstant};
+use body::{Confidence, Frame, PoseEstimator, PoseEstimatorError};
+use session::{Camera, CameraError, LivePoses, MonotonicInstant, TorsoColour};
 
 pub use clock::{SharedPlaybackClock, SystemMonotonicClock};
 use mailbox::{Mailbox, Put, Taken};
@@ -28,9 +30,11 @@ use mailbox::{Mailbox, Put, Taken};
 const CAPTURE_STOP_GRACE: Duration = Duration::from_millis(500);
 
 /// The settings of the live pose pipeline.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[derive(Debug, Clone, Copy, PartialEq)]
 pub struct LiveSettings {
     stall_timeout: Duration,
+    /// The confidence threshold of the torso keypoints when torso colours are sampled.
+    torso_colours: Option<Confidence>,
 }
 
 impl LiveSettings {
@@ -46,7 +50,26 @@ impl LiveSettings {
         if stall_timeout.is_zero() {
             return Err(InvalidStallTimeout);
         }
-        Ok(Self { stall_timeout })
+        Ok(Self {
+            stall_timeout,
+            torso_colours: None,
+        })
+    }
+
+    /// The same settings, also sampling each person's torso colour from the frame, from the
+    /// torso keypoints reliable under `threshold`: for player identification by bib colour.
+    #[must_use]
+    pub const fn sampling_torso_colours(self, threshold: Confidence) -> Self {
+        Self {
+            torso_colours: Some(threshold),
+            ..self
+        }
+    }
+
+    /// The confidence threshold torso colours are sampled with, or `None` when they are not.
+    #[must_use]
+    pub const fn torso_colours(&self) -> Option<Confidence> {
+        self.torso_colours
     }
 
     /// How long the camera may send no frame before it is stalled.
@@ -60,6 +83,7 @@ impl Default for LiveSettings {
     fn default() -> Self {
         Self {
             stall_timeout: Self::DEFAULT_STALL_TIMEOUT,
+            torso_colours: None,
         }
     }
 }
@@ -193,7 +217,7 @@ impl Shared {
 /// Dropping the pipeline stops it.
 ///
 /// Camera frames show minors: they stay in memory, are never written, logged or sent, and are
-/// dropped as soon as their poses are known.
+/// dropped as soon as their poses, and torso colours when sampled, are known.
 pub struct LivePosePipeline {
     shared: Arc<Shared>,
     events: Receiver<LiveEvent>,
@@ -387,12 +411,18 @@ fn estimate<E: PoseEstimator>(
             Taken::Item(CapturedFrame { frame, captured_at }) => {
                 stalled = false;
                 let estimated = estimator.estimate(&frame);
-                drop(frame);
                 match estimated {
                     Ok(poses) => {
                         shared.counters.estimated.fetch_add(1, Ordering::Relaxed);
                         let timestamp = clock.timestamp_at(captured_at);
-                        LiveEvent::Poses(LivePoses::new(captured_at, timestamp, poses))
+                        let mut live = LivePoses::new(captured_at, timestamp, poses);
+                        if let Some(threshold) = settings.torso_colours() {
+                            live = live.with_torso_colours(|pose| {
+                                TorsoColour::sample(&frame, pose, threshold)
+                            });
+                        }
+                        drop(frame);
+                        LiveEvent::Poses(live)
                     }
                     Err(error) => {
                         shared.stop();

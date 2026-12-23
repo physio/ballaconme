@@ -5,6 +5,7 @@
  */
 
 import type {
+  BibColour,
   CameraInfo,
   Mirroring,
   PreparationProgress,
@@ -80,7 +81,13 @@ export type Screen =
       readonly needsTap: boolean;
       readonly stopping: boolean;
     }
-  | { readonly name: "results"; readonly setup: Setup; readonly players: readonly PlayerView[] };
+  | {
+      readonly name: "results";
+      readonly setup: Setup;
+      readonly players: readonly PlayerView[];
+      /** The bib colour of each player, or `null` when they were told apart by zone. */
+      readonly bibs: readonly BibColour[] | null;
+    };
 
 /** The name of a screen. */
 export type ScreenName = Screen["name"];
@@ -362,7 +369,7 @@ export class AppFlow {
       name: "round",
       setup,
       started: null,
-      round: initialRoundState(request.players),
+      round: initialRoundState(request.players, request.bibs ?? null),
       needsTap: false,
       stopping: false,
     });
@@ -405,7 +412,7 @@ export class AppFlow {
       case "finished":
         this.nextGeneration();
         this.video.pause();
-        this.show({ name: "results", setup: screen.setup, players: round.players });
+        this.show({ name: "results", setup: screen.setup, players: round.players, bibs: round.bibs });
         return;
       case "stopped":
         this.nextGeneration();

@@ -206,7 +206,7 @@ fn runs_a_round_with_the_real_webcam_and_measures_the_latency() {
         }),
         ..StartRoundRequest::default()
     };
-    let started = real.engine.start_round(round, events.clone()).unwrap();
+    let started = real.engine.start_round(&round, events.clone()).unwrap();
     eprintln!(
         "round started in {:.2?}: camera {}x{} at {} fps, {} moves",
         opening.elapsed(),

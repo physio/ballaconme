@@ -48,6 +48,11 @@ describe("initialRoundState", () => {
     expect(initialRoundState(9).players).toHaveLength(4);
   });
 
+  it("knows the bib colours of players told apart by bib", () => {
+    expect(initialRoundState(2, ["blue", "red"]).bibs).toEqual(["blue", "red"]);
+    expect(initialRoundState(2).bibs).toBeNull();
+  });
+
   it("starts with one player at zero and nothing on screen", () => {
     const state = initialRoundState();
     expect(state.phase).toBe("starting");
@@ -82,6 +87,16 @@ describe("withRoundStarted", () => {
     expect(state.players[0]).toBe(early.players[0]);
     const same = withRoundStarted(initialRoundState(2), { ...sampleRoundStarted(), players: 2 });
     expect(same.players).toHaveLength(2);
+  });
+
+  it("takes the bib colours the engine answers with", () => {
+    const state = withRoundStarted(initialRoundState(2, ["blue", "red"]), {
+      ...sampleRoundStarted(),
+      players: 2,
+      bibs: ["blue", "red"],
+    });
+    expect(state.bibs).toEqual(["blue", "red"]);
+    expect(withRoundStarted(initialRoundState(), sampleRoundStarted()).bibs).toBeNull();
   });
 
   it("waits for the end of countdown when there is no countdown", () => {

@@ -301,6 +301,7 @@ button:disabled {
 .field,
 .trim,
 .players,
+.identification,
 .mirror {
   width: min(90vw, 50rem);
 }
@@ -358,6 +359,87 @@ button:disabled {
 }
 
 .players .hint {
+  margin: 1vh 0 0;
+  color: var(--muted);
+  font-size: clamp(0.95rem, 2.2vh, 1.3rem);
+}
+
+/* How the players are told apart: by column or by bib, with a bib colour for each player. */
+
+.identification {
+  border: none;
+  margin: 0;
+  padding: 0;
+}
+
+.identification legend {
+  width: 100%;
+  padding: 0;
+}
+
+.identification-modes {
+  display: flex;
+  gap: 1rem;
+  justify-content: center;
+}
+
+.identification-mode {
+  position: relative;
+  cursor: pointer;
+}
+
+.identification-mode input {
+  position: absolute;
+  opacity: 0;
+  pointer-events: none;
+}
+
+.identification-mode span {
+  display: block;
+  padding: 0.6rem 1.4rem;
+  border-radius: 1rem;
+  background: rgba(255, 255, 255, 0.08);
+  border: 3px solid rgba(255, 255, 255, 0.2);
+  font-weight: 800;
+}
+
+.identification-mode input:checked + span {
+  border-color: var(--accent);
+  background: rgba(255, 79, 163, 0.18);
+}
+
+.identification-mode input:focus-visible + span {
+  outline: 3px solid var(--accent-2);
+  outline-offset: 2px;
+}
+
+.bib-choices {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 0.8rem 1.6rem;
+  justify-content: center;
+  margin-top: 1vh;
+}
+
+.bib-choice {
+  display: flex;
+  align-items: center;
+  gap: 0.6rem;
+}
+
+.bib-choice[hidden] {
+  display: none;
+}
+
+.bib-swatch {
+  width: 1.6rem;
+  height: 1.6rem;
+  border-radius: 50%;
+  background: var(--bib-color, transparent);
+  border: 2px solid rgba(255, 255, 255, 0.6);
+}
+
+.identification .hint {
   margin: 1vh 0 0;
   color: var(--muted);
   font-size: clamp(0.95rem, 2.2vh, 1.3rem);

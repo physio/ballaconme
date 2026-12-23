@@ -8,7 +8,7 @@ use choreography::{
 use media::CaptureFormat;
 use serde::{Deserialize, Serialize};
 
-use super::{KeypointDto, MirroringDto};
+use super::{BibColourDto, KeypointDto, MirroringDto};
 
 /// A dance segment, in seconds on the video timeline. It includes its start and excludes its
 /// end.
@@ -303,6 +303,9 @@ pub struct RoundStarted {
     /// How many players dance, from 1 to 4. Player `n` dances in the `n`-th zone from the
     /// left of the players' view, the camera image mirrored.
     pub players: u8,
+    /// The bib colour of each player, from player 1, when they are identified by bib colour,
+    /// or `None` when they are identified by zone.
+    pub bibs: Option<Vec<BibColourDto>>,
     /// The format the camera films at. Keypoints are in normalized image coordinates: x runs
     /// from 0 to `width / height` and y from 0 to 1.
     pub camera: CameraFormatDto,
@@ -539,6 +542,7 @@ mod tests {
             moves: vec![],
             countdown_secs: 3.0,
             players: 2,
+            bibs: Some(vec![BibColourDto::Green, BibColourDto::Red]),
             camera: CameraFormatDto {
                 width: 1280,
                 height: 720,
@@ -552,9 +556,27 @@ mod tests {
                 "moves": [],
                 "countdownSecs": 3.0,
                 "players": 2,
+                "bibs": ["green", "red"],
                 "camera": { "width": 1280, "height": 720, "framesPerSecond": 30 }
             })
         );
+    }
+
+    #[test]
+    fn sends_null_bibs_for_players_identified_by_zone() {
+        let started = RoundStarted {
+            dance_segments: vec![],
+            moves: vec![],
+            countdown_secs: 0.0,
+            players: 1,
+            bibs: None,
+            camera: CameraFormatDto {
+                width: 640,
+                height: 480,
+                frames_per_second: 15,
+            },
+        };
+        assert_eq!(serde_json::to_value(started).unwrap()["bibs"], json!(null));
     }
 
     #[test]

@@ -12,7 +12,7 @@
  * It updates only what changed: live poses arrive many times a second.
  */
 
-import type { DanceSegment, RoundStarted } from "../ipc/contract";
+import type { BibColour, DanceSegment, RoundStarted } from "../ipc/contract";
 import { STREAK_EMOJI } from "../feedback/emoji";
 import type { Strings } from "../i18n/strings";
 import type { Screen } from "../flow/app-flow";
@@ -41,8 +41,8 @@ class PlayerHud {
   private readonly streak = el("div", "streak");
   private shown: PlayerView | undefined;
 
-  constructor(index: number, strings: Strings) {
-    this.root.style.setProperty("--player-color", personColor(index));
+  constructor(index: number, strings: Strings, color: string) {
+    this.root.style.setProperty("--player-color", color);
     this.root.append(el("div", "hud-name", strings.player(index + 1)), this.score, this.streak);
   }
 
@@ -70,8 +70,8 @@ class FeedbackSlot {
   readonly root = el("div", "feedback-slot");
   private shownId = 0;
 
-  constructor(index: number) {
-    this.root.style.setProperty("--player-color", personColor(index));
+  constructor(color: string) {
+    this.root.style.setProperty("--player-color", color);
   }
 
   update(player: PlayerView): void {
@@ -96,9 +96,9 @@ class PlayerLane {
   private readonly hud: PlayerHud;
   private readonly feedback: FeedbackSlot;
 
-  constructor(index: number, strings: Strings) {
-    this.hud = new PlayerHud(index, strings);
-    this.feedback = new FeedbackSlot(index);
+  constructor(index: number, strings: Strings, color: string) {
+    this.hud = new PlayerHud(index, strings, color);
+    this.feedback = new FeedbackSlot(color);
     this.root.append(this.hud.root, this.feedback.root);
   }
 
@@ -190,7 +190,7 @@ export class RoundView {
       this.updateProgress();
     }
     if (round.players !== previous?.players) {
-      this.updatePlayers(round.players);
+      this.updatePlayers(round.players, round.bibs);
     }
     if (round.phase !== previous?.phase || round.secondsLeft !== previous.secondsLeft) {
       this.updateCountdown(round, previous);
@@ -220,10 +220,11 @@ export class RoundView {
     this.progress.show(progress);
   }
 
-  private updatePlayers(players: readonly PlayerView[]): void {
+  private updatePlayers(players: readonly PlayerView[], bibs: readonly BibColour[] | null): void {
     if (this.playerLanes.length < players.length) {
       while (this.playerLanes.length < players.length) {
-        const lane = new PlayerLane(this.playerLanes.length, this.strings);
+        const index = this.playerLanes.length;
+        const lane = new PlayerLane(index, this.strings, personColor(index, bibs));
         this.playerLanes.push(lane);
         this.lanes.append(lane.root);
       }
@@ -234,7 +235,7 @@ export class RoundView {
       this.zoneGuides.replaceChildren(
         ...this.playerLanes.map((_, index) => {
           const guide = el("div", "zone-guide");
-          guide.style.setProperty("--player-color", personColor(index));
+          guide.style.setProperty("--player-color", personColor(index, bibs));
           return guide;
         }),
       );
@@ -323,6 +324,7 @@ export class RoundView {
       height,
       this.frameAspect,
       this.shown.players.length,
+      this.shown.bibs,
     );
   }
 }

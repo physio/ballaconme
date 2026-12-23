@@ -12,10 +12,11 @@ use session::CameraError;
 use super::fakes::{CAMERA_FORMAT, Dancer, Download, FakePorts, left_arm_up};
 use super::{Engine, EngineSettings};
 use crate::ipc::{
-    CameraFormatDto, CameraInfo, DanceTrimRequest, ErrorCode, IpcError, JudgementDto, MirroringDto,
-    PlaybackReport, PreparationProgress, PrepareChoreographyRequest, PreparedChoreography,
-    RecordingSink, ReferenceMirroringSelected, RoundEventDto, RoundSettingsRequest, RoundStarted,
-    SelectReferenceDancerRequest, SelectReferenceMirroringRequest, StartRoundRequest,
+    BibColourDto, CameraFormatDto, CameraInfo, DanceTrimRequest, ErrorCode, IpcError, JudgementDto,
+    MirroringDto, PlaybackReport, PreparationProgress, PrepareChoreographyRequest,
+    PreparedChoreography, RecordingSink, ReferenceMirroringSelected, RoundEventDto,
+    RoundSettingsRequest, RoundStarted, SelectReferenceDancerRequest,
+    SelectReferenceMirroringRequest, StartRoundRequest,
 };
 use crate::test_support::eventually;
 
@@ -80,6 +81,10 @@ fn no_countdown() -> StartRoundRequest {
     }
 }
 
+#[expect(
+    clippy::needless_pass_by_value,
+    reason = "each test builds the request it starts a round with"
+)]
 fn start(
     engine: &Engine<FakePorts>,
     request: StartRoundRequest,
@@ -88,7 +93,7 @@ fn start(
     Arc<RecordingSink<RoundEventDto>>,
 ) {
     let sink = Arc::new(RecordingSink::new());
-    let started = engine.start_round(request, sink.clone());
+    let started = engine.start_round(&request, sink.clone());
     (started, sink)
 }
 
@@ -676,6 +681,60 @@ fn starts_a_round_of_several_players_and_judges_each_of_them() {
     };
     let players: Vec<_> = scorecards.iter().map(|card| card.player).collect();
     assert_eq!(players, [0, 1]);
+}
+
+#[test]
+fn refuses_bib_colours_that_do_not_fit_without_opening_the_camera() {
+    let engine = engine();
+    prepare(&engine).unwrap();
+    for (players, bibs) in [
+        (None, vec![BibColourDto::Red, BibColourDto::Red]),
+        (Some(3), vec![BibColourDto::Red, BibColourDto::Blue]),
+        (None, vec![]),
+    ] {
+        let request = StartRoundRequest {
+            players,
+            bibs: Some(bibs),
+            ..no_countdown()
+        };
+        assert_eq!(code(start(&engine, request).0), ErrorCode::InvalidSettings);
+    }
+    assert_eq!(engine.ports().open_cameras(), 0);
+}
+
+#[test]
+fn starts_a_round_by_bib_colour_and_falls_back_to_zones_for_an_unread_bib() {
+    let engine = engine();
+    prepare(&engine).unwrap();
+    let request = StartRoundRequest {
+        bibs: Some(vec![BibColourDto::Green, BibColourDto::Blue]),
+        ..no_countdown()
+    };
+    let (started, events) = start(&engine, request);
+    let started = started.unwrap();
+    assert_eq!(started.players, 2);
+    assert_eq!(
+        started.bibs,
+        Some(vec![BibColourDto::Green, BibColourDto::Blue])
+    );
+    // The fake camera films a tiny black frame: no torso colour can be read, so the player in
+    // front of it is assigned by zone.
+    assert!(eventually(PATIENCE, || events.events().iter().any(
+        |event| {
+            matches!(event, RoundEventDto::LivePoses { people, .. }
+            if people.iter().any(|person| person.player.is_some()))
+        }
+    )));
+    engine.stop_round();
+}
+
+#[test]
+fn answers_null_bibs_for_a_round_by_zone() {
+    let engine = engine();
+    prepare(&engine).unwrap();
+    let (started, _events) = start(&engine, no_countdown());
+    assert_eq!(started.unwrap().bibs, None);
+    engine.stop_round();
 }
 
 #[test]

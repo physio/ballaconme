@@ -3,7 +3,7 @@
  * Emoji are not here: they live in `feedback/emoji.ts`.
  */
 
-import { ERROR_CODES, type ErrorCode } from "../ipc/contract";
+import { ERROR_CODES, type BibColour, type ErrorCode } from "../ipc/contract";
 
 /** The languages of the UI. */
 export const LANGUAGES = ["it", "en"] as const;
@@ -75,6 +75,11 @@ export interface Strings {
   readonly playersLegend: string;
   readonly playerCount: (count: number) => string;
   readonly playersHint: string;
+  readonly identificationLegend: string;
+  readonly byZone: string;
+  readonly byBib: string;
+  readonly bibsHint: string;
+  readonly bibColours: Readonly<Record<BibColour, string>>;
   readonly start: string;
   readonly startingRound: string;
   readonly roundStopped: string;
@@ -154,6 +159,18 @@ const italian: Strings = {
   playerCount: (count) => (count === 1 ? "1 giocatore" : `${count} giocatori`),
   playersHint:
     "Ognuno balla nella sua colonna, da sinistra a destra guardando lo schermo: il Giocatore 1 è il primo a sinistra.",
+  identificationLegend: "Come riconosco i giocatori?",
+  byZone: "Dalla colonna",
+  byBib: "Dalla pettorina",
+  bibsHint:
+    "Ogni giocatore indossa una pettorina di un colore diverso e può ballare dove vuole. Chi non ha la pettorina, o non viene riconosciuto, balla nella sua colonna.",
+  bibColours: {
+    red: "Rossa",
+    orange: "Arancione",
+    yellow: "Gialla",
+    green: "Verde",
+    blue: "Blu",
+  },
   start: "Si balla!",
   startingRound: "Accendo la webcam…",
   roundStopped: "Partita interrotta.",
@@ -262,6 +279,18 @@ const english: Strings = {
   playerCount: (count) => (count === 1 ? "1 player" : `${count} players`),
   playersHint:
     "Each one dances in their own column, from left to right as seen on the screen: Player 1 is the first on the left.",
+  identificationLegend: "How are players told apart?",
+  byZone: "By column",
+  byBib: "By bib",
+  bibsHint:
+    "Each player wears a bib of a different colour and may dance anywhere. A player without a bib, or whose bib is not recognised, dances in their own column.",
+  bibColours: {
+    red: "Red",
+    orange: "Orange",
+    yellow: "Yellow",
+    green: "Green",
+    blue: "Blue",
+  },
   start: "Let's dance!",
   startingRound: "Turning the webcam on…",
   roundStopped: "Round stopped.",

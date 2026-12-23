@@ -4,6 +4,7 @@ See [ADR 0001](adr/0001-language-and-stack.md) for the stack, [ADR 0002](adr/000
 for the pose estimation pipeline, [ADR 0003](adr/0003-desktop-shell-and-ipc.md) for the desktop shell,
 [ADR 0004](adr/0004-track-everyone-select-later.md) for the choice of the reference dancer,
 [ADR 0005](adr/0005-reference-mirroring-per-choreography.md) for the reference mirroring,
+[ADR 0006](adr/0006-players-by-bib-colour.md) for telling players apart by bib colour,
 [ipc.md](ipc.md) for the IPC contract and [domain.md](domain.md) for the domain model.
 
 ## Overview
@@ -115,8 +116,9 @@ it is domain logic. The UI owns playback and the screens; the engine owns everyt
   feeds the pipeline's events to the **round session**. The round session holds the `Round`, the
   `SharedPlaybackClock` and the channel, behind a mutex shared with `report_playback`, so that
   round events leave in the order they happen and nothing follows `finished` or `stopped`.
-- **The round session** assigns the people of each live poses to the players by zone (player
-  assignment, through `PlayerZones`, laid out on the camera's frame aspect), feeds each player's
+- **The round session** assigns the people of each live poses to the players by zone or by bib
+  colour (player assignment, through `PlayerIdentification`, laid out on the camera's frame aspect),
+  feeds each player's
   pose to the round when it has a timestamp, and sends the keypoints of everyone in view as
   `livePoses`, each person marked with their player, at most 25 times per second of capture time
   (every frame is still scored). It turns a camera stall into `cameraStalled` and the next poses into
@@ -251,7 +253,10 @@ picture and sound.
   camera's own delay before a frame arrives, shift timestamps by a roughly constant few tens of milliseconds,
   well inside the lag tolerance.
 - **Privacy.** Frames exist only inside the two worker threads and are dropped as soon as their poses are
-  known. `Frame`'s debug output shows only its size; errors and events carry no pixels.
+  known. `Frame`'s debug output shows only its size; errors and events carry no pixels. With players told
+  apart by bib colour (`LiveSettings::sampling_torso_colours`), the estimation thread also samples each
+  person's torso colour from the frame before dropping it: only a hue and a saturation per person leave the
+  thread, never a pixel (see *Player slots by bib colour*).
 - **Measured** on the development laptop (i7-1185G7, CPU only, YOLOX-nano + RTMPose-s, release build): the
   webcam opens in about 0.1 s at 1280×720 NV12; in a dim room it delivered 20 fps (auto-exposure lowers the
   frame rate), every frame was estimated (none dropped) and the time from a frame's arrival to its poses was
@@ -388,3 +393,57 @@ on the players' left. `PlayerZones` (in `session`) assigns each camera frame's p
 - **One player:** the whole frame is the zone, so the player is the most prominent person in view, exactly as
   before zones existed. This keeps a single player free to move anywhere.
 
+## Player slots by bib colour
+
+As an alternative to zones, the teacher gives each player a PE bib of a different colour (red, orange, yellow,
+green or blue) on the ready screen; the players may then dance anywhere. The decision is
+[ADR 0006](adr/0006-players-by-bib-colour.md). `PlayerSlots` (in `session`) holds either the zones of
+`PlayerCount` players or their `BibColours` (1 to 4, all different by construction), and
+`PlayerIdentification` assigns each frame's people by one or the other.
+
+```
+ estimation thread (media)                         round session (session, pure)
+ frame ─► poses ─► TorsoColour::sample per person ─► LivePoses ─► PlayerBibs::assign
+          (frame dropped here)  hue + saturation       │            bib readings ─► live tracks ─► colour evidence
+                                                       │            recognised bib? yes ─► player
+                                                       ▼                            no  ─► zone fallback
+```
+
+- **Sampling (in memory, on the estimation thread).** The torso sample area is the quadrilateral of the
+  shoulders and hips, shrunk to its middle half across (away from the arms and the background) and to 15–85 %
+  down (away from the neck and the belt); a 12 × 12 grid of pixels is read from it. Only **colourful pixels**
+  count: not too dark (brightest channel ≥ 32), not washed out (darkest channel ≤ 235), chroma ≥ 20 and
+  saturation ≥ 0.3, so that shadows, glare, skin-toned and grey clothes are ignored. The torso colour is the
+  median hue (round the colour circle, so 355° and 5° give 0°) and median saturation of those pixels, when at
+  least 12 of them, and 40 % of the samples, are colourful; otherwise the person has no torso colour (no bib,
+  white shirt, hidden torso).
+- **Lighting.** Hue does not change when the light dims or brightens, and the median shrugs off an arm across
+  the torso or a logo. Glare lowers the saturation and so the reading's confidence. The palette's hues
+  (red 355°, orange 25°, yellow 58°, green 135°, blue 220°) are values in `BibPalette`, so that they can be
+  calibrated for a gym later.
+- **Bib reading.** Only the round's own bib colours count. The confidence is the lower of the closeness to the
+  nearest colour (1 at its hue, 0 at the hue tolerance of 30°) and the margin over the next nearest one (in
+  tolerances), times the saturation over 0.5. A hue halfway between two colours of the round, or far from all
+  of them, is no reading.
+- **Live tracks.** Each person is followed from frame to frame by their body centre, moved on at the track's
+  own velocity: nearest first within 0.5 body sizes plus 2 body sizes per second since last seen; a reading that
+  names another player than the track's counts one body size farther (times its confidence), so that two
+  players crossing keep their tracks even when they pass through the same spot. A track not seen for 1 s is
+  forgotten; at most 12 are kept.
+- **Colour evidence and hysteresis.** Each reading moves the track's evidence towards its player by its
+  confidence times the larger of 1/*n* (for the first readings) and 1 − 2^(−Δt / 0.3 s); frames without a
+  reading change nothing. A track recognises a player at 0.5 evidence with a 0.2 lead, and keeps them until the
+  evidence falls below 0.25 or another player is recognised: one to three misread frames never swap players,
+  and a real change (bibs swapped) takes about half a second.
+- **Assignment and zone fallback.** A player is the person of the seen track that recognised their bib (the
+  more convinced one, if two). A player whose recognised track is out of sight has no pose until the track is
+  forgotten, so that nobody steals their slot while they are hidden. Every other player is assigned **by zone**,
+  exactly as without bibs, among the people whose track recognises no bib: a student without a bib, in a white
+  shirt, or whose colour the camera cannot read, still dances in their own column. A bystander in a bib of
+  another colour is treated like someone without a bib.
+- **UI.** `start_round` takes `bibs` (one colour per player, from player 1) and answers with them; the lanes,
+  zone guides, skeletons and result cards are drawn in each player's bib colour. Player names stay
+  "Giocatore *n*".
+- **Not measured yet.** The thresholds come from synthetic frames (coloured torsos under 0.3× to 1.25×
+  brightness, glare, an arm across the torso). They need checking with real bibs in a real gym: mixed
+  daylight and fluorescent light, the webcam's white balance, and red against orange, the closest pair.

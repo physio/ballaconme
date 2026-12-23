@@ -6,7 +6,13 @@
  * players' view, in which the zones of the players run from left to right, player 1 first.
  */
 
-import { LANDMARKS, type CameraFormat, type Landmark, type Person } from "../ipc/contract";
+import {
+  LANDMARKS,
+  type BibColour,
+  type CameraFormat,
+  type Landmark,
+  type Person,
+} from "../ipc/contract";
 
 /** The bones drawn between landmarks. The face is drawn as one head circle. */
 export const SKELETON_BONES: readonly (readonly [Landmark, Landmark])[] = [
@@ -30,6 +36,15 @@ export const MIN_DRAWN_CONFIDENCE = 0.3;
 /** The colours of players 1 to 4; the HUD uses the same ones. */
 export const PLAYER_COLORS: readonly string[] = ["#ff4fa3", "#2fd8ff", "#ffd23f", "#6dff8a"];
 
+/** How each bib colour is drawn, bright enough to stand out on the projected video. */
+export const BIB_COLORS: Readonly<Record<BibColour, string>> = {
+  red: "#ff3b3b",
+  orange: "#ff9a1f",
+  yellow: "#ffe234",
+  green: "#3ddc5a",
+  blue: "#3d8bff",
+};
+
 /** The colour of people in view who are not players. */
 export const BYSTANDER_COLOR = "#ffffff";
 
@@ -51,10 +66,17 @@ export function frameAspectOf(camera: Pick<CameraFormat, "width" | "height"> | n
   return Number.isFinite(aspect) ? aspect : DEFAULT_FRAME_ASPECT;
 }
 
-/** The colour of a person: their player's, or the bystander colour. */
-export function personColor(player: number | null): string {
+/**
+ * The colour of a person: their player's, or the bystander colour. When the players wear
+ * `bibs`, a player is drawn in the colour of their bib.
+ */
+export function personColor(player: number | null, bibs: readonly BibColour[] | null = null): string {
   if (player === null || !Number.isInteger(player) || player < 0) {
     return BYSTANDER_COLOR;
+  }
+  const bib = bibs?.[player];
+  if (bib !== undefined && Object.hasOwn(BIB_COLORS, bib)) {
+    return BIB_COLORS[bib];
   }
   return PLAYER_COLORS[player % PLAYER_COLORS.length] as string;
 }
@@ -211,7 +233,8 @@ export const ZONE_BOUNDARY_ALPHA = 0.35;
 
 /**
  * Clears the canvas and draws the boundaries between the zones of `players` players, then
- * `people`: players in their colour, anyone else faintly behind them.
+ * `people`: players in their colour (their bib's, when they wear `bibs`), anyone else faintly
+ * behind them.
  */
 export function drawSkeletons(
   context: SkeletonCanvas,
@@ -220,6 +243,7 @@ export function drawSkeletons(
   height: number,
   frameAspect: number,
   players = 1,
+  bibs: readonly BibColour[] | null = null,
 ): void {
   context.clearRect(0, 0, width, height);
   const { scale, offsetX, offsetY } = canvasMapping(width, height, frameAspect);
@@ -241,7 +265,7 @@ export function drawSkeletons(
   }
   const ordered = [...people].sort((a, b) => Number(a.player !== null) - Number(b.player !== null));
   for (const person of ordered) {
-    const color = personColor(person.player);
+    const color = personColor(person.player, bibs);
     context.globalAlpha = person.player === null ? 0.3 : 1;
     context.strokeStyle = color;
     context.fillStyle = color;

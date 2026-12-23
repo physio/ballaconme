@@ -166,8 +166,12 @@ choreography, which starts counting down.
 - `request: StartRoundRequest`, every field optional:
   - `cameraIndex`: from `list_cameras`; the first camera (0) when left out;
   - `players`: how many players dance, 1 to 4 (`MAX_PLAYERS`), each in their own zone; 1 when left
-    out. Anything else is `invalidSettings` (a number that is not a whole number from 0 to 255 is
-    `invalidRequest`);
+    out, or as many as `bibs` when that is given. Anything else is `invalidSettings` (a number that is
+    not a whole number from 0 to 255 is `invalidRequest`);
+  - `bibs`: the bib colour of each player, from player 1: `"red"`, `"orange"`, `"yellow"`, `"green"`
+    or `"blue"` (`BIB_COLOURS`). The players are then told apart by bib colour, with a zone fallback;
+    by zone alone when left out. No colour, more than four, a colour given twice, or a number of
+    colours other than `players` is `invalidSettings`; an unknown colour is `invalidRequest`;
   - `trim: { startSecs?, endSecs? }`: the dance trim, applied to the detected dance segments;
   - `settings: { countdownSecs?, moveLengthSecs?, lagToleranceSecs? }`: countdown 0–10 s
     (default 3), move length 0.1–5 s (default 1), lag tolerance 0–2 s (default 0.5). There is no
@@ -176,12 +180,17 @@ choreography, which starts counting down.
     `mirroring` field is rejected (`invalidRequest`) like any unknown field.
 - Result `RoundStarted`: `danceSegments` (trim applied, never empty), `moves: { index, startSecs,
   endSecs }[]` (never empty, `index` from 0 in timeline order), `countdownSecs`, `players` (as
-  requested), and `camera: { width, height, framesPerSecond }`.
+  requested), `bibs` (the bib colours as requested, or `null` by zone), and
+  `camera: { width, height, framesPerSecond }`.
 - **Zones.** With several players, the players' view (the camera image mirrored, as the UI draws
   the skeletons) is split into `players` equal vertical columns: player 1 (index 0) dances in the
   leftmost, as the players see it, which is the right of the camera image. With one player the
   whole frame is the zone. The engine assigns at most one person to each player, frame by frame
   (see *Player slots by zone* in `architecture.md`); a player with nobody in their zone gets MISS.
+- **Bibs.** With `bibs`, a player is whoever wears their bib colour, wherever they stand; a player
+  whose bib is not recognised falls back to their zone (see *Player slots by bib colour* in
+  `architecture.md`). The engine samples the torso colours from the camera frames in memory: no
+  colour, pixel or image crosses the boundary, only the player each person was assigned to.
 - Events through `onEvent` (see *Round events*). They may arrive **before** the promise resolves;
   the client passes the handler with the call, so none is lost.
 - Rejects with `noChoreography` when nothing is prepared, `busy` while preparing or during another
@@ -238,8 +247,9 @@ Sent through the `onEvent` channel of `start_round`, in the order they happen.
   scorecard per player, in player order.
 - `Move`: `{ index, startSecs, endSecs }`, as in `RoundStarted.moves`.
 - `Person`: `{ player, keypoints }`. `player` is the index of the player the person was assigned
-  to (the person standing in that player's zone), or `null` for anyone else in view: at most one
-  person per player. The UI colours each player's skeleton with their colour. `keypoints` always holds **17** `{ x, y, confidence }` in
+  to (the person standing in that player's zone, or wearing their bib), or `null` for anyone else in
+  view: at most one person per player. The UI colours each player's skeleton with their colour, or
+  their bib colour. `keypoints` always holds **17** `{ x, y, confidence }` in
   COCO order (`LANDMARKS` in `contract.ts`). Coordinates are normalized image coordinates of the
   camera frame: both axes divided by the frame height, origin top-left, y down, so x runs from 0
   to `camera.width / camera.height`. They are **not mirrored**: the UI mirrors them to draw the

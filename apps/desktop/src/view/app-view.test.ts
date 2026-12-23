@@ -6,6 +6,7 @@ import type { Judgement, RoundEvent } from "../ipc/contract";
 import { roundEventSamples } from "../ipc/contract.fixtures";
 import { FakeEngine, samplePreparedChoreography } from "../ipc/fake-engine";
 import { JUDGEMENT_EMOJI, LEVEL_EMOJI, MISS_RUN_EMOJI } from "../feedback/emoji";
+import { BIB_COLORS } from "../overlay/skeleton";
 import { stringsFor, type Language } from "../i18n/strings";
 import { AppFlow, type VideoPort } from "../flow/app-flow";
 import type { ProgressSource } from "../playback/follow-playback";
@@ -128,6 +129,23 @@ async function toRound(players = 1): Promise<void> {
 function choosePlayers(players: number): void {
   const input = $(`input[name=players][value="${players}"]`) as HTMLInputElement;
   input.checked = true;
+  input.dispatchEvent(new Event("change"));
+}
+
+function chooseIdentification(mode: "zones" | "bibs"): void {
+  const input = $(`input[name=identification][value="${mode}"]`) as HTMLInputElement;
+  input.checked = true;
+  input.dispatchEvent(new Event("change"));
+}
+
+function bibSelects(): HTMLSelectElement[] {
+  return [...root.querySelectorAll<HTMLSelectElement>(".bib-select")];
+}
+
+function chooseBib(player: number, colour: string): void {
+  const select = bibSelects()[player]!;
+  select.value = colour;
+  select.dispatchEvent(new Event("change"));
 }
 
 function texts(selector: string): string[] {
@@ -206,7 +224,7 @@ describe("the ready screen", () => {
     const info = $(".video-info").textContent ?? "";
     expect(info).toContain("3:00");
     expect(info).toContain("0:04–1:32, 1:36–2:51");
-    const options = [...root.querySelectorAll("option")].map((option) => option.textContent);
+    const options = [...root.querySelectorAll("#camera option")].map((option) => option.textContent);
     expect(options).toEqual(["Integrated Camera", "USB Camera"]);
   });
 
@@ -256,6 +274,58 @@ describe("the ready screen", () => {
     click("button.secondary", it_.settings);
     const checked = root.querySelector<HTMLInputElement>("input[name=players]:checked");
     expect(checked?.value).toBe("2");
+  });
+
+  it("tells the players apart by column unless the teacher picks bibs", async () => {
+    await toReady();
+    expect(visibleText(".identification legend")).toBe(it_.identificationLegend);
+    const checked = root.querySelector<HTMLInputElement>("input[name=identification]:checked");
+    expect(checked?.value).toBe("zones");
+    const rows = [...root.querySelectorAll<HTMLElement>(".bib-choice")];
+    expect(rows).toHaveLength(4);
+    expect(rows.every((row) => row.hidden)).toBe(true);
+    expect($(".bibs-hint").hidden).toBe(true);
+  });
+
+  it("offers a bib colour for each player, all different, and starts with them", async () => {
+    await toReady();
+    choosePlayers(3);
+    chooseIdentification("bibs");
+    const rows = [...root.querySelectorAll<HTMLElement>(".bib-choice")];
+    expect(rows.map((row) => row.hidden)).toEqual([false, false, false, true]);
+    expect(visibleText(".bibs-hint")).toBe(it_.bibsHint);
+    expect(bibSelects().map((select) => select.value)).toEqual(["red", "blue", "yellow", "green"]);
+    expect([...bibSelects()[0]!.options].map((option) => option.textContent)).toEqual([
+      "Rossa",
+      "Arancione",
+      "Gialla",
+      "Verde",
+      "Blu",
+    ]);
+    // Giving player 3 the red bib gives player 1 the yellow one.
+    chooseBib(2, "red");
+    expect(bibSelects().map((select) => select.value)).toEqual(["yellow", "blue", "red", "green"]);
+    expect(rows[0]!.style.getPropertyValue("--bib-color")).toBe(BIB_COLORS.yellow);
+    click("button.primary", it_.start);
+    await settle();
+    expect(engine.calls.at(-1)).toEqual({
+      command: "start_round",
+      request: { cameraIndex: 0, players: 3, bibs: ["yellow", "blue", "red"] },
+    });
+  });
+
+  it("keeps the bib colours for the next round", async () => {
+    await toReady();
+    choosePlayers(2);
+    chooseIdentification("bibs");
+    chooseBib(1, "orange");
+    click("button.primary", it_.start);
+    await settle();
+    engine.emitRoundEvent(roundEventSamples.finished[0]!);
+    click("button.secondary", it_.settings);
+    const checked = root.querySelector<HTMLInputElement>("input[name=identification]:checked");
+    expect(checked?.value).toBe("bibs");
+    expect(bibSelects().map((select) => select.value)).toEqual(["red", "orange", "yellow", "green"]);
   });
 
   it("explains why a round cannot start, keeping what was typed", async () => {
@@ -511,6 +581,30 @@ describe("the round screen", () => {
     expect($(".zone-guides").hidden).toBe(false);
     engine.emitRoundEvent({ type: "countdownFinished" });
     expect($(".zone-guides").hidden).toBe(true);
+  });
+
+  it("colours each lane with the bib of its player", async () => {
+    await toReady();
+    choosePlayers(2);
+    chooseIdentification("bibs");
+    chooseBib(0, "green");
+    click("button.primary", it_.start);
+    await settle();
+    const lanes = [...root.querySelectorAll<HTMLElement>(".player-hud")];
+    expect(lanes.map((lane) => lane.style.getPropertyValue("--player-color"))).toEqual([
+      BIB_COLORS.green,
+      BIB_COLORS.blue,
+    ]);
+    const guides = [...root.querySelectorAll<HTMLElement>(".zone-guide")];
+    expect(guides.map((guide) => guide.style.getPropertyValue("--player-color"))).toEqual([
+      BIB_COLORS.green,
+      BIB_COLORS.blue,
+    ]);
+    engine.emitRoundEvent(roundEventSamples.finished[1]!);
+    const cards = [...root.querySelectorAll<HTMLElement>(".result-card")];
+    expect(cards.map((card) => card.style.getPropertyValue("--player-color")).sort()).toEqual(
+      [BIB_COLORS.green, BIB_COLORS.blue].sort(),
+    );
   });
 
   it("marks no zone and names nobody for a single player", async () => {

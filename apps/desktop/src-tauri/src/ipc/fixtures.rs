@@ -16,12 +16,12 @@ use serde::de::DeserializeOwned;
 use serde_json::{Map, Value, json};
 
 use super::{
-    COMMAND_NAMES, CameraFormatDto, CameraInfo, CandidateDto, CandidatePoseDto, DanceSegmentDto,
-    DanceTrimRequest, ErrorCode, IpcError, JudgementDto, KeypointDto, MirroringDto, MoveDto,
-    PersonDto, PlaybackReport, PreparationProgress, PrepareChoreographyRequest,
-    PreparedChoreography, ReferenceDancerSelected, ReferenceMirroringSelected, RoundEventDto,
-    RoundSettingsRequest, RoundStarted, ScorecardDto, SelectReferenceDancerRequest,
-    SelectReferenceMirroringRequest, StartRoundRequest,
+    BibColourDto, COMMAND_NAMES, CameraFormatDto, CameraInfo, CandidateDto, CandidatePoseDto,
+    DanceSegmentDto, DanceTrimRequest, ErrorCode, IpcError, JudgementDto, KeypointDto,
+    MirroringDto, MoveDto, PersonDto, PlaybackReport, PreparationProgress,
+    PrepareChoreographyRequest, PreparedChoreography, ReferenceDancerSelected,
+    ReferenceMirroringSelected, RoundEventDto, RoundSettingsRequest, RoundStarted, ScorecardDto,
+    SelectReferenceDancerRequest, SelectReferenceMirroringRequest, StartRoundRequest,
 };
 
 const UPDATE_VARIABLE: &str = "BALLACONME_UPDATE_IPC_FIXTURES";
@@ -146,6 +146,7 @@ fn start_round_requests() -> Vec<StartRoundRequest> {
         StartRoundRequest {
             camera_index: Some(1),
             players: Some(2),
+            bibs: None,
             trim: Some(DanceTrimRequest {
                 start_secs: Some(5.0),
                 end_secs: Some(120.0),
@@ -159,6 +160,7 @@ fn start_round_requests() -> Vec<StartRoundRequest> {
         StartRoundRequest {
             camera_index: None,
             players: None,
+            bibs: None,
             trim: Some(DanceTrimRequest {
                 start_secs: None,
                 end_secs: Some(90.0),
@@ -167,6 +169,19 @@ fn start_round_requests() -> Vec<StartRoundRequest> {
                 countdown_secs: Some(0.0),
                 ..RoundSettingsRequest::default()
             }),
+        },
+        StartRoundRequest {
+            players: Some(3),
+            bibs: Some(vec![
+                BibColourDto::Red,
+                BibColourDto::Blue,
+                BibColourDto::Yellow,
+            ]),
+            ..StartRoundRequest::default()
+        },
+        StartRoundRequest {
+            bibs: Some(vec![BibColourDto::Green, BibColourDto::Orange]),
+            ..StartRoundRequest::default()
         },
     ]
 }
@@ -307,6 +322,7 @@ fn rounds_started() -> Vec<RoundStarted> {
         ],
         countdown_secs: 3.0,
         players: 1,
+        bibs: None,
         camera: CameraFormatDto {
             width: 1280,
             height: 720,
@@ -317,7 +333,12 @@ fn rounds_started() -> Vec<RoundStarted> {
         players: 2,
         ..one_player.clone()
     };
-    vec![one_player, two_players]
+    let two_bibs = RoundStarted {
+        players: 2,
+        bibs: Some(vec![BibColourDto::Red, BibColourDto::Blue]),
+        ..one_player.clone()
+    };
+    vec![one_player, two_players, two_bibs]
 }
 
 fn preparation_progress() -> Vec<PreparationProgress> {
@@ -516,6 +537,13 @@ fn command_samples() -> Value {
     Value::Object(commands)
 }
 
+fn every_bib_colour() -> Vec<BibColourDto> {
+    session::BibColour::ALL
+        .into_iter()
+        .map(Into::into)
+        .collect()
+}
+
 fn unit_samples<T: Serialize>(values: &[T]) -> Value {
     let map: BTreeMap<String, Value> = values
         .iter()
@@ -578,6 +606,11 @@ fn fixtures_source() -> String {
             "UnitSamples<Mirroring>",
             unit_samples(&[MirroringDto::AsIs, MirroringDto::Mirrored]),
         ),
+        (
+            "bibColourSamples",
+            "UnitSamples<BibColour>",
+            unit_samples(&every_bib_colour()),
+        ),
         ("errorSamples", "ErrorSamples", error_samples_by_code()),
     ];
     let mut source = String::from(
@@ -585,7 +618,7 @@ fn fixtures_source() -> String {
          // the Rust DTOs. Do not edit: run `cargo test -p desktop` with\n\
          // BALLACONME_UPDATE_IPC_FIXTURES=1 to regenerate it. `npm run typecheck` checks every\n\
          // sample against the types of contract.ts.\n\n\
-         import type {\n  CommandSamples,\n  ErrorSamples,\n  Judgement,\n  Mirroring,\n  \
+         import type {\n  BibColour,\n  CommandSamples,\n  ErrorSamples,\n  Judgement,\n  Mirroring,\n  \
          PlaybackReport,\n  PreparationProgress,\n  RoundEvent,\n  SamplesByType,\n  \
          UnitSamples,\n} from \"./contract\";\n",
     );
@@ -726,6 +759,11 @@ fn there_is_a_sample_of_every_variant() {
         ),
         every_mirroring
     );
+    let bib_colours: BTreeSet<String> = every_bib_colour()
+        .into_iter()
+        .map(|colour| to_json(colour).as_str().unwrap().to_owned())
+        .collect();
+    assert_eq!(bib_colours, variant_names::<BibColourDto>(unknown_unit()));
     let codes: BTreeSet<String> = error_samples()
         .iter()
         .map(|error| to_json(error.code).as_str().unwrap().to_owned())
