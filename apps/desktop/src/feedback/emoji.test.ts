@@ -1,8 +1,14 @@
 import { describe, expect, it } from "vitest";
 
 import type { Judgement } from "../ipc/contract";
+import { FUN_TITLES } from "../round/fun-title";
 import {
   DEFAULT_FEEDBACK_OPTIONS,
+  FUN_TITLE_EMOJI,
+  PLACE_MEDALS,
+  WINNER_EMOJI,
+  judgementSize,
+  placeMedal,
   FRESH_FEEDBACK_MEMORY,
   JUDGEMENT_EMOJI,
   JUDGEMENT_LEVELS,
@@ -145,5 +151,44 @@ describe("judgementFeedback", () => {
         memory = result.memory;
       }
     }
+  });
+});
+
+describe("judgementSize", () => {
+  it("is large with one or two players", () => {
+    expect(judgementSize(1)).toBe("large");
+    expect(judgementSize(2)).toBe("large");
+  });
+
+  it("gets smaller as the lanes get narrower", () => {
+    expect(judgementSize(3)).toBe("medium");
+    expect(judgementSize(4)).toBe("small");
+  });
+
+  it("stays large for no player or a count that is not a number, and small beyond four", () => {
+    expect(judgementSize(0)).toBe("large");
+    expect(judgementSize(Number.NaN)).toBe("large");
+    expect(judgementSize(7)).toBe("small");
+  });
+});
+
+describe("the results' emoji", () => {
+  it("gives the first three places a medal, and the others none", () => {
+    expect([1, 2, 3].map(placeMedal)).toEqual([...PLACE_MEDALS]);
+    expect(placeMedal(4)).toBeUndefined();
+  });
+
+  it("gives no medal to a place that is not one", () => {
+    expect(placeMedal(0)).toBeUndefined();
+    expect(placeMedal(-1)).toBeUndefined();
+    expect(placeMedal(1.5)).toBeUndefined();
+  });
+
+  it("has an emoji for the winner and for every fun title", () => {
+    expect(WINNER_EMOJI).toMatch(/\S/);
+    for (const title of FUN_TITLES) {
+      expect(FUN_TITLE_EMOJI[title], title).toMatch(/\S/);
+    }
+    expect(Object.keys(FUN_TITLE_EMOJI).sort()).toEqual([...FUN_TITLES].sort());
   });
 });

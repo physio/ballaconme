@@ -6,6 +6,7 @@
  */
 
 import type { Judgement } from "../ipc/contract";
+import type { FunTitle } from "../round/fun-title";
 
 /** The emoji a judgement may be shown with, by level. Each list needs at least one emoji. */
 export const JUDGEMENT_EMOJI: Readonly<Record<Judgement, readonly string[]>> = {
@@ -117,3 +118,40 @@ export function judgementFeedback(
     memory: { lastEmoji: emoji, missRun: missRunCompleted ? 0 : missRun },
   };
 }
+
+/**
+ * How big the judgement emoji are, by the number of players: large with one or two players,
+ * smaller with three and smaller still with four, so that each fits its lane and leaves the
+ * dancer in view.
+ */
+export type JudgementSize = "large" | "medium" | "small";
+
+/** The judgement emoji size for a round of `players` players. */
+export function judgementSize(players: number): JudgementSize {
+  if (!Number.isFinite(players) || players <= 2) {
+    return "large";
+  }
+  return players === 3 ? "medium" : "small";
+}
+
+/** Shown with the winner, or the players who share the win. */
+export const WINNER_EMOJI = "🏆";
+
+/** The medals of the first three places in the ranking. */
+export const PLACE_MEDALS: readonly string[] = ["🥇", "🥈", "🥉"];
+
+/** The medal of `place`, from 1, or `undefined` from the fourth place on. */
+export function placeMedal(place: number): string | undefined {
+  return Number.isInteger(place) && place >= 1 ? PLACE_MEDALS[place - 1] : undefined;
+}
+
+/** The emoji shown with each fun title. */
+export const FUN_TITLE_EMOJI: Readonly<Record<FunTitle, string>> = {
+  flawless: "💎",
+  onFire: "🔥",
+  rhythmStar: "🌟",
+  smoothMover: "😎",
+  stepByStep: "👣",
+  fullOfEnergy: "⚡",
+  warmedUp: "🙌",
+};

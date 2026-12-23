@@ -715,3 +715,81 @@ describe("after the results", () => {
     expect(screen("ready")).toBeDefined();
   });
 });
+
+describe("player names", () => {
+  const named = { ...DEFAULT_ROUND_CHOICE, players: 3, names: ["  Anna ", "", "Leo 🦁", "Sara"] };
+
+  it("carries the names of the players who dance to the round and the results", async () => {
+    await prepared();
+    await flow.startRound(named);
+    expect(screen("round").names).toEqual(["Anna", null, "Leo 🦁"]);
+    engine.emitRoundEvent(roundEventSamples.finished[1]!);
+    expect(screen("results").names).toEqual(["Anna", null, "Leo 🦁"]);
+  });
+
+  it("never sends the names to the engine", async () => {
+    await prepared();
+    await flow.startRound(named);
+    expect(engine.calls.at(-1)).toEqual({ command: "start_round", request: { players: 3 } });
+    expect(JSON.stringify(engine.calls)).not.toContain("Anna");
+  });
+
+  it("gives nobody a name when nothing was typed", async () => {
+    await inRound();
+    expect(screen("round").names).toEqual([null]);
+  });
+
+  it("refuses a name that is too long, without asking the engine, keeping what was typed", async () => {
+    await prepared();
+    const tooLong = { ...named, names: ["Anna", "x".repeat(21), "", ""] };
+    await flow.startRound(tooLong);
+    const ready = screen("ready");
+    expect(ready.error).toBe("nameTooLong");
+    expect(ready.setup.choice.names).toEqual(tooLong.names);
+    expect(engine.calls.some((call) => call.command === "start_round")).toBe(false);
+  });
+
+  it("explains unreadable times before names", async () => {
+    await prepared();
+    await flow.startRound({ ...named, names: ["x".repeat(21)], trimStart: "soon" });
+    expect(screen("ready").error).toBe("trimText");
+  });
+
+  it("keeps the names for the next round and after changing players", async () => {
+    await prepared();
+    await flow.startRound(named);
+    engine.emitRoundEvent(roundEventSamples.finished[1]!);
+    await flow.playAgain();
+    expect(screen("round").names).toEqual(["Anna", null, "Leo 🦁"]);
+    engine.emitRoundEvent(roundEventSamples.finished[1]!);
+    flow.openSettings();
+    expect(screen("ready").setup.choice.names).toEqual(named.names);
+  });
+
+  it("starts the next video with the same players, names and camera, but no dance trim", async () => {
+    await prepared();
+    await flow.startRound({ ...named, cameraIndex: 1, identification: "bibs", trimEnd: "1:00" });
+    engine.emitRoundEvent(roundEventSamples.finished[1]!);
+    await flow.newVideo();
+    await prepared();
+    const { choice } = screen("ready").setup;
+    expect(choice.names).toEqual(named.names);
+    expect(choice.players).toBe(3);
+    expect(choice.identification).toBe("bibs");
+    expect(choice.cameraIndex).toBe(1);
+    expect(choice.trimEnd).toBe("");
+  });
+
+  it("starts the first video with nobody named", async () => {
+    await prepared();
+    expect(screen("ready").setup.choice).toEqual({ ...DEFAULT_ROUND_CHOICE, cameraIndex: 0 });
+  });
+
+  it("forgets the names of a round that could not start for the next video", async () => {
+    await prepared();
+    await flow.startRound({ ...named, names: ["x".repeat(21), "", "", ""] });
+    await flow.newVideo();
+    await prepared();
+    expect(screen("ready").setup.choice.names).toEqual(DEFAULT_ROUND_CHOICE.names);
+  });
+});

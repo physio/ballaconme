@@ -32,7 +32,8 @@ The decision behind it is [ADR 0003](adr/0003-desktop-shell-and-ipc.md); the ter
 - **Errors**: every command rejects with `{ "code": ErrorCode, "message": string }`. The UI
   chooses what to show from the code; the message is an English explanation for logs.
 - **Privacy:** only keypoints, judgements and scores cross the boundary. No command or event
-  carries a camera image, and none ever will.
+  carries a camera image, and none ever will. Player names do not cross it either: the engine
+  knows players by number, and only the UI, in memory, knows their names.
 
 ## Lifecycle
 

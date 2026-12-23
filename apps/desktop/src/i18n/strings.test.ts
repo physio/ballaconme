@@ -1,6 +1,8 @@
 import { describe, expect, it } from "vitest";
 
 import { BIB_COLOURS, ERROR_CODES } from "../ipc/contract";
+import { JUDGEMENT_LEVELS } from "../feedback/emoji";
+import { FUN_TITLES } from "../round/fun-title";
 import {
   DEFAULT_LANGUAGE,
   LANGUAGES,
@@ -123,5 +125,48 @@ describe("isLanguage and otherLanguage", () => {
   it("switches between the two languages", () => {
     expect(otherLanguage("it")).toBe("en");
     expect(otherLanguage("en")).toBe("it");
+  });
+});
+
+describe("player names and results", () => {
+  it("labels each player's name and bib field in both languages", () => {
+    expect(stringsFor("it").playerNameLabel(3)).toBe("Nome del giocatore 3");
+    expect(stringsFor("en").playerNameLabel(3)).toBe("Name of player 3");
+    expect(stringsFor("it").bibLabel(2)).toBe("Pettorina del giocatore 2");
+    expect(stringsFor("en").bibLabel(2)).toBe("Bib of player 2");
+  });
+
+  it("tells the teacher that names stay on this computer", () => {
+    expect(stringsFor("it").playerNamesHint).toContain("solo su questo computer");
+    expect(stringsFor("en").playerNamesHint).toContain("this computer only");
+  });
+
+  it("says how long a name may be", () => {
+    expect(stringsFor("it").errors.nameTooLong).toContain("20");
+    expect(stringsFor("en").errors.nameTooLong).toContain("20");
+  });
+
+  it("announces the winner", () => {
+    expect(stringsFor("it").winner("Anna")).toBe("Vince Anna!");
+    expect(stringsFor("en").winner("Anna")).toBe("Anna wins!");
+  });
+
+  it("announces a tie with every name, as a list of the language", () => {
+    expect(stringsFor("it").tie(["Anna", "Luca"])).toBe("Pari merito: Anna e Luca!");
+    expect(stringsFor("it").tie(["Anna", "Luca", "Sara"])).toBe("Pari merito: Anna, Luca e Sara!");
+    expect(stringsFor("en").tie(["Anna", "Luca", "Sara"])).toBe("A tie: Anna, Luca and Sara!");
+  });
+
+  it("names every judgement level and fun title in every language", () => {
+    for (const language of LANGUAGES) {
+      const strings = stringsFor(language);
+      for (const level of JUDGEMENT_LEVELS) {
+        expect(strings.levels[level], `${language}: ${level}`).toMatch(/\S/);
+      }
+      for (const title of FUN_TITLES) {
+        expect(strings.funTitles[title], `${language}: ${title}`).toMatch(/\S/);
+      }
+      expect(new Set(FUN_TITLES.map((title) => strings.funTitles[title])).size).toBe(FUN_TITLES.length);
+    }
   });
 });
