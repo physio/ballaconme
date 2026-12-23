@@ -31,7 +31,8 @@ export interface DemoTimers {
   clearInterval(handle: unknown): void;
 }
 
-const browserTimers: DemoTimers = {
+/** The browser's own timers. */
+export const BROWSER_TIMERS: DemoTimers = {
   setInterval: (callback, ms) => globalThis.setInterval(callback, ms),
   clearInterval: (handle) => globalThis.clearInterval(handle as ReturnType<typeof setInterval>),
 };
@@ -102,7 +103,7 @@ export class DemoEngine implements Engine {
 
   constructor(
     private readonly random: Random = Math.random,
-    private readonly timers: DemoTimers = browserTimers,
+    private readonly timers: DemoTimers = BROWSER_TIMERS,
   ) {}
 
   prepareChoreography(

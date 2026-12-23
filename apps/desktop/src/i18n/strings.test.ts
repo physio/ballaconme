@@ -43,6 +43,8 @@ describe("stringsFor", () => {
     expect(stringsFor("en").downloadedOf("1 MB", "2 MB")).toBe("1 MB of 2 MB");
     expect(stringsFor("it").candidate(3)).toBe("Persona 3");
     expect(stringsFor("en").candidateScreenTime("2:30")).toBe("On screen for 2:30");
+    expect(stringsFor("it").playbackPosition("1:05", "3:00")).toBe("1:05 di 3:00");
+    expect(stringsFor("en").playbackPosition("1:05", "3:00")).toBe("1:05 of 3:00");
   });
 });
 

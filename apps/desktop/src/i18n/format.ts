@@ -16,6 +16,17 @@ export function formatClock(secs: number): string {
     : `${minutes}:${seconds}`;
 }
 
+/**
+ * A time still to go as `−m:ss`, rounded up to the second, so that it reaches `−0:00` only at
+ * the end and adds up with `formatClock` of the time gone. Negative or non-finite times show as
+ * `−0:00`.
+ */
+export function formatRemainingClock(secs: number): string {
+  // A millisecond of slack keeps rounding noise (2.0000001 s) from adding a second.
+  const rounded = Number.isFinite(secs) && secs > 0 ? Math.ceil(secs - 0.001) : 0;
+  return `−${formatClock(rounded)}`;
+}
+
 /** Dance segments as `0:04–1:32, 1:36–2:51`. */
 export function formatSegments(segments: readonly DanceSegment[]): string {
   return segments

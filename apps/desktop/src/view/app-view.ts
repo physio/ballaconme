@@ -7,6 +7,7 @@ import type { AppFlow, Screen } from "../flow/app-flow";
 import { otherLanguage, stringsFor, type Language, type Strings } from "../i18n/strings";
 import { el } from "./dom";
 import type { Repeat } from "./candidate-picker";
+import type { ProgressSource } from "../playback/follow-playback";
 import { RoundView, type FrameScheduler } from "./round-view";
 import { HomeView, PreparingView, ReadyView, ResultsView } from "./setup-views";
 
@@ -16,6 +17,8 @@ interface ShownScreen {
   readonly root: HTMLElement;
   update(screen: Screen): void;
   focus?(): void;
+  /** Lets go of what the screen holds on to outside its elements. */
+  dispose?(): void;
 }
 
 /** What the view is made of. */
@@ -23,6 +26,8 @@ export interface AppViewOptions {
   readonly root: HTMLElement;
   readonly flow: AppFlow;
   readonly video: HTMLVideoElement;
+  /** What the round screen's progress bar follows: `video` unless told otherwise. */
+  readonly playback?: ProgressSource;
   readonly language: Language;
   /** Called when the teacher switches language, to remember it. */
   readonly onLanguageChange?: (language: Language) => void;
@@ -39,6 +44,7 @@ export class AppView {
   private readonly onLanguageChange: (language: Language) => void;
   private readonly scheduleFrame: FrameScheduler;
   private readonly repeat: Repeat | undefined;
+  private readonly playback: ProgressSource;
   private strings: Strings;
   private shown: ShownScreen | undefined;
 
@@ -50,6 +56,7 @@ export class AppView {
     this.scheduleFrame =
       options.scheduleFrame ?? ((draw) => void window.requestAnimationFrame(() => draw()));
     this.repeat = options.repeat;
+    this.playback = options.playback ?? options.video;
     options.video.classList.add("stage-video");
     this.root.replaceChildren(options.video, this.layer);
     document.documentElement.lang = this.strings.language;
@@ -66,6 +73,7 @@ export class AppView {
   setLanguage(language: Language): void {
     this.strings = stringsFor(language);
     document.documentElement.lang = language;
+    this.shown?.dispose?.();
     this.shown = undefined;
     this.render(this.flow.screen);
     this.onLanguageChange(language);
@@ -77,6 +85,7 @@ export class AppView {
       this.shown.update(screen);
       return;
     }
+    this.shown?.dispose?.();
     this.shown = this.create(screen);
     this.layer.replaceChildren(this.shown.root);
     this.shown.focus?.();
@@ -132,12 +141,14 @@ export class AppView {
           strings,
           { stop: () => void flow.stopRound(), tapToPlay: () => flow.tapToPlay() },
           this.scheduleFrame,
+          this.playback,
         );
         view.update(screen);
         return {
           name: screen.name,
           root: view.root,
           update: (next) => next.name === "round" && view.update(next),
+          dispose: () => view.dispose(),
         };
       }
       case "results": {
