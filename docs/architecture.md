@@ -41,6 +41,7 @@ crates/
     session/         application layer (round lifecycle, ports)
   adapters/          infrastructure
     media/           yt-dlp, ffmpeg, camera, ONNX Runtime pose estimator
+    storage/         choreography store (versioned JSON files)
 apps/
   desktop/           Tauri app (Rust side + TypeScript UI), planned
 docs/
@@ -51,6 +52,24 @@ Internal dependencies are declared only once they are used.
 
 The purity of `crates/core` is enforced by Clippy (`crates/core/clippy.toml`). Using file, network, process
 or clock APIs there fails CI. Time is always passed in, never read.
+
+## Choreography extraction and storage
+
+- `ChoreographyExtractor` (application service in `choreography`) probes the reference video, decodes it at the
+  sampling rate (10 fps by default), runs the pose estimator on each frame and lets a reference dancer selector
+  pick one pose per frame. A frame without the reference dancer becomes a gap. It reports extraction progress
+  and stops at the first failure or when cancelled.
+- 10 fps gives 5 to 10 pose samples per move (0.5–1 s) and a 100 ms grid, finer than the lag tolerance, while a
+  3-minute video costs about 1 800 pose estimations (roughly 1–2 minutes on a CPU-only laptop, see ADR 0002)
+  instead of three times as many at the native frame rate.
+- `obtain_choreography` (use case) returns the stored choreography of a video source id when there is one with
+  the same sampling rate, and otherwise extracts and stores it. Store failures never prevent playing: they are
+  reported next to the choreography.
+- The `storage` adapter crate writes one JSON file per video source id. It is separate from `media`, which wraps
+  external tools and devices, because it only needs the file system and serde, and keeps serde out of the core
+  crates: the JSON shape lives in DTOs in the adapter. The file carries a `format_version`; a file with an
+  unknown version or that breaks the choreography's invariants is rejected with a clear error, and the use case
+  then extracts the choreography again and replaces the file. Files hold pose data only.
 
 ## Pose comparison (first approach)
 

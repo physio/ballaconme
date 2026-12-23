@@ -3,17 +3,34 @@
 //! Turns a reference video into a choreography: reference videos, reference
 //! dancers, choreographies, dance segments and moves. See `docs/domain.md`.
 //!
-//! This crate is pure. Downloading and decoding videos and estimating poses are
-//! reached through ports implemented in `crates/adapters`.
+//! This crate is pure. Downloading and decoding videos, estimating poses and
+//! storing choreographies are reached through ports implemented in
+//! `crates/adapters`.
 
 mod cancellation;
+mod choreography;
+mod choreography_store;
+mod extraction;
 mod frame_decoder;
+mod reference_dancer;
+#[cfg(test)]
+mod test_support;
 mod timeline;
 mod video_source;
+mod video_source_id;
 mod video_url;
 
 pub use cancellation::Cancellation;
+pub use choreography::{Choreography, ChoreographyError, PoseSample};
+pub use choreography_store::{
+    ChoreographyStore, ChoreographyStoreError, ObtainedChoreography, obtain_choreography,
+};
+pub use extraction::{
+    ChoreographyExtractor, DEFAULT_SAMPLING_FPS, ExtractionError, ExtractionProgress,
+};
 pub use frame_decoder::{DecodedFrame, FrameDecoder, FrameDecoderError, VideoInfo};
+pub use reference_dancer::{MostProminentPerson, ReferenceDancerSelector};
 pub use timeline::{FrameRate, TimelineError, Timestamp};
 pub use video_source::{DownloadProgress, VideoSource, VideoSourceError};
+pub use video_source_id::VideoSourceId;
 pub use video_url::{VideoUrl, VideoUrlError};

@@ -31,8 +31,16 @@ Code, issues and discussions use these terms. Add a term here before using it in
 | **Frame rate** | How many frames per second a video has (its native frame rate), or how often frames are sampled from it (the sampling rate). Always finite and positive. |
 | **Video info** | What is known about a reference video before decoding it: its duration and its native frame rate. |
 | **Frame decoder** | What reads a local copy of a reference video and streams its frames at a sampling rate, in strictly increasing timestamp order. The consumer may stop it early. |
+| **Video source id** | A stable key that identifies a reference video by where it comes from, whichever way its address was written. Two addresses of the same YouTube video (watch page, short link, Shorts, embed, with or without a start time) give the same id. Any other address gives an id made of the address itself, without its fragment and with the scheme and host in lower case. |
 | **Reference dancer** | The person in the reference video whom the players copy. The teacher chooses one when several people appear. |
-| **Choreography** | The time-ordered sequence of poses of a reference dancer, with timestamps on the video timeline. It is the persisted result of processing a reference video. |
+| **Reference dancer selector** | How the reference dancer is picked out of the people found in each sampled frame. It may remember earlier frames, to follow the same person. Until the teacher can choose, the **most prominent person** is picked. |
+| **Most prominent person** | Among the people found in a frame, the one whose reliable keypoints span the largest box, by area. A person whose reliable keypoints span no area (fewer than two, or all on one line) is never picked. Ties go to the first person the pose estimator reported. |
+| **Pose sample** | One sampled timestamp of a choreography, with the reference dancer's pose at that instant, or a **gap** when the reference dancer was not found in that frame. |
+| **Gap** | A pose sample without a pose: the frame was sampled, but the reference dancer was not found in it. A gap is recorded, never guessed or filled in, so that "not visible here" differs from "not sampled". |
+| **Choreography** | The time-ordered sequence of pose samples of a reference dancer, taken at a sampling rate, with timestamps on the video timeline. It holds at least one pose. It is the persisted result of processing a reference video. |
+| **Choreography extraction** | Processing a reference video into a choreography: decoding its frames at the sampling rate, estimating the poses in each frame and picking the reference dancer. It can be cancelled. |
+| **Extraction progress** | How far along the video timeline choreography extraction has got: the timestamp of the last processed frame, out of the video duration. |
+| **Choreography store** | Where choreographies are kept between runs, keyed by video source id, so that a reference video is processed only once. An entry made with another sampling rate, damaged, or written by another version of the app is processed again and replaced. |
 | **Dance segment** | A time interval of the choreography in which the reference dancer is visible and dancing. Intros, outros, title cards and pauses fall outside dance segments and are never scored. |
 | **Move** | A short scoring unit inside a dance segment, about one beat or 0.5–1 s long. Each move is judged once per player. |
 | **Player** | A student taking part in a round. |
@@ -66,21 +74,26 @@ Code, issues and discussions use these terms. Add a term here before using it in
 │ media (infrastructure adapters)                         │
 │ VideoSource (yt-dlp), FrameDecoder (ffmpeg),            │
 │ Camera, PoseEstimator (ONNX Runtime, YOLOX + RTMPose)   │
+├─────────────────────────────────────────────────────────┤
+│ storage (infrastructure adapters)                       │
+│ ChoreographyStore (versioned JSON files)                │
 └─────────────────────────────────────────────────────────┘
 ```
 
 - **body** is a shared kernel: small, stable and pure. Changing it affects every context. It also holds frames and the `PoseEstimator` port, because reference videos (choreography) and the live camera (session) both need them.
-- **choreography** turns a reference video into a choreography. It defines the `VideoSource` and `FrameDecoder` ports and uses the `PoseEstimator` port of the shared kernel.
+- **choreography** turns a reference video into a choreography. It defines the `VideoSource`, `FrameDecoder` and `ChoreographyStore` ports and uses the `PoseEstimator` port of the shared kernel.
 - **scoring** is pure domain logic. It knows nothing about cameras or videos.
 - **session** coordinates a round: it feeds live poses and the playback time into scoring and emits events to the UI.
 - **media** holds the adapters that implement the ports. Only this layer talks to ONNX Runtime, ffmpeg, yt-dlp and the camera.
+- **storage** holds the adapter of the choreography store. Only this layer reads and writes choreography files.
 
 ## Invariants (initial list)
 
 - Keypoint coordinates are finite, and confidence lies in [0, 1].
 - A pose has exactly one keypoint per landmark.
 - Angles are finite and lie in (−180°, 180°].
-- A choreography's timestamps strictly increase.
+- A choreography's timestamps strictly increase and lie within the video duration.
+- A choreography holds at least one pose.
 - Dance segments do not overlap and lie inside the video duration.
 - A move belongs to exactly one dance segment.
 - A player is judged at most once per move.
