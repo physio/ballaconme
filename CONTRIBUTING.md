@@ -43,6 +43,11 @@ a preparation and a round with random judgements and a waving skeleton, so that 
 tried without the engine, a camera or a video. The judgement emoji and the miss run length are
 in `src/feedback/emoji.ts`; every UI text, in Italian and English, is in `src/i18n/strings.ts`.
 
+`npm run tauri dev` builds the engine in the dev profile, which optimizes the dependencies and the
+per-frame crates (`media`, `body`) so that the live poses keep up with the players; the first
+build takes a few minutes longer. During a round, **F3** shows the capture-to-pose latency in a
+corner of the skeleton panel.
+
 After changing the IPC DTOs in Rust, regenerate the fixtures with
 `BALLACONME_UPDATE_IPC_FIXTURES=1 cargo test -p desktop`, then follow [docs/ipc.md](docs/ipc.md).
 

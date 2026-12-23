@@ -149,19 +149,36 @@ fn three_move_round() -> Round {
 }
 
 /// The player strikes `pose` every 100 ms from `from_ms` to `to_ms` included, each pose
-/// reported just before the playback time it was seen at.
+/// reported with its camera frame just before the playback time it was seen at.
 fn dance(round: &mut Round, from_ms: u64, to_ms: u64, pose: &Pose) -> Vec<RoundEvent> {
     (from_ms..=to_ms)
         .step_by(100)
         .flat_map(|millis| {
             round.add_player_pose(Player::FIRST, PlayerPose::new(at(millis), pose.clone()));
-            round.playback_at(at(millis))
+            frame_then_playback(round, millis)
         })
         .collect()
 }
 
-/// The playback runs from `from_ms` to `to_ms` included, every 100 ms, without any pose.
+/// The playback runs from `from_ms` to `to_ms` included, every 100 ms, filming nobody.
 fn play(round: &mut Round, from_ms: u64, to_ms: u64) -> Vec<RoundEvent> {
+    (from_ms..=to_ms)
+        .step_by(100)
+        .flat_map(|millis| frame_then_playback(round, millis))
+        .collect()
+}
+
+/// A camera frame captured at `millis` comes out of the live pose pipeline, then the playback
+/// reaches `millis`.
+fn frame_then_playback(round: &mut Round, millis: u64) -> Vec<RoundEvent> {
+    let mut events = round.advance_pose_watermark(at(millis));
+    events.extend(round.playback_at(at(millis)));
+    events
+}
+
+/// The playback runs from `from_ms` to `to_ms` included, every 100 ms, while no camera frame
+/// comes out of the live pose pipeline: the camera stalled.
+fn play_without_frames(round: &mut Round, from_ms: u64, to_ms: u64) -> Vec<RoundEvent> {
     (from_ms..=to_ms)
         .step_by(100)
         .flat_map(|millis| round.playback_at(at(millis)))
@@ -424,6 +441,7 @@ fn ignores_playback_and_poses_during_the_countdown() {
     let mut round = round_in(RoundPhase::Countdown);
     round.add_player_pose(Player::FIRST, PlayerPose::new(at(2_000), arms_up()));
     assert_eq!(round.playback_at(at(9_000)), []);
+    assert_eq!(round.advance_pose_watermark(at(9_000)), []);
     assert_eq!(round.buffered_pose_count(), 0);
     assert_eq!(round.phase(), RoundPhase::Countdown);
 }
@@ -466,7 +484,7 @@ fn emits_round_finished_after_the_last_move() {
     assert_eq!(judgements(&before), [Judgement::Perfect; 2]);
     assert_eq!(finished_count(&before), 0);
     let last = round.moves()[2];
-    let after = round.playback_at(at(5_600));
+    let after = play(&mut round, 5_600, 5_600);
     let expected_card = card_of(&round);
     assert_eq!(
         after,
@@ -498,9 +516,137 @@ fn judges_a_move_only_once_the_playback_passes_its_lag_window() {
     // The first move, [2 s, 3 s), is judgeable from 3.5 s with the default lag tolerance.
     assert_eq!(dance(&mut round, 0, 3_500, &arms_up()), []);
     assert_eq!(
-        judgements(&round.playback_at(at(3_501))),
+        judgements(&play(&mut round, 3_501, 3_501)),
         [Judgement::Perfect]
     );
+}
+
+// The judging delay.
+
+#[test]
+fn waits_for_the_poses_still_in_the_pipeline_before_judging() {
+    let mut round = three_move_round();
+    // The pipeline is 300 ms late: the frames captured up to 3.3 s have come out of it, while
+    // the playback reached 3.6 s, past the first move's lag-tolerance window.
+    for millis in (0..=3_300).step_by(100) {
+        round.add_player_pose(Player::FIRST, PlayerPose::new(at(millis), arms_up()));
+        assert_eq!(round.advance_pose_watermark(at(millis)), []);
+    }
+    assert_eq!(play_without_frames(&mut round, 0, 3_600), []);
+    // The late poses captured inside the window still come, and count.
+    for millis in [3_400, 3_500] {
+        round.add_player_pose(Player::FIRST, PlayerPose::new(at(millis), arms_up()));
+        assert_eq!(round.advance_pose_watermark(at(millis)), []);
+    }
+    // The first frame captured after the window judges the move at once.
+    let events = round.advance_pose_watermark(at(3_600));
+    assert_eq!(judgements(&events), [Judgement::Perfect]);
+    assert_eq!(judged_moves(&events), [round.moves()[0]]);
+}
+
+#[test]
+fn counts_a_late_pose_that_alone_makes_the_move() {
+    // A single reference pose, at 2 s, inside the move [2 s, 3 s).
+    let choreography = choreography_of(|millis| (millis == 2_000).then(arms_up));
+    let mut round = playing_round(choreography, &[(2_000, 3_000)]);
+    play(&mut round, 0, 2_300);
+    play_without_frames(&mut round, 2_400, 3_900);
+    // The only pose in the window of the reference pose, captured at 2.4 s, arrives last.
+    round.add_player_pose(Player::FIRST, PlayerPose::new(at(2_400), arms_up()));
+    let events = round.advance_pose_watermark(at(3_600));
+    assert_eq!(judgements(&events), [Judgement::Perfect]);
+    assert_eq!(finished_count(&events), 1);
+}
+
+#[test]
+fn judges_after_the_maximum_judging_delay_when_the_camera_stalls() {
+    let mut round = three_move_round();
+    // Frames stop coming at 2.5 s. The first move is judgeable from 3.5 s; without frames, it
+    // waits for the maximum judging delay of playback, up to 4.5 s.
+    dance(&mut round, 0, 2_500, &arms_up());
+    assert_eq!(play_without_frames(&mut round, 2_600, 4_500), []);
+    let events = play_without_frames(&mut round, 4_501, 4_501);
+    // Judged from the poses that came: half of the move.
+    assert_eq!(judgements(&events), [Judgement::Ok]);
+    assert_eq!(judged_moves(&events), [round.moves()[0]]);
+}
+
+#[test]
+fn judges_at_the_latest_after_the_maximum_delay_however_late_the_pipeline() {
+    let mut round = three_move_round();
+    // The pipeline is 1.5 s late, longer than the maximum judging delay.
+    let mut judged_at = Vec::new();
+    for millis in (0..=7_000).step_by(100) {
+        let captured = millis - millis.min(1_500);
+        round.add_player_pose(Player::FIRST, PlayerPose::new(at(captured), arms_up()));
+        let mut events = round.advance_pose_watermark(at(captured));
+        events.extend(round.playback_at(at(millis)));
+        judged_at.extend(judged_moves(&events).iter().map(|_| millis));
+    }
+    // Each move is judged 1 s of playback after its lag-tolerance window: 4.6, 5.6, 6.6 s.
+    assert_eq!(judged_at, [4_600, 5_600, 6_600]);
+}
+
+#[test]
+fn never_judges_on_the_watermark_before_the_playback_passes_the_window() {
+    let mut round = three_move_round();
+    play(&mut round, 0, 3_000);
+    // A frame stamped past the window, while the video is still reported at 3 s: the video
+    // may have stalled behind the playback clock.
+    assert_eq!(round.advance_pose_watermark(at(3_600)), []);
+    assert_eq!(judgements(&round.playback_at(at(3_501))), [Judgement::Miss]);
+}
+
+#[test]
+fn never_moves_the_watermark_back() {
+    let mut round = three_move_round();
+    play_without_frames(&mut round, 0, 3_600);
+    assert_eq!(round.advance_pose_watermark(at(3_400)), []);
+    // An earlier watermark changes nothing; a later one judges.
+    assert_eq!(round.advance_pose_watermark(at(3_000)), []);
+    assert_eq!(round.advance_pose_watermark(at(3_400)), []);
+    assert_eq!(
+        judgements(&round.advance_pose_watermark(at(3_501))).len(),
+        1
+    );
+}
+
+#[test]
+fn starts_the_watermark_again_after_a_seek_back() {
+    let mut round = three_move_round();
+    play(&mut round, 0, 3_000);
+    // Frames stamped ahead of the playback reported so far.
+    assert_eq!(round.advance_pose_watermark(at(4_600)), []);
+    round.seek(at(1_000)).unwrap();
+    // That watermark belonged to the playback before the seek: the second move, [3 s, 4 s),
+    // waits for frames of the new playback.
+    assert_eq!(play_without_frames(&mut round, 1_000, 4_600), []);
+    let events = round.advance_pose_watermark(at(4_600));
+    assert_eq!(judged_moves(&events), [round.moves()[1]]);
+}
+
+#[test]
+fn judges_at_the_end_of_the_video_once_frames_reach_it() {
+    // The last move, [9 s, 10 s), would be judgeable from 10.5 s: after the video ends.
+    let mut round = playing_round(arms_up_all_along(), &[(7_000, 10_000)]);
+    dance(&mut round, 0, 9_900, &arms_up());
+    assert_eq!(play_without_frames(&mut round, 10_000, 10_000), []);
+    let events = round.advance_pose_watermark(at(10_000));
+    assert_eq!(judgements(&events), [Judgement::Perfect]);
+    assert_eq!(finished_count(&events), 1);
+}
+
+#[test]
+fn ignores_the_watermark_during_the_countdown_and_once_over() {
+    for phase in [
+        RoundPhase::Countdown,
+        RoundPhase::Finished,
+        RoundPhase::Stopped,
+    ] {
+        let mut round = round_in(phase);
+        assert_eq!(round.advance_pose_watermark(at(9_000)), []);
+        assert_eq!(round.phase(), phase);
+    }
 }
 
 #[test]
@@ -609,7 +755,7 @@ fn counts_poses_that_arrive_late_within_the_lag_tolerance() {
         round.add_player_pose(Player::FIRST, PlayerPose::new(at(millis), arms_up()));
     }
     assert_eq!(
-        judgements(&round.playback_at(at(3_600))),
+        judgements(&play(&mut round, 3_600, 3_600)),
         [Judgement::Perfect]
     );
 }
@@ -622,7 +768,7 @@ fn counts_poses_that_arrive_out_of_order() {
         round.add_player_pose(Player::FIRST, PlayerPose::new(at(millis), arms_up()));
     }
     assert_eq!(
-        judgements(&round.playback_at(at(3_600))),
+        judgements(&play(&mut round, 3_600, 3_600)),
         [Judgement::Perfect]
     );
 }
@@ -655,7 +801,7 @@ fn keeps_the_pose_buffer_as_short_as_a_move_and_its_lag_window() {
     let mut longest = 0;
     for millis in (0..=10_000).step_by(100) {
         round.add_player_pose(Player::FIRST, PlayerPose::new(at(millis), arms_up()));
-        round.playback_at(at(millis));
+        frame_then_playback(&mut round, millis);
         longest = longest.max(round.buffered_pose_count());
     }
     // One move of 1 s and a lag tolerance of 0.5 s, at 10 poses per second.
@@ -680,14 +826,36 @@ fn pauses_and_resumes_where_it_was() {
 }
 
 #[test]
-fn ignores_playback_and_poses_while_paused() {
+fn ignores_the_playback_time_while_paused() {
+    let mut round = three_move_round();
+    dance(&mut round, 0, 2_400, &arms_up());
+    round.pause().unwrap();
+    assert_eq!(round.playback_at(at(9_000)), []);
+    assert_eq!(round.phase(), RoundPhase::Paused);
+}
+
+#[test]
+fn takes_the_poses_captured_before_a_pause_that_come_after_it() {
     let mut round = three_move_round();
     dance(&mut round, 0, 2_400, &arms_up());
     let buffered = round.buffered_pose_count();
     round.pause().unwrap();
-    round.add_player_pose(Player::FIRST, PlayerPose::new(at(2_400), arms_up()));
-    assert_eq!(round.playback_at(at(9_000)), []);
-    assert_eq!(round.buffered_pose_count(), buffered);
+    round.add_player_pose(Player::FIRST, PlayerPose::new(at(2_500), arms_up()));
+    assert_eq!(round.buffered_pose_count(), buffered + 1);
+    assert_eq!(round.phase(), RoundPhase::Paused);
+}
+
+#[test]
+fn judges_while_paused_once_the_poses_captured_before_the_pause_are_in() {
+    let mut round = three_move_round();
+    // Paused at 3.6 s, past the first move's window, before its last poses came out.
+    dance(&mut round, 0, 3_400, &arms_up());
+    play_without_frames(&mut round, 3_500, 3_600);
+    round.pause().unwrap();
+    round.add_player_pose(Player::FIRST, PlayerPose::new(at(3_500), arms_up()));
+    assert_eq!(round.advance_pose_watermark(at(3_500)), []);
+    let events = round.advance_pose_watermark(at(3_550));
+    assert_eq!(judgements(&events), [Judgement::Perfect]);
     assert_eq!(round.phase(), RoundPhase::Paused);
 }
 
@@ -915,6 +1083,7 @@ fn ignores_reports_once_finished_or_stopped() {
         let mut round = round_in(phase);
         round.add_player_pose(Player::FIRST, PlayerPose::new(at(2_000), arms_up()));
         assert_eq!(round.playback_at(at(2_000)), []);
+        assert_eq!(round.advance_pose_watermark(at(2_000)), []);
         assert_eq!(round.advance_countdown(Duration::ZERO), []);
         assert_eq!(round.buffered_pose_count(), 0);
         assert_eq!(round.phase(), phase);
@@ -1016,7 +1185,7 @@ fn dance_together(
                     round.add_player_pose(*dancer, PlayerPose::new(at(millis), pose));
                 }
             }
-            round.playback_at(at(millis))
+            frame_then_playback(round, millis)
         })
         .collect()
 }
@@ -1163,8 +1332,46 @@ fn keeps_a_pose_buffer_per_player() {
     }
     assert_eq!(round.buffered_pose_count(), 8);
     // Once the first move is judged, the poses that can only match it are dropped for all.
-    round.playback_at(at(3_600));
+    play(&mut round, 3_600, 3_600);
     assert_eq!(round.buffered_pose_count(), 0);
+}
+
+#[test]
+fn counts_every_players_late_poses_before_judging_them_all() {
+    use Judgement::Perfect;
+    let mut round = round_of(4);
+    play_without_frames(&mut round, 0, 3_700);
+    // The frames of the whole first move come out of the pipeline after the playback passed
+    // its window, with every player in view.
+    for millis in (2_000..=3_500).step_by(100) {
+        for index in 0..4 {
+            round.add_player_pose(player(index), PlayerPose::new(at(millis), arms_up()));
+        }
+        assert_eq!(round.advance_pose_watermark(at(millis)), []);
+    }
+    let events = round.advance_pose_watermark(at(3_600));
+    assert_eq!(
+        judged(&events),
+        [
+            (2, 1, Perfect),
+            (2, 2, Perfect),
+            (2, 3, Perfect),
+            (2, 4, Perfect)
+        ]
+    );
+}
+
+#[test]
+fn judges_every_player_after_the_maximum_delay_when_the_camera_stalls() {
+    let mut round = round_of(2);
+    let copying = always(arms_up);
+    dance_together(&mut round, 0, 3_000, &[(player(0), &copying)]);
+    assert_eq!(play_without_frames(&mut round, 3_100, 4_500), []);
+    let events = play_without_frames(&mut round, 4_600, 4_600);
+    assert_eq!(
+        judged(&events),
+        [(2, 1, Judgement::Perfect), (2, 2, Judgement::Miss)]
+    );
 }
 
 #[test]

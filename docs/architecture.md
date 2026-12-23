@@ -5,6 +5,7 @@ for the pose estimation pipeline, [ADR 0003](adr/0003-desktop-shell-and-ipc.md) 
 [ADR 0004](adr/0004-track-everyone-select-later.md) for the choice of the reference dancer,
 [ADR 0005](adr/0005-reference-mirroring-per-choreography.md) for the reference mirroring,
 [ADR 0006](adr/0006-players-by-bib-colour.md) for telling players apart by bib colour,
+[ADR 0007](adr/0007-judge-after-the-pose-watermark.md) for when a move is judged,
 [ipc.md](ipc.md) for the IPC contract and [domain.md](domain.md) for the domain model.
 
 ## Overview
@@ -118,10 +119,12 @@ it is domain logic. The UI owns playback and the screens; the engine owns everyt
   round events leave in the order they happen and nothing follows `finished` or `stopped`.
 - **The round session** assigns the people of each live poses to the players by zone or by bib
   colour (player assignment, through `PlayerIdentification`, laid out on the camera's frame aspect),
-  feeds each player's
-  pose to the round when it has a timestamp, and sends the keypoints of everyone in view as
-  `livePoses`, each person marked with their player, at most 25 times per second of capture time
-  (every frame is still scored). It turns a camera stall into `cameraStalled` and the next poses into
+  feeds each player's pose to the round when it has a timestamp, then moves the round's pose
+  watermark to the frame (which may judge moves, see *Round lifecycle*), and sends the keypoints of
+  everyone in view as `livePoses`, each person marked with their player, with the frame's
+  capture-to-pose latency, at most 25 times per second of capture time (every frame is still
+  scored). When the video ends, it waits for the poses captured before the end (see *Judging
+  delay* below). It turns a camera stall into `cameraStalled` and the next poses into
   `cameraRecovered`, and the pipeline's failure into `cameraFailed`. Playback reports drive the
   playback clock and the round as the table of `docs/ipc.md` says; reports that do not fit the
   round phase are ignored, so nothing is judged before the first `playing` report. When the UI
@@ -143,12 +146,31 @@ webcam (`src-tauri/tests/real_engine.rs`, run by hand):
 - from a frame's capture to its pose reaching the round and its `livePoses` leaving the engine:
   21 ms on average, 30 ms at worst, with one person in view.
 
-A move is judged when a `timeUpdate` report passes its end plus the lag tolerance. A pose
-captured in the last ~30 ms before that point may reach the round just after the judgement and
-not count. With the default lag tolerance (500 ms) this touches only the end of the last
-reference pose's window, and `timeupdate` reports, about 4 per second, usually come later
-anyway. If it shows up in practice (or with a lag tolerance near 0), the round could judge at
-the reported time minus a small judging delay (about 50 ms); this is not done yet.
+### Judging delay
+
+See [ADR 0007](adr/0007-judge-after-the-pose-watermark.md). A pose reaches the round its
+capture-to-pose latency after its capture, so a move is not judged as soon as the playback
+passes the end of its lag-tolerance window: it waits until the pose watermark (the timestamp of
+the latest frame out of the pipeline, with or without people) passes it too, so that the poses
+captured inside the window still in the pipeline count. Without frames (a stalled or failed
+camera) it waits at most `Round::MAX_JUDGING_DELAY` (1 s) of playback. When the `<video>`
+ends, the round session ends the playback span of the clock, keeps taking the poses captured
+before the end, and ends the round's playback once a frame captured after the end comes out,
+after 1 s (the round runner ticks it every 10 ms), or at once when the camera is not filming.
+
+### Development builds
+
+`npm run tauri dev` builds the dev profile. Unoptimized, the per-frame Rust code (NV12 to RGB of
+a 1280×720 frame, letterboxing, the bilinear crop warp, SimCC decoding, ONNX Runtime bindings)
+made the skeletons lag far behind the players. The workspace `Cargo.toml` therefore optimizes
+every dependency and the `media` and `body` crates in the dev profile (`opt-level = 3`), while
+the other workspace crates, the desktop app above all, stay unoptimized for quick incremental
+rebuilds and easy debugging. Measured with `tests/live_webcam.rs` on the development laptop, the
+same room and webcam (20 fps): before, 11.7 fps estimated, 130 ms from capture to poses on
+average, 171 ms at worst; after, 20 fps (every frame), 53 ms on average, 72 ms at worst; a
+release build, 46–53 ms on average. A clean build of the dependencies takes longer once (they
+are cached afterwards). Press **F3** on the round screen to show the capture-to-pose latency
+(latest, mean and worst of about the last 2 s) in a corner of the skeleton panel.
 
 ### Folders
 
@@ -230,7 +252,8 @@ picture and sound.
   fast as it delivers frames and leaves each one in a one-slot mailbox, replacing the frame still waiting
   there. The estimation thread always takes the newest frame, so the pose estimator never works through a
   backlog: when it is slower than the camera, frames are dropped, and the latency stays about one capture
-  interval plus one estimation. Counters of captured, estimated and dropped frames are available.
+  interval plus one estimation. Counters of captured, estimated and dropped frames are available,
+  with the capture-to-pose latency of the last frame estimated and the worst one (`LiveStats`).
 - **Stalls and failures.** When no frame arrives for the stall timeout (1 s by default), the pipeline reports
   `CameraStalled` once, and poses arriving again mean that the camera recovered. A disconnected camera, or a
   failing pose estimator, stops the pipeline with `Stopped(error)`, after the last captured frame has been
@@ -273,8 +296,9 @@ picture and sound.
    each reference pose of a move, keep the best similarity with the player poses in its window, so that a
    player who is consistently late, within the lag tolerance, loses nothing.
 5. Average these over the move's reference poses into the move similarity and map it to a judgement with
-   thresholds. A move can be judged once the playback passes its end plus the lag tolerance. The judgement
-   updates the player's scorecard: score, streak and best streak.
+   thresholds. A move can be judged once the playback passes its end plus the lag tolerance, and the poses
+   captured until then are in (see *Judging delay*). The judgement updates the player's scorecard: score,
+   streak and best streak.
 
 ## Reference mirroring
 
@@ -341,14 +365,16 @@ tests read the events directly.
 ```
 
 - **Inputs.** The caller reports the time elapsed since the countdown began, the playback time owned by the UI,
-  and each player's poses, already timestamped on the playback timeline by the live pose pipeline. These reports
+  each player's poses, already timestamped on the playback timeline by the live pose pipeline, and the pose
+  watermark: the timestamp of each frame whose poses were all added. These reports
   come from independent streams that may race with the teacher's commands, so a report that does not fit the
   round phase is ignored. Commands (pause, resume, seek, end of playback, stop) are checked, and rejected in a
   phase that does not accept them.
 - **Judging.** The dance segments are split into moves when the round is set up. A round with no dance segment
   refuses to start: the teacher sets a dance trim instead. Each player has their own pose buffer and scorecard.
   Player poses are buffered while their move may still be judged; each move is judged once the playback passes
-  the end of its lag-tolerance window, or reaches the end of the video, for every player in turn, from player 1,
+  the end of its lag-tolerance window, or reaches the end of the video, and so does the pose watermark (or the
+  playback passed the window by the maximum judging delay), for every player in turn, from player 1,
   each from their own poses, and each judgement is recorded on that player's scorecard (one `MoveJudged` event
   per player). A player with no pose for a move, because they left their zone, gets a MISS. A move without any
   reference pose is judged for nobody. Poses that can no longer match a move left are dropped, so each buffer

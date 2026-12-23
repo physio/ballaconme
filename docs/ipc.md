@@ -209,7 +209,7 @@ report on its monotonic clock when it arrives, drives the playback clock and the
 | `timeUpdate` | `timeupdate`, while playing | playback clock `resync`; round `playback_at` |
 | `paused` | `pause`, unless `video.ended` (the `pause` fired just before `ended`) | playback clock `pause`; round `pause` |
 | `seeked` | `seeked` | playback clock `seek`; round `seek` |
-| `ended` | `ended` | playback clock `stop`; round `end_playback` (resuming it first if it is paused) |
+| `ended` | `ended` | playback clock `pause` (frames captured before the end keep their timestamp); round `resume` if paused; round `end_playback` once a frame captured after the end comes out, after 1 s, or at once when the camera is stalled or failed; the clock then stops. Later reports are ignored |
 
 Each report carries `positionSecs`, the `currentTime` when the event fired. Reports that do not fit
 the round phase, and all reports outside a round, are ignored without error: they race with the
@@ -236,7 +236,7 @@ Sent through the `onEvent` channel of `start_round`, in the order they happen.
 | `resumed` | — | the round resumed, after a `playing` report |
 | `finished` | `scorecards: Scorecard[]` | every move judged or skipped, or the video ended: the results |
 | `stopped` | `scorecards: Scorecard[]` | `stop_round` was called |
-| `livePoses` | `timestampSecs: number \| null`, `people: Person[]` | each estimated camera frame |
+| `livePoses` | `timestampSecs: number \| null`, `latencySecs: number`, `people: Person[]` | each estimated camera frame |
 | `cameraStalled` | — | no camera frame for the stall timeout (1 s); it may recover |
 | `cameraRecovered` | — | frames arrive again after a stall |
 | `cameraFailed` | `error: { code, message }` | the camera or the pose estimator failed for good |
@@ -256,6 +256,15 @@ Sent through the `onEvent` channel of `start_round`, in the order they happen.
   players like a mirror. Keypoints with a low confidence are best not drawn.
 - `timestampSecs` is the video time when the frame was captured, or `null` outside a playback
   span (countdown, pause, just after a seek). Such poses are drawn, never scored.
+- `latencySecs` is the frame's capture-to-pose latency: how long after its capture its poses
+  reached the round, in seconds, never negative. For developers: the UI shows it in an overlay
+  toggled with F3.
+- **When moves are judged.** A move is judged once the playback (the `timeUpdate` reports) and
+  the frames out of the live pose pipeline have both passed the end of its lag-tolerance window,
+  so that the poses still in the pipeline count, or once the playback has passed it by 1 s when
+  no frame comes. So `moveJudged` may follow a `livePoses` rather than a report, may come while
+  the round is paused (from poses captured before the pause), and `finished` may come up to 1 s
+  after the `ended` report. See ADR 0007.
 - `cameraFailed.error.code` is `cameraFailed`, `poseModelUnavailable` or `poseEstimationFailed`.
   No `livePoses` follow it. The round is not stopped: the UI tells the teacher, who stops it.
 

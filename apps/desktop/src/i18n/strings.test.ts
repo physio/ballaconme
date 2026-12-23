@@ -45,6 +45,12 @@ describe("stringsFor", () => {
     expect(stringsFor("en").candidateScreenTime("2:30")).toBe("On screen for 2:30");
     expect(stringsFor("it").playbackPosition("1:05", "3:00")).toBe("1:05 di 3:00");
     expect(stringsFor("en").playbackPosition("1:05", "3:00")).toBe("1:05 of 3:00");
+    expect(stringsFor("it").developerLatency(21, 25, 40)).toBe(
+      "Latenza posa 21 ms · media 25 · max 40",
+    );
+    expect(stringsFor("en").developerLatency(21, 25, 40)).toBe(
+      "Pose latency 21 ms · mean 25 · worst 40",
+    );
   });
 });
 

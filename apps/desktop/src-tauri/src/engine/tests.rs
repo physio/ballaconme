@@ -814,7 +814,8 @@ fn runs_a_round_from_the_countdown_to_the_results() {
             event,
             RoundEventDto::LivePoses {
                 timestamp_secs: Some(_),
-                people
+                people,
+                ..
             } if people.len() == 1 && people[0].player == Some(0)
         )
     )));
@@ -828,6 +829,11 @@ fn runs_a_round_from_the_countdown_to_the_results() {
             position_secs: 10.0,
         })
         .unwrap();
+    // The round ends once the poses captured before the end of the video are in.
+    assert!(eventually(PATIENCE, || events
+        .events()
+        .last()
+        .is_some_and(RoundEventDto::ends_the_round)));
 
     let all = events.events();
     let round_events: Vec<_> = types(&all)

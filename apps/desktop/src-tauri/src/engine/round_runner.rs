@@ -30,7 +30,8 @@ pub struct RoundRunner {
 
 impl RoundRunner {
     /// Starts the thread that runs `session`: it times the countdown from now on `clock`, and
-    /// feeds the events of `pipeline` to the session, waking at least once per `tick`. It
+    /// feeds the events of `pipeline` and the passing time to the session, waking at least
+    /// once per `tick`. It
     /// ends once the round is over or the runner is stopped, and then stops the pipeline,
     /// which releases the camera.
     ///
@@ -92,6 +93,7 @@ fn run(
                 .checked_duration_since(countdown_start)
                 .unwrap_or_default();
             session.advance_countdown(elapsed);
+            session.tick();
         }
         let Some(live) = &pipeline else {
             // The pipeline stopped after a failure: only the countdown and a stop are left.

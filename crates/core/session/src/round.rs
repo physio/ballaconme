@@ -22,8 +22,9 @@ pub enum RoundPhase {
     /// The reference video is playing: the round follows the playback time and takes the
     /// players' poses.
     Playing,
-    /// The reference video is paused: the round ignores the playback time and the players'
-    /// poses until it resumes.
+    /// The reference video is paused: the round ignores the playback time until it resumes,
+    /// and takes only the poses captured before the pause, still coming out of the live pose
+    /// pipeline.
     Paused,
     /// Every move was judged or skipped: the results are final.
     Finished,
@@ -129,7 +130,9 @@ impl std::error::Error for RoundError {}
 /// - the time elapsed since the countdown began ([`Round::advance_countdown`]);
 /// - the playback time of the reference video, owned by the UI ([`Round::playback_at`]);
 /// - each player's poses, already timestamped on the playback timeline
-///   ([`Round::add_player_pose`]).
+///   ([`Round::add_player_pose`]);
+/// - the pose watermark: the timestamp of each camera frame whose poses were all added
+///   ([`Round::advance_pose_watermark`]).
 ///
 /// These reports come from independent streams that may race with the teacher's commands, so
 /// a report that does not fit the current round phase is ignored. Commands (pause, resume,
@@ -139,7 +142,10 @@ impl std::error::Error for RoundError {}
 /// Each move is judged once per player, after the playback passes the end of its lag-tolerance
 /// window (or reaches the end of the video), from the poses buffered for that player: every
 /// player has their own pose buffer and scorecard, and the players of a move are judged in
-/// order, from player 1. Poses that can no longer match any move left are dropped, so each
+/// order, from player 1. Poses still in the live pose pipeline must count, so a move waits for
+/// the judging delay: until the pose watermark passes the end of its window too, or until the
+/// playback has passed it by [`Round::MAX_JUDGING_DELAY`], so that a stalled camera never
+/// holds judging back. Poses that can no longer match any move left are dropped, so each
 /// buffer stays as short as a move plus the lag tolerance.
 ///
 /// A seek, explicit or a playback time that goes backwards, first judges the moves fully
@@ -154,6 +160,11 @@ pub struct Round {
 }
 
 impl Round {
+    /// The longest a move waits for the poses still in the live pose pipeline once the
+    /// playback has passed the end of its lag-tolerance window: when no camera frame captured
+    /// after the window comes within this much playback, the move is judged without them.
+    pub const MAX_JUDGING_DELAY: Duration = Duration::from_secs(1);
+
     /// A round of `players` dancing the dance `segments` of `choreography`, judged with
     /// `settings`. It starts counting down.
     ///
@@ -255,9 +266,10 @@ impl Round {
 
     /// Reports that the UI is playing the reference video at `playback_time`.
     ///
-    /// Judges every move whose lag-tolerance window the playback has passed, and finishes the
-    /// round after the last one. A playback time earlier than the last one reported is handled
-    /// as a seek. Ignored unless playing.
+    /// Judges every move whose lag-tolerance window the playback and the pose watermark have
+    /// passed, or the playback alone by [`Round::MAX_JUDGING_DELAY`], and finishes the round
+    /// after the last one. A playback time earlier than the last one reported is handled as a
+    /// seek. Ignored unless playing.
     pub fn playback_at(&mut self, playback_time: Timestamp) -> Vec<RoundEvent> {
         let mut events = Vec::new();
         let Phase::Playing(playback) = &mut self.phase else {
@@ -279,15 +291,42 @@ impl Round {
     ///
     /// The pose is kept for the moves left only when it can still match one of them: from the
     /// start of the next move to judge, to the end of the last move's lag-tolerance window.
-    /// Ignored unless playing, since a paused video has nothing to imitate, and when `player`
-    /// does not dance the round.
+    /// Ignored unless playing or paused, and when `player` does not dance the round. A paused
+    /// round still takes the poses captured before the pause, which come out of the live pose
+    /// pipeline after it; poses captured during the pause have no timestamp and never come.
     pub fn add_player_pose(&mut self, player: Player, pose: PlayerPose) {
-        if let Phase::Playing(playback) = &mut self.phase
+        if let Phase::Playing(playback) | Phase::Paused(playback) = &mut self.phase
             && self.scorecards.players().includes(player)
             && self.plan.may_match(playback.next_move, pose.timestamp())
         {
             playback.poses[usize::from(player.index())].push(pose);
         }
+    }
+
+    /// Reports that the poses of every camera frame captured up to `timestamp` have been
+    /// added, for every player, whether anyone was in view or not: the pose watermark.
+    ///
+    /// The live pose pipeline delivers camera frames in capture order, so once the poses of a
+    /// frame are added, no pose captured before it can still come. Judges every move whose
+    /// lag-tolerance window the playback and the pose watermark have now passed, and finishes
+    /// the round after the last one. The pose watermark never goes back until a seek resets
+    /// it. Ignored unless playing or paused.
+    pub fn advance_pose_watermark(&mut self, timestamp: Timestamp) -> Vec<RoundEvent> {
+        let mut events = Vec::new();
+        let (Phase::Playing(playback) | Phase::Paused(playback)) = &mut self.phase else {
+            return events;
+        };
+        if playback
+            .watermark
+            .is_some_and(|watermark| watermark >= timestamp)
+        {
+            return events;
+        }
+        playback.watermark = Some(timestamp);
+        self.plan
+            .judge_due(playback, &mut self.scorecards, &mut events);
+        self.finish_when_every_move_is_settled(&mut events);
+        events
     }
 
     /// Pauses a playing round.
@@ -436,8 +475,9 @@ impl Plan {
             && timestamp <= self.settings.judge().lag_tolerance().window_end(last.end())
     }
 
-    /// Judges every move whose lag-tolerance window the playback has passed, or every move
-    /// left once the playback reaches the end of the video.
+    /// Judges every move that is due: the playback has passed the end of its lag-tolerance
+    /// window, or reached the end of the video, and so has the pose watermark, unless the
+    /// playback passed the window by [`Round::MAX_JUDGING_DELAY`] already.
     fn judge_due(
         &self,
         playback: &mut Playback,
@@ -445,10 +485,17 @@ impl Plan {
         events: &mut Vec<RoundEvent>,
     ) {
         let position = playback.position;
+        let watermark = playback.watermark;
         let video_end = self.video_end();
         let judge = self.settings.judge();
         self.judge_while(playback, scorecards, events, |dance_move| {
-            position > judge.judgeable_from(dance_move) || position >= video_end
+            let judgeable_from = judge.judgeable_from(dance_move);
+            let passed = |time: Timestamp| time > judgeable_from || time >= video_end;
+            let waited_enough = position.offset()
+                > judgeable_from
+                    .offset()
+                    .saturating_add(Round::MAX_JUDGING_DELAY);
+            passed(position) && (watermark.is_some_and(passed) || waited_enough)
         });
     }
 
@@ -477,6 +524,8 @@ impl Plan {
         }
         playback.clear_poses();
         playback.position = to;
+        // Frames captured before the seek have no timestamp: the watermark starts again.
+        playback.watermark = None;
     }
 
     /// Judges the moves from the next one on, in timeline order, as long as `due` holds, then
@@ -550,6 +599,9 @@ type PlayerPoses = [Vec<PlayerPose>; PlayerCount::MAX.get() as usize];
 struct Playback {
     /// The last playback time reported or sought.
     position: Timestamp,
+    /// The pose watermark: every camera frame captured up to it has had its poses added.
+    /// `None` until the first frame of the playback span, and again after a seek.
+    watermark: Option<Timestamp>,
     /// The poses of each player that may still match a move left, in arrival order.
     poses: PlayerPoses,
     /// The index of the next move to judge or skip; every move before it is settled.
@@ -561,6 +613,7 @@ impl Playback {
     const fn from_the_start() -> Self {
         Self {
             position: Timestamp::ZERO,
+            watermark: None,
             poses: [Vec::new(), Vec::new(), Vec::new(), Vec::new()],
             next_move: 0,
         }

@@ -1,5 +1,7 @@
 //! What the engine streams to the UI through the channels of its commands.
 
+use core::time::Duration;
+
 use body::{Keypoint, Landmark, Pose};
 use choreography::{DownloadProgress, ExtractionProgress, Move, Timestamp};
 use scoring::{Judgement, Scorecard};
@@ -223,6 +225,9 @@ pub enum RoundEventDto {
         /// The timestamp of the reference video when the frame was captured, in seconds, or
         /// `None` outside a playback span (countdown, pause, just after a seek).
         timestamp_secs: Option<f64>,
+        /// The capture-to-pose latency of the frame, in seconds: how long after its capture
+        /// its poses reached the round. For the developer overlay.
+        latency_secs: f64,
         /// The people in view. Empty when nobody is seen.
         people: Vec<PersonDto>,
     },
@@ -271,11 +276,16 @@ impl RoundEventDto {
     }
 
     /// The live poses of a camera frame captured at `timestamp` of the reference video, if
-    /// any, showing `people`.
+    /// any, showing `people`, whose poses reached the round `latency` after its capture.
     #[must_use]
-    pub fn live_poses(timestamp: Option<Timestamp>, people: Vec<PersonDto>) -> Self {
+    pub fn live_poses(
+        timestamp: Option<Timestamp>,
+        latency: Duration,
+        people: Vec<PersonDto>,
+    ) -> Self {
         Self::LivePoses {
             timestamp_secs: timestamp.map(Timestamp::as_secs_f64),
+            latency_secs: latency.as_secs_f64(),
             people,
         }
     }
@@ -474,7 +484,7 @@ mod tests {
         assert!(RoundEventDto::Finished { scorecards: vec![] }.ends_the_round());
         assert!(RoundEventDto::Stopped { scorecards: vec![] }.ends_the_round());
         assert!(!RoundEventDto::Paused.ends_the_round());
-        assert!(!RoundEventDto::live_poses(None, vec![]).ends_the_round());
+        assert!(!RoundEventDto::live_poses(None, Duration::ZERO, vec![]).ends_the_round());
     }
 
     #[test]
@@ -494,20 +504,25 @@ mod tests {
 
     #[test]
     fn sends_live_poses_with_or_without_a_timestamp() {
-        let event = RoundEventDto::live_poses(Some(secs(4.5)), vec![PersonDto::new(&pose(), None)]);
+        let event = RoundEventDto::live_poses(
+            Some(secs(4.5)),
+            Duration::from_millis(25),
+            vec![PersonDto::new(&pose(), None)],
+        );
         let value = serde_json::to_value(&event).unwrap();
         assert_eq!(value["type"], "livePoses");
         assert_eq!(value["timestampSecs"], 4.5);
+        assert_eq!(value["latencySecs"], 0.025);
         assert_eq!(value["people"][0]["player"], json!(null));
         assert_eq!(
             value["people"][0]["keypoints"].as_array().unwrap().len(),
             17
         );
 
-        let nobody = RoundEventDto::live_poses(None, vec![]);
+        let nobody = RoundEventDto::live_poses(None, Duration::ZERO, vec![]);
         assert_eq!(
             serde_json::to_value(nobody).unwrap(),
-            json!({ "type": "livePoses", "timestampSecs": null, "people": [] })
+            json!({ "type": "livePoses", "timestampSecs": null, "latencySecs": 0.0, "people": [] })
         );
     }
 

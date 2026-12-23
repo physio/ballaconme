@@ -315,7 +315,13 @@ export type RoundEvent =
   | { type: "resumed" }
   | { type: "finished"; scorecards: Scorecard[] }
   | { type: "stopped"; scorecards: Scorecard[] }
-  | { type: "livePoses"; timestampSecs: number | null; people: Person[] }
+  | {
+      type: "livePoses";
+      timestampSecs: number | null;
+      /** How long after its capture the frame's poses reached the round: for developers. */
+      latencySecs: number;
+      people: Person[];
+    }
   | { type: "cameraStalled" }
   | { type: "cameraRecovered" }
   | { type: "cameraFailed"; error: ErrorPayload };

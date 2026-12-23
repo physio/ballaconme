@@ -30,3 +30,18 @@ missing_docs = "warn"
 [workspace.lints.clippy]
 pedantic = { level = "warn", priority = -1 }
 module_name_repetitions = "allow"
+
+# Development builds (`npm run tauri dev`, `cargo test`) run the per-frame code optimized: camera
+# frame conversion, letterboxing, crop warping and pose decoding in `media` and `body`, and every
+# dependency (ONNX Runtime bindings, the webcam, serde, Tauri). Unoptimized, they make the live
+# poses lag far behind the players. The other workspace crates, the desktop app above all, stay
+# unoptimized, so that their incremental rebuilds stay quick and they remain easy to debug.
+# Build scripts and proc macros keep the default `build-override` profile.
+[profile.dev.package."*"]
+opt-level = 3
+
+[profile.dev.package.media]
+opt-level = 3
+
+[profile.dev.package.body]
+opt-level = 3

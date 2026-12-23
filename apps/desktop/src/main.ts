@@ -79,7 +79,7 @@ async function start(): Promise<void> {
     },
     () => flow.isRoundRunning,
   );
-  new AppView({
+  const view = new AppView({
     root,
     flow,
     video,
@@ -98,13 +98,17 @@ async function start(): Promise<void> {
       }
       return;
     }
-    if (flow.screen.name === "round" && roundKeyCommand(event) === "togglePause") {
+    const roundCommand = flow.screen.name === "round" ? roundKeyCommand(event) : undefined;
+    if (roundCommand === "togglePause") {
       // Space would otherwise also press the focused button, such as Stop.
       event.preventDefault();
       if (document.activeElement instanceof HTMLElement) {
         document.activeElement.blur();
       }
       flow.togglePause();
+    } else if (roundCommand === "toggleDeveloperOverlay") {
+      event.preventDefault();
+      view.toggleDeveloperOverlay();
     }
   });
 }

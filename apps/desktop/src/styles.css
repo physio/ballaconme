@@ -895,6 +895,20 @@ button:disabled {
   height: 100%;
 }
 
+/* For developers (F3): the pose latency, small, in a corner of the skeleton panel. */
+.developer-overlay {
+  position: absolute;
+  top: 0.6vh;
+  left: 0.8vh;
+  padding: 0.3vh 0.8vh;
+  border-radius: 0.8vh;
+  background: rgba(0, 0, 0, 0.6);
+  color: #fff;
+  font: 600 1.6vh/1.2 ui-monospace, "Cascadia Mono", Consolas, monospace;
+  font-variant-numeric: tabular-nums;
+  pointer-events: none;
+}
+
 .countdown {
   position: absolute;
   inset: 0;

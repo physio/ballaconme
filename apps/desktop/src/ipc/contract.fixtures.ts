@@ -998,6 +998,7 @@ export const roundEventSamples = {
   ],
   "livePoses": [
     {
+      "latencySecs": 0.021,
       "people": [
         {
           "keypoints": [
@@ -1184,11 +1185,13 @@ export const roundEventSamples = {
       "type": "livePoses"
     },
     {
+      "latencySecs": 0.018,
       "people": [],
       "timestampSecs": null,
       "type": "livePoses"
     },
     {
+      "latencySecs": 0.034,
       "people": [
         {
           "keypoints": [

@@ -19,6 +19,7 @@ import type { Screen } from "../flow/app-flow";
 import { drawSkeletons, frameAspectOf, personColor, type SkeletonCanvas } from "../overlay/skeleton";
 import { followPlayback, type ProgressSource } from "../playback/follow-playback";
 import { playbackProgress, progressSpans } from "../playback/playback-progress";
+import { summarizeLatency } from "../round/latency";
 import type { PlayerView, RoundState } from "../round/round-state";
 import { button, el, setMessage } from "./dom";
 import { ProgressBar } from "./progress-bar";
@@ -118,6 +119,8 @@ export class RoundView {
   private readonly countdown = el("div", "countdown");
   private readonly banner = el("div", "camera-banner");
   private readonly pausedBadge = el("div", "paused-badge");
+  /** For developers, off by default: the capture-to-pose latency, over the skeletons. */
+  private readonly developerOverlay = el("div", "developer-overlay");
   private readonly tapButton: HTMLButtonElement;
   private readonly stopButton: HTMLButtonElement;
   private readonly playerLanes: PlayerLane[] = [];
@@ -145,7 +148,7 @@ export class RoundView {
     const controls = el("div", "round-controls");
     controls.append(this.stopButton, el("span", "pause-hint", strings.pauseHint));
     this.pausedBadge.textContent = `⏸ ${strings.roundPaused}`;
-    this.skeletonPanel.append(this.canvas);
+    this.skeletonPanel.append(this.canvas, this.developerOverlay);
     this.progress = new ProgressBar(strings);
     this.root.append(
       this.zoneGuides,
@@ -162,8 +165,15 @@ export class RoundView {
     this.zoneGuides.hidden = true;
     this.pausedBadge.hidden = true;
     this.banner.hidden = true;
+    this.developerOverlay.hidden = true;
     this.tapButton.hidden = true;
     this.stopFollowing = followPlayback(video, () => this.updateProgress(), scheduleFrame);
+  }
+
+  /** Shows or hides the developer overlay. */
+  setDeveloperOverlay(shown: boolean): void {
+    this.developerOverlay.hidden = !shown;
+    this.updateDeveloperOverlay();
   }
 
   /** Stops following the video. The view is not updated any more. */
@@ -209,6 +219,19 @@ export class RoundView {
     if (round.people !== previous?.people) {
       this.requestDraw();
     }
+    if (round.latency !== previous?.latency) {
+      this.updateDeveloperOverlay();
+    }
+  }
+
+  private updateDeveloperOverlay(): void {
+    if (this.developerOverlay.hidden) {
+      return;
+    }
+    const latency = this.shown ? summarizeLatency(this.shown.latency) : null;
+    this.developerOverlay.textContent = latency
+      ? this.strings.developerLatency(latency.latestMs, latency.meanMs, latency.worstMs)
+      : this.strings.developerNoLatency;
   }
 
   private updateProgress(): void {

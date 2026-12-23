@@ -139,12 +139,15 @@ pub enum LiveEvent {
     Stopped(LiveError),
 }
 
-/// How many camera frames the live pose pipeline has handled so far.
+/// How many camera frames the live pose pipeline has handled so far, and how long their poses
+/// took.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
 pub struct LiveStats {
     captured: u64,
     estimated: u64,
     dropped: u64,
+    latest_latency: Option<Duration>,
+    worst_latency: Option<Duration>,
 }
 
 impl LiveStats {
@@ -165,6 +168,20 @@ impl LiveStats {
     pub const fn dropped(&self) -> u64 {
         self.dropped
     }
+
+    /// The capture-to-pose latency of the last frame estimated: from its capture instant to
+    /// its poses. `None` before the first frame is estimated.
+    #[must_use]
+    pub const fn latest_latency(&self) -> Option<Duration> {
+        self.latest_latency
+    }
+
+    /// The longest capture-to-pose latency of a frame estimated so far. `None` before the
+    /// first frame is estimated.
+    #[must_use]
+    pub const fn worst_latency(&self) -> Option<Duration> {
+        self.worst_latency
+    }
 }
 
 #[derive(Debug, Default)]
@@ -172,14 +189,34 @@ struct Counters {
     captured: AtomicU64,
     estimated: AtomicU64,
     dropped: AtomicU64,
+    /// Nanoseconds, meaningful once a frame is estimated.
+    latest_latency: AtomicU64,
+    /// Nanoseconds, meaningful once a frame is estimated.
+    worst_latency: AtomicU64,
 }
 
 impl Counters {
+    /// Counts a frame estimated `latency` after its capture.
+    fn estimated_after(&self, latency: Duration) {
+        let nanos = u64::try_from(latency.as_nanos()).unwrap_or(u64::MAX);
+        self.latest_latency.store(nanos, Ordering::Relaxed);
+        self.worst_latency.fetch_max(nanos, Ordering::Relaxed);
+        // Publishes the latencies with the count, so a snapshot never shows an estimated
+        // frame without them.
+        self.estimated.fetch_add(1, Ordering::Release);
+    }
+
     fn snapshot(&self) -> LiveStats {
+        let estimated = self.estimated.load(Ordering::Acquire);
+        let latency = |nanos: &AtomicU64| {
+            (estimated > 0).then(|| Duration::from_nanos(nanos.load(Ordering::Relaxed)))
+        };
         LiveStats {
             captured: self.captured.load(Ordering::Relaxed),
-            estimated: self.estimated.load(Ordering::Relaxed),
+            estimated,
             dropped: self.dropped.load(Ordering::Relaxed),
+            latest_latency: latency(&self.latest_latency),
+            worst_latency: latency(&self.worst_latency),
         }
     }
 }
@@ -314,7 +351,8 @@ impl LivePosePipeline {
         &self.events
     }
 
-    /// How many frames were captured, estimated and dropped so far.
+    /// How many frames were captured, estimated and dropped so far, and how long their poses
+    /// took.
     #[must_use]
     pub fn stats(&self) -> LiveStats {
         self.shared.counters.snapshot()
@@ -413,7 +451,11 @@ fn estimate<E: PoseEstimator>(
                 let estimated = estimator.estimate(&frame);
                 match estimated {
                     Ok(poses) => {
-                        shared.counters.estimated.fetch_add(1, Ordering::Relaxed);
+                        let latency = clock
+                            .now()
+                            .checked_duration_since(captured_at)
+                            .unwrap_or_default();
+                        shared.counters.estimated_after(latency);
                         let timestamp = clock.timestamp_at(captured_at);
                         let mut live = LivePoses::new(captured_at, timestamp, poses);
                         if let Some(threshold) = settings.torso_colours() {

@@ -429,16 +429,19 @@ fn round_events() -> Vec<RoundEventDto> {
         },
         RoundEventDto::LivePoses {
             timestamp_secs: Some(6.75),
+            latency_secs: 0.021,
             people: vec![person(Some(0), 0.0), person(None, 0.5)],
         },
         RoundEventDto::LivePoses {
             timestamp_secs: None,
+            latency_secs: 0.018,
             people: vec![],
         },
         // Two players in their zones, as the players see them: player 1 on their left, the
         // right of the camera image.
         RoundEventDto::LivePoses {
             timestamp_secs: Some(7.0),
+            latency_secs: 0.034,
             people: vec![
                 person(Some(1), -0.4375),
                 person(Some(0), 0.4375),
