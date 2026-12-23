@@ -8,12 +8,21 @@
 
 mod cache;
 mod ffmpeg;
+mod model_store;
+mod pose;
 mod ppm;
 mod process;
 mod yt_dlp;
 
 pub use cache::{CachedVideo, DownloadFolder, VideoCache};
 pub use ffmpeg::FfmpegFrameDecoder;
+pub use model_store::{
+    HttpClient, ModelArchive, ModelStore, ModelStoreError, UreqHttpClient, hex_sha256,
+};
+pub use pose::{
+    DetectionThreshold, InvalidDetectionThreshold, OnnxPoseEstimator, POSE_MODEL, PersonDetector,
+    PoseEstimatorConfig,
+};
 pub use process::{
     CommandSpec, ProcessExit, ProcessOutput, ProcessRunner, RunError, SystemProcessRunner,
 };

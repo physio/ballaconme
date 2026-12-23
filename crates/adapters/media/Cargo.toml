@@ -11,6 +11,15 @@ publish.workspace = true
 [dependencies]
 body.workspace = true
 choreography.workspace = true
+hmac-sha256 = "1.1.17"
+ort = { version = "=2.0.0-rc.15", default-features = false, features = ["std", "download-binaries", "tls-native", "copy-dylibs"] }
+ureq = { version = "3", default-features = false, features = ["native-tls"] }
+zip = { version = "9", default-features = false, features = ["deflate-flate2-zlib-rs"] }
+
+[features]
+# Enables the tests that run the real pose models (tests/onnx_pose_estimator.rs). They need the
+# models in the folder named by BALLACONME_MODELS_DIR, or the network to download them.
+real-models = []
 
 [lints]
 workspace = true

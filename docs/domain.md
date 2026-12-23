@@ -23,6 +23,10 @@ Code, issues and discussions use these terms. Add a term here before using it in
 | **Download progress** | How many bytes of the current file a video source has received, and the total when it is known. A video may arrive as several files (picture and sound), so the progress can start again from zero. |
 | **Frame** | One RGB image from a reference video or the camera, held in memory only. Camera frames show minors and are never written to disk or sent over the network. |
 | **Pose estimator** | What finds the pose of every person visible in a frame. It serves both reference videos and the live camera, and never keeps the frame. |
+| **Person detector** | The first step of the pose estimator: it finds the people in a frame as boxes, each with a score. A fast detector serves the live camera, a stronger one reference videos (see ADR 0002). |
+| **Detection threshold** | The minimum score, in (0, 1], for the person detector to report a person. A lower threshold finds small and partly hidden people, but also more false ones. |
+| **Pose model** | The second step of the pose estimator: it finds the pose of one person in a crop of the frame around their box. Reference videos and the live camera use the same pose model, so that their poses can be compared. |
+| **Model store** | The folder where the person detectors and the pose model are kept. A missing model is downloaded from its publisher and checked against its published checksum on first use. Models are never committed. |
 | **Timestamp** | A position on the timeline of a reference video, measured from its start. It is never negative. |
 | **Frame rate** | How many frames per second a video has (its native frame rate), or how often frames are sampled from it (the sampling rate). Always finite and positive. |
 | **Video info** | What is known about a reference video before decoding it: its duration and its native frame rate. |
