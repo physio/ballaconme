@@ -4,7 +4,7 @@ use std::fs;
 use std::io;
 use std::path::{Path, PathBuf};
 
-use choreography::{Cast, ChoreographyStore, ChoreographyStoreError, VideoSourceId};
+use choreography::{Cast, ChoreographyStore, ChoreographyStoreError, StoredCasts, VideoSourceId};
 
 use crate::format;
 
@@ -17,6 +17,10 @@ const MAX_READABLE_NAME: usize = 48;
 /// the folder, and a hash of the whole id, to keep different ids apart. The id itself is also
 /// stored in the file, so that a file is never mistaken for another source's. A file is
 /// replaced in one step, so a crash while saving never leaves a half-written cast.
+///
+/// Listing reads every `.json` file of the folder, in file name order; a file whose name is not
+/// the one its video source id gives (renamed or copied by hand) is reported, not listed, since
+/// it could be neither loaded nor deleted under that id.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct JsonChoreographyStore {
     folder: PathBuf,
@@ -70,6 +74,76 @@ impl ChoreographyStore for JsonChoreographyStore {
             unavailable("cannot replace", &path, &error)
         })
     }
+
+    fn list(&self) -> Result<StoredCasts, ChoreographyStoreError> {
+        let entries = match fs::read_dir(&self.folder) {
+            Ok(entries) => entries,
+            Err(error) if error.kind() == io::ErrorKind::NotFound => {
+                return Ok(StoredCasts::default());
+            }
+            Err(error) => return Err(unavailable("cannot list", &self.folder, &error)),
+        };
+        let mut names: Vec<String> = Vec::new();
+        for entry in entries {
+            let entry = entry.map_err(|error| unavailable("cannot list", &self.folder, &error))?;
+            let is_file = entry.file_type().is_ok_and(|kind| kind.is_file());
+            if let Some(name) = entry.file_name().to_str()
+                && is_file
+                && Path::new(name)
+                    .extension()
+                    .is_some_and(|extension| extension == "json")
+            {
+                names.push(name.to_owned());
+            }
+        }
+        names.sort();
+        let mut casts = Vec::new();
+        let mut problems = Vec::new();
+        for name in names {
+            match self.read_entry(&name) {
+                Ok(Some(entry)) => casts.push(entry),
+                Ok(None) => {}
+                Err(problem) => problems.push(problem),
+            }
+        }
+        Ok(StoredCasts::new(casts, problems))
+    }
+
+    fn delete(&self, source: &VideoSourceId) -> Result<(), ChoreographyStoreError> {
+        let path = self.path_of(source);
+        match fs::remove_file(&path) {
+            Ok(()) => Ok(()),
+            Err(error) if error.kind() == io::ErrorKind::NotFound => Ok(()),
+            Err(error) => Err(unavailable("cannot delete", &path, &error)),
+        }
+    }
+}
+
+impl JsonChoreographyStore {
+    /// The entry in the file `name` of the folder, or `None` when it is of an older format.
+    fn read_entry(
+        &self,
+        name: &str,
+    ) -> Result<Option<(VideoSourceId, Cast)>, ChoreographyStoreError> {
+        let path = self.folder.join(name);
+        let json = fs::read(&path).map_err(|error| unavailable("cannot read", &path, &error))?;
+        let in_file = |problem: ChoreographyStoreError| match problem {
+            ChoreographyStoreError::Corrupted(detail) => {
+                ChoreographyStoreError::Corrupted(format!("{}: {detail}", path.display()))
+            }
+            other => other,
+        };
+        let Some((source, cast)) = format::decode_entry(&json).map_err(in_file)? else {
+            return Ok(None);
+        };
+        if file_name(&source) != name {
+            return Err(in_file(ChoreographyStoreError::Corrupted(format!(
+                "it holds {source}, whose file is {}",
+                file_name(&source)
+            ))));
+        }
+        Ok(Some((source, cast)))
+    }
 }
 
 fn unavailable(action: &str, path: &Path, error: &io::Error) -> ChoreographyStoreError {
@@ -110,7 +184,9 @@ fn fnv1a_64(bytes: &[u8]) -> u64 {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::test_support::{TestFolder, cast_with_two_candidates, source, source_of};
+    use crate::test_support::{
+        TestFolder, cast_with_two_candidates, described_cast, source, source_of,
+    };
 
     #[test]
     fn round_trips_a_cast_through_a_file() {
@@ -275,6 +351,136 @@ mod tests {
         ));
         let partial = store.path_of(&source()).with_extension("json.partial");
         assert!(!partial.exists(), "the partial file is removed");
+    }
+
+    #[test]
+    fn lists_nothing_when_the_folder_does_not_exist_yet() {
+        let folder = TestFolder::new();
+        let store = JsonChoreographyStore::new(folder.path());
+        assert_eq!(store.list(), Ok(StoredCasts::default()));
+        assert!(
+            !folder.path().exists(),
+            "listing does not create the folder"
+        );
+    }
+
+    #[test]
+    fn lists_every_stored_cast_with_its_source() {
+        let folder = TestFolder::new();
+        let store = JsonChoreographyStore::new(folder.path());
+        let other = source_of("https://example.com/dance.mp4");
+        let other_cast = crate::test_support::single_candidate_cast(0.7);
+        store.save(&source(), &described_cast()).unwrap();
+        store.save(&other, &other_cast).unwrap();
+        let listed = store.list().unwrap();
+        let mut casts = listed.casts().to_vec();
+        casts.sort_by(|a, b| a.0.cmp(&b.0));
+        assert_eq!(casts, [(other, other_cast), (source(), described_cast())]);
+        assert_eq!(listed.problems(), &[]);
+    }
+
+    #[test]
+    fn lists_the_readable_casts_and_reports_the_damaged_ones() {
+        let folder = TestFolder::new();
+        let store = JsonChoreographyStore::new(folder.path());
+        store.save(&source(), &cast_with_two_candidates()).unwrap();
+        let damaged = source_of("https://example.com/damaged");
+        fs::write(store.path_of(&damaged), b"{ not json").unwrap();
+        let newer = source_of("https://example.com/newer");
+        fs::write(store.path_of(&newer), br#"{"format_version": 9}"#).unwrap();
+        let listed = store.list().unwrap();
+        assert_eq!(listed.casts(), &[(source(), cast_with_two_candidates())]);
+        assert_eq!(listed.problems().len(), 2);
+        assert!(listed.problems().iter().any(|problem| matches!(
+            problem,
+            ChoreographyStoreError::Corrupted(detail) if detail.contains("example_com_damaged")
+        )));
+        assert!(
+            listed
+                .problems()
+                .contains(&ChoreographyStoreError::UnsupportedVersion(9))
+        );
+    }
+
+    #[test]
+    fn leaves_out_files_of_an_older_version_and_anything_but_cast_files() {
+        let folder = TestFolder::new();
+        let store = JsonChoreographyStore::new(folder.path());
+        store.save(&source(), &cast_with_two_candidates()).unwrap();
+        let old = source_of("https://example.com/old");
+        fs::write(
+            store.path_of(&old),
+            br#"{"format_version": 1, "video_source": "url:https://example.com/old"}"#,
+        )
+        .unwrap();
+        fs::write(folder.path().join("notes.txt"), b"hello").unwrap();
+        fs::write(folder.path().join("left.json.partial"), b"{").unwrap();
+        fs::create_dir_all(folder.path().join("folder.json")).unwrap();
+        let listed = store.list().unwrap();
+        assert_eq!(listed.casts().len(), 1);
+        assert_eq!(listed.problems(), &[]);
+    }
+
+    #[test]
+    fn reports_a_cast_file_under_another_name() {
+        let folder = TestFolder::new();
+        let store = JsonChoreographyStore::new(folder.path());
+        store.save(&source(), &cast_with_two_candidates()).unwrap();
+        fs::rename(store.path_of(&source()), folder.path().join("copy.json")).unwrap();
+        let listed = store.list().unwrap();
+        assert_eq!(listed.casts(), &[]);
+        assert!(matches!(
+            &listed.problems()[0],
+            ChoreographyStoreError::Corrupted(detail) if detail.contains("youtube:cK-nxKOJUY8")
+        ));
+    }
+
+    #[test]
+    fn reports_a_store_that_cannot_be_listed() {
+        let folder = TestFolder::new();
+        fs::create_dir_all(folder.path()).unwrap();
+        let blocker = folder.path().join("not-a-folder");
+        fs::write(&blocker, b"").unwrap();
+        let store = JsonChoreographyStore::new(&blocker);
+        assert!(matches!(
+            store.list(),
+            Err(ChoreographyStoreError::Unavailable(_))
+        ));
+    }
+
+    #[test]
+    fn deletes_a_stored_cast_and_only_that_one() {
+        let folder = TestFolder::new();
+        let store = JsonChoreographyStore::new(folder.path());
+        let other = source_of("https://example.com/dance.mp4");
+        store.save(&source(), &cast_with_two_candidates()).unwrap();
+        store.save(&other, &cast_with_two_candidates()).unwrap();
+        store.delete(&source()).unwrap();
+        assert_eq!(store.load(&source()), Ok(None));
+        assert!(store.load(&other).unwrap().is_some());
+        assert_eq!(folder.entries(), vec![file_name(&other)]);
+    }
+
+    #[test]
+    fn deleting_a_cast_that_is_not_stored_does_nothing() {
+        let folder = TestFolder::new();
+        let store = JsonChoreographyStore::new(folder.path());
+        assert_eq!(store.delete(&source()), Ok(()));
+        store.save(&source(), &cast_with_two_candidates()).unwrap();
+        store.delete(&source()).unwrap();
+        assert_eq!(store.delete(&source()), Ok(()));
+    }
+
+    #[test]
+    fn reports_a_cast_that_cannot_be_deleted() {
+        let folder = TestFolder::new();
+        let store = JsonChoreographyStore::new(folder.path());
+        // A non-empty folder where the file should be cannot be deleted as a file.
+        fs::create_dir_all(store.path_of(&source()).join("inside")).unwrap();
+        assert!(matches!(
+            store.delete(&source()),
+            Err(ChoreographyStoreError::Unavailable(_))
+        ));
     }
 
     #[test]

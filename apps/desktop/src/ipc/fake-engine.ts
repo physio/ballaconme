@@ -9,7 +9,9 @@
 import { commandSamples } from "./contract.fixtures";
 import type {
   CameraInfo,
+  ChoreographyLibrary,
   CommandName,
+  DeleteChoreographyRequest,
   ErrorCode,
   PlaybackReport,
   PreparationProgress,
@@ -33,6 +35,8 @@ export type EngineCall =
   | { command: "select_reference_dancer"; request: SelectReferenceDancerRequest }
   | { command: "select_reference_mirroring"; request: SelectReferenceMirroringRequest }
   | { command: "discard_choreography" }
+  | { command: "list_choreographies" }
+  | { command: "delete_choreography"; request: DeleteChoreographyRequest }
   | { command: "list_cameras" }
   | { command: "start_round"; request: StartRoundRequest }
   | { command: "report_playback"; report: PlaybackReport }
@@ -61,6 +65,11 @@ export function sampleReferenceDancerSelected(): ReferenceDancerSelected {
   return sample(commandSamples.select_reference_dancer.results[0]);
 }
 
+/** A sample choreography library of two entries, from the contract fixtures. */
+export function sampleChoreographyLibrary(): ChoreographyLibrary {
+  return sample(commandSamples.list_choreographies.results[0]);
+}
+
 /** A sample started round, from the contract fixtures. */
 export function sampleRoundStarted(): RoundStarted {
   return sample(commandSamples.start_round.results[0]);
@@ -70,6 +79,11 @@ export function sampleRoundStarted(): RoundStarted {
 export class FakeEngine implements Engine {
   /** Every command received, in order. */
   readonly calls: EngineCall[] = [];
+  /**
+   * The choreography library `listChoreographies` answers. `deleteChoreography` removes the
+   * entry it is asked to delete.
+   */
+  library: ChoreographyLibrary = sampleChoreographyLibrary();
   /** What `listCameras` answers. */
   cameras: CameraInfo[] = sample(commandSamples.list_cameras.results[0]);
   /**
@@ -225,6 +239,23 @@ export class FakeEngine implements Engine {
   discardChoreography(): Promise<void> {
     this.calls.push({ command: "discard_choreography" });
     return this.settle("discard_choreography");
+  }
+
+  listChoreographies(): Promise<ChoreographyLibrary> {
+    this.calls.push({ command: "list_choreographies" });
+    return this.settle("list_choreographies").then(() => structuredClone(this.library));
+  }
+
+  deleteChoreography(request: DeleteChoreographyRequest): Promise<void> {
+    this.calls.push({ command: "delete_choreography", request });
+    return this.settle("delete_choreography").then(() => {
+      this.library = {
+        ...this.library,
+        entries: this.library.entries.filter(
+          (entry) => entry.videoSourceId !== request.videoSourceId,
+        ),
+      };
+    });
   }
 
   listCameras(): Promise<CameraInfo[]> {

@@ -6,7 +6,9 @@
 
 use core::time::Duration;
 
-use choreography::{DanceTrim, MoveLength, ReferenceMirroring, Timestamp, TrackId, VideoUrl};
+use choreography::{
+    DanceTrim, MoveLength, ReferenceMirroring, Timestamp, TrackId, VideoSourceId, VideoUrl,
+};
 use scoring::{LagTolerance, MoveJudge};
 use serde::{Deserialize, Serialize};
 use session::{BibColour, BibColours, CountdownDuration, PlayerCount, PlayerSlots, RoundSettings};
@@ -61,6 +63,26 @@ impl SelectReferenceMirroringRequest {
     #[must_use]
     pub fn reference_mirroring(self) -> ReferenceMirroring {
         self.mirroring.into()
+    }
+}
+
+/// `delete_choreography`: the library entry the teacher deletes.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+pub struct DeleteChoreographyRequest {
+    /// The video source id of a library entry.
+    pub video_source_id: String,
+}
+
+impl DeleteChoreographyRequest {
+    /// The video source id of the entry to delete.
+    ///
+    /// # Errors
+    ///
+    /// Returns [`ErrorCode::InvalidRequest`] when the text is not a video source id.
+    pub fn video_source_id(&self) -> Result<VideoSourceId, IpcError> {
+        VideoSourceId::parse(&self.video_source_id)
+            .map_err(|error| IpcError::new(ErrorCode::InvalidRequest, error.to_string()))
     }
 }
 
@@ -387,6 +409,34 @@ mod tests {
     use serde_json::json;
 
     use super::*;
+
+    #[test]
+    fn reads_the_video_source_id_of_an_entry_to_delete() {
+        let request: DeleteChoreographyRequest =
+            serde_json::from_value(json!({ "videoSourceId": "youtube:abcdefghijk" })).unwrap();
+        assert_eq!(
+            request.video_source_id().unwrap().as_str(),
+            "youtube:abcdefghijk"
+        );
+    }
+
+    #[test]
+    fn rejects_an_entry_to_delete_that_is_no_video_source_id() {
+        for text in ["", "abcdefghijk", "youtube:short", "url:file:///C:/v.mp4"] {
+            let request = DeleteChoreographyRequest {
+                video_source_id: text.into(),
+            };
+            assert_eq!(
+                request.video_source_id().unwrap_err().code,
+                ErrorCode::InvalidRequest,
+                "{text}"
+            );
+        }
+        assert!(
+            serde_json::from_value::<DeleteChoreographyRequest>(json!({ "url": "x" })).is_err()
+        );
+        assert!(serde_json::from_value::<DeleteChoreographyRequest>(json!({})).is_err());
+    }
 
     fn base_settings() -> RoundSettings {
         RoundSettings::new(PoseComparison::new(Confidence::new(0.3).unwrap()))

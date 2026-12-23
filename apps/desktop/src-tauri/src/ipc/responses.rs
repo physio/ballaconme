@@ -3,7 +3,8 @@
 use std::path::Path;
 
 use choreography::{
-    Cast, ChoreographyStoreError, DanceSegment, DanceSegments, Move, ObtainedCast, VideoSourceId,
+    Cast, ChoreographyLibrary, ChoreographyStoreError, DanceSegment, DanceSegments, LibraryEntry,
+    Move, ObtainedCast, VideoSourceId,
 };
 use media::CaptureFormat;
 use serde::{Deserialize, Serialize};
@@ -246,6 +247,79 @@ impl ReferenceMirroringSelected {
     }
 }
 
+/// An entry of the choreography library: what the teacher needs to recognise a stored
+/// choreography and pick it again. Pose data stays in the engine.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+pub struct LibraryEntryDto {
+    /// The video source id, to pass to `delete_choreography`.
+    pub video_source_id: String,
+    /// An address the video can be downloaded from again, to pass to `prepare_choreography`.
+    pub video_url: String,
+    /// The title of the video, or `None` for choreographies stored before titles were kept.
+    pub title: Option<String>,
+    /// How long the video lasts, in seconds.
+    pub duration_secs: f64,
+    /// How many people could be the reference dancer. At least one.
+    pub candidate_count: u32,
+    /// The track id of the reference dancer.
+    pub reference_dancer: u32,
+    /// The place of the reference dancer among the candidates, best first, from 1: the number
+    /// the ready screen gives them.
+    pub reference_dancer_rank: u32,
+    /// How the players copy the reference dancer.
+    pub mirroring: MirroringDto,
+    /// How many dance segments were detected for the reference dancer.
+    pub dance_segment_count: u32,
+    /// When the choreography was extracted, in milliseconds since 1970-01-01 UTC (as
+    /// `Date.now()`), or `None` for choreographies stored before it was kept.
+    pub extracted_at: Option<u64>,
+}
+
+impl From<&LibraryEntry> for LibraryEntryDto {
+    fn from(entry: &LibraryEntry) -> Self {
+        let count = |value: usize| u32::try_from(value).unwrap_or(u32::MAX);
+        Self {
+            video_source_id: entry.source().as_str().to_owned(),
+            video_url: entry.video_url().as_str().to_owned(),
+            title: entry.video_title().map(|title| title.as_str().to_owned()),
+            duration_secs: entry.duration().as_secs_f64(),
+            candidate_count: count(entry.candidate_count()),
+            reference_dancer: entry.reference_dancer().value(),
+            reference_dancer_rank: count(entry.reference_dancer_rank()),
+            mirroring: entry.reference_mirroring().into(),
+            dance_segment_count: count(entry.dance_segment_count()),
+            extracted_at: entry
+                .extraction_time()
+                .map(|time| time.unix_secs().saturating_mul(1000)),
+        }
+    }
+}
+
+/// `list_choreographies`: the choreography library.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+pub struct ChoreographyLibraryDto {
+    /// The entries, the most recently extracted first; those without a date last.
+    pub entries: Vec<LibraryEntryDto>,
+    /// The choreography store failures met while listing, in English: entries that could not
+    /// be read and are left out. Informational.
+    pub store_problems: Vec<String>,
+}
+
+impl From<&ChoreographyLibrary> for ChoreographyLibraryDto {
+    fn from(library: &ChoreographyLibrary) -> Self {
+        Self {
+            entries: library
+                .entries()
+                .iter()
+                .map(LibraryEntryDto::from)
+                .collect(),
+            store_problems: problems(library.problems()),
+        }
+    }
+}
+
 /// A camera the players can be filmed with.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase", deny_unknown_fields)]
@@ -317,8 +391,9 @@ mod tests {
 
     use body::{Keypoint, Pose};
     use choreography::{
-        ChoreographyStore, FrameRate, MoveLength, PersonTrack, ReferenceMirroring, Timestamp,
-        TrackId, VideoInfo, VideoUrl, obtain_cast,
+        ChoreographyStore, DanceSegmentDetector, ExtractionTime, FrameRate, MoveLength,
+        PersonTrack, ReferenceMirroring, StoredCasts, Timestamp, TrackId, VideoInfo, VideoTitle,
+        VideoUrl, choreography_library, obtain_cast,
     };
     use serde_json::json;
 
@@ -377,6 +452,105 @@ mod tests {
         fn save(&self, _: &VideoSourceId, _: &Cast) -> Result<(), ChoreographyStoreError> {
             Err(ChoreographyStoreError::Unavailable("disk full".into()))
         }
+
+        fn list(&self) -> Result<StoredCasts, ChoreographyStoreError> {
+            Err(ChoreographyStoreError::Unavailable("disk unplugged".into()))
+        }
+
+        fn delete(&self, _: &VideoSourceId) -> Result<(), ChoreographyStoreError> {
+            Err(ChoreographyStoreError::Unavailable("read-only".into()))
+        }
+    }
+
+    /// A store listing `casts`.
+    struct ListedStore(Vec<(VideoSourceId, Cast)>);
+
+    impl ChoreographyStore for ListedStore {
+        fn load(&self, _: &VideoSourceId) -> Result<Option<Cast>, ChoreographyStoreError> {
+            Ok(None)
+        }
+
+        fn save(&self, _: &VideoSourceId, _: &Cast) -> Result<(), ChoreographyStoreError> {
+            Ok(())
+        }
+
+        fn list(&self) -> Result<StoredCasts, ChoreographyStoreError> {
+            Ok(StoredCasts::new(self.0.clone(), Vec::new()))
+        }
+
+        fn delete(&self, _: &VideoSourceId) -> Result<(), ChoreographyStoreError> {
+            Ok(())
+        }
+    }
+
+    fn detector() -> DanceSegmentDetector {
+        DanceSegmentDetector::new(body::Confidence::new(0.3).unwrap())
+    }
+
+    #[test]
+    fn describes_a_library_entry_with_everything_the_teacher_recognises() {
+        let source =
+            VideoSourceId::from_url(&VideoUrl::parse("https://youtu.be/abcdefghijk").unwrap());
+        let mut cast = cast()
+            .with_video_title(Some(VideoTitle::new("Kids group dance").unwrap()))
+            .with_extraction_time(Some(ExtractionTime::from_unix_secs(1_798_000_000)))
+            .with_reference_mirroring(ReferenceMirroring::AsIs);
+        cast.choose_reference_dancer(TrackId::new(1)).unwrap();
+        let library = choreography_library(&ListedStore(vec![(source, cast)]), detector());
+        let dto = ChoreographyLibraryDto::from(&library);
+        assert_eq!(dto.store_problems, Vec::<String>::new());
+        assert_eq!(
+            serde_json::to_value(&dto.entries[0]).unwrap(),
+            json!({
+                "videoSourceId": "youtube:abcdefghijk",
+                "videoUrl": "https://www.youtube.com/watch?v=abcdefghijk",
+                "title": "Kids group dance",
+                "durationSecs": 30.0,
+                "candidateCount": 2,
+                "referenceDancer": 1,
+                "referenceDancerRank": 2,
+                "mirroring": "asIs",
+                "danceSegmentCount": 0,
+                "extractedAt": 1_798_000_000_000_u64
+            })
+        );
+    }
+
+    #[test]
+    fn describes_an_entry_stored_before_titles_and_dates_with_nulls() {
+        let source =
+            VideoSourceId::from_url(&VideoUrl::parse("https://example.com/dance.mp4").unwrap());
+        let library = choreography_library(&ListedStore(vec![(source, cast())]), detector());
+        let value = serde_json::to_value(LibraryEntryDto::from(&library.entries()[0])).unwrap();
+        assert_eq!(value["title"], json!(null));
+        assert_eq!(value["extractedAt"], json!(null));
+        assert_eq!(value["videoUrl"], json!("https://example.com/dance.mp4"));
+        assert_eq!(value["referenceDancerRank"], json!(1));
+        assert_eq!(value["mirroring"], json!("mirrored"));
+    }
+
+    #[test]
+    fn describes_an_empty_library_with_the_store_problems() {
+        let dto = ChoreographyLibraryDto::from(&choreography_library(&BrokenStore, detector()));
+        assert_eq!(
+            serde_json::to_value(dto).unwrap(),
+            json!({
+                "entries": [],
+                "storeProblems": ["the choreography storage is not available: disk unplugged"]
+            })
+        );
+    }
+
+    #[test]
+    fn saturates_an_extraction_time_too_far_in_the_future_for_milliseconds() {
+        let source =
+            VideoSourceId::from_url(&VideoUrl::parse("https://example.com/dance.mp4").unwrap());
+        let cast = cast().with_extraction_time(Some(ExtractionTime::from_unix_secs(u64::MAX)));
+        let library = choreography_library(&ListedStore(vec![(source, cast)]), detector());
+        assert_eq!(
+            LibraryEntryDto::from(&library.entries()[0]).extracted_at,
+            Some(u64::MAX)
+        );
     }
 
     #[test]
@@ -414,9 +588,13 @@ mod tests {
     fn describes_a_freshly_prepared_choreography() {
         let url = VideoUrl::parse("https://youtu.be/abc").unwrap();
         let source = VideoSourceId::from_url(&url);
-        let obtained = obtain_cast(&BrokenStore, &source, FrameRate::new(10.0).unwrap(), |_| {
-            Ok::<_, ()>(cast())
-        })
+        let obtained = obtain_cast(
+            &BrokenStore,
+            &source,
+            FrameRate::new(10.0).unwrap(),
+            None,
+            |_| Ok::<_, ()>(cast()),
+        )
         .unwrap();
         let prepared = PreparedChoreography::new(
             &source,
@@ -489,9 +667,13 @@ mod tests {
         let url = VideoUrl::parse("https://youtu.be/abc").unwrap();
         let source = VideoSourceId::from_url(&url);
         let as_is = cast().with_reference_mirroring(ReferenceMirroring::AsIs);
-        let obtained = obtain_cast(&BrokenStore, &source, FrameRate::new(10.0).unwrap(), |_| {
-            Ok::<_, ()>(as_is.clone())
-        })
+        let obtained = obtain_cast(
+            &BrokenStore,
+            &source,
+            FrameRate::new(10.0).unwrap(),
+            None,
+            |_| Ok::<_, ()>(as_is.clone()),
+        )
         .unwrap();
         let prepared = PreparedChoreography::new(
             &source,

@@ -3,7 +3,9 @@
 use std::ffi::OsString;
 use std::path::PathBuf;
 
-use choreography::{Cancellation, DownloadProgress, VideoSource, VideoSourceError, VideoUrl};
+use choreography::{
+    Cancellation, DownloadProgress, VideoSource, VideoSourceError, VideoTitle, VideoUrl,
+};
 
 use crate::cache::{CachedVideo, VideoCache};
 use crate::process::{CommandSpec, ProcessRunner, RunError, SystemProcessRunner};
@@ -18,6 +20,8 @@ const FILE_STEM: &str = "video";
 const PROGRESS_MARKER: &str = "ballaconme-progress";
 /// Marks the line that gives the extension of the final file.
 const FILE_MARKER: &str = "ballaconme-file";
+/// Marks the line that gives the title of the video.
+const TITLE_MARKER: &str = "ballaconme-title";
 
 /// Downloads reference videos with the yt-dlp executable, at most [`MAX_HEIGHT`] pixels high.
 ///
@@ -80,6 +84,8 @@ impl<R> YtDlpVideoSource<R> {
             ),
             "--print",
             &format!("after_move:{FILE_MARKER} %(ext)s"),
+            "--print",
+            &format!("after_move:{TITLE_MARKER} %(title)s"),
             "--format",
             &format,
             "--merge-output-format",
@@ -125,6 +131,7 @@ impl<R: ProcessRunner> VideoSource for YtDlpVideoSource<R> {
         let command = self.command(url, folder.path());
 
         let mut extension = None;
+        let mut title = None;
         let output = self
             .runner
             .run(
@@ -132,6 +139,7 @@ impl<R: ProcessRunner> VideoSource for YtDlpVideoSource<R> {
                 &mut |line| match parse_line(line) {
                     Some(Line::Progress(progress)) => on_progress(progress),
                     Some(Line::File(ext)) => extension = Some(ext),
+                    Some(Line::Title(reported)) => title = Some(reported),
                     None => {}
                 },
                 cancellation,
@@ -150,7 +158,7 @@ impl<R: ProcessRunner> VideoSource for YtDlpVideoSource<R> {
         let extension = extension.ok_or_else(|| {
             VideoSourceError::Failed("yt-dlp did not report the downloaded file".into())
         })?;
-        let video = CachedVideo::new(folder, &format!("{FILE_STEM}.{extension}"));
+        let video = CachedVideo::new(folder, &format!("{FILE_STEM}.{extension}")).with_title(title);
         if !video.path().is_file() {
             return Err(VideoSourceError::Failed(format!(
                 "yt-dlp reported a file that does not exist: {}",
@@ -167,11 +175,21 @@ enum Line {
     Progress(DownloadProgress),
     /// The extension of the final file.
     File(String),
+    /// The title of the video.
+    Title(VideoTitle),
 }
 
 /// Reads one line printed through the progress and print templates. Any other line is
 /// ignored.
 fn parse_line(line: &str) -> Option<Line> {
+    if let Some(rest) = line.strip_prefix(TITLE_MARKER) {
+        // yt-dlp prints `NA` for a field it does not know.
+        let text = rest.strip_prefix(' ')?;
+        return (text.trim() != "NA")
+            .then(|| VideoTitle::new(text).ok())
+            .flatten()
+            .map(Line::Title);
+    }
     let mut words = line.split_whitespace();
     let marker = words.next()?;
     let line = match marker {
@@ -233,6 +251,20 @@ const NETWORK: &[&str] = &[
     "urlopen error",
 ];
 
+/// Phrases in yt-dlp errors that mean the video site refused the download for now: the
+/// biggest video site answers 403 to repeated downloads of the same video, and asks to prove
+/// the client is not a bot.
+const REFUSED: &[&str] = &[
+    "http error 403",
+    "403: forbidden",
+    "http error 429",
+    "too many requests",
+    "confirm you're not a bot",
+    "confirm you\u{2019}re not a bot",
+    "rate-limited",
+    "rate limited",
+];
+
 /// Phrases in yt-dlp errors that mean the video exists but cannot be obtained.
 const UNAVAILABLE: &[&str] = &[
     "video unavailable",
@@ -270,6 +302,8 @@ fn classify_failure(stderr: &str) -> VideoSourceError {
         VideoSourceError::Unsupported
     } else if mentions(NETWORK) {
         VideoSourceError::Network(detail)
+    } else if mentions(REFUSED) {
+        VideoSourceError::Refused(detail)
     } else if mentions(UNAVAILABLE) {
         VideoSourceError::Unavailable(detail)
     } else {
@@ -324,6 +358,7 @@ mod tests {
                     "ballaconme-progress 1000 1000",
                     "ballaconme-progress 100 NA",
                     "ballaconme-file mp4",
+                    "ballaconme-title Kids  group dance (official)",
                 ],
                 Ending::Exits {
                     succeeded: true,
@@ -414,6 +449,44 @@ mod tests {
         assert!(video.path().is_file());
         assert!(video.path().starts_with(test.cache.root()));
         assert_eq!(video.path().file_name().unwrap(), "video.mp4");
+    }
+
+    #[test]
+    fn keeps_the_title_yt_dlp_reports_with_the_video() {
+        let test = TestCache::new();
+        let (result, _, source) = fetch(&test, FakeYtDlp::success());
+        let video = result.unwrap();
+        assert_eq!(
+            video.title().map(VideoTitle::as_str),
+            Some("Kids group dance (official)")
+        );
+        let args = source.runner.last_args();
+        assert!(
+            args.iter()
+                .any(|arg| arg == "after_move:ballaconme-title %(title)s"),
+            "{args:?}"
+        );
+    }
+
+    #[test]
+    fn downloads_a_video_without_a_title() {
+        let test = TestCache::new();
+        for lines in [
+            &["ballaconme-file mp4"][..],
+            &["ballaconme-file mp4", "ballaconme-title NA"],
+            &["ballaconme-file mp4", "ballaconme-title   "],
+        ] {
+            let fake = FakeYtDlp::new(
+                &["video.mp4"],
+                lines,
+                Ending::Exits {
+                    succeeded: true,
+                    stderr: "",
+                },
+            );
+            let (result, _, _) = fetch(&test, fake);
+            assert_eq!(result.unwrap().title(), None, "{lines:?}");
+        }
     }
 
     #[test]
@@ -736,6 +809,32 @@ mod tests {
     }
 
     #[test]
+    fn parses_the_title_with_everything_after_the_marker() {
+        assert_eq!(
+            parse_line("ballaconme-title Ballo di gruppo: \"Waka Waka\" 100% ✨"),
+            Some(Line::Title(
+                VideoTitle::new("Ballo di gruppo: \"Waka Waka\" 100% ✨").unwrap()
+            ))
+        );
+        assert_eq!(
+            parse_line("ballaconme-title ballaconme-file mp4"),
+            Some(Line::Title(VideoTitle::new("ballaconme-file mp4").unwrap()))
+        );
+    }
+
+    #[test]
+    fn ignores_a_missing_or_empty_title() {
+        for line in [
+            "ballaconme-title",
+            "ballaconme-title ",
+            "ballaconme-title NA",
+            "ballaconme-titleX",
+        ] {
+            assert_eq!(parse_line(line), None, "{line:?}");
+        }
+    }
+
+    #[test]
     fn rejects_an_extension_that_is_not_a_plain_word() {
         for line in [
             "ballaconme-file",
@@ -791,6 +890,46 @@ mod tests {
                 "{message}"
             );
         }
+    }
+
+    #[test]
+    fn classifies_refused_downloads() {
+        for message in [
+            "ERROR: unable to download video data: HTTP Error 403: Forbidden",
+            "ERROR: [download] Got error: HTTP Error 429: Too Many Requests",
+            "ERROR: [youtube] x: Sign in to confirm you're not a bot. Use --cookies",
+            "ERROR: [youtube] x: Sign in to confirm you\u{2019}re not a bot",
+        ] {
+            assert!(
+                matches!(classify_failure(message), VideoSourceError::Refused(_)),
+                "{message}"
+            );
+        }
+        assert_eq!(
+            classify_failure("ERROR: unable to download video data: HTTP Error 403: Forbidden"),
+            VideoSourceError::Refused(
+                "unable to download video data: HTTP Error 403: Forbidden".into()
+            )
+        );
+    }
+
+    #[test]
+    fn tells_an_age_restricted_video_from_a_refused_download() {
+        assert!(matches!(
+            classify_failure("ERROR: [youtube] x: Sign in to confirm your age"),
+            VideoSourceError::Unavailable(_)
+        ));
+    }
+
+    #[test]
+    fn reports_a_refused_download_and_deletes_partial_files() {
+        let test = TestCache::new();
+        let (result, _, _) = fetch(
+            &test,
+            FakeYtDlp::failure("ERROR: unable to download video data: HTTP Error 403: Forbidden\n"),
+        );
+        assert!(matches!(result.unwrap_err(), VideoSourceError::Refused(_)));
+        test.assert_empty();
     }
 
     #[test]

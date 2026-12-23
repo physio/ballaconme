@@ -1,0 +1,389 @@
+//! The choreography library: the stored casts, as the teacher picks one again.
+
+use core::cmp::Reverse;
+use core::time::Duration;
+
+use crate::{
+    Cast, ChoreographyStore, ChoreographyStoreError, DanceSegmentDetector, ExtractionTime,
+    ReferenceMirroring, TrackId, VideoSourceId, VideoTitle, VideoUrl,
+};
+
+/// What the teacher needs to recognise a stored cast and pick it again: one entry of the
+/// choreography library. It is a summary: the poses stay in the choreography store.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct LibraryEntry {
+    source: VideoSourceId,
+    video_title: Option<VideoTitle>,
+    duration: Duration,
+    candidate_count: usize,
+    reference_dancer: TrackId,
+    reference_dancer_rank: usize,
+    reference_mirroring: ReferenceMirroring,
+    dance_segment_count: usize,
+    extraction_time: Option<ExtractionTime>,
+}
+
+impl LibraryEntry {
+    /// The entry of `cast`, stored for `source`, its dance segments found by `detector`.
+    #[must_use]
+    pub fn of(source: VideoSourceId, cast: &Cast, detector: DanceSegmentDetector) -> Self {
+        let reference_dancer = cast.reference_dancer();
+        let reference_dancer_rank = cast
+            .candidates()
+            .iter()
+            .position(|track| track.id() == reference_dancer)
+            .map_or(1, |index| index + 1);
+        Self {
+            source,
+            video_title: cast.video_title().cloned(),
+            duration: cast.video().duration(),
+            candidate_count: cast.candidates().len(),
+            reference_dancer,
+            reference_dancer_rank,
+            reference_mirroring: cast.reference_mirroring(),
+            dance_segment_count: detector.detect(&cast.choreography()).len(),
+            extraction_time: cast.extraction_time(),
+        }
+    }
+
+    /// The video source id of the reference video, under which the cast is stored.
+    #[must_use]
+    pub const fn source(&self) -> &VideoSourceId {
+        &self.source
+    }
+
+    /// An address the reference video can be downloaded from again.
+    #[must_use]
+    pub fn video_url(&self) -> VideoUrl {
+        self.source.video_url()
+    }
+
+    /// The title of the reference video, when known.
+    #[must_use]
+    pub const fn video_title(&self) -> Option<&VideoTitle> {
+        self.video_title.as_ref()
+    }
+
+    /// How long the reference video lasts.
+    #[must_use]
+    pub const fn duration(&self) -> Duration {
+        self.duration
+    }
+
+    /// How many candidates the cast has. At least one.
+    #[must_use]
+    pub const fn candidate_count(&self) -> usize {
+        self.candidate_count
+    }
+
+    /// The track id of the reference dancer.
+    #[must_use]
+    pub const fn reference_dancer(&self) -> TrackId {
+        self.reference_dancer
+    }
+
+    /// The place of the reference dancer in the candidate ranking, from 1 (the proposed
+    /// candidate) to the candidate count.
+    #[must_use]
+    pub const fn reference_dancer_rank(&self) -> usize {
+        self.reference_dancer_rank
+    }
+
+    /// How the players copy the reference dancer.
+    #[must_use]
+    pub const fn reference_mirroring(&self) -> ReferenceMirroring {
+        self.reference_mirroring
+    }
+
+    /// How many dance segments the reference dancer's choreography has, before any dance trim.
+    #[must_use]
+    pub const fn dance_segment_count(&self) -> usize {
+        self.dance_segment_count
+    }
+
+    /// When the cast was extracted, when known.
+    #[must_use]
+    pub const fn extraction_time(&self) -> Option<ExtractionTime> {
+        self.extraction_time
+    }
+}
+
+/// The choreography library: an entry for every stored cast that could be read, the most
+/// recently extracted first, and the store failures met while listing them.
+#[derive(Debug, Clone, PartialEq, Eq, Default)]
+pub struct ChoreographyLibrary {
+    entries: Vec<LibraryEntry>,
+    problems: Vec<ChoreographyStoreError>,
+}
+
+impl ChoreographyLibrary {
+    /// The entries, the most recently extracted first; those without an extraction time come
+    /// last. Entries extracted at the same time, or both without one, are in video source id
+    /// order.
+    #[must_use]
+    pub fn entries(&self) -> &[LibraryEntry] {
+        &self.entries
+    }
+
+    /// The store failures met while listing: entries that could not be read, or a store that
+    /// could not be listed at all. Informational.
+    #[must_use]
+    pub fn problems(&self) -> &[ChoreographyStoreError] {
+        &self.problems
+    }
+}
+
+/// Use case: the choreography library of `store`, the dance segments of each cast found by
+/// `detector`.
+///
+/// It never fails: a store that cannot be listed gives an empty library with the failure among
+/// its problems, and an entry that cannot be read is left out, with its failure among the
+/// problems, so that one damaged file never hides the others.
+pub fn choreography_library<S>(store: &S, detector: DanceSegmentDetector) -> ChoreographyLibrary
+where
+    S: ChoreographyStore + ?Sized,
+{
+    let stored = match store.list() {
+        Ok(stored) => stored,
+        Err(problem) => {
+            return ChoreographyLibrary {
+                entries: Vec::new(),
+                problems: vec![problem],
+            };
+        }
+    };
+    let mut entries: Vec<LibraryEntry> = stored
+        .casts()
+        .iter()
+        .map(|(source, cast)| LibraryEntry::of(source.clone(), cast, detector))
+        .collect();
+    entries.sort_by(|a, b| {
+        Reverse(a.extraction_time)
+            .cmp(&Reverse(b.extraction_time))
+            .then_with(|| a.source.cmp(&b.source))
+    });
+    ChoreographyLibrary {
+        entries,
+        problems: stored.problems().to_vec(),
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::test_support::{pose_at, rate, video_of_secs};
+    use crate::{PersonTrack, StoredCasts, Timestamp};
+    use body::{Confidence, Keypoint, Pose};
+    use std::cell::RefCell;
+
+    /// A store that lists what it is given, and can fail to list.
+    struct ListedStore {
+        listed: Result<StoredCasts, ChoreographyStoreError>,
+        loads: RefCell<usize>,
+    }
+
+    impl ListedStore {
+        fn with(casts: Vec<(VideoSourceId, Cast)>, problems: Vec<ChoreographyStoreError>) -> Self {
+            Self {
+                listed: Ok(StoredCasts::new(casts, problems)),
+                loads: RefCell::new(0),
+            }
+        }
+    }
+
+    impl ChoreographyStore for ListedStore {
+        fn load(&self, _: &VideoSourceId) -> Result<Option<Cast>, ChoreographyStoreError> {
+            *self.loads.borrow_mut() += 1;
+            Ok(None)
+        }
+
+        fn save(&self, _: &VideoSourceId, _: &Cast) -> Result<(), ChoreographyStoreError> {
+            Ok(())
+        }
+
+        fn list(&self) -> Result<StoredCasts, ChoreographyStoreError> {
+            self.listed.clone()
+        }
+
+        fn delete(&self, _: &VideoSourceId) -> Result<(), ChoreographyStoreError> {
+            Ok(())
+        }
+    }
+
+    fn detector() -> DanceSegmentDetector {
+        DanceSegmentDetector::new(Confidence::new(0.3).unwrap())
+    }
+
+    fn source(text: &str) -> VideoSourceId {
+        VideoSourceId::from_url(&VideoUrl::parse(text).unwrap())
+    }
+
+    /// A pose with every keypoint `y` lower, for a dancer who moves.
+    fn moved(x: f32, y: f32) -> Pose {
+        Pose::from_fn(|landmark| {
+            #[expect(clippy::cast_precision_loss, reason = "a landmark index is below 17")]
+            let step = landmark.index() as f32 * 0.05;
+            Keypoint::from_raw(x + step * 0.2, y + step, 0.9).unwrap()
+        })
+    }
+
+    /// A 20 s cast sampled at 10 fps: a dancer who jumps up and down all the time, ranked
+    /// first, and a still person seen once.
+    fn danced_cast() -> Cast {
+        let timeline: Vec<Timestamp> = (0..200).map(|i| Timestamp::from_millis(i * 100)).collect();
+        let dancer = PersonTrack::new(
+            TrackId::new(7),
+            timeline
+                .iter()
+                .enumerate()
+                .map(|(index, &at)| (at, moved(0.5, if index % 2 == 0 { 0.1 } else { 0.2 })))
+                .collect(),
+        )
+        .unwrap();
+        let other =
+            PersonTrack::new(TrackId::new(2), vec![(timeline[3], pose_at(1.2, 0.8))]).unwrap();
+        Cast::new(video_of_secs(20), rate(10.0), timeline, vec![dancer, other]).unwrap()
+    }
+
+    /// A 1 s cast of one still person.
+    fn still_cast() -> Cast {
+        let track =
+            PersonTrack::new(TrackId::new(0), vec![(Timestamp::ZERO, pose_at(0.5, 0.8))]).unwrap();
+        Cast::new(
+            video_of_secs(1),
+            rate(10.0),
+            vec![Timestamp::ZERO],
+            vec![track],
+        )
+        .unwrap()
+    }
+
+    fn at(secs: u64) -> ExtractionTime {
+        ExtractionTime::from_unix_secs(secs)
+    }
+
+    #[test]
+    fn summarises_a_stored_cast_for_the_teacher() {
+        let title = VideoTitle::new("Kids group dance").unwrap();
+        let mut cast = danced_cast()
+            .with_video_title(Some(title.clone()))
+            .with_extraction_time(Some(at(1_798_000_000)))
+            .with_reference_mirroring(ReferenceMirroring::AsIs);
+        cast.choose_reference_dancer(TrackId::new(2)).unwrap();
+        let id = source("https://youtu.be/cK-nxKOJUY8");
+        let entry = LibraryEntry::of(id.clone(), &cast, detector());
+        assert_eq!(entry.source(), &id);
+        assert_eq!(
+            entry.video_url().as_str(),
+            "https://www.youtube.com/watch?v=cK-nxKOJUY8"
+        );
+        assert_eq!(entry.video_title(), Some(&title));
+        assert_eq!(entry.duration(), Duration::from_secs(20));
+        assert_eq!(entry.candidate_count(), 2);
+        assert_eq!(entry.reference_dancer(), TrackId::new(2));
+        assert_eq!(entry.reference_dancer_rank(), 2);
+        assert_eq!(entry.reference_mirroring(), ReferenceMirroring::AsIs);
+        assert_eq!(
+            entry.dance_segment_count(),
+            0,
+            "the chosen person stands still"
+        );
+        assert_eq!(entry.extraction_time(), Some(at(1_798_000_000)));
+    }
+
+    #[test]
+    fn counts_the_dance_segments_of_the_reference_dancer() {
+        let entry = LibraryEntry::of(
+            source("https://example.com/dance.mp4"),
+            &danced_cast(),
+            detector(),
+        );
+        assert_eq!(entry.dance_segment_count(), 1);
+        assert_eq!(entry.reference_dancer_rank(), 1);
+        assert_eq!(entry.reference_mirroring(), ReferenceMirroring::Mirrored);
+    }
+
+    #[test]
+    fn summarises_a_cast_stored_before_titles_and_times_were_kept() {
+        let entry = LibraryEntry::of(
+            source("https://example.com/v.mp4"),
+            &still_cast(),
+            detector(),
+        );
+        assert_eq!(entry.video_title(), None);
+        assert_eq!(entry.extraction_time(), None);
+        assert_eq!(entry.video_url().as_str(), "https://example.com/v.mp4");
+        assert_eq!(entry.candidate_count(), 1);
+        assert_eq!(entry.dance_segment_count(), 0);
+    }
+
+    #[test]
+    fn is_empty_for_an_empty_store() {
+        let library = choreography_library(&ListedStore::with(Vec::new(), Vec::new()), detector());
+        assert_eq!(library, ChoreographyLibrary::default());
+    }
+
+    #[test]
+    fn lists_the_most_recently_extracted_first_and_unknown_times_last() {
+        let store = ListedStore::with(
+            vec![
+                (source("https://example.com/c"), still_cast()),
+                (
+                    source("https://example.com/old"),
+                    still_cast().with_extraction_time(Some(at(100))),
+                ),
+                (source("https://example.com/a"), still_cast()),
+                (
+                    source("https://example.com/new"),
+                    still_cast().with_extraction_time(Some(at(300))),
+                ),
+                (
+                    source("https://example.com/same"),
+                    still_cast().with_extraction_time(Some(at(100))),
+                ),
+            ],
+            Vec::new(),
+        );
+        let library = choreography_library(&store, detector());
+        let order: Vec<&str> = library
+            .entries()
+            .iter()
+            .map(|entry| entry.source().as_str())
+            .collect();
+        assert_eq!(
+            order,
+            [
+                "url:https://example.com/new",
+                "url:https://example.com/old",
+                "url:https://example.com/same",
+                "url:https://example.com/a",
+                "url:https://example.com/c",
+            ]
+        );
+        assert_eq!(*store.loads.borrow(), 0, "listing loads no cast again");
+    }
+
+    #[test]
+    fn keeps_the_entries_that_could_be_read_next_to_the_problems() {
+        let damaged = ChoreographyStoreError::Corrupted("bad json".into());
+        let store = ListedStore::with(
+            vec![(source("https://example.com/a"), still_cast())],
+            vec![damaged.clone()],
+        );
+        let library = choreography_library(&store, detector());
+        assert_eq!(library.entries().len(), 1);
+        assert_eq!(library.problems(), &[damaged]);
+    }
+
+    #[test]
+    fn gives_an_empty_library_when_the_store_cannot_be_listed() {
+        let unavailable = ChoreographyStoreError::Unavailable("access denied".into());
+        let store = ListedStore {
+            listed: Err(unavailable.clone()),
+            loads: RefCell::new(0),
+        };
+        let library = choreography_library(&store, detector());
+        assert_eq!(library.entries(), &[]);
+        assert_eq!(library.problems(), &[unavailable]);
+    }
+}

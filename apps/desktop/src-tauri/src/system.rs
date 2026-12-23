@@ -3,6 +3,7 @@
 
 use std::io;
 use std::path::{Path, PathBuf};
+use std::time::SystemTime;
 
 use body::PoseEstimatorError;
 use choreography::{
@@ -99,6 +100,10 @@ impl EnginePorts for SystemPorts {
 
     fn choreography_store(&self) -> &dyn ChoreographyStore {
         &self.store
+    }
+
+    fn now(&self) -> SystemTime {
+        SystemTime::now()
     }
 
     fn frame_decoder(&self) -> Box<dyn FrameDecoder<Video = Path> + '_> {

@@ -1,7 +1,8 @@
 //! Choreography bounded context.
 //!
 //! Turns a reference video into a choreography: reference videos, person tracking, the cast
-//! with its reference dancer and reference mirroring, choreographies, dance segments and moves.
+//! with its reference dancer and reference mirroring, choreographies, dance segments and moves,
+//! and the choreography library of stored casts.
 //! See `docs/domain.md`.
 //!
 //! This crate is pure. Downloading and decoding videos, estimating poses and
@@ -17,7 +18,9 @@ mod dance_detection;
 mod dance_move;
 mod dance_segment;
 mod extraction;
+mod extraction_time;
 mod frame_decoder;
+mod library;
 mod reference_mirroring;
 #[cfg(test)]
 mod test_support;
@@ -25,6 +28,7 @@ mod timeline;
 mod tracking;
 mod video_source;
 mod video_source_id;
+mod video_title;
 mod video_url;
 
 pub use cancellation::Cancellation;
@@ -32,7 +36,7 @@ pub use candidates::{CandidateAssessment, CandidateRanking};
 pub use cast::{Cast, CastError, PersonTrack, TrackId};
 pub use choreography::{Choreography, ChoreographyError, PoseSample};
 pub use choreography_store::{
-    ChoreographyStore, ChoreographyStoreError, ObtainedCast, obtain_cast,
+    ChoreographyStore, ChoreographyStoreError, ObtainedCast, StoredCasts, obtain_cast,
 };
 pub use dance_detection::{DanceDetectionError, DanceSegmentDetector, MotionEnergy};
 pub use dance_move::{Move, MoveLength, MoveLengthError};
@@ -42,10 +46,13 @@ pub use dance_segment::{
 pub use extraction::{
     ChoreographyExtractor, DEFAULT_SAMPLING_FPS, ExtractionError, ExtractionProgress,
 };
+pub use extraction_time::ExtractionTime;
 pub use frame_decoder::{DecodedFrame, FrameDecoder, FrameDecoderError, VideoInfo};
+pub use library::{ChoreographyLibrary, LibraryEntry, choreography_library};
 pub use reference_mirroring::ReferenceMirroring;
 pub use timeline::{FrameRate, TimelineError, Timestamp};
 pub use tracking::PersonTracker;
 pub use video_source::{DownloadProgress, VideoSource, VideoSourceError};
-pub use video_source_id::VideoSourceId;
+pub use video_source_id::{VideoSourceId, VideoSourceIdError};
+pub use video_title::{VideoTitle, VideoTitleError};
 pub use video_url::{VideoUrl, VideoUrlError};

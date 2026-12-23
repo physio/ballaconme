@@ -43,9 +43,11 @@ function title(strings: Strings): HTMLHeadingElement {
   return el("h1", "app-title", strings.appName);
 }
 
-/** The home screen: paste a video URL. */
+/** The home screen: paste a video URL, or pick a video of the library. */
 export class HomeView {
   readonly root = el("section", "screen home-screen");
+  /** Where the choreography library goes, under the URL field. */
+  readonly librarySlot = el("div", "library-slot");
   private readonly input = el("input", "url-input");
   private readonly error = el("p", "error");
 
@@ -77,7 +79,13 @@ export class HomeView {
       el("span", "hint", strings.fullscreenHint),
       button("link-button", strings.otherLanguage, () => actions.switchLanguage()),
     );
-    this.root.append(title(strings), el("p", "tagline", strings.tagline), form, footer);
+    this.root.append(
+      title(strings),
+      el("p", "tagline", strings.tagline),
+      form,
+      this.librarySlot,
+      footer,
+    );
     this.update(strings, screen);
   }
 
@@ -105,7 +113,7 @@ export class PreparingView {
     this.track.append(this.bar);
     this.root.append(
       el("h2", "screen-title", strings.preparingTitle),
-      el("p", "url-echo", screen.url),
+      el("p", "url-echo", screen.title ?? screen.url),
       this.label,
       this.track,
       this.detail,

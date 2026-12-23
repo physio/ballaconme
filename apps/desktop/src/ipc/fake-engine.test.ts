@@ -175,6 +175,38 @@ describe("FakeEngine reference mirroring", () => {
   });
 });
 
+describe("FakeEngine choreography library", () => {
+  it("lists the sample library and removes the entries it deletes", async () => {
+    const engine = new FakeEngine();
+    const library = await engine.listChoreographies();
+    expect(library.entries).toHaveLength(2);
+    const id = library.entries[0]!.videoSourceId;
+    await engine.deleteChoreography({ videoSourceId: id });
+    expect((await engine.listChoreographies()).entries.map((entry) => entry.videoSourceId)).not.toContain(id);
+    expect(engine.calls).toEqual([
+      { command: "list_choreographies" },
+      { command: "delete_choreography", request: { videoSourceId: id } },
+      { command: "list_choreographies" },
+    ]);
+  });
+
+  it("keeps the entry when deleting fails", async () => {
+    const engine = new FakeEngine();
+    const id = engine.library.entries[0]!.videoSourceId;
+    engine.failNext("delete_choreography", "storeUnavailable");
+    await expect(engine.deleteChoreography({ videoSourceId: id })).rejects.toMatchObject({
+      code: "storeUnavailable",
+    });
+    expect(engine.library.entries).toHaveLength(2);
+  });
+
+  it("answers with an empty library when told to", async () => {
+    const engine = new FakeEngine();
+    engine.library = { entries: [], storeProblems: [] };
+    await expect(engine.listChoreographies()).resolves.toEqual({ entries: [], storeProblems: [] });
+  });
+});
+
 describe("FakeEngine failures", () => {
   it("fails only the next call of the chosen command", async () => {
     const engine = new FakeEngine();

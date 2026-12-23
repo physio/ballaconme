@@ -4,6 +4,28 @@ use core::fmt;
 
 use crate::VideoUrl;
 
+/// The prefix of the id of a youtube.com video.
+const YOUTUBE_PREFIX: &str = "youtube:";
+/// The prefix of the id of any other address.
+const URL_PREFIX: &str = "url:";
+
+/// Why a text is not a [`VideoSourceId`].
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum VideoSourceIdError {
+    /// The text is not an id any video URL gives. Holds the text.
+    NotAnId(String),
+}
+
+impl fmt::Display for VideoSourceIdError {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        match self {
+            Self::NotAnId(text) => write!(f, "{text:?} is not a video source id"),
+        }
+    }
+}
+
+impl std::error::Error for VideoSourceIdError {}
+
 /// A stable key that identifies a reference video by where it comes from, whichever way its
 /// address was written.
 ///
@@ -22,12 +44,56 @@ impl VideoSourceId {
     pub fn from_url(url: &VideoUrl) -> Self {
         let parts = UrlParts::split(url.as_str());
         match youtube_video_id(&parts) {
-            Some(video_id) => Self(format!("youtube:{video_id}")),
+            Some(video_id) => Self(format!("{YOUTUBE_PREFIX}{video_id}")),
             None => Self(format!(
-                "url:{}://{}{}",
+                "{URL_PREFIX}{}://{}{}",
                 parts.scheme, parts.authority, parts.path_and_query
             )),
         }
+    }
+
+    /// The id written as text by [`as_str`](Self::as_str), read back, for example from the
+    /// choreography store.
+    ///
+    /// # Errors
+    ///
+    /// Returns [`VideoSourceIdError::NotAnId`] when no video URL gives `text` as its id: an
+    /// unknown prefix, a malformed youtube.com video id, or an address that is not in the
+    /// normalized form [`from_url`](Self::from_url) writes.
+    pub fn parse(text: &str) -> Result<Self, VideoSourceIdError> {
+        let not_an_id = || VideoSourceIdError::NotAnId(text.to_owned());
+        if let Some(video_id) = text.strip_prefix(YOUTUBE_PREFIX) {
+            return if is_youtube_video_id(video_id) {
+                Ok(Self(text.to_owned()))
+            } else {
+                Err(not_an_id())
+            };
+        }
+        let address = text.strip_prefix(URL_PREFIX).ok_or_else(not_an_id)?;
+        let url = VideoUrl::parse(address).map_err(|_| not_an_id())?;
+        let id = Self::from_url(&url);
+        if id.0 == text {
+            Ok(id)
+        } else {
+            Err(not_an_id())
+        }
+    }
+
+    /// An address of the video: the watch page of a youtube.com video, or the address the id
+    /// was made of. Its id is this id again.
+    #[must_use]
+    pub fn video_url(&self) -> VideoUrl {
+        let address = match self.0.strip_prefix(YOUTUBE_PREFIX) {
+            Some(video_id) => format!("https://www.youtube.com/watch?v={video_id}"),
+            None => self
+                .0
+                .strip_prefix(URL_PREFIX)
+                .unwrap_or(&self.0)
+                .to_owned(),
+        };
+        // Every id is made from a valid video URL, and the address it holds is one too.
+        VideoUrl::parse(&address)
+            .unwrap_or_else(|_| unreachable!("a video source id always holds a valid address"))
     }
 
     /// The id as text.
@@ -253,6 +319,68 @@ mod tests {
             "url:https://example.com?x=1"
         );
         assert_eq!(id_of("http://[::1]:8080/v"), "url:http://[::1]:8080/v");
+    }
+
+    #[test]
+    fn reads_back_every_id_it_writes() {
+        for text in [
+            "https://youtu.be/cK-nxKOJUY8?t=3",
+            "https://www.youtube.com/watch?list=PL123",
+            "HTTPS://Example.COM/Videos/Dance.mp4#t=10",
+            "http://[::1]:8080/v",
+            "https://example.com",
+        ] {
+            let id = VideoSourceId::from_url(&VideoUrl::parse(text).unwrap());
+            assert_eq!(VideoSourceId::parse(id.as_str()), Ok(id.clone()), "{text}");
+        }
+    }
+
+    #[test]
+    fn refuses_text_that_no_video_url_gives_as_its_id() {
+        for text in [
+            "",
+            "youtube:",
+            "youtube:short",
+            "youtube:cK-nxKOJU!8",
+            "url:",
+            "url:ftp://example.com/v",
+            "url:https://Example.com/v",
+            "url:https://example.com/v#fragment",
+            "url:https://youtu.be/cK-nxKOJUY8",
+            "vimeo:12345",
+            "https://example.com/v",
+        ] {
+            assert_eq!(
+                VideoSourceId::parse(text),
+                Err(VideoSourceIdError::NotAnId(text.to_owned())),
+                "{text}"
+            );
+        }
+        assert_eq!(
+            VideoSourceIdError::NotAnId("vimeo:1".into()).to_string(),
+            "\"vimeo:1\" is not a video source id"
+        );
+    }
+
+    #[test]
+    fn gives_the_watch_page_of_a_youtube_video() {
+        let id = VideoSourceId::parse("youtube:cK-nxKOJUY8").unwrap();
+        assert_eq!(
+            id.video_url().as_str(),
+            "https://www.youtube.com/watch?v=cK-nxKOJUY8"
+        );
+        assert_eq!(VideoSourceId::from_url(&id.video_url()), id);
+    }
+
+    #[test]
+    fn gives_the_normalized_address_of_any_other_video() {
+        let id = id_of("HTTPS://Example.COM/Videos/Dance.mp4#t=10");
+        let id = VideoSourceId::parse(&id).unwrap();
+        assert_eq!(
+            id.video_url().as_str(),
+            "https://example.com/Videos/Dance.mp4"
+        );
+        assert_eq!(VideoSourceId::from_url(&id.video_url()), id);
     }
 
     #[test]

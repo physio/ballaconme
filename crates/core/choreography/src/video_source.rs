@@ -62,6 +62,10 @@ pub enum VideoSourceError {
     Unavailable(String),
     /// The network failed or could not be reached. Holds the source's explanation.
     Network(String),
+    /// The video site refused the download for now, for example after the same video was
+    /// downloaded many times in a row (HTTP 403 or 429). Trying again later often works. Holds
+    /// the source's explanation.
+    Refused(String),
     /// The program the source relies on is not installed.
     ToolMissing,
     /// The download was cancelled.
@@ -77,6 +81,9 @@ impl fmt::Display for VideoSourceError {
             Self::Unavailable(detail) => write!(f, "the video is not available: {detail}"),
             Self::Network(detail) => {
                 write!(f, "network error while downloading the video: {detail}")
+            }
+            Self::Refused(detail) => {
+                write!(f, "the video site refused the download for now: {detail}")
             }
             Self::ToolMissing => write!(f, "the video download tool is not installed"),
             Self::Cancelled => write!(f, "the download was cancelled"),
@@ -174,6 +181,10 @@ mod tests {
         assert_eq!(
             VideoSourceError::Network("timed out".into()).to_string(),
             "network error while downloading the video: timed out"
+        );
+        assert_eq!(
+            VideoSourceError::Refused("HTTP Error 403: Forbidden".into()).to_string(),
+            "the video site refused the download for now: HTTP Error 403: Forbidden"
         );
         assert_eq!(
             VideoSourceError::ToolMissing.to_string(),

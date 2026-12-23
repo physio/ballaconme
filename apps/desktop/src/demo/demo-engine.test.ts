@@ -154,6 +154,19 @@ describe("DemoEngine", () => {
     await expect(engine.cancelPreparation()).resolves.toBeUndefined();
   });
 
+  it("shows a sample library and forgets the entries the teacher deletes", async () => {
+    const engine = new DemoEngine(() => 0, new ManualTimers());
+    const library = await engine.listChoreographies();
+    expect(library.entries).toHaveLength(2);
+    await engine.deleteChoreography({ videoSourceId: library.entries[0]!.videoSourceId });
+    const after = await engine.listChoreographies();
+    expect(after.entries.map((entry) => entry.videoSourceId)).toEqual([
+      library.entries[1]!.videoSourceId,
+    ]);
+    await engine.deleteChoreography({ videoSourceId: "youtube:notthereatall" });
+    expect((await engine.listChoreographies()).entries).toHaveLength(1);
+  });
+
   it("takes any reference mirroring the teacher chooses", async () => {
     const engine = new DemoEngine(() => 0, new ManualTimers());
     await expect(engine.selectReferenceMirroring({ mirroring: "asIs" })).resolves.toEqual({

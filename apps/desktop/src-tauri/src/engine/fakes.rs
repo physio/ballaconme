@@ -6,12 +6,13 @@ use std::collections::HashMap;
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
 use std::sync::{Arc, Mutex};
+use std::time::{SystemTime, UNIX_EPOCH};
 
 use body::{Frame, Keypoint, Landmark, Pose, PoseEstimator, PoseEstimatorError};
 use choreography::{
     Cancellation, Cast, ChoreographyStore, ChoreographyStoreError, DecodedFrame, DownloadProgress,
-    FrameDecoder, FrameDecoderError, FrameRate, Timestamp, VideoInfo, VideoSourceError,
-    VideoSourceId, VideoUrl,
+    FrameDecoder, FrameDecoderError, FrameRate, StoredCasts, Timestamp, VideoInfo,
+    VideoSourceError, VideoSourceId, VideoTitle, VideoUrl,
 };
 use media::CaptureFormat;
 use session::{Camera, CameraError};
@@ -21,16 +22,24 @@ use super::{EnginePorts, LocalVideo};
 /// The capture format of the fake camera.
 pub const CAMERA_FORMAT: (u32, u32, u32) = (640, 480, 30);
 
+/// The wall-clock time of the fake ports: 2026-12-23 12:00 UTC.
+pub const NOW_UNIX_SECS: u64 = 1_798_027_200;
+
 /// A downloaded video that counts how many copies exist.
 #[derive(Debug)]
 pub struct FakeVideo {
     path: PathBuf,
+    title: Option<VideoTitle>,
     alive: Arc<AtomicUsize>,
 }
 
 impl LocalVideo for FakeVideo {
     fn path(&self) -> &Path {
         &self.path
+    }
+
+    fn title(&self) -> Option<&VideoTitle> {
+        self.title.as_ref()
     }
 }
 
@@ -105,6 +114,14 @@ pub struct FakePorts {
     pub store: Mutex<HashMap<VideoSourceId, Cast>>,
     /// Why saving in the store fails, if it does.
     pub store_save_error: Mutex<Option<ChoreographyStoreError>>,
+    /// Why listing the store fails, if it does.
+    pub store_list_error: Mutex<Option<ChoreographyStoreError>>,
+    /// Why deleting from the store fails, if it does.
+    pub store_delete_error: Mutex<Option<ChoreographyStoreError>>,
+    /// The title the downloads report.
+    pub video_title: Mutex<Option<VideoTitle>>,
+    /// The wall-clock time.
+    pub now: Mutex<SystemTime>,
     /// How long the reference video lasts, in seconds.
     pub video_secs: u64,
     /// What the reference dancer does.
@@ -134,6 +151,10 @@ impl FakePorts {
             downloads: AtomicUsize::new(0),
             store: Mutex::new(HashMap::new()),
             store_save_error: Mutex::new(None),
+            store_list_error: Mutex::new(None),
+            store_delete_error: Mutex::new(None),
+            video_title: Mutex::new(Some(VideoTitle::new("Fake dance").unwrap())),
+            now: Mutex::new(UNIX_EPOCH + Duration::from_secs(NOW_UNIX_SECS)),
             video_secs: 10,
             dancer: Mutex::new(Dancer::Dancing),
             reference_models_error: Mutex::new(None),
@@ -188,12 +209,17 @@ impl EnginePorts for FakePorts {
         self.videos_alive.fetch_add(1, Ordering::SeqCst);
         Ok(FakeVideo {
             path: PathBuf::from(format!("C:/cache/videos/download-{number}/video.mp4")),
+            title: self.video_title.lock().unwrap().clone(),
             alive: Arc::clone(&self.videos_alive),
         })
     }
 
     fn choreography_store(&self) -> &dyn ChoreographyStore {
         self
+    }
+
+    fn now(&self) -> SystemTime {
+        *self.now.lock().unwrap()
     }
 
     fn frame_decoder(&self) -> Box<dyn FrameDecoder<Video = Path> + '_> {
@@ -261,6 +287,28 @@ impl ChoreographyStore for FakePorts {
             .lock()
             .unwrap()
             .insert(source.clone(), cast.clone());
+        Ok(())
+    }
+
+    fn list(&self) -> Result<StoredCasts, ChoreographyStoreError> {
+        if let Some(error) = self.store_list_error.lock().unwrap().clone() {
+            return Err(error);
+        }
+        let casts = self
+            .store
+            .lock()
+            .unwrap()
+            .iter()
+            .map(|(source, cast)| (source.clone(), cast.clone()))
+            .collect();
+        Ok(StoredCasts::new(casts, Vec::new()))
+    }
+
+    fn delete(&self, source: &VideoSourceId) -> Result<(), ChoreographyStoreError> {
+        if let Some(error) = self.store_delete_error.lock().unwrap().clone() {
+            return Err(error);
+        }
+        self.store.lock().unwrap().remove(source);
         Ok(())
     }
 }

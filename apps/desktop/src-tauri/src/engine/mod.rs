@@ -23,11 +23,12 @@ mod tests;
 use core::time::Duration;
 use std::path::Path;
 use std::sync::{Arc, Mutex, MutexGuard, PoisonError, TryLockError};
-use std::time::Instant;
+use std::time::{Instant, SystemTime};
 
 use body::{Confidence, MostProminentPerson, PoseEstimator, PoseEstimatorError};
 use choreography::{
-    Cancellation, ChoreographyStore, DownloadProgress, FrameDecoder, VideoSourceError, VideoUrl,
+    Cancellation, ChoreographyStore, DanceSegmentDetector, DownloadProgress, FrameDecoder,
+    VideoSourceError, VideoUrl, choreography_library,
 };
 use media::{CaptureFormat, LivePosePipeline, LiveSettings, SharedPlaybackClock};
 use scoring::PoseComparison;
@@ -41,10 +42,11 @@ use round_runner::{RoundRunner, SharedSession, lock};
 use round_session::RoundSession;
 
 use crate::ipc::{
-    BibColourDto, CameraFormatDto, CameraInfo, DanceSegmentDto, EventSink, IpcError, MoveDto,
-    PlaybackReport, PreparationProgress, PrepareChoreographyRequest, PreparedChoreography,
-    ReferenceDancerSelected, ReferenceMirroringSelected, RoundEventDto, RoundStarted,
-    SelectReferenceDancerRequest, SelectReferenceMirroringRequest, StartRoundRequest,
+    BibColourDto, CameraFormatDto, CameraInfo, ChoreographyLibraryDto, DanceSegmentDto,
+    DeleteChoreographyRequest, EventSink, IpcError, MoveDto, PlaybackReport, PreparationProgress,
+    PrepareChoreographyRequest, PreparedChoreography, ReferenceDancerSelected,
+    ReferenceMirroringSelected, RoundEventDto, RoundStarted, SelectReferenceDancerRequest,
+    SelectReferenceMirroringRequest, StartRoundRequest,
 };
 
 /// Port: everything the engine needs from the outside world.
@@ -70,6 +72,9 @@ pub trait EnginePorts: Send + Sync + 'static {
 
     /// The choreography store.
     fn choreography_store(&self) -> &dyn ChoreographyStore;
+
+    /// The wall-clock time now, to date the casts extracted.
+    fn now(&self) -> SystemTime;
 
     /// The frame decoder of local reference videos.
     fn frame_decoder(&self) -> Box<dyn FrameDecoder<Video = Path> + '_>;
@@ -397,6 +402,50 @@ impl<P: EnginePorts> Engine<P> {
             }
             state.prepared.take()
         };
+        drop(discarded);
+        Ok(())
+    }
+
+    /// `list_choreographies`: the choreography library, the most recently extracted first.
+    /// Entries that cannot be read are left out and reported as store problems. It reads the
+    /// store only, so it may run at any time, even during a preparation or a round.
+    pub fn list_choreographies(&self) -> ChoreographyLibraryDto {
+        let detector = DanceSegmentDetector::new(self.settings.confidence_threshold);
+        ChoreographyLibraryDto::from(&choreography_library(
+            self.ports.choreography_store(),
+            detector,
+        ))
+    }
+
+    /// `delete_choreography`: deletes the request's entry from the choreography library. When
+    /// it is the prepared choreography, that is discarded too, so that a later choice of the
+    /// teacher does not store it again. Deleting an entry that is not there does nothing.
+    ///
+    /// # Errors
+    ///
+    /// Returns `invalidRequest` when the id is not a video source id, `busy` while preparing
+    /// or during a round, and `storeUnavailable` when the entry cannot be deleted. Nothing
+    /// changes then.
+    pub fn delete_choreography(&self, request: &DeleteChoreographyRequest) -> Result<(), IpcError> {
+        let source = request.video_source_id()?;
+        let discarded = {
+            let mut state = self.lock_state();
+            if state.round_runs() || matches!(state.activity, Activity::Preparing(_)) {
+                return Err(IpcError::busy());
+            }
+            // Under the lock, so that no preparation saves the cast again meanwhile.
+            self.ports.choreography_store().delete(&source)?;
+            if state
+                .prepared
+                .as_ref()
+                .is_some_and(|prepared| prepared.source == source)
+            {
+                state.prepared.take()
+            } else {
+                None
+            }
+        };
+        // Deletes the prepared video, if it was the deleted one.
         drop(discarded);
         Ok(())
     }

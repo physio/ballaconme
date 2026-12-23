@@ -39,6 +39,23 @@ export interface Strings {
   readonly urlPlaceholder: string;
   readonly prepare: string;
 
+  readonly libraryTitle: string;
+  readonly libraryLoading: string;
+  readonly libraryEmpty: string;
+  readonly librarySearch: string;
+  readonly libraryNoMatch: string;
+  readonly libraryDuration: (duration: string) => string;
+  readonly libraryPeople: (count: number, rank: number) => string;
+  readonly libraryMirror: (mirrored: boolean) => string;
+  readonly libraryParts: (count: number) => string;
+  readonly libraryPreparedOn: (date: string) => string;
+  readonly libraryDance: string;
+  readonly libraryDelete: string;
+  readonly libraryConfirmDelete: (title: string) => string;
+  readonly libraryConfirmYes: string;
+  readonly libraryConfirmNo: string;
+  readonly libraryDeleting: string;
+
   readonly preparingTitle: string;
   readonly preparationStarting: string;
   readonly downloading: string;
@@ -132,6 +149,31 @@ const italian: Strings = {
   urlLabel: "Incolla l'indirizzo del video",
   urlPlaceholder: "https://www.youtube.com/watch?v=…",
   prepare: "Prepara",
+
+  libraryTitle: "Balli già preparati",
+  libraryLoading: "Carico i balli già preparati…",
+  libraryEmpty:
+    "Qui troverai i video che prepari: potrai ballarli di nuovo senza incollare l'indirizzo.",
+  librarySearch: "Cerca per titolo",
+  libraryNoMatch: "Nessun ballo corrisponde alla ricerca.",
+  libraryDuration: (duration) => `Durata ${duration}`,
+  libraryPeople: (count, rank) =>
+    count === 1 ? "1 persona" : `Segue la Persona ${rank} di ${count}`,
+  libraryMirror: (mirrored) => (mirrored ? "Specchio acceso" : "Specchio spento"),
+  libraryParts: (count) =>
+    count === 0
+      ? "Nessuna parte da ballare trovata"
+      : count === 1
+        ? "1 parte da ballare"
+        : `${count} parti da ballare`,
+  libraryPreparedOn: (date) => `Preparato il ${date}`,
+  libraryDance: "Balla",
+  libraryDelete: "Elimina",
+  libraryConfirmDelete: (title) =>
+    `Eliminare «${title}»? I passi studiati andranno persi: per ballarlo di nuovo andranno studiati da capo.`,
+  libraryConfirmYes: "Sì, elimina",
+  libraryConfirmNo: "No, tienilo",
+  libraryDeleting: "Elimino…",
 
   preparingTitle: "Preparo il video…",
   preparationStarting: "Inizio…",
@@ -242,6 +284,8 @@ const italian: Strings = {
     videoUnavailable:
       "Questo video non si può scaricare: è privato, rimosso, bloccato o vietato ai minori.",
     network: "La connessione a internet si è interrotta. Controlla la rete e riprova.",
+    downloadRefused:
+      "Il sito del video per ora non lascia scaricarlo: succede quando lo stesso video viene scaricato molte volte di fila. Aspetta qualche minuto e riprova: i passi già studiati restano salvati.",
     toolMissing: "Manca un programma che serve al gioco (yt-dlp o ffmpeg): va installato.",
     downloadFailed: "Il download non è riuscito. Riprova tra poco.",
     videoUnreadable: "Il video scaricato non si riesce a leggere. Prova con un altro video.",
@@ -251,6 +295,7 @@ const italian: Strings = {
     noDancerFound: "In questo video non ho trovato nessuno che balla. Prova con un altro video.",
     extractionFailed: "Non sono riuscito a studiare i passi di questo video. Riprova o scegline un altro.",
     noChoreography: "Prima prepara un video.",
+    storeUnavailable: "Non riesco a modificare i balli già preparati. Riprova.",
     noDanceSegment: "Non c'è niente da ballare: scrivi tu dove iniziare e finire.",
     cameraNotFound: "Non trovo la webcam. Collegala e premi «Cerca di nuovo».",
     cameraUnavailable: "La webcam è occupata da un altro programma. Chiudilo e riprova.",
@@ -273,6 +318,31 @@ const english: Strings = {
   urlLabel: "Paste the address of the video",
   urlPlaceholder: "https://www.youtube.com/watch?v=…",
   prepare: "Get ready",
+
+  libraryTitle: "Dances prepared before",
+  libraryLoading: "Loading the dances prepared before…",
+  libraryEmpty:
+    "The videos you prepare will show up here: you can dance them again without pasting the address.",
+  librarySearch: "Search by title",
+  libraryNoMatch: "No dance matches the search.",
+  libraryDuration: (duration) => `Length ${duration}`,
+  libraryPeople: (count, rank) =>
+    count === 1 ? "1 person" : `Follows Person ${rank} of ${count}`,
+  libraryMirror: (mirrored) => (mirrored ? "Mirror on" : "Mirror off"),
+  libraryParts: (count) =>
+    count === 0
+      ? "No parts to dance found"
+      : count === 1
+        ? "1 part to dance"
+        : `${count} parts to dance`,
+  libraryPreparedOn: (date) => `Prepared on ${date}`,
+  libraryDance: "Dance",
+  libraryDelete: "Delete",
+  libraryConfirmDelete: (title) =>
+    `Delete “${title}”? The learnt moves will be lost: dancing it again means learning them from scratch.`,
+  libraryConfirmYes: "Yes, delete",
+  libraryConfirmNo: "No, keep it",
+  libraryDeleting: "Deleting…",
 
   preparingTitle: "Getting the video ready…",
   preparationStarting: "Starting…",
@@ -383,6 +453,8 @@ const english: Strings = {
     videoUnavailable:
       "This video cannot be downloaded: it is private, removed, blocked or age-restricted.",
     network: "The internet connection dropped. Check the network and try again.",
+    downloadRefused:
+      "The video site will not let the video be downloaded for now: it happens when the same video is downloaded many times in a row. Wait a few minutes and try again: the moves already learnt stay saved.",
     toolMissing: "A program the game needs (yt-dlp or ffmpeg) is missing: it must be installed.",
     downloadFailed: "The download failed. Try again in a moment.",
     videoUnreadable: "The downloaded video cannot be read. Try another video.",
@@ -392,6 +464,7 @@ const english: Strings = {
     noDancerFound: "Nobody dancing was found in this video. Try another video.",
     extractionFailed: "The moves of this video could not be learnt. Try again or pick another one.",
     noChoreography: "Get a video ready first.",
+    storeUnavailable: "The dances prepared before cannot be changed. Try again.",
     noDanceSegment: "There is nothing to dance: write where to start and end.",
     cameraNotFound: "The webcam cannot be found. Plug it in and press “Look again”.",
     cameraUnavailable: "Another program is using the webcam. Close it and try again.",
