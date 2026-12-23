@@ -67,7 +67,7 @@ same video, until it is discarded or another video is prepared.
 | `stop_round` | — | `null` | — |
 
 Any command may also reject with `invalidRequest` (malformed arguments) or `internal` (a bug).
-Until the engine is wired (#51), every command rejects with `notImplemented`.
+No command rejects with `notImplemented` any more; the code is kept for commands added later.
 
 ### `prepare_choreography`
 
@@ -136,7 +136,7 @@ choreography, which starts counting down.
 Tells the engine what the `<video>` element just did. The UI owns playback; the engine stamps each
 report on its monotonic clock when it arrives, drives the playback clock and the round from it.
 
-| `report.type` | Send on the `<video>` event | Engine (#51) |
+| `report.type` | Send on the `<video>` event | Engine |
 |---|---|---|
 | `playing` | `playing` | playback clock `play`; round `resume` if paused |
 | `timeUpdate` | `timeupdate`, while playing | playback clock `resync`; round `playback_at` |

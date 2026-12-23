@@ -4,6 +4,6 @@ mod format;
 #[cfg(windows)]
 mod media_foundation;
 
-pub use format::{CaptureFormat, InvalidCaptureFormat};
+pub use format::{CaptureFormat, InvalidCaptureFormat, camera_name};
 #[cfg(windows)]
 pub use media_foundation::Webcam;

@@ -1,0 +1,500 @@
+//! The engine behind the IPC commands: preparations and rounds, one at a time.
+//!
+//! [`Engine`] holds the state shared by the commands and runs the application services of the
+//! core crates. It reaches the outside world only through [`EnginePorts`], so that its whole
+//! flow, threads included, is tested with fakes; the real adapters are wired in
+//! [`crate::system`].
+//!
+//! Threads: the commands call the engine from Tauri's thread pool (the quick ones from the
+//! main thread), and never hold its lock while working. A preparation runs on the thread of
+//! its command. A round runs on its own thread (the round runner), next to the two threads of
+//! the live pose pipeline; the round session is shared with the `report_playback` command
+//! behind a mutex, so that round events leave in the order they happen.
+
+mod preparation;
+mod round_runner;
+mod round_session;
+
+#[cfg(test)]
+mod fakes;
+#[cfg(test)]
+mod tests;
+
+use core::time::Duration;
+use std::path::Path;
+use std::sync::{Arc, Mutex, MutexGuard, PoisonError, TryLockError};
+use std::time::Instant;
+
+use body::{Confidence, PoseEstimator, PoseEstimatorError};
+use choreography::{
+    Cancellation, ChoreographyStore, DownloadProgress, FrameDecoder, MostProminentPerson,
+    VideoSourceError, VideoUrl,
+};
+use media::{CaptureFormat, LivePosePipeline, LiveSettings, SharedPlaybackClock};
+use scoring::PoseComparison;
+use session::{Camera, CameraError, MonotonicClock, Round, RoundSettings};
+
+pub use preparation::{LocalVideo, Prepared};
+use round_runner::{RoundRunner, SharedSession, lock};
+use round_session::RoundSession;
+
+use crate::ipc::{
+    CameraFormatDto, CameraInfo, DanceSegmentDto, EventSink, IpcError, MoveDto, PlaybackReport,
+    PreparationProgress, PrepareChoreographyRequest, PreparedChoreography, RoundEventDto,
+    RoundStarted, StartRoundRequest,
+};
+
+/// Port: everything the engine needs from the outside world.
+pub trait EnginePorts: Send + Sync + 'static {
+    /// A local copy of a reference video. Dropping it deletes the copy.
+    type Video: LocalVideo + Send + 'static;
+    /// The pose estimator, for reference videos and the live camera.
+    type Estimator: PoseEstimator + Send + 'static;
+    /// The camera that films the players. It is opened and read on the capture thread.
+    type Camera: Camera;
+
+    /// Downloads the reference video at `url`. See [`choreography::VideoSource::fetch`].
+    ///
+    /// # Errors
+    ///
+    /// As [`choreography::VideoSource::fetch`].
+    fn fetch_video(
+        &self,
+        url: &VideoUrl,
+        on_progress: &mut dyn FnMut(DownloadProgress),
+        cancellation: &Cancellation,
+    ) -> Result<Self::Video, VideoSourceError>;
+
+    /// The choreography store.
+    fn choreography_store(&self) -> &dyn ChoreographyStore;
+
+    /// The frame decoder of local reference videos.
+    fn frame_decoder(&self) -> Box<dyn FrameDecoder<Video = Path> + '_>;
+
+    /// The pose estimator for reference videos, its models downloaded first when missing.
+    ///
+    /// # Errors
+    ///
+    /// Returns [`PoseEstimatorError::ModelUnavailable`] when a model cannot be loaded.
+    fn reference_pose_estimator(&self) -> Result<Self::Estimator, PoseEstimatorError>;
+
+    /// The pose estimator for the live camera, its models downloaded first when missing.
+    ///
+    /// # Errors
+    ///
+    /// Returns [`PoseEstimatorError::ModelUnavailable`] when a model cannot be loaded.
+    fn live_pose_estimator(&self) -> Result<Self::Estimator, PoseEstimatorError>;
+
+    /// The names of the cameras, in index order.
+    ///
+    /// # Errors
+    ///
+    /// Returns a [`CameraError`] when the cameras cannot be listed.
+    fn camera_names(&self) -> Result<Vec<String>, CameraError>;
+
+    /// Opens the camera at `index` and tells its capture format.
+    ///
+    /// # Errors
+    ///
+    /// Returns a [`CameraError`] when there is no such camera or it cannot be opened.
+    fn open_camera(&self, index: u32) -> Result<(Self::Camera, CaptureFormat), CameraError>;
+}
+
+/// How the engine runs.
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub struct EngineSettings {
+    /// The confidence threshold of the pose model: keypoints are reliable from it up.
+    pub confidence_threshold: Confidence,
+    /// The live pose pipeline's settings.
+    pub live: LiveSettings,
+    /// The shortest capture time between two `livePoses` events sent to the UI. Every frame
+    /// is still scored.
+    pub live_poses_interval: Duration,
+    /// How often the round runner wakes up at least, which sets the precision of the
+    /// countdown.
+    pub tick: Duration,
+    /// How long shutting down waits for a cancelled preparation to end.
+    pub shutdown_grace: Duration,
+}
+
+impl EngineSettings {
+    /// At most 25 `livePoses` events per second: smooth enough to draw skeletons, light on IPC.
+    pub const LIVE_POSES_INTERVAL: Duration = Duration::from_millis(40);
+    /// The countdown is announced within 10 ms.
+    pub const TICK: Duration = Duration::from_millis(10);
+    /// A cancelled preparation stops its tools within a few hundred milliseconds.
+    pub const SHUTDOWN_GRACE: Duration = Duration::from_secs(2);
+
+    /// The default settings, with the pose model's `confidence_threshold`.
+    #[must_use]
+    pub fn new(confidence_threshold: Confidence) -> Self {
+        Self {
+            confidence_threshold,
+            live: LiveSettings::default(),
+            live_poses_interval: Self::LIVE_POSES_INTERVAL,
+            tick: Self::TICK,
+            shutdown_grace: Self::SHUTDOWN_GRACE,
+        }
+    }
+
+    fn assignment(&self) -> MostProminentPerson {
+        MostProminentPerson::new(self.confidence_threshold)
+    }
+}
+
+/// A running round: its session, shared with the playback reports, and its runner thread.
+struct RunningRound {
+    session: SharedSession,
+    runner: RoundRunner,
+}
+
+impl RunningRound {
+    /// Whether the round is over. Its thread then ends on its own, releasing the camera;
+    /// dropping the round waits for it.
+    fn is_over(&self) -> bool {
+        lock(&self.session).is_over()
+    }
+
+    /// Stops the round, if it is not over, and waits for the camera to be released.
+    fn stop(self) {
+        lock(&self.session).stop();
+        self.runner.stop();
+    }
+}
+
+/// What the engine is busy with.
+enum Activity {
+    /// Nothing: a preparation or a round may start.
+    Idle,
+    /// Preparing a reference video, which can be cancelled.
+    Preparing(Cancellation),
+    /// Opening the camera and loading the pose models of a round.
+    StartingRound,
+    /// Running a round, or a round that ended but was not cleaned up yet.
+    Round(RunningRound),
+}
+
+struct State<V> {
+    activity: Activity,
+    prepared: Option<Prepared<V>>,
+    shut_down: bool,
+}
+
+/// Something to drop once the engine's lock is released, because dropping it waits: a round
+/// that ended, whose thread may be releasing the camera, or a reference video to delete.
+type Leftovers<V> = (Option<RunningRound>, Option<Prepared<V>>);
+
+impl<V> State<V> {
+    /// Fails with `busy` unless nothing runs. A round that ended is taken out, to be dropped
+    /// once the lock is released.
+    fn ensure_idle(&mut self) -> Result<Option<RunningRound>, IpcError> {
+        match &self.activity {
+            Activity::Idle => Ok(None),
+            Activity::Round(round) if round.is_over() => {
+                match core::mem::replace(&mut self.activity, Activity::Idle) {
+                    Activity::Round(round) => Ok(Some(round)),
+                    _ => Ok(None),
+                }
+            }
+            _ => Err(IpcError::busy()),
+        }
+    }
+
+    /// Whether a round is set up or running.
+    fn round_runs(&self) -> bool {
+        match &self.activity {
+            Activity::StartingRound => true,
+            Activity::Round(round) => !round.is_over(),
+            Activity::Idle | Activity::Preparing(_) => false,
+        }
+    }
+}
+
+/// The engine: prepares reference videos and runs rounds, one at a time.
+pub struct Engine<P: EnginePorts> {
+    ports: Arc<P>,
+    settings: EngineSettings,
+    clock: Arc<dyn MonotonicClock + Send + Sync>,
+    state: Mutex<State<P::Video>>,
+    /// Held while a round is set up, so that `stop_round` waits for it.
+    round_setup: Mutex<()>,
+}
+
+impl<P: EnginePorts> Engine<P> {
+    /// An idle engine using `ports`, running with `settings`, stamping camera frames and
+    /// playback reports with `clock`.
+    pub fn new(
+        ports: P,
+        settings: EngineSettings,
+        clock: Arc<dyn MonotonicClock + Send + Sync>,
+    ) -> Self {
+        Self {
+            ports: Arc::new(ports),
+            settings,
+            clock,
+            state: Mutex::new(State {
+                activity: Activity::Idle,
+                prepared: None,
+                shut_down: false,
+            }),
+            round_setup: Mutex::new(()),
+        }
+    }
+
+    /// The engine's ports.
+    pub fn ports(&self) -> &P {
+        &self.ports
+    }
+
+    /// `prepare_choreography`: discards the prepared choreography, if any, then prepares the
+    /// reference video of `request`, sending progress to `progress`.
+    ///
+    /// # Errors
+    ///
+    /// Returns `invalidUrl` first, `busy` while another preparation or a round runs,
+    /// `cancelled` after [`cancel_preparation`](Self::cancel_preparation), or the error of
+    /// the step that failed.
+    pub fn prepare(
+        &self,
+        request: &PrepareChoreographyRequest,
+        progress: &dyn EventSink<PreparationProgress>,
+    ) -> Result<PreparedChoreography, IpcError> {
+        let url = request.video_url()?;
+        let cancellation = Cancellation::new();
+        let leftovers: Leftovers<P::Video> = {
+            let mut state = self.lock_state();
+            if state.shut_down {
+                return Err(IpcError::cancelled());
+            }
+            let ended_round = state.ensure_idle()?;
+            state.activity = Activity::Preparing(cancellation.clone());
+            (ended_round, state.prepared.take())
+        };
+        // Deletes the video prepared before.
+        drop(leftovers);
+
+        let result = preparation::prepare(
+            &*self.ports,
+            &url,
+            self.settings.confidence_threshold,
+            progress,
+            &cancellation,
+        );
+        let mut state = self.lock_state();
+        state.activity = Activity::Idle;
+        let (prepared, answer) = match result {
+            Ok(_) if cancellation.is_cancelled() || state.shut_down => {
+                drop(state);
+                // The result is dropped here, deleting the video.
+                return Err(IpcError::cancelled());
+            }
+            Ok(done) => done,
+            Err(error) => return Err(error),
+        };
+        state.prepared = Some(prepared);
+        Ok(answer)
+    }
+
+    /// `cancel_preparation`: cancels the preparation in progress, if any.
+    pub fn cancel_preparation(&self) {
+        if let Activity::Preparing(cancellation) = &self.lock_state().activity {
+            cancellation.cancel();
+        }
+    }
+
+    /// `discard_choreography`: forgets the prepared choreography and deletes its video.
+    ///
+    /// # Errors
+    ///
+    /// Returns `busy` while a round runs.
+    pub fn discard(&self) -> Result<(), IpcError> {
+        let discarded = {
+            let mut state = self.lock_state();
+            if state.round_runs() {
+                return Err(IpcError::busy());
+            }
+            state.prepared.take()
+        };
+        drop(discarded);
+        Ok(())
+    }
+
+    /// `list_cameras`: the cameras the players can be filmed with.
+    ///
+    /// # Errors
+    ///
+    /// Returns `cameraFailed` when the cameras cannot be listed.
+    pub fn list_cameras(&self) -> Result<Vec<CameraInfo>, IpcError> {
+        Ok(CameraInfo::all(self.ports.camera_names()?))
+    }
+
+    /// `start_round`: opens the camera, starts the live pose pipeline and the round of the
+    /// prepared choreography, which counts down. Round events go to `events`, possibly before
+    /// this returns.
+    ///
+    /// # Errors
+    ///
+    /// Returns `invalidTrim` or `invalidSettings` for a bad request, `busy` while a
+    /// preparation or another round runs, `noChoreography`, `noDanceSegment`, or the camera
+    /// or pose model error. Nothing is left running then.
+    pub fn start_round(
+        &self,
+        request: StartRoundRequest,
+        events: Arc<dyn EventSink<RoundEventDto>>,
+    ) -> Result<RoundStarted, IpcError> {
+        let _setup = match self.round_setup.try_lock() {
+            Ok(guard) => guard,
+            Err(TryLockError::Poisoned(poisoned)) => poisoned.into_inner(),
+            Err(TryLockError::WouldBlock) => return Err(IpcError::busy()),
+        };
+        let trim = request.dance_trim()?;
+        let base = RoundSettings::new(PoseComparison::new(self.settings.confidence_threshold));
+        let settings = request.round_settings(base)?;
+        let (round, segments, ended_round) = {
+            let mut state = self.lock_state();
+            if state.shut_down {
+                return Err(IpcError::busy());
+            }
+            let ended_round = state.ensure_idle()?;
+            let prepared = state
+                .prepared
+                .as_ref()
+                .ok_or_else(IpcError::no_choreography)?;
+            let segments = prepared.segments.trimmed(trim)?;
+            let round = Round::new(prepared.choreography.clone(), &segments, settings)?;
+            state.activity = Activity::StartingRound;
+            (round, segments, ended_round)
+        };
+        drop(ended_round);
+
+        let started = self.open_round(round, request.camera_index(), events);
+        let mut state = self.lock_state();
+        match started {
+            Ok((running, mut answer)) => {
+                answer.dance_segments = DanceSegmentDto::all(&segments);
+                if state.shut_down {
+                    state.activity = Activity::Idle;
+                    drop(state);
+                    running.stop();
+                } else {
+                    state.activity = Activity::Round(running);
+                }
+                Ok(answer)
+            }
+            Err(error) => {
+                state.activity = Activity::Idle;
+                Err(error)
+            }
+        }
+    }
+
+    /// Loads the live pose estimator, opens the camera at `camera_index` with the live pose
+    /// pipeline, and starts the round runner. The answer's dance segments are left empty.
+    fn open_round(
+        &self,
+        round: Round,
+        camera_index: u32,
+        events: Arc<dyn EventSink<RoundEventDto>>,
+    ) -> Result<(RunningRound, RoundStarted), IpcError> {
+        let estimator = self.ports.live_pose_estimator()?;
+        let clock = SharedPlaybackClock::new(Arc::clone(&self.clock));
+        let format = Arc::new(Mutex::new(None));
+        let pipeline = {
+            let ports = Arc::clone(&self.ports);
+            let format = Arc::clone(&format);
+            LivePosePipeline::start(
+                move || {
+                    let (camera, opened) = ports.open_camera(camera_index)?;
+                    *format.lock().unwrap_or_else(PoisonError::into_inner) = Some(opened);
+                    Ok(camera)
+                },
+                estimator,
+                clock.clone(),
+                self.settings.live,
+            )?
+        };
+        let format = format
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner)
+            .take()
+            .ok_or_else(|| IpcError::internal("the camera opened without a capture format"))?;
+        let answer = RoundStarted {
+            dance_segments: Vec::new(),
+            moves: MoveDto::all(round.moves()),
+            countdown_secs: round.settings().countdown().duration().as_secs_f64(),
+            camera: CameraFormatDto::from(format),
+        };
+        let session = Arc::new(Mutex::new(RoundSession::new(
+            round,
+            clock.clone(),
+            events,
+            self.settings.assignment(),
+            self.settings.live_poses_interval,
+        )));
+        let runner = RoundRunner::start(Arc::clone(&session), pipeline, clock, self.settings.tick)?;
+        Ok((RunningRound { session, runner }, answer))
+    }
+
+    /// `report_playback`: applies what the `<video>` element just did to the running round.
+    /// Ignored when no round runs.
+    ///
+    /// # Errors
+    ///
+    /// Returns `invalidRequest` when the report's position is negative or not finite.
+    pub fn report_playback(&self, report: PlaybackReport) -> Result<(), IpcError> {
+        report.position()?;
+        let session = match &self.lock_state().activity {
+            Activity::Round(round) => Arc::clone(&round.session),
+            _ => return Ok(()),
+        };
+        lock(&session).report_playback(report)
+    }
+
+    /// `stop_round`: stops the round, if any, and waits for the camera to be released. A
+    /// round being set up is stopped once it has started.
+    pub fn stop_round(&self) {
+        let _setup = self
+            .round_setup
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner);
+        let round = {
+            let mut state = self.lock_state();
+            match core::mem::replace(&mut state.activity, Activity::Idle) {
+                Activity::Round(round) => Some(round),
+                other => {
+                    state.activity = other;
+                    None
+                }
+            }
+        };
+        if let Some(round) = round {
+            round.stop();
+        }
+    }
+
+    /// Shuts the engine down when the app exits: cancels the preparation and waits briefly for
+    /// it to end, stops the round, releasing the camera, and deletes the prepared video.
+    /// Every command fails or does nothing afterwards.
+    pub fn shut_down(&self) {
+        {
+            let mut state = self.lock_state();
+            state.shut_down = true;
+            if let Activity::Preparing(cancellation) = &state.activity {
+                cancellation.cancel();
+            }
+        }
+        let deadline = Instant::now() + self.settings.shutdown_grace;
+        while matches!(self.lock_state().activity, Activity::Preparing(_))
+            && Instant::now() < deadline
+        {
+            std::thread::sleep(Duration::from_millis(10));
+        }
+        self.stop_round();
+        let prepared = self.lock_state().prepared.take();
+        drop(prepared);
+    }
+
+    fn lock_state(&self) -> MutexGuard<'_, State<P::Video>> {
+        self.state.lock().unwrap_or_else(PoisonError::into_inner)
+    }
+}

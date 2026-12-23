@@ -1,0 +1,636 @@
+//! The engine's flows, with fake ports and real threads.
+
+use core::time::Duration;
+use std::sync::Arc;
+use std::thread;
+
+use body::{Confidence, PoseEstimatorError};
+use choreography::VideoSourceError;
+use media::{LiveSettings, SystemMonotonicClock};
+use session::CameraError;
+
+use super::fakes::{CAMERA_FORMAT, Dancer, Download, FakePorts};
+use super::{Engine, EngineSettings};
+use crate::ipc::{
+    CameraFormatDto, CameraInfo, DanceTrimRequest, ErrorCode, IpcError, PlaybackReport,
+    PreparationProgress, PrepareChoreographyRequest, PreparedChoreography, RecordingSink,
+    RoundEventDto, RoundSettingsRequest, RoundStarted, StartRoundRequest,
+};
+use crate::test_support::eventually;
+
+/// How long a test waits for something that should happen at once.
+const PATIENCE: Duration = Duration::from_secs(10);
+
+fn settings() -> EngineSettings {
+    EngineSettings {
+        live: LiveSettings::new(Duration::from_millis(150)).unwrap(),
+        tick: Duration::from_millis(2),
+        shutdown_grace: Duration::from_secs(1),
+        ..EngineSettings::new(Confidence::new(0.3).unwrap())
+    }
+}
+
+fn engine_with(ports: FakePorts) -> Arc<Engine<FakePorts>> {
+    Arc::new(Engine::new(
+        ports,
+        settings(),
+        Arc::new(SystemMonotonicClock::new()),
+    ))
+}
+
+fn engine() -> Arc<Engine<FakePorts>> {
+    engine_with(FakePorts::new())
+}
+
+fn request(url: &str) -> PrepareChoreographyRequest {
+    PrepareChoreographyRequest { url: url.into() }
+}
+
+const URL: &str = "https://www.youtube.com/watch?v=abcdefghijk";
+
+fn prepare(engine: &Engine<FakePorts>) -> Result<PreparedChoreography, IpcError> {
+    engine.prepare(&request(URL), &RecordingSink::new())
+}
+
+fn code<T: core::fmt::Debug>(result: Result<T, IpcError>) -> ErrorCode {
+    result.unwrap_err().code
+}
+
+fn types(events: &[RoundEventDto]) -> Vec<String> {
+    events
+        .iter()
+        .map(|event| {
+            serde_json::to_value(event).unwrap()["type"]
+                .as_str()
+                .unwrap()
+                .to_owned()
+        })
+        .collect()
+}
+
+/// A round request with no countdown.
+fn no_countdown() -> StartRoundRequest {
+    StartRoundRequest {
+        settings: Some(RoundSettingsRequest {
+            countdown_secs: Some(0.0),
+            ..RoundSettingsRequest::default()
+        }),
+        ..StartRoundRequest::default()
+    }
+}
+
+fn start(
+    engine: &Engine<FakePorts>,
+    request: StartRoundRequest,
+) -> (
+    Result<RoundStarted, IpcError>,
+    Arc<RecordingSink<RoundEventDto>>,
+) {
+    let sink = Arc::new(RecordingSink::new());
+    let started = engine.start_round(request, sink.clone());
+    (started, sink)
+}
+
+/// Starts a preparation whose download runs until cancelled, on its own thread.
+fn prepare_until_cancelled(
+    engine: &Arc<Engine<FakePorts>>,
+) -> thread::JoinHandle<Result<PreparedChoreography, IpcError>> {
+    *engine.ports().download.lock().unwrap() = Download::UntilCancelled;
+    let preparing = Arc::clone(engine);
+    let handle = thread::spawn(move || prepare(&preparing));
+    let ports = engine.ports();
+    assert!(eventually(PATIENCE, || ports
+        .downloading
+        .load(std::sync::atomic::Ordering::SeqCst)));
+    handle
+}
+
+// Preparation.
+
+#[test]
+fn prepares_a_video_reporting_each_stage_in_order() {
+    let engine = engine();
+    let progress = RecordingSink::new();
+    let prepared = engine.prepare(&request(URL), &progress).unwrap();
+
+    let events = progress.events();
+    assert_eq!(
+        events[..3],
+        [
+            PreparationProgress::Downloading {
+                downloaded_bytes: 50,
+                total_bytes: Some(100)
+            },
+            PreparationProgress::Downloading {
+                downloaded_bytes: 100,
+                total_bytes: Some(100)
+            },
+            PreparationProgress::PreparingPoseModels,
+        ]
+    );
+    // 10 s sampled at 10 fps.
+    assert_eq!(events.len(), 3 + 100);
+    assert_eq!(
+        events.last(),
+        Some(&PreparationProgress::Extracting {
+            reached_secs: 9.9,
+            duration_secs: 10.0
+        })
+    );
+    assert_eq!(prepared.video_source_id, "youtube:abcdefghijk");
+    assert_eq!(prepared.video_path, "C:/cache/videos/download-0/video.mp4");
+    assert_eq!(prepared.duration_secs, 10.0);
+    assert!(!prepared.from_store);
+    assert_ne!(prepared.dance_segments.len(), 0);
+    assert_eq!(prepared.store_problems, Vec::<String>::new());
+    assert_eq!(engine.ports().videos(), 1);
+    assert_eq!(engine.ports().store.lock().unwrap().len(), 1);
+}
+
+#[test]
+fn takes_a_stored_choreography_without_extracting_but_still_downloads_the_video() {
+    let engine = engine();
+    let first = prepare(&engine).unwrap();
+    let progress = RecordingSink::new();
+    let short_link = "https://youtu.be/abcdefghijk";
+    let second = engine.prepare(&request(short_link), &progress).unwrap();
+
+    assert!(second.from_store);
+    assert_eq!(second.dance_segments, first.dance_segments);
+    assert_ne!(second.video_path, first.video_path);
+    assert!(
+        progress
+            .events()
+            .iter()
+            .all(|event| matches!(event, PreparationProgress::Downloading { .. }))
+    );
+    // The first video was deleted when the second preparation began.
+    assert_eq!(engine.ports().videos(), 1);
+}
+
+#[test]
+fn deletes_the_prepared_video_when_discarded() {
+    let engine = engine();
+    prepare(&engine).unwrap();
+    engine.discard().unwrap();
+    assert_eq!(engine.ports().videos(), 0);
+    assert_eq!(
+        code(start(&engine, no_countdown()).0),
+        ErrorCode::NoChoreography
+    );
+    // Discarding again does nothing.
+    engine.discard().unwrap();
+}
+
+#[test]
+fn rejects_an_invalid_url_and_keeps_the_prepared_video() {
+    let engine = engine();
+    prepare(&engine).unwrap();
+    let result = engine.prepare(&request("ftp://example.com/video"), &RecordingSink::new());
+    assert_eq!(code(result), ErrorCode::InvalidUrl);
+    assert_eq!(engine.ports().videos(), 1);
+}
+
+#[test]
+fn cancels_a_preparation_in_progress_and_keeps_nothing() {
+    let engine = engine();
+    let preparing = prepare_until_cancelled(&engine);
+    engine.cancel_preparation();
+    assert_eq!(code(preparing.join().unwrap()), ErrorCode::Cancelled);
+    assert_eq!(engine.ports().videos(), 0);
+    // The engine is free again.
+    *engine.ports().download.lock().unwrap() = Download::Succeeds;
+    prepare(&engine).unwrap();
+}
+
+#[test]
+fn cancelling_without_a_preparation_does_nothing() {
+    let engine = engine();
+    engine.cancel_preparation();
+    prepare(&engine).unwrap();
+}
+
+#[test]
+fn is_busy_while_preparing() {
+    let engine = engine();
+    let preparing = prepare_until_cancelled(&engine);
+    assert_eq!(code(prepare(&engine)), ErrorCode::Busy);
+    assert_eq!(code(start(&engine, no_countdown()).0), ErrorCode::Busy);
+    // Nothing is prepared while preparing.
+    engine.discard().unwrap();
+    engine.cancel_preparation();
+    assert_eq!(code(preparing.join().unwrap()), ErrorCode::Cancelled);
+}
+
+#[test]
+fn cancels_a_preparation_nobody_listens_to() {
+    let engine = engine();
+    let progress = RecordingSink::new();
+    progress.close();
+    assert_eq!(
+        code(engine.prepare(&request(URL), &progress)),
+        ErrorCode::Cancelled
+    );
+    assert_eq!(engine.ports().videos(), 0);
+}
+
+#[test]
+fn reports_a_failed_download_and_keeps_nothing() {
+    let ports = FakePorts::new();
+    *ports.download.lock().unwrap() = Download::Fails(VideoSourceError::ToolMissing);
+    let engine = engine_with(ports);
+    assert_eq!(code(prepare(&engine)), ErrorCode::ToolMissing);
+    assert_eq!(engine.ports().videos(), 0);
+}
+
+#[test]
+fn reports_missing_pose_models_and_deletes_the_video() {
+    let ports = FakePorts::new();
+    *ports.reference_models_error.lock().unwrap() =
+        Some(PoseEstimatorError::ModelUnavailable("offline".into()));
+    let engine = engine_with(ports);
+    assert_eq!(code(prepare(&engine)), ErrorCode::PoseModelUnavailable);
+    assert_eq!(engine.ports().videos(), 0);
+    assert!(engine.ports().store.lock().unwrap().is_empty());
+}
+
+#[test]
+fn reports_a_video_without_a_dancer() {
+    let ports = FakePorts::new();
+    *ports.dancer.lock().unwrap() = Dancer::Absent;
+    let engine = engine_with(ports);
+    assert_eq!(code(prepare(&engine)), ErrorCode::NoDancerFound);
+    assert_eq!(engine.ports().videos(), 0);
+}
+
+#[test]
+fn prepares_a_video_without_dance_segments_that_needs_a_trim_to_dance() {
+    let ports = FakePorts::new();
+    *ports.dancer.lock().unwrap() = Dancer::Still;
+    let engine = engine_with(ports);
+    let prepared = prepare(&engine).unwrap();
+    assert_eq!(prepared.dance_segments, []);
+    assert_eq!(
+        code(start(&engine, no_countdown()).0),
+        ErrorCode::NoDanceSegment
+    );
+    let trimmed = StartRoundRequest {
+        trim: Some(DanceTrimRequest {
+            start_secs: Some(2.0),
+            end_secs: Some(4.0),
+        }),
+        ..no_countdown()
+    };
+    let (started, _events) = start(&engine, trimmed);
+    let started = started.unwrap();
+    assert_eq!(started.dance_segments.len(), 1);
+    assert_eq!(started.moves.len(), 2);
+    engine.stop_round();
+}
+
+// Cameras.
+
+#[test]
+fn lists_the_cameras_with_their_indices() {
+    let engine = engine();
+    *engine.ports().cameras.lock().unwrap() = Ok(vec!["Front".into(), "USB".into()]);
+    let cameras = engine.list_cameras().unwrap();
+    assert_eq!(
+        cameras,
+        [
+            CameraInfo {
+                index: 0,
+                name: "Front".into()
+            },
+            CameraInfo {
+                index: 1,
+                name: "USB".into()
+            }
+        ]
+    );
+    *engine.ports().cameras.lock().unwrap() = Ok(Vec::new());
+    assert_eq!(engine.list_cameras().unwrap(), []);
+    *engine.ports().cameras.lock().unwrap() = Err(CameraError::Failed("no driver".into()));
+    assert_eq!(code(engine.list_cameras()), ErrorCode::CameraFailed);
+}
+
+// Rounds.
+
+#[test]
+fn refuses_a_round_without_a_prepared_choreography() {
+    let engine = engine();
+    assert_eq!(
+        code(start(&engine, no_countdown()).0),
+        ErrorCode::NoChoreography
+    );
+    assert_eq!(engine.ports().open_cameras(), 0);
+}
+
+#[test]
+fn refuses_a_bad_trim_or_settings_without_opening_the_camera() {
+    let engine = engine();
+    prepare(&engine).unwrap();
+    let beyond = StartRoundRequest {
+        trim: Some(DanceTrimRequest {
+            start_secs: Some(20.0),
+            end_secs: None,
+        }),
+        ..no_countdown()
+    };
+    assert_eq!(code(start(&engine, beyond).0), ErrorCode::InvalidTrim);
+    let slow = StartRoundRequest {
+        settings: Some(RoundSettingsRequest {
+            countdown_secs: Some(60.0),
+            ..RoundSettingsRequest::default()
+        }),
+        ..StartRoundRequest::default()
+    };
+    assert_eq!(code(start(&engine, slow).0), ErrorCode::InvalidSettings);
+    assert_eq!(engine.ports().open_cameras(), 0);
+}
+
+#[test]
+fn reports_a_missing_camera_and_leaves_nothing_running() {
+    let engine = engine();
+    prepare(&engine).unwrap();
+    let elsewhere = StartRoundRequest {
+        camera_index: Some(3),
+        ..no_countdown()
+    };
+    let (started, events) = start(&engine, elsewhere);
+    assert_eq!(code(started), ErrorCode::CameraNotFound);
+    assert_eq!(events.events(), []);
+    assert_eq!(engine.ports().open_cameras(), 0);
+    // Nothing is busy: the first camera works.
+    let (started, _events) = start(&engine, no_countdown());
+    started.unwrap();
+    engine.stop_round();
+}
+
+#[test]
+fn reports_a_camera_in_use() {
+    let engine = engine();
+    prepare(&engine).unwrap();
+    engine.ports().camera.lock().unwrap().open_error =
+        Some(CameraError::Unavailable("used by another app".into()));
+    assert_eq!(
+        code(start(&engine, no_countdown()).0),
+        ErrorCode::CameraUnavailable
+    );
+}
+
+#[test]
+fn reports_missing_live_pose_models_without_opening_the_camera() {
+    let engine = engine();
+    prepare(&engine).unwrap();
+    *engine.ports().live_models_error.lock().unwrap() =
+        Some(PoseEstimatorError::ModelUnavailable("gone".into()));
+    assert_eq!(
+        code(start(&engine, no_countdown()).0),
+        ErrorCode::PoseModelUnavailable
+    );
+    assert_eq!(engine.ports().open_cameras(), 0);
+}
+
+#[test]
+fn runs_a_round_from_the_countdown_to_the_results() {
+    let engine = engine();
+    let prepared = prepare(&engine).unwrap();
+    let (started, events) = start(&engine, no_countdown());
+    let started = started.unwrap();
+
+    let (width, height, frames_per_second) = CAMERA_FORMAT;
+    assert_eq!(
+        started.camera,
+        CameraFormatDto {
+            width,
+            height,
+            frames_per_second
+        }
+    );
+    assert_eq!(started.countdown_secs, 0.0);
+    assert_eq!(started.dance_segments, prepared.dance_segments);
+    assert_ne!(started.moves.len(), 0);
+    assert_eq!(engine.ports().open_cameras(), 1);
+
+    // The UI plays the video once the countdown is over, and the player is filmed.
+    assert!(eventually(PATIENCE, || events
+        .events()
+        .contains(&RoundEventDto::CountdownFinished)));
+    engine
+        .report_playback(PlaybackReport::Playing { position_secs: 0.0 })
+        .unwrap();
+    assert!(eventually(PATIENCE, || events.events().iter().any(
+        |event| matches!(
+            event,
+            RoundEventDto::LivePoses {
+                timestamp_secs: Some(_),
+                people
+            } if people.len() == 1 && people[0].player == Some(0)
+        )
+    )));
+    engine
+        .report_playback(PlaybackReport::TimeUpdate {
+            position_secs: 0.25,
+        })
+        .unwrap();
+    engine
+        .report_playback(PlaybackReport::Ended {
+            position_secs: 10.0,
+        })
+        .unwrap();
+
+    let all = events.events();
+    let round_events: Vec<_> = types(&all)
+        .into_iter()
+        .filter(|kind| kind != "livePoses")
+        .collect();
+    assert_eq!(
+        round_events.first().map(String::as_str),
+        Some("countdownFinished")
+    );
+    assert_eq!(round_events.last().map(String::as_str), Some("finished"));
+    let judged = round_events
+        .iter()
+        .filter(|kind| *kind == "moveJudged")
+        .count();
+    assert_eq!(judged, started.moves.len());
+    assert!(all.last().unwrap().ends_the_round());
+
+    // The camera is released once the round is over, and nothing follows its results.
+    assert!(eventually(PATIENCE, || engine.ports().open_cameras() == 0));
+    thread::sleep(Duration::from_millis(50));
+    assert_eq!(events.events().len(), all.len());
+
+    // Another round may start at once.
+    let (again, _events) = start(&engine, no_countdown());
+    again.unwrap();
+    engine.stop_round();
+}
+
+#[test]
+fn counts_down_before_playing() {
+    let engine = engine();
+    prepare(&engine).unwrap();
+    let one_second = StartRoundRequest {
+        settings: Some(RoundSettingsRequest {
+            countdown_secs: Some(1.0),
+            ..RoundSettingsRequest::default()
+        }),
+        ..StartRoundRequest::default()
+    };
+    let (started, events) = start(&engine, one_second);
+    assert_eq!(started.unwrap().countdown_secs, 1.0);
+    let begun = std::time::Instant::now();
+    assert!(eventually(PATIENCE, || events
+        .events()
+        .contains(&RoundEventDto::CountdownFinished)));
+    assert!(begun.elapsed() >= Duration::from_millis(900));
+    let round_events: Vec<_> = types(&events.events())
+        .into_iter()
+        .filter(|kind| kind != "livePoses")
+        .collect();
+    assert_eq!(round_events, ["countdownTick", "countdownFinished"]);
+    engine.stop_round();
+}
+
+#[test]
+fn stops_a_round_and_releases_the_camera_before_returning() {
+    let engine = engine();
+    prepare(&engine).unwrap();
+    let (started, events) = start(&engine, StartRoundRequest::default());
+    started.unwrap();
+    assert!(eventually(PATIENCE, || types(&events.events())
+        .contains(&"livePoses".to_owned())));
+
+    engine.stop_round();
+    assert_eq!(engine.ports().open_cameras(), 0);
+    let sent = events.events();
+    assert!(matches!(sent.last(), Some(RoundEventDto::Stopped { .. })));
+    thread::sleep(Duration::from_millis(50));
+    assert_eq!(events.events().len(), sent.len());
+
+    // Stopping again, or reporting playback, does nothing.
+    engine.stop_round();
+    engine
+        .report_playback(PlaybackReport::Playing { position_secs: 0.0 })
+        .unwrap();
+    assert_eq!(events.events().len(), sent.len());
+}
+
+#[test]
+fn is_busy_during_a_round() {
+    let engine = engine();
+    prepare(&engine).unwrap();
+    let (started, _events) = start(&engine, StartRoundRequest::default());
+    started.unwrap();
+    assert_eq!(code(start(&engine, no_countdown()).0), ErrorCode::Busy);
+    assert_eq!(code(prepare(&engine)), ErrorCode::Busy);
+    assert_eq!(code(engine.discard()), ErrorCode::Busy);
+    engine.stop_round();
+    engine.discard().unwrap();
+    assert_eq!(engine.ports().videos(), 0);
+}
+
+#[test]
+fn reports_a_stalled_camera_and_its_recovery() {
+    let engine = engine();
+    prepare(&engine).unwrap();
+    engine.ports().camera.lock().unwrap().stall = Some((3, Duration::from_millis(600)));
+    let (started, events) = start(&engine, StartRoundRequest::default());
+    started.unwrap();
+    assert!(eventually(PATIENCE, || types(&events.events())
+        .contains(&"cameraRecovered".to_owned())));
+    let kinds: Vec<_> = types(&events.events())
+        .into_iter()
+        .filter(|kind| kind.starts_with("camera"))
+        .collect();
+    assert_eq!(kinds, ["cameraStalled", "cameraRecovered"]);
+    engine.stop_round();
+}
+
+#[test]
+fn reports_a_disconnected_camera_and_keeps_the_round_until_stopped() {
+    let engine = engine();
+    prepare(&engine).unwrap();
+    engine.ports().camera.lock().unwrap().disconnect_after = Some(3);
+    let (started, events) = start(&engine, StartRoundRequest::default());
+    started.unwrap();
+    assert!(eventually(PATIENCE, || types(&events.events())
+        .contains(&"cameraFailed".to_owned())));
+    let failed_at = events.events().len();
+    thread::sleep(Duration::from_millis(50));
+    assert!(
+        types(&events.events()[failed_at..])
+            .iter()
+            .all(|kind| kind != "livePoses")
+    );
+    assert_eq!(engine.ports().open_cameras(), 0);
+    assert_eq!(code(prepare(&engine)), ErrorCode::Busy);
+    engine.stop_round();
+    assert!(matches!(
+        events.events().last(),
+        Some(RoundEventDto::Stopped { .. })
+    ));
+}
+
+#[test]
+fn stops_a_round_the_ui_no_longer_listens_to() {
+    let engine = engine();
+    prepare(&engine).unwrap();
+    let (started, events) = start(&engine, StartRoundRequest::default());
+    started.unwrap();
+    events.close();
+    assert!(eventually(PATIENCE, || engine.ports().open_cameras() == 0));
+    // The engine is free again.
+    prepare(&engine).unwrap();
+}
+
+#[test]
+fn ignores_playback_reports_outside_a_round() {
+    let engine = engine();
+    engine
+        .report_playback(PlaybackReport::Playing { position_secs: 1.0 })
+        .unwrap();
+    prepare(&engine).unwrap();
+    engine
+        .report_playback(PlaybackReport::Ended { position_secs: 1.0 })
+        .unwrap();
+}
+
+#[test]
+fn rejects_a_playback_report_with_an_invalid_position_even_outside_a_round() {
+    let engine = engine();
+    let report = PlaybackReport::Seeked {
+        position_secs: -1.0,
+    };
+    assert_eq!(
+        code(engine.report_playback(report)),
+        ErrorCode::InvalidRequest
+    );
+}
+
+#[test]
+fn shuts_down_the_round_the_camera_and_the_video() {
+    let engine = engine();
+    prepare(&engine).unwrap();
+    let (started, events) = start(&engine, StartRoundRequest::default());
+    started.unwrap();
+    engine.shut_down();
+    assert_eq!(engine.ports().open_cameras(), 0);
+    assert_eq!(engine.ports().videos(), 0);
+    assert!(matches!(
+        events.events().last(),
+        Some(RoundEventDto::Stopped { .. })
+    ));
+    assert_eq!(code(prepare(&engine)), ErrorCode::Cancelled);
+}
+
+#[test]
+fn shuts_down_a_preparation_in_progress() {
+    let engine = engine();
+    let preparing = prepare_until_cancelled(&engine);
+    engine.shut_down();
+    assert_eq!(code(preparing.join().unwrap()), ErrorCode::Cancelled);
+    assert_eq!(engine.ports().videos(), 0);
+}

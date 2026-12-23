@@ -78,6 +78,86 @@ it is domain logic. The UI owns playback and the screens; the engine owns everyt
 - **Lock-down.** The window may call the commands of the contract and set full screen, nothing
   else; the CSP allows no remote content. Full screen (F11, Escape to leave) fills the projector.
 
+### The engine behind the commands
+
+```
+ commands.rs (thin Tauri glue) ──► Engine<P: EnginePorts> ──► SystemPorts (yt-dlp, ffmpeg, JSON store,
+     │ async commands run on            │ state machine          ONNX pose estimator, webcam)
+     │ Tauri's blocking pool            │                        FakePorts in tests
+     ▼                                  ▼
+ report_playback (main thread) ──► RoundSession ◄── round runner thread ◄── LivePosePipeline (2 threads)
+                                   (round + playback clock + channel)   countdown timer, live events
+```
+
+- **State.** Tauri manages one `Engine` (`src-tauri/src/engine`). It is idle, preparing (with its
+  `Cancellation`), setting up a round, or running one, and it keeps at most one prepared
+  choreography: the local video, the choreography and its detected dance segments. Each command
+  takes the engine's lock only to check and change that state, never while working, so a
+  preparation or the setup of a round never blocks `report_playback` or `cancel_preparation`.
+- **Ports.** The engine reaches the outside world only through the `EnginePorts` trait: video
+  download, choreography store, frame decoder, pose estimators, camera list and camera. The flow
+  itself (choreography extraction, dance segment detection, the round, the live pose pipeline)
+  is the real code; the tests run it with fake ports and real threads.
+- **Threads.** The long commands (`prepare_choreography`, `discard_choreography`,
+  `list_cameras`, `start_round`, `stop_round`) run on Tauri's blocking thread pool; a preparation
+  runs on its command's thread. A round runs on its own **round runner** thread, next to the two
+  threads of the live pose pipeline: it times the countdown (waking at least every 10 ms) and
+  feeds the pipeline's events to the **round session**. The round session holds the `Round`, the
+  `SharedPlaybackClock` and the channel, behind a mutex shared with `report_playback`, so that
+  round events leave in the order they happen and nothing follows `finished` or `stopped`.
+- **The round session** assigns the most prominent person of each live poses to player 0 (player
+  assignment), feeds their pose to the round when it has a timestamp, and sends the keypoints of
+  everyone in view as `livePoses`, at most 25 times per second of capture time (every frame is
+  still scored). It turns a camera stall into `cameraStalled` and the next poses into
+  `cameraRecovered`, and the pipeline's failure into `cameraFailed`. Playback reports drive the
+  playback clock and the round as the table of `docs/ipc.md` says; reports that do not fit the
+  round phase are ignored, so nothing is judged before the first `playing` report. When the UI
+  no longer listens (its window closed or reloaded), the round stops.
+- **Ending.** A round that finishes, or whose UI is gone, ends its runner thread, which stops the
+  pipeline and releases the camera. `stop_round` waits for that before it resolves; it also waits
+  for a round being set up, then stops it. At exit the engine cancels the preparation (waiting up
+  to 2 s for it to end), stops the round and deletes the videos.
+
+### Measured end to end
+
+On the development laptop (i7-1185G7, CPU only, release build), with the real tools, models and
+webcam (`src-tauri/tests/real_engine.rs`, run by hand):
+
+- preparing a 65 s video of a group of 7 dancers: download 3.9 s, then 653 frames extracted at
+  10 fps with YOLOX-tiny + RTMPose-s in about 60 s, one dance segment; preparing it again took
+  4.3 s, the download only, the choreography coming from the store;
+- starting a round (live pose models loaded, webcam opened at 1280×720, 30 fps): 0.38 s;
+- from a frame's capture to its pose reaching the round and its `livePoses` leaving the engine:
+  21 ms on average, 30 ms at worst, with one person in view.
+
+A move is judged when a `timeUpdate` report passes its end plus the lag tolerance. A pose
+captured in the last ~30 ms before that point may reach the round just after the judgement and
+not count. With the default lag tolerance (500 ms) this touches only the end of the last
+reference pose's window, and `timeupdate` reports, about 4 per second, usually come later
+anyway. If it shows up in practice (or with a lag tolerance near 0), the round could judge at
+the reported time minus a small judging delay (about 50 ms); this is not done yet.
+
+### Folders
+
+On Windows, Tauri's app cache and app local data folders are the same folder
+(`%LOCALAPPDATA%\io.github.physio.ballaconme`), so each kind of file has its own subfolder:
+
+| Folder | What | Lifetime |
+|---|---|---|
+| `<app cache>/videos` | reference videos, one `download-*` folder each; the only folder the asset protocol serves | purged at start and exit; a video is deleted on `discard_choreography`, on the next preparation, or when its preparation fails |
+| `<app local data>/models` | the model store (YOLOX-nano, YOLOX-tiny, RTMPose-s) | downloaded on first use, kept |
+| `<app local data>/choreographies` | the choreography store (JSON, pose data only) | kept |
+
+### External tools
+
+yt-dlp, ffmpeg and ffprobe are not bundled yet. Before each preparation the engine looks for them
+(`src-tauri/src/tools.rs`), in order: next to the app's executable (where bundled copies will
+go), on the `PATH`, in winget's `Links` folder, inside winget's package folders (a few levels
+deep, for the packages known to ship them), in Scoop's shims and in Chocolatey's `bin`. ffprobe
+is taken next to ffmpeg first. A tool that is not found is run by its bare name, which fails with
+`toolMissing`; installing it then needs no restart. yt-dlp is told where ffmpeg is, to merge
+picture and sound.
+
 ## Choreography extraction and storage
 
 - `ChoreographyExtractor` (application service in `choreography`) probes the reference video, decodes it at the

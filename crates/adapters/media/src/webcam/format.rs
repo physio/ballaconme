@@ -140,6 +140,19 @@ pub(crate) fn choose_format(offers: &[FormatOffer], wanted: CaptureFormat) -> Op
         .copied()
 }
 
+/// The name to show for the camera at `index` (0 is the first one), whose operating system
+/// name is `reported`: that name without surrounding blanks, or "Camera 1", "Camera 2"… when
+/// the operating system gives none.
+#[must_use]
+pub fn camera_name(reported: &str, index: usize) -> String {
+    let name = reported.trim();
+    if name.is_empty() {
+        format!("Camera {}", index.saturating_add(1))
+    } else {
+        name.to_owned()
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -314,5 +327,21 @@ mod tests {
             assert!(encoding.is_readable(), "{encoding:?}");
         }
         assert!(!PixelEncoding::Mjpeg.is_readable());
+    }
+
+    #[test]
+    fn names_a_camera_as_the_operating_system_does() {
+        assert_eq!(camera_name("Integrated Webcam", 0), "Integrated Webcam");
+        assert_eq!(camera_name("  USB Camera \n", 3), "USB Camera");
+    }
+
+    #[test]
+    fn names_a_camera_without_a_reported_name_by_its_position() {
+        assert_eq!(camera_name("", 0), "Camera 1");
+        assert_eq!(camera_name("   ", 1), "Camera 2");
+        assert_eq!(
+            camera_name("", usize::MAX),
+            format!("Camera {}", usize::MAX)
+        );
     }
 }
