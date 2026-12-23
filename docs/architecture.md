@@ -47,7 +47,7 @@ apps/
 docs/
 ```
 
-Dependencies point inwards: `adapters` → `core`; inside `core`, `session` → `choreography`, `scoring` → `choreography`, `body`.
+Dependencies point inwards: `adapters` → `core`; inside `core`, `session` → `scoring`, `choreography`; `scoring` → `choreography`, `body`.
 Internal dependencies are declared only once they are used.
 
 The purity of `crates/core` is enforced by Clippy (`crates/core/clippy.toml`). Using file, network, process
@@ -97,3 +97,39 @@ choreography does not split a segment. The teacher's dance trim overrides detect
 settings are a first estimate, to be tuned on real videos. See `docs/domain.md` for the terms.
 
 Before the first dance segment the UI shows a "get ready" countdown instead of scoring.
+
+## Round lifecycle (one player)
+
+`Round` (application layer in `session`) coordinates the round of one player. It is a plain value: it never
+reads a clock or a camera, and returns the round events each call causes, which the desktop app forwards to the
+UI. Returning events, rather than pushing them into an event sink port, keeps the round free of I/O and lets
+tests read the events directly.
+
+```
+            countdown over           pause / resume
+ Countdown ───────────────► Playing ◄──────────────► Paused
+     │                       │   │                    │  │
+     │                       │   └────► Finished ◄────┘  │   every move judged or skipped,
+     │                       │                           │   or the video ended
+     │                       ▼                           │
+     └──────── stop ──────► Stopped ◄────────────────────┘   stop
+
+ Playing and Paused also accept a seek, which keeps the phase.
+```
+
+- **Inputs.** The caller reports the time elapsed since the countdown began, the playback time owned by the UI,
+  and the player's poses, already timestamped on the playback timeline by the live pose pipeline. These reports
+  come from independent streams that may race with the teacher's commands, so a report that does not fit the
+  round phase is ignored. Commands (pause, resume, seek, end of playback, stop) are checked, and rejected in a
+  phase that does not accept them.
+- **Judging.** The dance segments are split into moves when the round is set up. A round with no dance segment
+  refuses to start: the teacher sets a dance trim instead. Player poses are buffered while their move may still
+  be judged; each move is judged once the playback passes the end of its lag-tolerance window, or reaches the end
+  of the video, and the judgement is recorded on the scorecard. Poses that can no longer match a move left are
+  dropped, so the buffer holds at most a move and its lag window.
+- **Seeking.** A seek, explicit or a playback time that goes backwards, judges at once the moves fully played
+  before it, skips the moves it jumps over or into, and drops the buffered poses. Moves already judged stay
+  judged and are never judged again, even when played again; a skipped move leaves the score and streak as they
+  are. A forward jump of the playback time without a seek counts as played.
+- **End.** The round finishes, with its results, once every move is judged or skipped, or when the UI reports the
+  end of the video. Stopping keeps the scorecard so far, without results.

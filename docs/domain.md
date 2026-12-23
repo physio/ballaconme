@@ -67,7 +67,16 @@ Code, issues and discussions use these terms. Add a term here before using it in
 | **Score** | The points a player has accumulated in a round. |
 | **Streak** | The number of consecutive moves judged GOOD or better. An OK or a MISS breaks it; a move that is not judged leaves it as it is. |
 | **Scorecard** | A player's score, current streak and best streak in a round. Moves are recorded on it in timeline order, each at most once. |
-| **Round** | One play-through of a choreography by a set of players, from countdown to results. |
+| **Round** | One play-through of a choreography by a set of players, from countdown to results. A round needs at least one dance segment: with nothing to dance, it refuses to start. |
+| **Round settings** | How a round judges: the countdown duration, the move length, the lag tolerance and judgement thresholds, how poses are compared, and the reference mirroring. |
+| **Reference mirroring** | Whether players copy the reference as it is or like a mirror. Mirrored, the reference is mirrored before comparing. It is a round setting for now. |
+| **Countdown** | The seconds before playback starts, announced one by one, so that players can get into position. It lasts the **countdown duration** (3 s by default, from 0 to 10 s). |
+| **Playback time** | The timestamp of the reference video that the UI is playing, as it reports it. The UI owns playback; the round follows the playback time and never reads a clock. |
+| **Round phase** | Where a round is in its lifecycle: countdown, playing, paused, finished or stopped. Only a playing round takes player poses and the playback time into account. |
+| **Seek** | A jump of the playback time made by the teacher, backwards or forwards. Moves fully played before the seek are judged at once. Moves it jumps over or into are skipped. Moves already judged stay judged and are never judged again, even when played again. |
+| **Skipped move** | A move that a seek jumped over or into before it was fully played. It is not judged, so it leaves the score and the streak as they are. |
+| **Results** | The final scorecard of a finished round, shown once every move has been judged or skipped. A stopped round has a scorecard but no results. |
+| **Round event** | What a round tells the UI: countdown ticks, the end of the countdown, each judged or skipped move with the updated scorecard, pause and resume, and the end of the round. |
 
 ## Bounded contexts
 
@@ -115,4 +124,6 @@ Code, issues and discussions use these terms. Add a term here before using it in
 - A dance trim's start comes before its end.
 - A move belongs to exactly one dance segment.
 - A player is judged at most once per move.
+- A round has at least one dance segment of its own choreography's video.
+- A round finishes or is stopped at most once, and then takes no more input.
 - A round has 1 to 4 players, and their player slots are distinct.
