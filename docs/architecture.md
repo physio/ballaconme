@@ -47,7 +47,7 @@ apps/
 docs/
 ```
 
-Dependencies point inwards: `adapters` → `core`; inside `core`, `session` → `choreography`, `scoring` → `body`.
+Dependencies point inwards: `adapters` → `core`; inside `core`, `session` → `choreography`, `scoring` → `choreography`, `body`.
 Internal dependencies are declared only once they are used.
 
 The purity of `crates/core` is enforced by Clippy (`crates/core/clippy.toml`). Using file, network, process
@@ -75,9 +75,13 @@ or clock APIs there fails CI. Time is always passed in, never read.
 
 1. Compute joint angles for both poses. Low-confidence keypoints get a low or zero weight.
 2. Optionally mirror the reference.
-3. For each player sample at time *t*, look at the reference samples in [*t* − lag tolerance, *t*] and
-   keep the best similarity.
-4. Aggregate the per-sample similarities over a move and map the result to a judgement with thresholds.
+3. Split each dance segment into moves of a fixed move length (beat-based splitting comes later).
+4. A player pose at time *t* may match a reference pose at time *r* when *r* ≤ *t* ≤ *r* + lag tolerance. For
+   each reference pose of a move, keep the best similarity with the player poses in its window, so that a
+   player who is consistently late, within the lag tolerance, loses nothing.
+5. Average these over the move's reference poses into the move similarity and map it to a judgement with
+   thresholds. A move can be judged once the playback passes its end plus the lag tolerance. The judgement
+   updates the player's scorecard: score, streak and best streak.
 
 ## Dance segment detection (first approach)
 

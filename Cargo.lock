@@ -541,6 +541,7 @@ name = "scoring"
 version = "0.1.0"
 dependencies = [
  "body",
+ "choreography",
 ]
 
 [[package]]
