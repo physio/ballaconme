@@ -53,7 +53,11 @@ Code, issues and discussions use these terms. Add a term here before using it in
 | **Player** | A student taking part in a round. |
 | **Player slot** | How a player is identified in the camera frame: a zone (left or right) or a bib colour. |
 | **Lag tolerance** | The time window during which a player's pose may still match the reference, because imitating always comes slightly late. |
-| **Pose similarity** | A score in [0, 1] comparing a player's joint angles with the reference ones. Each joint is weighted by importance and confidence. |
+| **Comparable angle** | A joint angle or limb orientation known in both the reference pose and the player's pose. Only comparable angles are compared. |
+| **Mismatch angle** | The gap between a reference angle and a player's angle at which they no longer match at all, in (0°, 180°] (90° by default). Smaller gaps match linearly more: no gap is a full match, half the mismatch angle is a half match. The gap is always the short way round, so 179° and −179° are 2° apart. |
+| **Similarity weights** | How much each joint angle and limb orientation counts in a pose similarity. Limb orientations count more than joint angles, and arms more than legs; the shoulder and hip joint angles, measured against the torso, count least. A weight may be zero, but not every weight. |
+| **Angle confidence** | How far a measured angle can be trusted: the lowest confidence among the keypoints it needs, the torso's included for a limb orientation. When comparing two poses, a comparable angle uses the lower of its two angle confidences. |
+| **Pose similarity** | A score in [0, 1] comparing a player's joint angles with the reference ones, mirrored when players copy the reference like a mirror: the mean match of the comparable angles, each weighted by its similarity weight and angle confidence. 1 is a perfect match. When no angle is comparable (or every comparable angle weighs zero), there is no pose similarity: "cannot tell" is never reported as a score. |
 | **Judgement** | The verdict on one move for one player: PERFECT, GOOD, OK or MISS. |
 | **Score** | The points a player has accumulated in a round. |
 | **Streak** | The number of consecutive moves judged GOOD or better. |
