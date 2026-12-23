@@ -9,6 +9,7 @@ repository.workspace = true
 publish.workspace = true
 
 [dependencies]
+body.workspace = true
 choreography.workspace = true
 
 [lints]

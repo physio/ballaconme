@@ -7,9 +7,14 @@
 //! network.
 
 mod cache;
+mod ffmpeg;
+mod ppm;
 mod process;
 mod yt_dlp;
 
 pub use cache::{CachedVideo, DownloadFolder, VideoCache};
-pub use process::{CommandSpec, ProcessOutput, ProcessRunner, RunError, SystemProcessRunner};
+pub use ffmpeg::FfmpegFrameDecoder;
+pub use process::{
+    CommandSpec, ProcessExit, ProcessOutput, ProcessRunner, RunError, SystemProcessRunner,
+};
 pub use yt_dlp::{MAX_HEIGHT, YtDlpVideoSource};

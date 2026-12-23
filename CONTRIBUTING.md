@@ -26,6 +26,11 @@ cargo fmt --all --check
 cargo clippy --workspace --all-targets --locked -- -D warnings
 cargo test --workspace --locked
 ```
+
+The tests of the ffmpeg frame decoder run the real `ffmpeg` and `ffprobe` on tiny clips they
+generate. Put both on the `PATH` (on Windows: `winget install --id Gyan.FFmpeg -e`), or point
+`BALLACONME_FFMPEG` and `BALLACONME_FFPROBE` at them. Without them those tests pass without
+checking anything; CI sets `BALLACONME_REQUIRE_FFMPEG` so that they fail there instead.
 - Prefer validated, immutable value objects over raw primitives.
 - Record significant decisions as ADRs in [docs/adr](docs/adr).
 
