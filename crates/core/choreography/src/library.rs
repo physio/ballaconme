@@ -6,9 +6,9 @@ use core::time::Duration;
 use body::Pose;
 
 use crate::{
-    Cast, ChoreographyStore, ChoreographyStoreError, DanceSegmentDetector, ExtractionTime,
-    ReferenceMirroring, TrackId, TrackStitching, VideoSourceId, VideoTitle, VideoUrl,
-    signature_pose,
+    BriefCandidates, Cast, ChoreographyStore, ChoreographyStoreError, DanceSegmentDetector,
+    ExtractionTime, ReferenceMirroring, ScreenTimeThreshold, TrackId, TrackStitching,
+    VideoSourceId, VideoTitle, VideoUrl, signature_pose,
 };
 
 /// What the teacher needs to recognise a stored cast and pick it again: one entry of the
@@ -30,12 +30,18 @@ pub struct LibraryEntry {
 }
 
 impl LibraryEntry {
-    /// The entry of `cast`, stored for `source`, its dance segments found by `detector`.
+    /// The entry of `cast`, stored for `source`, its dance segments found by `detector`, its
+    /// brief candidates judged by `screen_time`: they are neither counted nor numbered.
     #[must_use]
-    pub fn of(source: VideoSourceId, cast: &Cast, detector: DanceSegmentDetector) -> Self {
+    pub fn of(
+        source: VideoSourceId,
+        cast: &Cast,
+        detector: DanceSegmentDetector,
+        screen_time: ScreenTimeThreshold,
+    ) -> Self {
         let reference_dancer = cast.reference_dancer();
-        let reference_dancer_rank = cast
-            .candidates()
+        let offered = BriefCandidates::of(cast, detector, screen_time).offered(cast);
+        let reference_dancer_rank = offered
             .iter()
             .position(|track| track.id() == reference_dancer)
             .map_or(1, |index| index + 1);
@@ -46,7 +52,7 @@ impl LibraryEntry {
             video_title: cast.video_title().cloned(),
             signature_pose: signature_pose(&choreography, &segments, detector.threshold()).cloned(),
             duration: cast.video().duration(),
-            candidate_count: cast.candidates().len(),
+            candidate_count: offered.len(),
             reference_dancer,
             reference_dancer_rank,
             reference_mirroring: cast.reference_mirroring(),
@@ -86,7 +92,8 @@ impl LibraryEntry {
         self.duration
     }
 
-    /// How many candidates the cast has. At least one.
+    /// How many offered candidates the cast has: the candidates that are not brief. At least
+    /// one.
     #[must_use]
     pub const fn candidate_count(&self) -> usize {
         self.candidate_count
@@ -98,8 +105,8 @@ impl LibraryEntry {
         self.reference_dancer
     }
 
-    /// The place of the reference dancer in the candidate ranking, from 1 (the proposed
-    /// candidate) to the candidate count.
+    /// The place of the reference dancer among the offered candidates, in ranking order, from 1
+    /// (the proposed candidate) to the candidate count: the number the ready screen gives them.
     #[must_use]
     pub const fn reference_dancer_rank(&self) -> usize {
         self.reference_dancer_rank
@@ -150,7 +157,7 @@ impl ChoreographyLibrary {
 }
 
 /// Use case: the choreography library of `store`, the dance segments of each cast found by
-/// `detector`.
+/// `detector`, its brief candidates judged by `screen_time`.
 ///
 /// Each cast is summarised as preparing it would give it: through `stitching`, so that a cast
 /// stored before track stitching counts each person once. Listing never saves.
@@ -162,6 +169,7 @@ pub fn choreography_library<S>(
     store: &S,
     detector: DanceSegmentDetector,
     stitching: &TrackStitching,
+    screen_time: ScreenTimeThreshold,
 ) -> ChoreographyLibrary
 where
     S: ChoreographyStore + ?Sized,
@@ -179,8 +187,8 @@ where
         .casts()
         .iter()
         .map(|(source, cast)| match stitching.stitch_cast(cast) {
-            Some(stitched) => LibraryEntry::of(source.clone(), &stitched, detector),
-            None => LibraryEntry::of(source.clone(), cast, detector),
+            Some(stitched) => LibraryEntry::of(source.clone(), &stitched, detector, screen_time),
+            None => LibraryEntry::of(source.clone(), cast, detector, screen_time),
         })
         .collect();
     entries.sort_by(|a, b| {
@@ -255,6 +263,10 @@ mod tests {
         DanceSegmentDetector::new(Confidence::new(0.3).unwrap())
     }
 
+    fn screen_time() -> ScreenTimeThreshold {
+        ScreenTimeThreshold::default()
+    }
+
     fn stitching() -> TrackStitching {
         TrackStitching::new(Confidence::new(0.3).unwrap())
     }
@@ -316,7 +328,7 @@ mod tests {
             .with_reference_mirroring(ReferenceMirroring::AsIs);
         cast.choose_reference_dancer(TrackId::new(2)).unwrap();
         let id = source("https://youtu.be/cK-nxKOJUY8");
-        let entry = LibraryEntry::of(id.clone(), &cast, detector());
+        let entry = LibraryEntry::of(id.clone(), &cast, detector(), screen_time());
         assert_eq!(entry.source(), &id);
         assert_eq!(
             entry.video_url().as_str(),
@@ -337,11 +349,80 @@ mod tests {
     }
 
     #[test]
+    fn counts_and_numbers_only_the_offered_candidates() {
+        // A 20 s cast: the dancer, a person seen for 1 s and one seen for 6 s, chosen.
+        let timeline: Vec<Timestamp> = (0..200).map(|i| Timestamp::from_millis(i * 100)).collect();
+        let seen = |id: u32, count: usize, x: f32| {
+            let poses = timeline[..count]
+                .iter()
+                .map(|&at| (at, pose_at(x, 0.8)))
+                .collect();
+            PersonTrack::new(TrackId::new(id), poses).unwrap()
+        };
+        let cast = Cast::with_reference_dancer(
+            video_of_secs(20),
+            rate(10.0),
+            timeline.clone(),
+            vec![seen(0, 200, 0.5), seen(1, 10, 1.2), seen(2, 60, 1.6)],
+            TrackId::new(2),
+        )
+        .unwrap();
+        let entry = LibraryEntry::of(
+            source("https://example.com/dance.mp4"),
+            &cast,
+            detector(),
+            screen_time(),
+        );
+        assert_eq!(
+            entry.candidate_count(),
+            2,
+            "the person seen for 1 s is brief"
+        );
+        assert_eq!(
+            entry.reference_dancer_rank(),
+            2,
+            "numbered among the offered candidates"
+        );
+
+        let everyone = ScreenTimeThreshold::new(0.0, Duration::ZERO).unwrap();
+        let entry = LibraryEntry::of(
+            source("https://example.com/dance.mp4"),
+            &cast,
+            detector(),
+            everyone,
+        );
+        assert_eq!(entry.candidate_count(), 3);
+        assert_eq!(entry.reference_dancer_rank(), 3);
+    }
+
+    #[test]
+    fn counts_a_brief_candidate_the_teacher_chose() {
+        let mut cast = danced_cast();
+        let entry = LibraryEntry::of(
+            source("https://example.com/dance.mp4"),
+            &cast,
+            detector(),
+            screen_time(),
+        );
+        assert_eq!(entry.candidate_count(), 1, "the person seen once is brief");
+        cast.choose_reference_dancer(TrackId::new(2)).unwrap();
+        let entry = LibraryEntry::of(
+            source("https://example.com/dance.mp4"),
+            &cast,
+            detector(),
+            screen_time(),
+        );
+        assert_eq!(entry.candidate_count(), 2);
+        assert_eq!(entry.reference_dancer_rank(), 2);
+    }
+
+    #[test]
     fn counts_the_dance_segments_of_the_reference_dancer() {
         let entry = LibraryEntry::of(
             source("https://example.com/dance.mp4"),
             &danced_cast(),
             detector(),
+            screen_time(),
         );
         assert_eq!(entry.dance_segment_count(), 1);
         assert_eq!(entry.reference_dancer_rank(), 1);
@@ -354,6 +435,7 @@ mod tests {
             source("https://example.com/dance.mp4"),
             &danced_cast(),
             detector(),
+            screen_time(),
         );
         let pose = entry.signature_pose().expect("the dancer is seen clearly");
         assert!(
@@ -366,7 +448,12 @@ mod tests {
     fn gives_the_signature_pose_of_the_chosen_reference_dancer() {
         let mut cast = danced_cast();
         cast.choose_reference_dancer(TrackId::new(2)).unwrap();
-        let entry = LibraryEntry::of(source("https://example.com/dance.mp4"), &cast, detector());
+        let entry = LibraryEntry::of(
+            source("https://example.com/dance.mp4"),
+            &cast,
+            detector(),
+            screen_time(),
+        );
         assert_eq!(entry.signature_pose(), Some(&pose_at(1.2, 0.8)));
     }
 
@@ -384,7 +471,12 @@ mod tests {
             vec![blurred],
         )
         .unwrap();
-        let entry = LibraryEntry::of(source("https://example.com/v.mp4"), &cast, detector());
+        let entry = LibraryEntry::of(
+            source("https://example.com/v.mp4"),
+            &cast,
+            detector(),
+            screen_time(),
+        );
         assert_eq!(entry.signature_pose(), None);
     }
 
@@ -394,6 +486,7 @@ mod tests {
             source("https://example.com/v.mp4"),
             &still_cast(),
             detector(),
+            screen_time(),
         );
         assert_eq!(entry.video_title(), None);
         assert_eq!(entry.extraction_time(), None);
@@ -408,6 +501,7 @@ mod tests {
             &ListedStore::with(Vec::new(), Vec::new()),
             detector(),
             &stitching(),
+            screen_time(),
         );
         assert_eq!(library, ChoreographyLibrary::default());
     }
@@ -433,7 +527,7 @@ mod tests {
             ],
             Vec::new(),
         );
-        let library = choreography_library(&store, detector(), &stitching());
+        let library = choreography_library(&store, detector(), &stitching(), screen_time());
         let order: Vec<&str> = library
             .entries()
             .iter()
@@ -459,7 +553,7 @@ mod tests {
             vec![(source("https://example.com/a"), still_cast())],
             vec![damaged.clone()],
         );
-        let library = choreography_library(&store, detector(), &stitching());
+        let library = choreography_library(&store, detector(), &stitching(), screen_time());
         assert_eq!(library.entries().len(), 1);
         assert_eq!(library.problems(), &[damaged]);
     }
@@ -487,7 +581,7 @@ mod tests {
             vec![(source("https://youtu.be/4HtI3NYDNXs"), split)],
             Vec::new(),
         );
-        let library = choreography_library(&store, detector(), &stitching());
+        let library = choreography_library(&store, detector(), &stitching(), screen_time());
         let entry = &library.entries()[0];
         assert_eq!(entry.candidate_count(), 1);
         assert_eq!(entry.reference_dancer(), TrackId::new(0));
@@ -501,7 +595,7 @@ mod tests {
             listed: Err(unavailable.clone()),
             loads: RefCell::new(0),
         };
-        let library = choreography_library(&store, detector(), &stitching());
+        let library = choreography_library(&store, detector(), &stitching(), screen_time());
         assert_eq!(library.entries(), &[]);
         assert_eq!(library.problems(), &[unavailable]);
     }

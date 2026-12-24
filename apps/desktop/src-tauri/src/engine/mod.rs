@@ -28,7 +28,8 @@ use std::time::{Instant, SystemTime};
 use body::{Confidence, MostProminentPerson, PoseEstimator, PoseEstimatorError};
 use choreography::{
     Cancellation, ChoreographyStore, DanceSegmentDetector, DownloadProgress, FrameDecoder,
-    TrackStitching, VideoSourceError, VideoThumbnail, VideoUrl, choreography_library,
+    ScreenTimeThreshold, TrackStitching, VideoSourceError, VideoThumbnail, VideoUrl,
+    choreography_library,
 };
 use media::{CaptureFormat, LivePosePipeline, LiveSettings, SharedPlaybackClock, ThumbnailError};
 use scoring::PoseComparison;
@@ -419,8 +420,8 @@ impl<P: EnginePorts> Engine<P> {
         Ok(())
     }
 
-    /// `list_choreographies`: the choreography library, the most recently extracted first.
-    /// Entries that cannot be read are left out and reported as store problems. It reads the
+    /// `list_choreographies`: the choreography library, the most recently extracted first,
+    /// each entry counting its offered candidates only. Entries that cannot be read are left out and reported as store problems. It reads the
     /// store only, so it may run at any time, even during a preparation or a round.
     pub fn list_choreographies(&self) -> ChoreographyLibraryDto {
         let threshold = self.settings.confidence_threshold;
@@ -428,6 +429,7 @@ impl<P: EnginePorts> Engine<P> {
             self.ports.choreography_store(),
             DanceSegmentDetector::new(threshold),
             &TrackStitching::new(threshold),
+            ScreenTimeThreshold::default(),
         ))
     }
 

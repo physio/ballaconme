@@ -752,6 +752,16 @@ button:disabled {
   color: var(--muted);
 }
 
+.candidate-toggle {
+  display: block;
+  margin: 1vh auto 0;
+  background: none;
+  color: var(--muted);
+  text-decoration: underline;
+  padding: 0.3rem 0.6rem;
+  font-weight: 600;
+}
+
 .candidate-status {
   margin: 1vh 0 0;
   color: var(--muted);

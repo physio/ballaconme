@@ -217,11 +217,18 @@ fn playback_reports() -> Vec<PlaybackReport> {
     ]
 }
 
-fn candidate(track_id: u32, screen_time_secs: f64, proposed: bool, shifts: &[f32]) -> CandidateDto {
+fn candidate(
+    track_id: u32,
+    screen_time_secs: f64,
+    proposed: bool,
+    hidden: bool,
+    shifts: &[f32],
+) -> CandidateDto {
     CandidateDto {
         track_id,
         screen_time_secs,
         proposed,
+        hidden,
         poses: shifts
             .iter()
             .map(|&shift| CandidatePoseDto {
@@ -283,8 +290,9 @@ fn prepared_choreographies() -> Vec<PreparedChoreography> {
             from_store: false,
             dance_segments: dance_segments(),
             candidates: vec![
-                candidate(3, 171.5, true, &[0.0, 0.125, 0.25]),
-                candidate(0, 180.0, false, &[-0.5, -0.5]),
+                candidate(3, 171.5, true, false, &[0.0, 0.125, 0.25]),
+                candidate(0, 180.0, false, false, &[-0.5, -0.5]),
+                candidate(5, 4.0, false, true, &[0.5]),
             ],
             reference_dancer: 3,
             mirroring: MirroringDto::Mirrored,
@@ -296,7 +304,7 @@ fn prepared_choreographies() -> Vec<PreparedChoreography> {
             duration_secs: 65.5,
             from_store: true,
             dance_segments: vec![],
-            candidates: vec![candidate(0, 60.5, true, &[0.0])],
+            candidates: vec![candidate(0, 60.5, true, false, &[0.0])],
             reference_dancer: 0,
             mirroring: MirroringDto::AsIs,
             store_problems: vec![

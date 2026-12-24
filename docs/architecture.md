@@ -8,6 +8,7 @@ for the pose estimation pipeline, [ADR 0003](adr/0003-desktop-shell-and-ipc.md) 
 [ADR 0007](adr/0007-judge-after-the-pose-watermark.md) for when a move is judged,
 [ADR 0008](adr/0008-choreography-library.md) for the choreography library,
 [ADR 0011](adr/0011-library-pictures.md) for the pictures of the library entries,
+[ADR 0012](adr/0012-brief-candidates.md) for hiding the candidates seen only briefly,
 [ipc.md](ipc.md) for the IPC contract and [domain.md](domain.md) for the domain model.
 
 ## Overview
@@ -224,6 +225,12 @@ picture and sound.
   centre, in body sizes, insensitive to walking and zoom), and keeps the best 6. A poster or a still audience
   has almost no pose variety and ranks low. The best candidate is the proposed one and the reference dancer
   until the teacher picks another.
+- **Brief candidates** (`BriefCandidates`, pure) are those on screen for less than the screen time threshold
+  of their video (`ScreenTimeThreshold`: 10 % of the dance time, at least 5 s, at most the dance time; the
+  dance time is the length of the proposed candidate's dance segments, or the video duration without any).
+  The proposed candidate and the reference dancer are never brief. Brief candidates stay in the cast: the
+  ready screen hides them behind a "show everyone" toggle and the library does not count them. See
+  [ADR 0012](adr/0012-brief-candidates.md).
 - 10 fps gives 5 to 10 pose samples per move (0.5–1 s) and a 100 ms grid, finer than the lag tolerance, while a
   3-minute video costs about 1 800 pose estimations (roughly 1–2 minutes on a CPU-only laptop, see ADR 0002)
   instead of three times as many at the native frame rate.

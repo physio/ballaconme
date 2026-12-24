@@ -397,6 +397,18 @@ impl Cast {
         let track = self
             .candidate(self.reference_dancer)
             .unwrap_or_else(|| self.proposed());
+        self.choreography_of(track)
+    }
+
+    /// The choreography the proposed candidate would give as the reference dancer, whoever
+    /// the reference dancer is.
+    #[must_use]
+    pub fn proposed_choreography(&self) -> Choreography {
+        self.choreography_of(self.proposed())
+    }
+
+    /// The choreography of `track`, one of the candidates.
+    fn choreography_of(&self, track: &PersonTrack) -> Choreography {
         let samples = self
             .timeline
             .iter()
@@ -470,6 +482,18 @@ mod tests {
         assert_eq!(choreography.pose_count(), 3);
         assert_eq!(choreography.samples()[5].pose(), Some(&pose_at(1.2, 0.8)));
         assert!(choreography.samples()[0].is_gap());
+    }
+
+    #[test]
+    fn derives_the_proposed_choreography_whoever_the_reference_dancer_is() {
+        let mut cast = cast(vec![track(0, &[0, 1], 0.5), track(7, &[5, 6, 7], 1.2)]).unwrap();
+        assert_eq!(cast.proposed_choreography(), cast.choreography());
+        cast.choose_reference_dancer(TrackId::new(7)).unwrap();
+        let proposed = cast.proposed_choreography();
+        assert_eq!(proposed.samples().len(), 10);
+        assert_eq!(proposed.pose_count(), 2);
+        assert_eq!(proposed.samples()[0].pose(), Some(&pose_at(0.5, 0.8)));
+        assert!(proposed.samples()[5].is_gap());
     }
 
     #[test]

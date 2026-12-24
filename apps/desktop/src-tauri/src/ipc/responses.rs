@@ -4,8 +4,8 @@ use std::path::Path;
 
 use body::Pose;
 use choreography::{
-    Cast, ChoreographyLibrary, ChoreographyStoreError, DanceSegment, DanceSegments, LibraryEntry,
-    Move, ObtainedCast, VideoSourceId, VideoThumbnail,
+    BriefCandidates, Cast, ChoreographyLibrary, ChoreographyStoreError, DanceSegment,
+    DanceSegments, LibraryEntry, Move, ObtainedCast, VideoSourceId, VideoThumbnail,
 };
 use media::CaptureFormat;
 use serde::{Deserialize, Serialize};
@@ -113,6 +113,10 @@ pub struct CandidateDto {
     pub screen_time_secs: f64,
     /// Whether this is the candidate proposed as the reference dancer: the best ranked.
     pub proposed: bool,
+    /// Whether this is a brief candidate, on screen too little for the video: the picker hides
+    /// it until the teacher asks to show everyone. Never the proposed candidate nor the
+    /// reference dancer.
+    pub hidden: bool,
     /// A few poses spread over the track, in timestamp order, for an animated thumbnail.
     pub poses: Vec<CandidatePoseDto>,
 }
@@ -121,9 +125,9 @@ impl CandidateDto {
     /// How many poses each candidate brings for its thumbnail, at most.
     pub const THUMBNAIL_POSES: usize = 8;
 
-    /// Every candidate of `cast`, best first.
+    /// Every candidate of `cast`, best first, those among `brief` hidden.
     #[must_use]
-    pub fn all(cast: &Cast) -> Vec<Self> {
+    pub fn all(cast: &Cast, brief: &BriefCandidates) -> Vec<Self> {
         let proposed = cast.proposed().id();
         cast.candidates()
             .iter()
@@ -131,6 +135,7 @@ impl CandidateDto {
                 track_id: track.id().value(),
                 screen_time_secs: track.screen_time(cast.sampling_rate()).as_secs_f64(),
                 proposed: track.id() == proposed,
+                hidden: brief.contains(track.id()),
                 poses: track
                     .representative_poses(Self::THUMBNAIL_POSES)
                     .into_iter()
@@ -177,14 +182,16 @@ pub struct PreparedChoreography {
 }
 
 impl PreparedChoreography {
-    /// The answer for the cast `obtained` for `source`, whose local copy is at `video_path`
-    /// and whose reference dancer's detected dance segments are `segments`.
+    /// The answer for the cast `obtained` for `source`, whose local copy is at `video_path`,
+    /// whose reference dancer's detected dance segments are `segments` and whose brief
+    /// candidates are `brief`.
     #[must_use]
     pub fn new(
         source: &VideoSourceId,
         video_path: &Path,
         obtained: &ObtainedCast,
         segments: &DanceSegments,
+        brief: &BriefCandidates,
     ) -> Self {
         let cast = obtained.cast();
         Self {
@@ -193,7 +200,7 @@ impl PreparedChoreography {
             duration_secs: cast.video().duration().as_secs_f64(),
             from_store: obtained.from_store(),
             dance_segments: DanceSegmentDto::all(segments),
-            candidates: CandidateDto::all(cast),
+            candidates: CandidateDto::all(cast, brief),
             reference_dancer: cast.reference_dancer().value(),
             mirroring: cast.reference_mirroring().into(),
             store_problems: problems(obtained.store_problems()),
@@ -443,8 +450,8 @@ mod tests {
     use body::{Keypoint, Pose};
     use choreography::{
         ChoreographyStore, DanceSegmentDetector, ExtractionTime, FrameRate, MoveLength,
-        PersonTrack, ReferenceMirroring, StoredCasts, Timestamp, TrackId, TrackStitching,
-        VideoInfo, VideoTitle, VideoUrl, choreography_library, obtain_cast,
+        PersonTrack, ReferenceMirroring, ScreenTimeThreshold, StoredCasts, Timestamp, TrackId,
+        TrackStitching, VideoInfo, VideoTitle, VideoUrl, choreography_library, obtain_cast,
     };
     use serde_json::json;
 
@@ -568,6 +575,11 @@ mod tests {
         DanceSegmentDetector::new(body::Confidence::new(0.3).unwrap())
     }
 
+    /// The brief candidates of `cast`, by the default screen time threshold.
+    fn brief(cast: &Cast) -> BriefCandidates {
+        BriefCandidates::of(cast, detector(), ScreenTimeThreshold::default())
+    }
+
     fn stitching() -> TrackStitching {
         TrackStitching::new(body::Confidence::new(0.3).unwrap())
     }
@@ -581,8 +593,12 @@ mod tests {
             .with_extraction_time(Some(ExtractionTime::from_unix_secs(1_798_000_000)))
             .with_reference_mirroring(ReferenceMirroring::AsIs);
         cast.choose_reference_dancer(TrackId::new(1)).unwrap();
-        let library =
-            choreography_library(&ListedStore(vec![(source, cast)]), detector(), &stitching());
+        let library = choreography_library(
+            &ListedStore(vec![(source, cast)]),
+            detector(),
+            &stitching(),
+            ScreenTimeThreshold::default(),
+        );
         let dto = ChoreographyLibraryDto::from(&library);
         assert_eq!(dto.store_problems, Vec::<String>::new());
         assert_eq!(
@@ -611,6 +627,7 @@ mod tests {
             &ListedStore(vec![(source, cast())]),
             detector(),
             &stitching(),
+            ScreenTimeThreshold::default(),
         );
         let value = serde_json::to_value(LibraryEntryDto::from(&library.entries()[0])).unwrap();
         assert_eq!(value["title"], json!(null));
@@ -641,8 +658,12 @@ mod tests {
             vec![track],
         )
         .unwrap();
-        let library =
-            choreography_library(&ListedStore(vec![(source, cast)]), detector(), &stitching());
+        let library = choreography_library(
+            &ListedStore(vec![(source, cast)]),
+            detector(),
+            &stitching(),
+            ScreenTimeThreshold::default(),
+        );
         let dto = LibraryEntryDto::from(&library.entries()[0]);
         assert_eq!(
             dto.signature_pose,
@@ -707,6 +728,7 @@ mod tests {
             &BrokenStore,
             detector(),
             &stitching(),
+            ScreenTimeThreshold::default(),
         ));
         assert_eq!(
             serde_json::to_value(dto).unwrap(),
@@ -722,8 +744,12 @@ mod tests {
         let source =
             VideoSourceId::from_url(&VideoUrl::parse("https://example.com/dance.mp4").unwrap());
         let cast = cast().with_extraction_time(Some(ExtractionTime::from_unix_secs(u64::MAX)));
-        let library =
-            choreography_library(&ListedStore(vec![(source, cast)]), detector(), &stitching());
+        let library = choreography_library(
+            &ListedStore(vec![(source, cast)]),
+            detector(),
+            &stitching(),
+            ScreenTimeThreshold::default(),
+        );
         assert_eq!(
             LibraryEntryDto::from(&library.entries()[0]).extracted_at,
             Some(u64::MAX)
@@ -779,6 +805,7 @@ mod tests {
             Path::new("C:/cache/videos/download-1/video.mp4"),
             &obtained,
             &segments(&[(1.0, 20.0)]),
+            &brief(obtained.cast()),
         );
         assert_eq!(prepared.video_source_id, source.as_str());
         assert_eq!(prepared.video_path, "C:/cache/videos/download-1/video.mp4");
@@ -800,7 +827,7 @@ mod tests {
 
     #[test]
     fn describes_the_candidates_best_first_with_thumbnail_poses() {
-        let candidates = CandidateDto::all(&cast());
+        let candidates = CandidateDto::all(&cast(), &brief(&cast()));
         let ids: Vec<u32> = candidates
             .iter()
             .map(|candidate| candidate.track_id)
@@ -808,6 +835,11 @@ mod tests {
         assert_eq!(ids, [4, 1]);
         assert!(candidates[0].proposed);
         assert!(!candidates[1].proposed);
+        assert!(!candidates[0].hidden);
+        assert!(
+            candidates[1].hidden,
+            "seen for 0.1 s of a 30 s video, it is brief"
+        );
         assert!((candidates[0].screen_time_secs - 1.2).abs() < 1e-9);
         assert!((candidates[1].screen_time_secs - 0.1).abs() < 1e-9);
         assert_eq!(candidates[0].poses.len(), CandidateDto::THUMBNAIL_POSES);
@@ -825,8 +857,12 @@ mod tests {
     fn keeps_marking_the_proposed_candidate_after_another_choice() {
         let mut cast = cast();
         cast.choose_reference_dancer(TrackId::new(1)).unwrap();
-        let candidates = CandidateDto::all(&cast);
+        let candidates = CandidateDto::all(&cast, &brief(&cast));
         assert!(candidates[0].proposed);
+        assert!(
+            !candidates[1].hidden,
+            "the reference dancer is never hidden, however brief"
+        );
         let selected = ReferenceDancerSelected::new(
             &cast,
             &segments(&[]),
@@ -859,6 +895,7 @@ mod tests {
             Path::new("C:/cache/videos/download-1/video.mp4"),
             &obtained,
             &segments(&[]),
+            &brief(obtained.cast()),
         );
         assert_eq!(prepared.mirroring, MirroringDto::AsIs);
         assert_eq!(
@@ -884,13 +921,14 @@ mod tests {
 
     #[test]
     fn serializes_a_candidate_in_camel_case() {
-        let value = serde_json::to_value(&CandidateDto::all(&cast())[1]).unwrap();
+        let value = serde_json::to_value(&CandidateDto::all(&cast(), &brief(&cast()))[1]).unwrap();
         assert_eq!(
             value,
             json!({
                 "trackId": 1,
                 "screenTimeSecs": 0.1,
                 "proposed": false,
+                "hidden": true,
                 "poses": [{ "keypoints": vec![json!({ "x": 1.5, "y": 0.5, "confidence": 0.9_f32 }); 17] }]
             })
         );

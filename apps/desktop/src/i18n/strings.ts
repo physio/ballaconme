@@ -81,6 +81,9 @@ export interface Strings {
   readonly proposedCandidate: string;
   readonly candidateScreenTime: (duration: string) => string;
   readonly selectingCandidate: string;
+  readonly showEveryoneCandidates: (count: number) => string;
+  readonly showFewerCandidates: string;
+  readonly briefCandidatesHint: string;
   readonly trimLegend: string;
   readonly trimStart: string;
   readonly trimEnd: string;
@@ -209,6 +212,9 @@ const italian: Strings = {
   proposedCandidate: "Consigliata",
   candidateScreenTime: (duration) => `In video per ${duration}`,
   selectingCandidate: "Cambio la persona da seguire…",
+  showEveryoneCandidates: (count) => `Mostra tutti (${count})`,
+  showFewerCandidates: "Mostra meno",
+  briefCandidatesHint: "Anche le persone che si vedono poco nel video",
   trimLegend: "Inizio e fine (facoltativi)",
   trimStart: "Inizio",
   trimEnd: "Fine",
@@ -384,6 +390,9 @@ const english: Strings = {
   proposedCandidate: "Suggested",
   candidateScreenTime: (duration) => `On screen for ${duration}`,
   selectingCandidate: "Switching to the new person…",
+  showEveryoneCandidates: (count) => `Show everyone (${count})`,
+  showFewerCandidates: "Show fewer",
+  briefCandidatesHint: "Also the people seen only briefly in the video",
   trimLegend: "Start and end (optional)",
   trimStart: "Start",
   trimEnd: "End",

@@ -229,6 +229,7 @@ export const commandSamples = {
       {
         "candidates": [
           {
+            "hidden": false,
             "poses": [
               {
                 "keypoints": [
@@ -503,6 +504,7 @@ export const commandSamples = {
             "trackId": 3
           },
           {
+            "hidden": false,
             "poses": [
               {
                 "keypoints": [
@@ -686,6 +688,103 @@ export const commandSamples = {
             "proposed": false,
             "screenTimeSecs": 180.0,
             "trackId": 0
+          },
+          {
+            "hidden": true,
+            "poses": [
+              {
+                "keypoints": [
+                  {
+                    "confidence": 0.875,
+                    "x": 1.375,
+                    "y": 0.1875
+                  },
+                  {
+                    "confidence": 0.875,
+                    "x": 1.390625,
+                    "y": 0.171875
+                  },
+                  {
+                    "confidence": 0.875,
+                    "x": 1.359375,
+                    "y": 0.171875
+                  },
+                  {
+                    "confidence": 0.25,
+                    "x": 1.40625,
+                    "y": 0.1875
+                  },
+                  {
+                    "confidence": 0.0,
+                    "x": 1.34375,
+                    "y": 0.1875
+                  },
+                  {
+                    "confidence": 0.875,
+                    "x": 1.4375,
+                    "y": 0.28125
+                  },
+                  {
+                    "confidence": 0.875,
+                    "x": 1.3125,
+                    "y": 0.28125
+                  },
+                  {
+                    "confidence": 0.875,
+                    "x": 1.46875,
+                    "y": 0.375
+                  },
+                  {
+                    "confidence": 0.875,
+                    "x": 1.28125,
+                    "y": 0.375
+                  },
+                  {
+                    "confidence": 0.875,
+                    "x": 1.484375,
+                    "y": 0.46875
+                  },
+                  {
+                    "confidence": 0.875,
+                    "x": 1.265625,
+                    "y": 0.46875
+                  },
+                  {
+                    "confidence": 0.875,
+                    "x": 1.421875,
+                    "y": 0.5
+                  },
+                  {
+                    "confidence": 0.875,
+                    "x": 1.328125,
+                    "y": 0.5
+                  },
+                  {
+                    "confidence": 0.875,
+                    "x": 1.421875,
+                    "y": 0.65625
+                  },
+                  {
+                    "confidence": 0.875,
+                    "x": 1.328125,
+                    "y": 0.65625
+                  },
+                  {
+                    "confidence": 0.875,
+                    "x": 1.421875,
+                    "y": 0.8125
+                  },
+                  {
+                    "confidence": 0.875,
+                    "x": 1.328125,
+                    "y": 0.8125
+                  }
+                ]
+              }
+            ],
+            "proposed": false,
+            "screenTimeSecs": 4.0,
+            "trackId": 5
           }
         ],
         "danceSegments": [
@@ -709,6 +808,7 @@ export const commandSamples = {
       {
         "candidates": [
           {
+            "hidden": false,
             "poses": [
               {
                 "keypoints": [
