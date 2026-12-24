@@ -4,8 +4,8 @@ use core::fmt;
 
 use body::PoseEstimatorError;
 use choreography::{
-    CastError, ChoreographyStoreError, DanceTrimError, ExtractionError, FrameDecoderError,
-    TimelineError, VideoSourceError, VideoUrlError,
+    CandidateJoinError, CastError, ChoreographyStoreError, DanceTrimError, ExtractionError,
+    FrameDecoderError, TimelineError, VideoSourceError, VideoUrlError,
 };
 use media::LiveError;
 use serde::{Deserialize, Serialize};
@@ -247,6 +247,12 @@ impl From<CastError> for IpcError {
             _ => ErrorCode::Internal,
         };
         Self::new(code, error.to_string())
+    }
+}
+
+impl From<CandidateJoinError> for IpcError {
+    fn from(error: CandidateJoinError) -> Self {
+        Self::new(ErrorCode::InvalidRequest, error.to_string())
     }
 }
 

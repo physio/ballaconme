@@ -21,6 +21,9 @@
 //!         { "sample": 2, "pose": ["…"] }
 //!       ]
 //!     }
+//!   ],
+//!   "joins": [
+//!     { "parts": [{ "track_id": 3, "poses": ["…"] }, { "track_id": 8, "poses": ["…"] }] }
 //!   ]
 //! }
 //! ```
@@ -34,8 +37,15 @@
 //! video source reported) and `extracted_at` (when the extraction finished, in whole seconds since
 //! 1970-01-01 UTC) are what the choreography library shows; they came later too, so either may be
 //! missing or `null`, and a title that is not a valid video title is read as none. Each keypoint
-//! is `[x, y, confidence]` in normalized image coordinates, in COCO landmark order. Times are whole nanoseconds, so they round-trip exactly. The file holds pose
-//! data only: never frames, pictures or sound.
+//! is `[x, y, confidence]` in normalized image coordinates, in COCO landmark order. Times are
+//! whole nanoseconds, so they round-trip exactly. The file holds pose data only: never frames,
+//! pictures or sound.
+//!
+//! `joins` are the candidate joins the teacher made: each holds its parts, the person tracks as
+//! they were before joining, so that separating them gives them back exactly; the joined
+//! candidate, their poses taken together, is among `candidates` under the smallest track id of
+//! its parts. It came later too: a file without it (or with an empty list, which is left out
+//! when writing) joins nothing.
 //!
 //! Version 1 held a single choreography, picked before the teacher could choose. Files of an
 //! older version are treated as missing, so that the video is processed again and the file
@@ -45,8 +55,8 @@ use core::time::Duration;
 
 use body::{Keypoint, Landmark, Pose};
 use choreography::{
-    Cast, ChoreographyStoreError, ExtractionTime, FrameRate, PersonTrack, ReferenceMirroring,
-    Timestamp, TrackId, VideoInfo, VideoSourceId, VideoTitle,
+    CandidateJoin, Cast, ChoreographyStoreError, ExtractionTime, FrameRate, PersonTrack,
+    ReferenceMirroring, Timestamp, TrackId, VideoInfo, VideoSourceId, VideoTitle,
 };
 use serde::{Deserialize, Serialize};
 
@@ -77,6 +87,16 @@ struct CastFile {
     #[serde(default)]
     extracted_at: Option<u64>,
     candidates: Vec<TrackDto>,
+    /// Left out by the files written before the teacher could join candidates, and when there
+    /// is no join.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    joins: Vec<JoinDto>,
+}
+
+/// A candidate join: the person tracks it takes together, as they were.
+#[derive(Debug, Serialize, Deserialize)]
+struct JoinDto {
+    parts: Vec<TrackDto>,
 }
 
 /// How the players copy the reference dancer.
@@ -141,16 +161,16 @@ pub fn encode(source: &VideoSourceId, cast: &Cast) -> Result<Vec<u8>, Choreograp
     let candidates = cast
         .candidates()
         .iter()
-        .map(|track| TrackDto {
-            track_id: track.id().value(),
-            poses: track
-                .poses()
+        .map(|track| encode_track(track, timeline))
+        .collect();
+    let joins = cast
+        .joins()
+        .iter()
+        .map(|join| JoinDto {
+            parts: join
+                .parts()
                 .iter()
-                .map(|(timestamp, pose)| TrackedPoseDto {
-                    // A cast's poses lie on its timeline.
-                    sample: timeline.binary_search(timestamp).unwrap_or_default(),
-                    pose: encode_pose(pose),
-                })
+                .map(|part| encode_track(part, timeline))
                 .collect(),
         })
         .collect();
@@ -171,10 +191,26 @@ pub fn encode(source: &VideoSourceId, cast: &Cast) -> Result<Vec<u8>, Choreograp
         video_title: cast.video_title().map(|title| title.as_str().to_owned()),
         extracted_at: cast.extraction_time().map(ExtractionTime::unix_secs),
         candidates,
+        joins,
     };
     serde_json::to_vec(&file).map_err(|error| {
         ChoreographyStoreError::Unavailable(format!("cannot write the choreography: {error}"))
     })
+}
+
+fn encode_track(track: &PersonTrack, timeline: &[Timestamp]) -> TrackDto {
+    TrackDto {
+        track_id: track.id().value(),
+        poses: track
+            .poses()
+            .iter()
+            .map(|(timestamp, pose)| TrackedPoseDto {
+                // A cast's poses, and its parts', lie on its timeline.
+                sample: timeline.binary_search(timestamp).unwrap_or_default(),
+                pose: encode_pose(pose),
+            })
+            .collect(),
+    }
 }
 
 fn encode_pose(pose: &Pose) -> [KeypointDto; Landmark::COUNT] {
@@ -253,6 +289,18 @@ fn cast_of(file: &CastFile) -> Result<Cast, ChoreographyStoreError> {
         .iter()
         .map(|track| decode_track(track, &timeline))
         .collect::<Result<Vec<_>, _>>()?;
+    let joins = file
+        .joins
+        .iter()
+        .map(|join| {
+            let parts = join
+                .parts
+                .iter()
+                .map(|part| decode_track(part, &timeline))
+                .collect::<Result<Vec<_>, _>>()?;
+            CandidateJoin::new(parts).map_err(corrupted)
+        })
+        .collect::<Result<Vec<_>, _>>()?;
     let cast = Cast::with_reference_dancer(
         video,
         frame_rate(file.sampling_rate)?,
@@ -260,6 +308,7 @@ fn cast_of(file: &CastFile) -> Result<Cast, ChoreographyStoreError> {
         candidates,
         TrackId::new(file.reference_dancer),
     )
+    .and_then(|cast| cast.with_joins(joins))
     .map_err(corrupted)?;
     let mirroring = file
         .reference_mirroring
@@ -324,7 +373,7 @@ fn corrupted(error: impl std::fmt::Display) -> ChoreographyStoreError {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::test_support::{cast_with_two_candidates, described_cast, source};
+    use crate::test_support::{cast_with_two_candidates, described_cast, joined_cast, source};
     use serde_json::{Value, json};
 
     fn decode_value(value: &Value) -> Result<Option<Cast>, ChoreographyStoreError> {
@@ -454,6 +503,80 @@ mod tests {
             value[field] = wrong.clone();
             assert_corrupted(&value, &format!("{field}: {wrong}"));
         }
+    }
+
+    #[test]
+    fn round_trips_the_teachers_joins_with_their_parts_exactly() {
+        let joined = joined_cast();
+        let json = encode(&source(), &joined).unwrap();
+        let decoded = decode(&source(), &json).unwrap().unwrap();
+        assert_eq!(decoded, joined);
+        assert_eq!(decoded.joins().len(), 1);
+        let separated = choreography::CandidateJoining::new(body::Confidence::new(0.3).unwrap())
+            .separate(&decoded, TrackId::new(2))
+            .unwrap();
+        for part in cast_with_two_candidates().candidates() {
+            assert_eq!(
+                separated.candidate(part.id()),
+                Some(part),
+                "exactly as it was"
+            );
+        }
+        assert_eq!(separated.candidates().len(), 2);
+    }
+
+    #[test]
+    fn writes_each_join_with_its_parts_and_no_joins_when_there_are_none() {
+        let value = encoded_value(&joined_cast());
+        assert_eq!(value["candidates"].as_array().unwrap().len(), 1);
+        assert_eq!(value["candidates"][0]["track_id"], json!(2));
+        assert_eq!(value["joins"][0]["parts"][0]["track_id"], json!(2));
+        assert_eq!(value["joins"][0]["parts"][1]["track_id"], json!(5));
+        assert_eq!(
+            value["joins"][0]["parts"][1]["poses"][1]["sample"],
+            json!(2)
+        );
+        assert_eq!(sample().get("joins"), None);
+    }
+
+    #[test]
+    fn reads_a_file_without_joins_or_with_none_as_joining_nothing() {
+        let mut value = sample();
+        value["joins"] = json!([]);
+        assert_eq!(decode_value(&value), Ok(Some(cast_with_two_candidates())));
+        assert_eq!(decode_value(&sample()).unwrap().unwrap().joins(), &[]);
+    }
+
+    #[test]
+    fn rejects_a_join_that_does_not_fit_its_cast() {
+        let joined = encoded_value(&joined_cast());
+
+        let mut value = joined.clone();
+        value["joins"][0]["parts"].as_array_mut().unwrap().pop();
+        assert_corrupted(&value, "a single part");
+
+        let mut value = joined.clone();
+        value["joins"][0]["parts"][1]["track_id"] = json!(2);
+        assert_corrupted(&value, "two parts with one track id");
+
+        let mut value = joined.clone();
+        value["candidates"][0]["poses"]
+            .as_array_mut()
+            .unwrap()
+            .pop();
+        assert_corrupted(&value, "a joined candidate without a part's pose");
+
+        let mut value = joined.clone();
+        value["joins"][0]["parts"][0]["track_id"] = json!(7);
+        assert_corrupted(&value, "a join of no candidate");
+
+        let mut value = joined;
+        value["joins"][0]["parts"][1]["poses"][0]["sample"] = json!(99);
+        assert_corrupted(&value, "a part beyond the timeline");
+
+        let mut value = sample();
+        value["joins"] = json!({ "parts": [] });
+        assert_corrupted(&value, "joins that are no list");
     }
 
     #[test]

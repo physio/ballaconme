@@ -80,6 +80,22 @@ export interface SelectReferenceMirroringRequest {
   mirroring: Mirroring;
 }
 
+/** `join_candidates`: the candidates the teacher says are one person. */
+export interface JoinCandidatesRequest {
+  /** The `videoSourceId` of the prepared choreography: another video changes nothing. */
+  videoSourceId: string;
+  /** The `trackId`s of two candidates or more of the prepared choreography. */
+  trackIds: number[];
+}
+
+/** `separate_candidate`: the joined candidate the teacher separates again into its parts. */
+export interface SeparateCandidateRequest {
+  /** The `videoSourceId` of the prepared choreography: another video changes nothing. */
+  videoSourceId: string;
+  /** The `trackId` of a joined candidate (one with `parts`). */
+  trackId: number;
+}
+
 /** `delete_choreography`: the library entry the teacher deletes. */
 export interface DeleteChoreographyRequest {
   /** The `videoSourceId` of a `LibraryEntry`. */
@@ -188,6 +204,11 @@ export interface Candidate {
   hidden: boolean;
   /** A few poses spread over the video, in order, for an animated thumbnail. */
   poses: CandidatePose[];
+  /**
+   * The `trackId`s of the parts the teacher joined into this candidate, in increasing order, its
+   * own among them: what `separate_candidate` gives back. Empty for a candidate that joins nothing.
+   */
+  parts: number[];
 }
 
 /** `prepare_choreography`: the reference video is ready to be played and danced. */
@@ -216,6 +237,21 @@ export interface ReferenceDancerSelected {
   /** Detected for the new reference dancer, before any dance trim. May be empty. */
   danceSegments: DanceSegment[];
   /** Choreography store failures met while remembering the choice, in English. Informational. */
+  storeProblems: string[];
+}
+
+/**
+ * `join_candidates` and `separate_candidate`: the candidates of the prepared choreography after the
+ * teacher joined some of them or separated a joined one.
+ */
+export interface CandidatesChanged {
+  /** Every candidate, ranked again, best first, as `PreparedChoreography.candidates`. */
+  candidates: Candidate[];
+  /** The `trackId` of the reference dancer: the joined candidate when it was one of those joined. */
+  referenceDancer: number;
+  /** Detected for the reference dancer, before any dance trim. May be empty. */
+  danceSegments: DanceSegment[];
+  /** Choreography store failures met while remembering the change, in English. Informational. */
   storeProblems: string[];
 }
 
@@ -451,6 +487,8 @@ export interface Commands {
     args: { request: SelectReferenceMirroringRequest };
     result: ReferenceMirroringSelected;
   };
+  join_candidates: { args: { request: JoinCandidatesRequest }; result: CandidatesChanged };
+  separate_candidate: { args: { request: SeparateCandidateRequest }; result: CandidatesChanged };
   discard_choreography: { args: Record<string, never>; result: null };
   list_choreographies: { args: Record<string, never>; result: ChoreographyLibrary };
   load_video_thumbnail: { args: { request: LoadVideoThumbnailRequest }; result: VideoThumbnail };
@@ -480,6 +518,8 @@ export const COMMAND_NAMES = [
   "cancel_preparation",
   "select_reference_dancer",
   "select_reference_mirroring",
+  "join_candidates",
+  "separate_candidate",
   "discard_choreography",
   "list_choreographies",
   "load_video_thumbnail",

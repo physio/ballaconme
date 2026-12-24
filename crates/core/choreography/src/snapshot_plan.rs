@@ -655,6 +655,30 @@ mod tests {
     }
 
     #[test]
+    fn chooses_the_moment_of_a_joined_candidate_among_all_its_parts() {
+        // The first part is seen only with 8 reliable keypoints, the second one clearly.
+        let first = track(
+            2,
+            (0..20)
+                .map(|_| Some(with_reliable(&person(0.5, 0.1, 0.7, 0.9), 8)))
+                .collect(),
+        );
+        let second = track(
+            5,
+            (0..40)
+                .map(|index| (index >= 25).then(|| person(1.2, 0.1, 0.7, 0.9)))
+                .collect(),
+        );
+        let parted = cast(40, vec![first, second]);
+        assert_eq!(moment(&parted, 2), None, "never seen clearly");
+        let joined = crate::CandidateJoining::new(threshold())
+            .join(&parted, &[TrackId::new(2), TrackId::new(5)])
+            .unwrap();
+        let chosen = moment(&joined, 2).unwrap();
+        assert_eq!(chosen.timestamp(), at(25), "from the second part");
+    }
+
+    #[test]
     fn measures_a_frame_and_its_aspect() {
         let frame = hd();
         assert_eq!((frame.width(), frame.height()), (1280, 720));

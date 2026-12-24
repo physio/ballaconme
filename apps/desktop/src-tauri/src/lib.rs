@@ -64,6 +64,8 @@ pub fn run() {
             commands::cancel_preparation,
             commands::select_reference_dancer,
             commands::select_reference_mirroring,
+            commands::join_candidates,
+            commands::separate_candidate,
             commands::discard_choreography,
             commands::list_choreographies,
             commands::load_video_thumbnail,

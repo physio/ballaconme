@@ -9,8 +9,10 @@
 import type {
   CameraInfo,
   CandidateSnapshot,
+  CandidatesChanged,
   ChoreographyLibrary,
   DeleteChoreographyRequest,
+  JoinCandidatesRequest,
   Judgement,
   Keypoint,
   LoadCandidateSnapshotRequest,
@@ -27,11 +29,13 @@ import type {
   Scorecard,
   SelectReferenceDancerRequest,
   SelectReferenceMirroringRequest,
+  SeparateCandidateRequest,
   StartRoundRequest,
   VideoThumbnail,
 } from "../ipc/contract";
 import { commandSamples, roundEventSamples } from "../ipc/contract.fixtures";
 import { EngineError, type Engine } from "../ipc/engine";
+import { SimulatedJoins, type SimulatedCandidates } from "../ipc/simulated-joins";
 import type { Random } from "../feedback/emoji";
 import { playerCount } from "../flow/round-choice";
 
@@ -140,6 +144,12 @@ export class DemoEngine implements Engine {
   private library: ChoreographyLibrary = structuredClone(
     commandSamples.list_choreographies.results[0]!,
   );
+  /** The candidates of the sample choreography, as the teacher joins and separates them. */
+  private shown: SimulatedCandidates = {
+    candidates: structuredClone(commandSamples.prepare_choreography.results[0]!.candidates),
+    referenceDancer: commandSamples.prepare_choreography.results[0]!.referenceDancer,
+  };
+  private readonly joins = new SimulatedJoins();
 
   constructor(
     private readonly random: Random = Math.random,
@@ -167,7 +177,10 @@ export class DemoEngine implements Engine {
           this.timers.clearInterval(timer);
           this.preparation = undefined;
           // The demo has no video file: the screen stays dark behind the overlays.
-          resolve({ ...structuredClone(commandSamples.prepare_choreography.results[0]!), videoPath: "" });
+          const prepared = structuredClone(commandSamples.prepare_choreography.results[0]!);
+          this.joins.clear();
+          this.shown = { candidates: prepared.candidates, referenceDancer: prepared.referenceDancer };
+          resolve({ ...structuredClone(prepared), videoPath: "" });
         }
       }, 200);
       this.preparation = { timer, reject };
@@ -185,6 +198,7 @@ export class DemoEngine implements Engine {
   }
 
   selectReferenceDancer(request: SelectReferenceDancerRequest): Promise<ReferenceDancerSelected> {
+    this.shown = { ...this.shown, referenceDancer: request.trackId };
     const sample = structuredClone(commandSamples.select_reference_dancer.results[0]!);
     return Promise.resolve({ ...sample, referenceDancer: request.trackId });
   }
@@ -193,6 +207,36 @@ export class DemoEngine implements Engine {
     request: SelectReferenceMirroringRequest,
   ): Promise<ReferenceMirroringSelected> {
     return Promise.resolve({ mirroring: request.mirroring, storeProblems: [] });
+  }
+
+  /** Joins candidates of the sample choreography, simulated. */
+  joinCandidates(request: JoinCandidatesRequest): Promise<CandidatesChanged> {
+    return this.changeCandidates((shown) =>
+      this.joins.join(shown.candidates, request.trackIds, shown.referenceDancer),
+    );
+  }
+
+  /** Separates a joined candidate of the sample choreography, simulated. */
+  separateCandidate(request: SeparateCandidateRequest): Promise<CandidatesChanged> {
+    return this.changeCandidates((shown) =>
+      this.joins.separate(shown.candidates, request.trackId, shown.referenceDancer),
+    );
+  }
+
+  private changeCandidates(
+    change: (shown: SimulatedCandidates) => SimulatedCandidates | undefined,
+  ): Promise<CandidatesChanged> {
+    const changed = change(this.shown);
+    if (changed === undefined) {
+      return Promise.reject(new EngineError("invalidRequest", "the demo cannot do that"));
+    }
+    this.shown = changed;
+    const sample = commandSamples.prepare_choreography.results[0]!;
+    return Promise.resolve({
+      ...structuredClone(changed),
+      danceSegments: structuredClone(sample.danceSegments),
+      storeProblems: [],
+    });
   }
 
   discardChoreography(): Promise<void> {

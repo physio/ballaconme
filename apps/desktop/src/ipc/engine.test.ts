@@ -118,6 +118,33 @@ describe("TauriEngine", () => {
     await expect(rejection).rejects.toMatchObject({ code: "noChoreography" });
   });
 
+  it("joins candidates with the request", async () => {
+    const answer = commandSamples.join_candidates.results[0];
+    const { bindings, invocations } = fakeBindings(async () => answer);
+    const request = { videoSourceId: "youtube:abcdefghijk", trackIds: [3, 5] };
+    expect(await new TauriEngine(bindings).joinCandidates(request)).toEqual(answer);
+    expect(invocations).toEqual([{ command: "join_candidates", args: { request } }]);
+  });
+
+  it("separates a joined candidate with the request", async () => {
+    const answer = commandSamples.separate_candidate.results[0];
+    const { bindings, invocations } = fakeBindings(async () => answer);
+    const request = { videoSourceId: "youtube:abcdefghijk", trackId: 3 };
+    expect(await new TauriEngine(bindings).separateCandidate(request)).toEqual(answer);
+    expect(invocations).toEqual([{ command: "separate_candidate", args: { request } }]);
+  });
+
+  it("rejects a refused join with the engine's error", async () => {
+    const { bindings } = fakeBindings(() =>
+      Promise.reject({ code: "busy", message: "a round runs" }),
+    );
+    const rejection = new TauriEngine(bindings).joinCandidates({
+      videoSourceId: "youtube:abcdefghijk",
+      trackIds: [3, 5],
+    });
+    await expect(rejection).rejects.toMatchObject({ code: "busy" });
+  });
+
   it("lists the choreography library", async () => {
     const answer = commandSamples.list_choreographies.results[0];
     const { bindings, invocations } = fakeBindings(async () => answer);

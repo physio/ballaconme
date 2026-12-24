@@ -146,6 +146,8 @@ export interface ReadyActions {
   start(choice: RoundChoice): void;
   selectReferenceDancer(trackId: number): void;
   selectReferenceMirroring(mirroring: Mirroring): void;
+  joinCandidates(trackIds: number[]): void;
+  separateCandidate(trackId: number): void;
   reloadCameras(): void;
   newVideo(): void;
 }
@@ -190,7 +192,11 @@ export class ReadyView {
     const { choice } = screen.setup;
     this.candidates = new CandidatePicker(
       strings,
-      (trackId) => actions.selectReferenceDancer(trackId),
+      {
+        select: (trackId) => actions.selectReferenceDancer(trackId),
+        join: (trackIds) => actions.joinCandidates(trackIds),
+        separate: (trackId) => actions.separateCandidate(trackId),
+      },
       repeat,
     );
 
@@ -406,9 +412,10 @@ export class ReadyView {
       this.shownPrepared = prepared;
       this.showInfo(strings, prepared);
     }
-    this.candidates.update(prepared, screen.selecting);
+    this.candidates.update(prepared, screen.selecting, screen.regrouping);
     this.showMirroring(strings, screen.savingMirroring ?? prepared.mirroring);
-    this.mirror.disabled = screen.savingMirroring !== null || screen.selecting !== null;
+    this.mirror.disabled =
+      screen.savingMirroring !== null || screen.selecting !== null || screen.regrouping;
     if (cameras !== this.shownCameras) {
       this.shownCameras = cameras;
       this.cameraSelect.replaceChildren(
@@ -433,7 +440,8 @@ export class ReadyView {
       screen.camerasLoading ||
       cameras?.length === 0 ||
       screen.selecting !== null ||
-      screen.savingMirroring !== null;
+      screen.savingMirroring !== null ||
+      screen.regrouping;
   }
 
   /** Shows the switch on for `mirrored`, with what it means for the players. */

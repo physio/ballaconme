@@ -17,12 +17,13 @@ use serde_json::{Map, Value, json};
 
 use super::{
     BibColourDto, COMMAND_NAMES, CameraFormatDto, CameraInfo, CandidateDto, CandidatePoseDto,
-    CandidateSnapshotDto, ChoreographyLibraryDto, DanceSegmentDto, DanceTrimRequest,
-    DeleteChoreographyRequest, ErrorCode, IpcError, JudgementDto, KeypointDto, LibraryEntryDto,
-    LoadCandidateSnapshotRequest, LoadVideoThumbnailRequest, MirroringDto, MoveDto, PersonDto,
-    PlaybackReport, PreparationProgress, PrepareChoreographyRequest, PreparedChoreography,
-    ReferenceDancerSelected, ReferenceMirroringSelected, RoundEventDto, RoundSettingsRequest,
-    RoundStarted, ScorecardDto, SelectReferenceDancerRequest, SelectReferenceMirroringRequest,
+    CandidateSnapshotDto, CandidatesChanged, ChoreographyLibraryDto, DanceSegmentDto,
+    DanceTrimRequest, DeleteChoreographyRequest, ErrorCode, IpcError, JoinCandidatesRequest,
+    JudgementDto, KeypointDto, LibraryEntryDto, LoadCandidateSnapshotRequest,
+    LoadVideoThumbnailRequest, MirroringDto, MoveDto, PersonDto, PlaybackReport,
+    PreparationProgress, PrepareChoreographyRequest, PreparedChoreography, ReferenceDancerSelected,
+    ReferenceMirroringSelected, RoundEventDto, RoundSettingsRequest, RoundStarted, ScorecardDto,
+    SelectReferenceDancerRequest, SelectReferenceMirroringRequest, SeparateCandidateRequest,
     SnapshotHighlightDto, StartRoundRequest, VideoThumbnailDto,
 };
 
@@ -235,7 +236,55 @@ fn candidate(
                 keypoints: person(None, shift).keypoints,
             })
             .collect(),
+        parts: vec![],
     }
+}
+
+fn join_candidates_requests() -> Vec<JoinCandidatesRequest> {
+    vec![
+        JoinCandidatesRequest {
+            video_source_id: "youtube:abcdefghijk".into(),
+            track_ids: vec![3, 5],
+        },
+        JoinCandidatesRequest {
+            video_source_id: "youtube:abcdefghijk".into(),
+            track_ids: vec![0, 3, 6],
+        },
+    ]
+}
+
+fn separate_candidate_requests() -> Vec<SeparateCandidateRequest> {
+    vec![SeparateCandidateRequest {
+        video_source_id: "youtube:abcdefghijk".into(),
+        track_id: 3,
+    }]
+}
+
+fn candidates_changed() -> Vec<CandidatesChanged> {
+    vec![
+        CandidatesChanged {
+            candidates: vec![
+                CandidateDto {
+                    parts: vec![3, 5],
+                    ..candidate(3, 175.5, true, false, &[0.0, 0.125, 0.25])
+                },
+                candidate(0, 180.0, false, false, &[-0.5, -0.5]),
+            ],
+            reference_dancer: 3,
+            dance_segments: dance_segments(),
+            store_problems: vec![],
+        },
+        CandidatesChanged {
+            candidates: vec![
+                candidate(3, 171.5, true, false, &[0.0, 0.125, 0.25]),
+                candidate(0, 180.0, false, false, &[-0.5, -0.5]),
+                candidate(5, 4.0, false, true, &[0.5]),
+            ],
+            reference_dancer: 0,
+            dance_segments: vec![],
+            store_problems: vec!["the choreography storage is not available: disk full".into()],
+        },
+    ]
 }
 
 fn select_reference_dancer_requests() -> Vec<SelectReferenceDancerRequest> {
@@ -617,6 +666,11 @@ fn args<T: Serialize>(name: &str, values: &[T]) -> Vec<Value> {
     values.iter().map(|value| json!({ name: value })).collect()
 }
 
+/// `values` as JSON, the results of a command.
+fn results<T: Serialize>(values: &[T]) -> Vec<Value> {
+    values.iter().map(to_json).collect()
+}
+
 fn command(args: &[Value], results: &[Value]) -> Value {
     json!({ "args": args, "results": results })
 }
@@ -629,10 +683,7 @@ fn command_samples() -> Value {
         "prepare_choreography".into(),
         command(
             &args("request", &prepare_choreography_requests()),
-            &prepared_choreographies()
-                .iter()
-                .map(to_json)
-                .collect::<Vec<_>>(),
+            &results(&prepared_choreographies()),
         ),
     );
     commands.insert("cancel_preparation".into(), command(&none(), &void()));
@@ -640,48 +691,47 @@ fn command_samples() -> Value {
         "select_reference_dancer".into(),
         command(
             &args("request", &select_reference_dancer_requests()),
-            &references_selected()
-                .iter()
-                .map(to_json)
-                .collect::<Vec<_>>(),
+            &results(&references_selected()),
         ),
     );
     commands.insert(
         "select_reference_mirroring".into(),
         command(
             &args("request", &select_reference_mirroring_requests()),
-            &reference_mirrorings_selected()
-                .iter()
-                .map(to_json)
-                .collect::<Vec<_>>(),
+            &results(&reference_mirrorings_selected()),
+        ),
+    );
+    commands.insert(
+        "join_candidates".into(),
+        command(
+            &args("request", &join_candidates_requests()),
+            &results(&candidates_changed()),
+        ),
+    );
+    commands.insert(
+        "separate_candidate".into(),
+        command(
+            &args("request", &separate_candidate_requests()),
+            &results(&candidates_changed().into_iter().rev().collect::<Vec<_>>()),
         ),
     );
     commands.insert("discard_choreography".into(), command(&none(), &void()));
     commands.insert(
         "list_choreographies".into(),
-        command(
-            &none(),
-            &choreography_libraries()
-                .iter()
-                .map(to_json)
-                .collect::<Vec<_>>(),
-        ),
+        command(&none(), &results(&choreography_libraries())),
     );
     commands.insert(
         "load_video_thumbnail".into(),
         command(
             &args("request", &load_video_thumbnail_requests()),
-            &video_thumbnails().iter().map(to_json).collect::<Vec<_>>(),
+            &results(&video_thumbnails()),
         ),
     );
     commands.insert(
         "load_candidate_snapshot".into(),
         command(
             &args("request", &load_candidate_snapshot_requests()),
-            &candidate_snapshots()
-                .iter()
-                .map(to_json)
-                .collect::<Vec<_>>(),
+            &results(&candidate_snapshots()),
         ),
     );
     commands.insert(
@@ -690,16 +740,13 @@ fn command_samples() -> Value {
     );
     commands.insert(
         "list_cameras".into(),
-        command(
-            &none(),
-            &camera_lists().iter().map(to_json).collect::<Vec<_>>(),
-        ),
+        command(&none(), &results(&camera_lists())),
     );
     commands.insert(
         "start_round".into(),
         command(
             &args("request", &start_round_requests()),
-            &rounds_started().iter().map(to_json).collect::<Vec<_>>(),
+            &results(&rounds_started()),
         ),
     );
     commands.insert(
@@ -845,6 +892,9 @@ fn every_sample_reads_back_on_the_rust_side() {
     assert_round_trips(&references_selected());
     assert_round_trips(&select_reference_mirroring_requests());
     assert_round_trips(&reference_mirrorings_selected());
+    assert_round_trips(&join_candidates_requests());
+    assert_round_trips(&separate_candidate_requests());
+    assert_round_trips(&candidates_changed());
     assert_round_trips(&choreography_libraries());
     assert_round_trips(&load_video_thumbnail_requests());
     assert_round_trips(&video_thumbnails());

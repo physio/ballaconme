@@ -10,10 +10,12 @@ import { commandSamples } from "./contract.fixtures";
 import type {
   CameraInfo,
   CandidateSnapshot,
+  CandidatesChanged,
   ChoreographyLibrary,
   CommandName,
   DeleteChoreographyRequest,
   ErrorCode,
+  JoinCandidatesRequest,
   LoadCandidateSnapshotRequest,
   LoadVideoThumbnailRequest,
   PlaybackReport,
@@ -27,10 +29,12 @@ import type {
   Scorecard,
   SelectReferenceDancerRequest,
   SelectReferenceMirroringRequest,
+  SeparateCandidateRequest,
   StartRoundRequest,
   VideoThumbnail,
 } from "./contract";
 import { EngineError, type Engine } from "./engine";
+import { SimulatedJoins, type SimulatedCandidates } from "./simulated-joins";
 
 /** A command the fake engine received, with its arguments. */
 export type EngineCall =
@@ -38,6 +42,8 @@ export type EngineCall =
   | { command: "cancel_preparation" }
   | { command: "select_reference_dancer"; request: SelectReferenceDancerRequest }
   | { command: "select_reference_mirroring"; request: SelectReferenceMirroringRequest }
+  | { command: "join_candidates"; request: JoinCandidatesRequest }
+  | { command: "separate_candidate"; request: SeparateCandidateRequest }
   | { command: "discard_choreography" }
   | { command: "list_choreographies" }
   | { command: "load_video_thumbnail"; request: LoadVideoThumbnailRequest }
@@ -133,12 +139,21 @@ export class FakeEngine implements Engine {
   referenceMirroringSelected: ReferenceMirroringSelected = sample(
     commandSamples.select_reference_mirroring.results[0],
   );
-  /** Whether selections of the reference dancer or mirroring wait for `finishSelection`. */
+  /**
+   * Whether selections of the reference dancer or mirroring, and joins and separations of
+   * candidates, wait for `finishSelection`.
+   */
   holdSelections = false;
   private heldSelection: (() => void) | undefined;
 
   private readonly failures = new Map<CommandName, EngineError>();
   private preparation: PendingPreparation | undefined;
+  /**
+   * The candidates and reference dancer of the last prepared choreography, as joins and
+   * separations change them, simulated.
+   */
+  private shown: SimulatedCandidates | undefined;
+  private readonly joins = new SimulatedJoins();
   private roundListener: ((event: RoundEvent) => void) | undefined;
   private scorecards: Scorecard[] = [];
 
@@ -206,6 +221,11 @@ export class FakeEngine implements Engine {
   finishPreparation(prepared: PreparedChoreography = samplePreparedChoreography()): void {
     const preparation = this.pendingPreparation();
     this.preparation = undefined;
+    this.joins.clear();
+    this.shown = {
+      candidates: structuredClone(prepared.candidates),
+      referenceDancer: prepared.referenceDancer,
+    };
     preparation.resolve(prepared);
   }
 
@@ -231,12 +251,68 @@ export class FakeEngine implements Engine {
       return Promise.reject(failure);
     }
     const answer = { ...structuredClone(this.referenceDancerSelected), referenceDancer: request.trackId };
+    if (this.shown) {
+      this.shown = { ...this.shown, referenceDancer: request.trackId };
+    }
+    return this.answerSelection(answer);
+  }
+
+  /** Answers a choice of the ready screen at once, or when `finishSelection` is called. */
+  private answerSelection<T>(answer: T): Promise<T> {
     if (!this.holdSelections) {
       return Promise.resolve(answer);
     }
     return new Promise((resolve) => {
       this.heldSelection = () => resolve(answer);
     });
+  }
+
+  /** The answer to a join or a separation that gave `changed`, with the sample's dance segments. */
+  private candidatesChanged(changed: SimulatedCandidates): CandidatesChanged {
+    this.shown = changed;
+    return {
+      candidates: structuredClone(changed.candidates),
+      referenceDancer: changed.referenceDancer,
+      danceSegments: samplePreparedChoreography().danceSegments,
+      storeProblems: [],
+    };
+  }
+
+  /**
+   * Joins candidates of the last prepared choreography, simulated: the joined one takes the
+   * smallest track id and the screen times added up. Rejects with `invalidRequest` when they
+   * cannot be joined.
+   */
+  joinCandidates(request: JoinCandidatesRequest): Promise<CandidatesChanged> {
+    this.calls.push({ command: "join_candidates", request });
+    const failure = this.takeFailure("join_candidates");
+    if (failure) {
+      return Promise.reject(failure);
+    }
+    const changed =
+      this.shown && this.joins.join(this.shown.candidates, request.trackIds, this.shown.referenceDancer);
+    if (!changed) {
+      return Promise.reject(new EngineError("invalidRequest", "fake engine cannot join them"));
+    }
+    return this.answerSelection(this.candidatesChanged(changed));
+  }
+
+  /**
+   * Separates a joined candidate of the last prepared choreography, simulated. Rejects with
+   * `invalidRequest` when it joins nothing.
+   */
+  separateCandidate(request: SeparateCandidateRequest): Promise<CandidatesChanged> {
+    this.calls.push({ command: "separate_candidate", request });
+    const failure = this.takeFailure("separate_candidate");
+    if (failure) {
+      return Promise.reject(failure);
+    }
+    const changed =
+      this.shown && this.joins.separate(this.shown.candidates, request.trackId, this.shown.referenceDancer);
+    if (!changed) {
+      return Promise.reject(new EngineError("invalidRequest", "fake engine cannot separate it"));
+    }
+    return this.answerSelection(this.candidatesChanged(changed));
   }
 
   selectReferenceMirroring(
@@ -248,12 +324,7 @@ export class FakeEngine implements Engine {
       return Promise.reject(failure);
     }
     const answer = { ...structuredClone(this.referenceMirroringSelected), mirroring: request.mirroring };
-    if (!this.holdSelections) {
-      return Promise.resolve(answer);
-    }
-    return new Promise((resolve) => {
-      this.heldSelection = () => resolve(answer);
-    });
+    return this.answerSelection(answer);
   }
 
   /** Resolves the selection held by `holdSelections`. */

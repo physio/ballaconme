@@ -180,6 +180,88 @@ describe("FakeEngine reference mirroring", () => {
   });
 });
 
+describe("FakeEngine candidate joins", () => {
+  async function prepared(engine: FakeEngine): Promise<void> {
+    const preparing = engine.prepareChoreography({ url: "https://youtu.be/abc" }, () => undefined);
+    engine.finishPreparation();
+    await preparing;
+  }
+
+  it("joins candidates of the prepared choreography and separates them again", async () => {
+    const engine = new FakeEngine();
+    await prepared(engine);
+    const joined = await engine.joinCandidates({ videoSourceId: "youtube:abc", trackIds: [5, 0] });
+    expect(joined.candidates.map((c) => [c.trackId, c.parts, c.proposed])).toEqual([
+      [3, [], true],
+      [0, [0, 5], false],
+    ]);
+    expect(joined.referenceDancer).toBe(3);
+    expect(joined.danceSegments).toEqual(samplePreparedChoreography().danceSegments);
+    expect(joined.storeProblems).toEqual([]);
+    const separated = await engine.separateCandidate({ videoSourceId: "youtube:abc", trackId: 0 });
+    expect(separated.candidates).toEqual(samplePreparedChoreography().candidates);
+    expect(engine.calls.slice(1)).toEqual([
+      { command: "join_candidates", request: { videoSourceId: "youtube:abc", trackIds: [5, 0] } },
+      { command: "separate_candidate", request: { videoSourceId: "youtube:abc", trackId: 0 } },
+    ]);
+  });
+
+  it("follows the reference dancer chosen before joining", async () => {
+    const engine = new FakeEngine();
+    await prepared(engine);
+    await engine.selectReferenceDancer({ trackId: 5 });
+    const joined = await engine.joinCandidates({ videoSourceId: "youtube:abc", trackIds: [5, 3] });
+    expect(joined.referenceDancer).toBe(3);
+  });
+
+  it("refuses to join without a choreography, or what cannot be joined or separated", async () => {
+    const engine = new FakeEngine();
+    await expect(engine.joinCandidates({ videoSourceId: "x", trackIds: [3, 0] })).rejects.toMatchObject({
+      code: "invalidRequest",
+    });
+    await prepared(engine);
+    await expect(engine.joinCandidates({ videoSourceId: "x", trackIds: [3] })).rejects.toMatchObject({
+      code: "invalidRequest",
+    });
+    await expect(engine.separateCandidate({ videoSourceId: "x", trackId: 3 })).rejects.toMatchObject({
+      code: "invalidRequest",
+    });
+  });
+
+  it("fails the next join or separation with the chosen code, and holds answers when asked", async () => {
+    const engine = new FakeEngine();
+    await prepared(engine);
+    engine.failNext("join_candidates", "busy");
+    await expect(engine.joinCandidates({ videoSourceId: "x", trackIds: [3, 0] })).rejects.toMatchObject({
+      code: "busy",
+    });
+    engine.failNext("separate_candidate", "noChoreography");
+    await expect(engine.separateCandidate({ videoSourceId: "x", trackId: 0 })).rejects.toMatchObject({
+      code: "noChoreography",
+    });
+    engine.holdSelections = true;
+    let answered = false;
+    const joining = engine.joinCandidates({ videoSourceId: "x", trackIds: [3, 0] }).then((answer) => {
+      answered = true;
+      return answer;
+    });
+    await Promise.resolve();
+    expect(answered).toBe(false);
+    engine.finishSelection();
+    await expect(joining).resolves.toMatchObject({ referenceDancer: 0 });
+  });
+
+  it("forgets the joins of the last video when another is prepared", async () => {
+    const engine = new FakeEngine();
+    await prepared(engine);
+    await engine.joinCandidates({ videoSourceId: "x", trackIds: [3, 0] });
+    await prepared(engine);
+    await expect(engine.separateCandidate({ videoSourceId: "x", trackId: 0 })).rejects.toMatchObject({
+      code: "invalidRequest",
+    });
+  });
+});
+
 describe("FakeEngine choreography library", () => {
   it("lists the sample library and removes the entries it deletes", async () => {
     const engine = new FakeEngine();

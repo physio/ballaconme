@@ -4,10 +4,10 @@ use std::fs;
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicU64, Ordering};
 
-use body::{Keypoint, Pose};
+use body::{Confidence, Keypoint, Pose};
 use choreography::{
-    Cast, ExtractionTime, FrameRate, PersonTrack, Timestamp, TrackId, VideoInfo, VideoSourceId,
-    VideoTitle, VideoUrl,
+    CandidateJoining, Cast, ExtractionTime, FrameRate, PersonTrack, Timestamp, TrackId, VideoInfo,
+    VideoSourceId, VideoTitle, VideoUrl,
 };
 
 /// The video source id of the address `text`.
@@ -79,6 +79,17 @@ pub fn described_cast() -> Cast {
     cast_with_two_candidates()
         .with_video_title(Some(VideoTitle::new("Kids group dance").unwrap()))
         .with_extraction_time(Some(ExtractionTime::from_unix_secs(1_798_000_000)))
+}
+
+/// [`cast_with_two_candidates`] with its two candidates joined by the teacher into one, track
+/// 2, the reference dancer.
+pub fn joined_cast() -> Cast {
+    CandidateJoining::new(Confidence::new(0.3).unwrap())
+        .join(
+            &cast_with_two_candidates(),
+            &[TrackId::new(5), TrackId::new(2)],
+        )
+        .unwrap()
 }
 
 /// A one-second cast with a single candidate seen once, told apart by `shift`.

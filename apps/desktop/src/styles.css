@@ -779,6 +779,97 @@ button:disabled {
   color: var(--muted);
 }
 
+/* A joined candidate: how many parts it joins, and the button that separates them again. */
+.candidate-slot {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 0.4rem;
+}
+
+.candidate-joined {
+  font-size: 0.75em;
+  font-weight: 700;
+  padding: 0.1em 0.6em;
+  border-radius: 999px;
+  border: 2px solid var(--accent-2);
+}
+
+/* Picking the cards of the same person: each card is a big check box. */
+.candidate {
+  position: relative;
+}
+
+.candidate-check {
+  display: none;
+  position: absolute;
+  top: 0.3rem;
+  right: 0.3rem;
+  z-index: 1;
+  width: 2rem;
+  height: 2rem;
+  line-height: 2rem;
+  border-radius: 50%;
+  border: 3px solid var(--text);
+  background: rgba(0, 0, 0, 0.55);
+  color: transparent;
+  font-weight: 800;
+  font-size: 1.2rem;
+}
+
+.candidate-row.picking .candidate-check {
+  display: block;
+}
+
+.candidate-row.picking .candidate {
+  border-style: dashed;
+}
+
+.candidate.picked {
+  border-style: solid;
+  border-color: var(--accent-2);
+  background: rgba(255, 154, 40, 0.18);
+}
+
+.candidate.picked .candidate-check {
+  color: var(--bg-deep);
+  background: var(--accent-2);
+  border-color: var(--accent-2);
+}
+
+.candidate-join-bar {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 0.8rem;
+  align-items: center;
+  justify-content: center;
+  margin: 1.5vh 0 0;
+}
+
+/* The button that joins the cards picked stands out like the start button. */
+.candidate-join {
+  background: linear-gradient(135deg, var(--accent), var(--accent-2));
+  border-color: transparent;
+  color: #fff;
+  font-weight: 800;
+}
+
+.candidate-join-hint {
+  flex-basis: 100%;
+  margin: 0;
+  text-align: center;
+  font-weight: 700;
+}
+
+.candidate-actions {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 1rem;
+  align-items: center;
+  justify-content: center;
+  margin: 1vh 0 0;
+}
+
 .candidate-toggle {
   display: block;
   margin: 1vh auto 0;

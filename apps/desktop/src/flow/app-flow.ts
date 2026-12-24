@@ -7,6 +7,7 @@
 import type {
   BibColour,
   CameraInfo,
+  CandidatesChanged,
   LibraryEntry,
   Mirroring,
   PreparationProgress,
@@ -73,6 +74,8 @@ export type Screen =
       readonly selecting: number | null;
       /** The reference mirroring being chosen, until the engine has it, or `null`. */
       readonly savingMirroring: Mirroring | null;
+      /** Whether candidates are being joined or separated, until the engine has done it. */
+      readonly regrouping: boolean;
       readonly error: UiErrorCode | null;
       /** Whether the last round was stopped before its end. */
       readonly stopped: boolean;
@@ -221,6 +224,7 @@ export class AppFlow {
         camerasLoading: true,
         selecting: null,
         savingMirroring: null,
+        regrouping: false,
         error: null,
         stopped: false,
       });
@@ -343,7 +347,83 @@ export class AppFlow {
 
   /** Whether the ready screen waits for the engine to take a choice of the teacher. */
   private isChoosing(screen: Extract<Screen, { name: "ready" }>): boolean {
-    return screen.selecting !== null || screen.savingMirroring !== null;
+    return screen.selecting !== null || screen.savingMirroring !== null || screen.regrouping;
+  }
+
+  /**
+   * Joins the candidates `trackIds`, from the ready screen, when the teacher tells that they are
+   * one person: the candidates are ranked again, and the snapshots of those that changed are cut
+   * again. A reference dancer among them becomes the joined candidate.
+   */
+  async joinCandidates(trackIds: readonly number[]): Promise<void> {
+    if (this.current.name !== "ready" || this.isChoosing(this.current)) {
+      return;
+    }
+    const { prepared } = this.current.setup;
+    const ids = [...new Set(trackIds)];
+    if (ids.length < 2 || !ids.every((id) => prepared.candidates.some((c) => c.trackId === id))) {
+      return;
+    }
+    await this.changeCandidates(ids, () =>
+      this.engine.joinCandidates({ videoSourceId: prepared.videoSourceId, trackIds: ids }),
+    );
+  }
+
+  /**
+   * Separates the joined candidate `trackId` again into its parts, from the ready screen: the
+   * candidates are ranked again, and the snapshots of the parts are cut again.
+   */
+  async separateCandidate(trackId: number): Promise<void> {
+    if (this.current.name !== "ready" || this.isChoosing(this.current)) {
+      return;
+    }
+    const { prepared } = this.current.setup;
+    const joined = prepared.candidates.find((candidate) => candidate.trackId === trackId);
+    if (joined === undefined || joined.parts.length === 0) {
+      return;
+    }
+    await this.changeCandidates(joined.parts, () =>
+      this.engine.separateCandidate({ videoSourceId: prepared.videoSourceId, trackId }),
+    );
+  }
+
+  /**
+   * Waits for `change` of the candidates on the ready screen, then shows the candidates it
+   * answers, and cuts again the snapshots of `trackIds`, the candidates that changed: those
+   * joined (the joined candidate takes the smallest id among them) or the parts separated.
+   */
+  private async changeCandidates(
+    trackIds: readonly number[],
+    change: () => Promise<CandidatesChanged>,
+  ): Promise<void> {
+    if (this.current.name !== "ready") {
+      return;
+    }
+    const generation = this.generation;
+    this.show({ ...this.current, regrouping: true, error: null, stopped: false });
+    try {
+      const changed = await change();
+      if (generation !== this.generation || this.current.name !== "ready") {
+        return;
+      }
+      if (changed.storeProblems.length > 0) {
+        this.log("choreography store problems", changed.storeProblems);
+      }
+      const { setup } = this.current;
+      const prepared: PreparedChoreography = {
+        ...setup.prepared,
+        candidates: changed.candidates,
+        referenceDancer: changed.referenceDancer,
+        danceSegments: changed.danceSegments,
+      };
+      this.show({ ...this.current, setup: { ...setup, prepared }, regrouping: false });
+      void this.snapshots.reload(prepared, trackIds);
+    } catch (reason) {
+      if (generation !== this.generation || this.current.name !== "ready") {
+        return;
+      }
+      this.show({ ...this.current, regrouping: false, error: errorCode(reason) });
+    }
   }
 
   /**
@@ -372,6 +452,7 @@ export class AppFlow {
         ...this.current,
         setup: { ...setup, prepared: { ...setup.prepared, mirroring: selected.mirroring } },
         savingMirroring: null,
+        regrouping: false,
       });
     } catch (reason) {
       if (generation !== this.generation || this.current.name !== "ready") {
@@ -400,6 +481,7 @@ export class AppFlow {
         camerasLoading: false,
         selecting: null,
         savingMirroring: null,
+        regrouping: false,
         error: request === undefined ? "trimText" : "nameTooLong",
         stopped: false,
       });
@@ -436,6 +518,7 @@ export class AppFlow {
         camerasLoading: false,
         selecting: null,
         savingMirroring: null,
+        regrouping: false,
         error: errorCode(reason),
         stopped: false,
       });
@@ -473,6 +556,7 @@ export class AppFlow {
           camerasLoading: false,
           selecting: null,
           savingMirroring: null,
+          regrouping: false,
           error: null,
           stopped: true,
         });
@@ -544,6 +628,7 @@ export class AppFlow {
         camerasLoading: false,
         selecting: null,
         savingMirroring: null,
+        regrouping: false,
         error: errorCode(reason),
         stopped: true,
       });
@@ -566,6 +651,7 @@ export class AppFlow {
         camerasLoading: false,
         selecting: null,
         savingMirroring: null,
+        regrouping: false,
         error: null,
         stopped: false,
       });

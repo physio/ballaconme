@@ -672,6 +672,42 @@ mod tests {
     }
 
     #[test]
+    fn returns_a_stored_cast_with_the_teachers_joins_without_saving_it_again() {
+        let parts = |id: u32, x: f32| {
+            let poses = (0..10)
+                .map(|index| (Timestamp::from_millis(index * 100), pose_at(x, 0.8)))
+                .collect();
+            PersonTrack::new(TrackId::new(id), poses).unwrap()
+        };
+        let parted = Cast::new(
+            video_of_secs(1),
+            rate(10.0),
+            (0..10)
+                .map(|index| Timestamp::from_millis(index * 100))
+                .collect(),
+            vec![parts(0, 0.5), parts(1, 1.5)],
+        )
+        .unwrap();
+        let joined = crate::CandidateJoining::new(threshold())
+            .join(&parted, &[TrackId::new(0), TrackId::new(1)])
+            .unwrap();
+        let store = FakeStore::default();
+        let id = source("https://youtu.be/cK-nxKOJUY8");
+        store.save(&id, &joined).unwrap();
+        let extractions = Cell::new(0);
+        let obtained = obtain(&store, &id, 10.0, Ok(cast(10.0, 0.9)), &extractions).unwrap();
+        assert!(obtained.from_store());
+        assert_eq!(obtained.cast(), &joined);
+        assert_eq!(obtained.cast().joins().len(), 1);
+        assert_eq!(extractions.get(), 0);
+        assert_eq!(
+            store.saves.get(),
+            1,
+            "nothing to stitch, nothing saved again"
+        );
+    }
+
+    #[test]
     fn lists_and_deletes_stored_casts_through_the_port() {
         let store = FakeStore::default();
         let id = source("https://youtu.be/cK-nxKOJUY8");

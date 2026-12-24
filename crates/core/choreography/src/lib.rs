@@ -3,7 +3,8 @@
 //! Turns a reference video into a choreography: reference videos, person tracking, the cast
 //! with its reference dancer and reference mirroring, choreographies, dance segments and moves,
 //! and the choreography library of stored casts, with their video thumbnails and signature poses,
-//! and the candidate snapshots the teacher recognises the candidates by.
+//! the candidate snapshots the teacher recognises the candidates by, and the candidate joins the
+//! teacher makes of candidates that are one person.
 //! See `docs/domain.md`.
 //!
 //! This crate is pure. Downloading and decoding videos, estimating poses and
@@ -12,6 +13,7 @@
 
 mod brief_candidates;
 mod cancellation;
+mod candidate_join;
 mod candidate_snapshot;
 mod candidates;
 mod cast;
@@ -46,6 +48,7 @@ pub use brief_candidates::{
     BriefCandidates, ScreenTimeThreshold, ScreenTimeThresholdError, dance_time,
 };
 pub use cancellation::Cancellation;
+pub use candidate_join::{CandidateJoin, CandidateJoinError, CandidateJoining};
 pub use candidate_snapshot::{
     CandidateSnapshot, SNAPSHOT_PICTURE_HEIGHT, SnapshotError, SnapshotPicture,
     SnapshotPictureError, SnapshotTaker, take_candidate_snapshot,

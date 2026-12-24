@@ -415,6 +415,116 @@ describe("choosing the reference dancer", () => {
   });
 });
 
+describe("joining candidates", () => {
+  it("joins candidates the teacher says are one person, and shows the candidates ranked again", async () => {
+    await prepared();
+    engine.holdSelections = true;
+    const joining = flow.joinCandidates([5, 0]);
+    expect(screen("ready").regrouping).toBe(true);
+    await flow.startRound(DEFAULT_ROUND_CHOICE);
+    await flow.selectReferenceDancer(0);
+    expect(engine.calls.some((call) => call.command === "start_round")).toBe(false);
+    expect(engine.calls.some((call) => call.command === "select_reference_dancer")).toBe(false);
+    engine.finishSelection();
+    await joining;
+    const ready = screen("ready");
+    expect(ready.regrouping).toBe(false);
+    expect(ready.error).toBeNull();
+    expect(ready.setup.prepared.candidates.map((c) => [c.trackId, c.parts])).toEqual([
+      [3, []],
+      [0, [0, 5]],
+    ]);
+    expect(ready.setup.prepared.referenceDancer).toBe(3);
+    expect(engine.calls.filter((call) => call.command === "join_candidates")).toEqual([
+      {
+        command: "join_candidates",
+        request: { videoSourceId: samplePreparedChoreography().videoSourceId, trackIds: [5, 0] },
+      },
+    ]);
+  });
+
+  it("separates a joined candidate again", async () => {
+    await prepared();
+    await flow.joinCandidates([3, 5]);
+    expect(screen("ready").setup.prepared.referenceDancer).toBe(3);
+    await flow.separateCandidate(3);
+    const ready = screen("ready");
+    expect(ready.setup.prepared.candidates).toEqual(samplePreparedChoreography().candidates);
+    expect(ready.setup.prepared.referenceDancer).toBe(3);
+    expect(engine.calls.filter((call) => call.command === "separate_candidate")).toEqual([
+      {
+        command: "separate_candidate",
+        request: { videoSourceId: samplePreparedChoreography().videoSourceId, trackId: 3 },
+      },
+    ]);
+  });
+
+  it("cuts again the snapshots of the candidates that changed, keeping the others", async () => {
+    engine.snapshots.set(3, sampleCandidateSnapshot());
+    await prepared();
+    await flow.snapshots.load(screen("ready").setup.prepared);
+    await flow.joinCandidates([0, 5]);
+    await settle();
+    const asked = engine.calls.flatMap((call) =>
+      call.command === "load_candidate_snapshot" ? [call.request.trackId] : [],
+    );
+    expect(asked).toEqual([3, 0, 5, 0]);
+    expect(flow.snapshots.state.snapshots.get(3)?.dataUrl).toBe(sampleCandidateSnapshot().dataUrl);
+  });
+
+  it("asks nothing for fewer than two candidates, unknown ones, or a candidate joining nothing", async () => {
+    await prepared();
+    await flow.joinCandidates([3]);
+    await flow.joinCandidates([3, 3]);
+    await flow.joinCandidates([3, 42]);
+    await flow.separateCandidate(3);
+    await flow.separateCandidate(42);
+    expect(
+      engine.calls.some((call) => call.command === "join_candidates" || call.command === "separate_candidate"),
+    ).toBe(false);
+    expect(screen("ready").regrouping).toBe(false);
+  });
+
+  it("keeps the candidates and shows the error when the engine refuses", async () => {
+    await prepared();
+    engine.failNext("join_candidates", "busy");
+    await flow.joinCandidates([3, 0]);
+    const ready = screen("ready");
+    expect(ready.error).toBe("busy");
+    expect(ready.regrouping).toBe(false);
+    expect(ready.setup.prepared.candidates).toEqual(samplePreparedChoreography().candidates);
+  });
+
+  it("clears an earlier error once the teacher tries again", async () => {
+    await prepared();
+    engine.failNext("join_candidates", "busy");
+    await flow.joinCandidates([3, 0]);
+    await flow.joinCandidates([3, 0]);
+    expect(screen("ready").error).toBeNull();
+    expect(screen("ready").setup.prepared.candidates).toHaveLength(2);
+  });
+
+  it("ignores a late answer once the teacher went for a new video", async () => {
+    await prepared();
+    engine.holdSelections = true;
+    const joining = flow.joinCandidates([3, 0]);
+    await flow.newVideo();
+    engine.finishSelection();
+    await joining;
+    expect(screen("home").error).toBeNull();
+  });
+
+  it("is only possible on the ready screen", async () => {
+    await flow.joinCandidates([3, 0]);
+    await inRound();
+    await flow.joinCandidates([3, 0]);
+    await flow.separateCandidate(0);
+    expect(
+      engine.calls.some((call) => call.command === "join_candidates" || call.command === "separate_candidate"),
+    ).toBe(false);
+  });
+});
+
 describe("candidate snapshots", () => {
   it("keeps the snapshots of the prepared video across rounds", async () => {
     engine.snapshots.set(3, sampleCandidateSnapshot());

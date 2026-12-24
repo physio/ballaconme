@@ -807,6 +807,54 @@ describe("choosing the reference dancer", () => {
     expect(($("button.primary") as HTMLButtonElement).disabled).toBe(false);
   });
 
+  it("joins the cards the teacher picks as the same person, and separates them again", async () => {
+    await toReady();
+    click(".candidate-same", it_.samePerson);
+    expect(visibleText(".candidate-join-hint")).toBe(it_.joinHint);
+    expect(($(".candidate-join") as HTMLButtonElement).disabled).toBe(true);
+    click(".candidate-toggle");
+    cards()[1]!.click();
+    cards()[2]!.click();
+    expect(engine.calls.some((call) => call.command === "select_reference_dancer")).toBe(false);
+    engine.holdSelections = true;
+    click(".candidate-join", it_.joinCandidates(2));
+    await settle();
+    expect(visibleText(".candidate-status")).toBe(it_.regroupingCandidates);
+    expect(($("button.primary") as HTMLButtonElement).disabled).toBe(true);
+    engine.finishSelection();
+    await settle();
+    expect(engine.calls.find((call) => call.command === "join_candidates")).toEqual({
+      command: "join_candidates",
+      request: { videoSourceId: samplePreparedChoreography().videoSourceId, trackIds: [0, 5] },
+    });
+    expect(cards()).toHaveLength(2);
+    expect(cards()[1]!.textContent).toContain(it_.joinedCandidate(2));
+    expect(($("button.primary") as HTMLButtonElement).disabled).toBe(false);
+
+    engine.holdSelections = false;
+    click(".candidate-separate", it_.separateCandidate);
+    await settle();
+    expect(engine.calls.find((call) => call.command === "separate_candidate")).toEqual({
+      command: "separate_candidate",
+      request: { videoSourceId: samplePreparedChoreography().videoSourceId, trackId: 0 },
+    });
+    expect(root.querySelector(".candidate-joined")).toBeNull();
+    expect(root.querySelectorAll("button.candidate")).toHaveLength(3);
+  });
+
+  it("explains a refused join", async () => {
+    await toReady();
+    engine.failNext("join_candidates", "busy");
+    click(".candidate-same");
+    cards()[0]!.click();
+    cards()[1]!.click();
+    click(".candidate-join");
+    await settle();
+    expect(visibleText(".error")).toBe(it_.errors.busy);
+    expect(cards()).toHaveLength(2);
+    expect(root.querySelector(".candidate-joined")).toBeNull();
+  });
+
   it("explains a refused choice", async () => {
     await toReady();
     engine.failNext("select_reference_dancer", "busy");

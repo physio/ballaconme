@@ -10,11 +10,13 @@ import {
   ERROR_CODES,
   type CameraInfo,
   type CandidateSnapshot,
+  type CandidatesChanged,
   type ChoreographyLibrary,
   type CommandName,
   type Commands,
   type DeleteChoreographyRequest,
   type ErrorCode,
+  type JoinCandidatesRequest,
   type LoadCandidateSnapshotRequest,
   type LoadVideoThumbnailRequest,
   type PlaybackReport,
@@ -27,6 +29,7 @@ import {
   type RoundStarted,
   type SelectReferenceDancerRequest,
   type SelectReferenceMirroringRequest,
+  type SeparateCandidateRequest,
   type StartRoundRequest,
   type VideoThumbnail,
 } from "./contract";
@@ -90,6 +93,16 @@ export interface Engine {
   selectReferenceMirroring(
     request: SelectReferenceMirroringRequest,
   ): Promise<ReferenceMirroringSelected>;
+  /**
+   * Joins candidates of the prepared choreography that the teacher says are one person,
+   * remembered for the next time, and answers with every candidate ranked again.
+   */
+  joinCandidates(request: JoinCandidatesRequest): Promise<CandidatesChanged>;
+  /**
+   * Separates a joined candidate of the prepared choreography again into its parts, remembered
+   * for the next time, and answers with every candidate ranked again.
+   */
+  separateCandidate(request: SeparateCandidateRequest): Promise<CandidatesChanged>;
   /** Forgets the prepared choreography and deletes its local video. */
   discardChoreography(): Promise<void>;
   /**
@@ -185,6 +198,14 @@ export class TauriEngine implements Engine {
     request: SelectReferenceMirroringRequest,
   ): Promise<ReferenceMirroringSelected> {
     return this.call("select_reference_mirroring", { request });
+  }
+
+  joinCandidates(request: JoinCandidatesRequest): Promise<CandidatesChanged> {
+    return this.call("join_candidates", { request });
+  }
+
+  separateCandidate(request: SeparateCandidateRequest): Promise<CandidatesChanged> {
+    return this.call("separate_candidate", { request });
   }
 
   async discardChoreography(): Promise<void> {

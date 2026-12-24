@@ -10,6 +10,8 @@
     "allow-cancel-preparation",
     "allow-select-reference-dancer",
     "allow-select-reference-mirroring",
+    "allow-join-candidates",
+    "allow-separate-candidate",
     "allow-discard-choreography",
     "allow-list-choreographies",
     "allow-load-video-thumbnail",

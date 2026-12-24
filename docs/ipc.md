@@ -45,7 +45,8 @@ The decision behind it is [ADR 0003](adr/0003-desktop-shell-and-ipc.md); the ter
 
 ```
             prepare_choreography ──(onProgress)──► PreparedChoreography ◄── select_reference_dancer,
-                       │                                  │ videoPath → <video src>   select_reference_mirroring
+                       │                                  │ videoPath → <video src>   select_reference_mirroring,
+                       │                                  │                           join_candidates, separate_candidate
                        ▼                                  ▼                         (any number of times, between rounds)
    start_round ──(onEvent)──► countdownTick… countdownFinished ──► UI plays the video
                                  │   livePoses (from the start)        │
@@ -69,6 +70,8 @@ same video, until it is discarded or another video is prepared.
 | `cancel_preparation` | — | `null` | — |
 | `select_reference_dancer` | `request: { trackId }` | `ReferenceDancerSelected` | `noChoreography`, `busy`, `invalidRequest` |
 | `select_reference_mirroring` | `request: { mirroring }` | `ReferenceMirroringSelected` | `noChoreography`, `busy` |
+| `join_candidates` | `request: { videoSourceId, trackIds }` | `CandidatesChanged` | `noChoreography`, `busy`, `invalidRequest` |
+| `separate_candidate` | `request: { videoSourceId, trackId }` | `CandidatesChanged` | `noChoreography`, `busy`, `invalidRequest` |
 | `discard_choreography` | — | `null` | `busy` |
 | `list_choreographies` | — | `ChoreographyLibrary` | — |
 | `load_video_thumbnail` | `request: { videoSourceId }` | `VideoThumbnail` | `invalidRequest` |
@@ -114,7 +117,9 @@ and detects its dance segments.
     candidate**, on screen for less than the screen time threshold of the video (10 % of its dance
     time, at least 5 s; see `domain.md`), never for the proposed candidate nor the reference
     dancer. The picker hides those until the teacher asks to show everyone, and numbers the others
-    first, as the library does;
+    first, as the library does. `parts` lists, in increasing order, the track ids of the candidates
+    the teacher joined into this one with `join_candidates` (its own `trackId` is the smallest);
+    it is empty for a candidate nobody joined;
   - `referenceDancer`: the `trackId` of the reference dancer. The proposed candidate, unless the
     teacher chose another one for this video before (the choice is remembered in the
     choreography store);
@@ -170,6 +175,46 @@ default is `"mirrored"`.
   runs. The reference mirroring is unchanged when it rejects.
 - The client waits for the answer before calling `start_round`: separate invokes may be handled
   out of order.
+
+### `join_candidates`
+
+Joins candidates of the prepared choreography that the teacher says are one person (a dancer split
+by a camera cut, for example) into one **joined candidate**, without extracting again. See
+*Candidate join* in `domain.md`. The join is saved in the choreography store with the cast, the
+parts kept as they were, so the next preparation of the same video, and its library entry, show
+the candidates joined.
+
+- `request.videoSourceId`: `PreparedChoreography.videoSourceId`, the video the teacher sees.
+- `request.trackIds`: the `trackId`s of at least two different candidates. A joined candidate
+  among them joins with all its parts. The same id given twice counts once.
+- Result `CandidatesChanged`:
+  - `candidates`: every candidate, ranked again, best first, as `PreparedChoreography.candidates`
+    (`proposed` and `hidden` recomputed). The joined candidate has the smallest track id of its
+    parts, their screen time added up (a moment two parts share counted once), the better pose of
+    the two where two parts overlap, and its `parts`;
+  - `referenceDancer`: the joined candidate when the reference dancer was one of those joined,
+    otherwise unchanged;
+  - `danceSegments`: detected for the reference dancer, before any dance trim, possibly **empty**;
+  - `storeProblems`: the join could not be remembered; it still holds until the video is
+    discarded.
+- Any candidate snapshot loading for the video is cancelled (`load_candidate_snapshot` answers no
+  picture): the UI loads the snapshots of the candidates that changed again.
+- Rejects with `noChoreography` when nothing is prepared or another video is, `busy` while a
+  preparation or a round runs, and `invalidRequest` for fewer than two different candidates or a
+  `trackId` that is no candidate. Nothing changes when it rejects.
+- The client waits for the answer before calling `start_round`.
+
+### `separate_candidate`
+
+Separates a joined candidate of the prepared choreography into its parts again, exactly as they
+were before the join. The change is saved in the choreography store.
+
+- `request.videoSourceId`: `PreparedChoreography.videoSourceId`.
+- `request.trackId`: the `trackId` of a candidate with `parts`.
+- Result `CandidatesChanged`, as for `join_candidates`: the parts come back as candidates, ranked
+  again. The reference dancer stays on the part with the joined candidate's `trackId`.
+- Rejects as `join_candidates` does, with `invalidRequest` for a `trackId` that is no joined
+  candidate.
 
 ### `cancel_preparation`
 
