@@ -8,10 +8,12 @@
 
 import type {
   CameraInfo,
+  CandidateSnapshot,
   ChoreographyLibrary,
   DeleteChoreographyRequest,
   Judgement,
   Keypoint,
+  LoadCandidateSnapshotRequest,
   LoadVideoThumbnailRequest,
   Person,
   PlaybackReport,
@@ -204,6 +206,11 @@ export class DemoEngine implements Engine {
   /** The demo has no video thumbnails: the library draws the signature poses instead. */
   loadVideoThumbnail(_request: LoadVideoThumbnailRequest): Promise<VideoThumbnail> {
     return Promise.resolve({ dataUrl: null });
+  }
+
+  /** The demo has no video to cut candidate snapshots from: the picker draws skeletons. */
+  loadCandidateSnapshot(_request: LoadCandidateSnapshotRequest): Promise<CandidateSnapshot> {
+    return Promise.resolve({ dataUrl: null, highlight: null });
   }
 
   deleteChoreography(request: DeleteChoreographyRequest): Promise<void> {

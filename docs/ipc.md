@@ -34,9 +34,11 @@ The decision behind it is [ADR 0003](adr/0003-desktop-shell-and-ipc.md); the ter
 - **Errors**: every command rejects with `{ "code": ErrorCode, "message": string }`. The UI
   chooses what to show from the code; the message is an English explanation for logs.
 - **Privacy:** only keypoints, judgements and scores cross the boundary. No command or event
-  carries a camera image, and none ever will. The one picture that crosses it is the video
+  carries a camera image, and none ever will. The only pictures that cross it are the video
   thumbnail the video site published for a library entry (`load_video_thumbnail`), never a frame
-  of the video. Player names do not cross it either: the engine
+  of the video, and the candidate snapshots (`load_candidate_snapshot`): small crops of frames of
+  the prepared reference video, cut for the answer and held by the UI in memory only, never
+  stored, logged or sent anywhere. Player names do not cross it either: the engine
   knows players by number, and only the UI, in memory, knows their names.
 
 ## Lifecycle
@@ -70,6 +72,7 @@ same video, until it is discarded or another video is prepared.
 | `discard_choreography` | — | `null` | `busy` |
 | `list_choreographies` | — | `ChoreographyLibrary` | — |
 | `load_video_thumbnail` | `request: { videoSourceId }` | `VideoThumbnail` | `invalidRequest` |
+| `load_candidate_snapshot` | `request: { videoSourceId, trackId }` | `CandidateSnapshot` | `invalidRequest` |
 | `delete_choreography` | `request: { videoSourceId }` | `null` | `invalidRequest`, `busy`, `storeUnavailable` |
 | `list_cameras` | — | `CameraInfo[]` | `cameraFailed` |
 | `start_round` | `request: StartRoundRequest`, `onEvent: Channel<RoundEvent>` | `RoundStarted` | `noChoreography`, `busy`, `invalidTrim`, `invalidSettings`, `noDanceSegment`, `cameraNotFound`, `cameraUnavailable`, `cameraFailed`, `poseModelUnavailable` |
@@ -106,7 +109,8 @@ and detects its dance segments.
     empty. Each has `trackId`, `screenTimeSecs`, `proposed` (true for the first only), `hidden`
     and `poses`: up to 8 poses spread over the video, in order, each `{ keypoints: Keypoint[] }`
     with 17 keypoints in normalized image coordinates **of the video**. They are for skeleton
-    thumbnails: the engine never sends pictures from the video. `hidden` is true for a **brief
+    thumbnails, shown until the candidate's snapshot comes from `load_candidate_snapshot`, or
+    when there is none. `hidden` is true for a **brief
     candidate**, on screen for less than the screen time threshold of the video (10 % of its dance
     time, at least 5 s; see `domain.md`), never for the proposed candidate nor the reference
     dancer. The picker hides those until the teacher asks to show everyone, and numbers the others
@@ -222,6 +226,32 @@ round.
   none was published, it could not be made, the choreography was stored before thumbnails were
   kept, or the stored picture is damaged. The UI then draws `signaturePose`. The CSP allows
   `data:` images, so the picture never comes from the network at display time.
+
+### `load_candidate_snapshot`
+
+The candidate snapshot of a candidate of the prepared choreography, for their card on the ready
+screen, so that the teacher recognises who is who. The engine cuts it from the local copy of the
+prepared video when asked (ffmpeg seeks to the candidate's snapshot moment, crops the snapshot
+crop and scales it to 240 pixels tall, piping a JPEG: nothing is written to disk; a few hundred
+milliseconds on a school laptop), answers it and keeps nothing. The UI asks for the candidates one
+at a time, the offered ones first (best ranked first), then the brief ones, while the ready screen
+shows and only when there are several candidates, and holds the snapshots in memory for the
+prepared video, forgetting them with it. The picker stays usable meanwhile, showing the skeletons.
+
+- `request.videoSourceId`: the prepared choreography's `videoSourceId`; anything that is not a
+  video source id is `invalidRequest`. `request.trackId`: one of its candidates; another track id
+  of the prepared video is `invalidRequest`.
+- Result `CandidateSnapshot`:
+  - `dataUrl`: the picture as a `data:image/jpeg;base64,…` URL (a portrait JPEG of at most 480
+    pixels a side and 48 KiB, usually 180×240 and a few KiB), or `null` when there is none: the
+    video is not the prepared one or was discarded, a preparation or a round runs, the candidate
+    is never seen clearly (no snapshot moment), or ffmpeg failed. The UI then keeps the skeleton.
+  - `highlight`: `{ left, top, width, height }`, where the candidate is in the picture, as shares
+    of its width and height in [0, 1], when another candidate reaches into the crop; otherwise
+    `null`. The UI frames the candidate and dims the rest of the picture.
+- Discarding the video, preparing another one, deleting it from the library or starting a round
+  cancels the snapshots being cut, which then answer `null`; the video file is deleted once they
+  have let go of it.
 
 ### `delete_choreography`
 

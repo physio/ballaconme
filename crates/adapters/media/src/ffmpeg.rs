@@ -190,7 +190,7 @@ impl<R: ProcessRunner> FrameDecoder for FfmpegFrameDecoder<R> {
 
 /// `video` as an ffmpeg input that is always read as a local file, never as a URL or another
 /// protocol, whatever its name.
-fn file_input(video: &Path) -> OsString {
+pub(crate) fn file_input(video: &Path) -> OsString {
     let mut input = OsString::from("file:");
     input.push(video.as_os_str());
     input
@@ -303,7 +303,7 @@ fn ppm_failure(error: &PpmError) -> FrameDecoderError {
 }
 
 /// Phrases in ffmpeg and ffprobe errors that mean the file is not a readable video.
-const UNREADABLE: &[&str] = &[
+pub(crate) const UNREADABLE: &[&str] = &[
     "invalid data found",
     "moov atom not found",
     "no such file or directory",

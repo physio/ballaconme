@@ -16,10 +16,11 @@ use super::fakes::{
 };
 use super::{Engine, EngineSettings};
 use crate::ipc::{
-    BibColourDto, CameraFormatDto, CameraInfo, DanceTrimRequest, DeleteChoreographyRequest,
-    ErrorCode, IpcError, JudgementDto, LibraryEntryDto, LoadVideoThumbnailRequest, MirroringDto,
-    PlaybackReport, PreparationProgress, PrepareChoreographyRequest, PreparedChoreography,
-    RecordingSink, ReferenceMirroringSelected, RoundEventDto, RoundSettingsRequest, RoundStarted,
+    BibColourDto, CameraFormatDto, CameraInfo, CandidateSnapshotDto, DanceTrimRequest,
+    DeleteChoreographyRequest, ErrorCode, IpcError, JudgementDto, LibraryEntryDto,
+    LoadCandidateSnapshotRequest, LoadVideoThumbnailRequest, MirroringDto, PlaybackReport,
+    PreparationProgress, PrepareChoreographyRequest, PreparedChoreography, RecordingSink,
+    ReferenceMirroringSelected, RoundEventDto, RoundSettingsRequest, RoundStarted,
     SelectReferenceDancerRequest, SelectReferenceMirroringRequest, StartRoundRequest,
 };
 use crate::test_support::eventually;
@@ -1018,6 +1019,205 @@ fn shows_thumbnails_while_a_preparation_runs() {
     assert!(thumbnail(&engine, "youtube:abcdefghijk").unwrap().is_some());
     engine.cancel_preparation();
     assert_eq!(code(preparing.join().unwrap()), ErrorCode::Cancelled);
+}
+
+// Candidate snapshots.
+
+fn snapshot(
+    engine: &Engine<FakePorts>,
+    video_source_id: &str,
+    track_id: u32,
+) -> Result<CandidateSnapshotDto, IpcError> {
+    engine.load_candidate_snapshot(&LoadCandidateSnapshotRequest {
+        video_source_id: video_source_id.into(),
+        track_id,
+    })
+}
+
+/// The track id of the first candidate of the prepared video.
+fn first_candidate(prepared: &PreparedChoreography) -> u32 {
+    prepared.candidates[0].track_id
+}
+
+/// Takes a snapshot of the first candidate on its own thread, waiting until it is cancelled.
+fn snapshot_until_cancelled(
+    engine: &Arc<Engine<FakePorts>>,
+    track_id: u32,
+) -> thread::JoinHandle<Result<CandidateSnapshotDto, IpcError>> {
+    let ports = engine.ports();
+    ports
+        .snapshot_until_cancelled
+        .store(true, std::sync::atomic::Ordering::SeqCst);
+    let taking = Arc::clone(engine);
+    let handle = thread::spawn(move || snapshot(&taking, "youtube:abcdefghijk", track_id));
+    assert!(eventually(PATIENCE, || ports
+        .snapshot_waiting
+        .load(std::sync::atomic::Ordering::SeqCst)));
+    handle
+}
+
+#[test]
+fn takes_a_snapshot_of_a_candidate_from_the_prepared_video_as_a_data_url() {
+    let engine = engine();
+    let prepared = prepare(&engine).unwrap();
+    let taken = snapshot(&engine, "youtube:abcdefghijk", first_candidate(&prepared)).unwrap();
+    let data_url = taken.data_url.unwrap();
+    assert!(
+        data_url.starts_with("data:image/jpeg;base64,/9j/"),
+        "{data_url}"
+    );
+    assert_eq!(taken.highlight, None, "nobody else is close by");
+    let shots = engine.ports().snapshots_taken.lock().unwrap().clone();
+    assert_eq!(shots.len(), 1);
+    let (video, _, crop) = &shots[0];
+    assert_eq!(
+        video,
+        &std::path::PathBuf::from("C:/cache/videos/download-0/video.mp4")
+    );
+    assert!(crop.left() + crop.width() <= 1280 && crop.top() + crop.height() <= 720);
+    assert_eq!(engine.ports().videos(), 1, "the video is kept for playback");
+}
+
+#[test]
+fn gives_no_snapshot_without_the_prepared_video() {
+    let engine = engine();
+    assert_eq!(
+        snapshot(&engine, "youtube:abcdefghijk", 0).unwrap(),
+        CandidateSnapshotDto::none()
+    );
+    let prepared = prepare(&engine).unwrap();
+    let id = first_candidate(&prepared);
+    assert_eq!(
+        snapshot(&engine, "url:https://example.org/other.mp4", id).unwrap(),
+        CandidateSnapshotDto::none(),
+        "another video"
+    );
+    engine.discard().unwrap();
+    assert_eq!(
+        snapshot(&engine, "youtube:abcdefghijk", id).unwrap(),
+        CandidateSnapshotDto::none(),
+        "the video was discarded"
+    );
+    assert!(engine.ports().snapshots_taken.lock().unwrap().is_empty());
+}
+
+#[test]
+fn refuses_a_snapshot_of_somebody_who_is_not_a_candidate_or_of_no_video_source() {
+    let engine = engine();
+    let prepared = prepare(&engine).unwrap();
+    assert_eq!(
+        code(snapshot(&engine, "youtube:abcdefghijk", 999)),
+        ErrorCode::InvalidRequest
+    );
+    assert_eq!(
+        code(snapshot(
+            &engine,
+            "C:/videos/x.mp4",
+            first_candidate(&prepared)
+        )),
+        ErrorCode::InvalidRequest
+    );
+}
+
+#[test]
+fn gives_no_snapshot_when_the_video_cannot_be_read_or_the_frame_decoded() {
+    let engine = engine();
+    let id = first_candidate(&prepare(&engine).unwrap());
+    *engine.ports().snapshot_frame.lock().unwrap() = Err(choreography::SnapshotError::Unreadable(
+        "No such file or directory".into(),
+    ));
+    assert_eq!(
+        snapshot(&engine, "youtube:abcdefghijk", id).unwrap(),
+        CandidateSnapshotDto::none()
+    );
+    *engine.ports().snapshot_frame.lock().unwrap() =
+        Ok(choreography::FrameSize::new(1280, 720).unwrap());
+    *engine.ports().snapshot_picture.lock().unwrap() = Err(choreography::SnapshotError::Failed(
+        "Error while decoding".into(),
+    ));
+    assert_eq!(
+        snapshot(&engine, "youtube:abcdefghijk", id).unwrap(),
+        CandidateSnapshotDto::none()
+    );
+    *engine.ports().snapshot_frame.lock().unwrap() = Err(choreography::SnapshotError::ToolMissing);
+    assert_eq!(
+        snapshot(&engine, "youtube:abcdefghijk", id).unwrap(),
+        CandidateSnapshotDto::none()
+    );
+}
+
+#[test]
+fn gives_no_snapshot_while_a_preparation_runs() {
+    let engine = engine();
+    let id = first_candidate(&prepare(&engine).unwrap());
+    let preparing = prepare_until_cancelled(&engine);
+    assert_eq!(
+        snapshot(&engine, "youtube:abcdefghijk", id).unwrap(),
+        CandidateSnapshotDto::none()
+    );
+    engine.cancel_preparation();
+    assert_eq!(code(preparing.join().unwrap()), ErrorCode::Cancelled);
+    assert!(engine.ports().snapshots_taken.lock().unwrap().is_empty());
+}
+
+#[test]
+fn cancels_a_snapshot_and_deletes_the_video_after_it_when_the_video_is_discarded() {
+    let engine = engine();
+    let id = first_candidate(&prepare(&engine).unwrap());
+    let taking = snapshot_until_cancelled(&engine, id);
+    engine.discard().unwrap();
+    assert_eq!(
+        taking.join().unwrap().unwrap(),
+        CandidateSnapshotDto::none()
+    );
+    assert_eq!(
+        engine.ports().videos(),
+        0,
+        "deleted once the snapshot let go of it"
+    );
+}
+
+#[test]
+fn cancels_a_snapshot_when_a_round_starts() {
+    let engine = engine();
+    let id = first_candidate(&prepare(&engine).unwrap());
+    let taking = snapshot_until_cancelled(&engine, id);
+    let (started, _events) = start(&engine, no_countdown());
+    started.unwrap();
+    assert_eq!(
+        taking.join().unwrap().unwrap(),
+        CandidateSnapshotDto::none()
+    );
+    assert_eq!(
+        snapshot(&engine, "youtube:abcdefghijk", id).unwrap(),
+        CandidateSnapshotDto::none(),
+        "none while the round runs"
+    );
+    engine.stop_round();
+    engine
+        .ports()
+        .snapshot_until_cancelled
+        .store(false, std::sync::atomic::Ordering::SeqCst);
+    assert!(
+        snapshot(&engine, "youtube:abcdefghijk", id)
+            .unwrap()
+            .data_url
+            .is_some(),
+        "again once the round is over"
+    );
+}
+
+#[test]
+fn cancels_a_snapshot_when_another_video_is_prepared() {
+    let engine = engine();
+    let id = first_candidate(&prepare(&engine).unwrap());
+    let taking = snapshot_until_cancelled(&engine, id);
+    prepare(&engine).unwrap();
+    assert_eq!(
+        taking.join().unwrap().unwrap(),
+        CandidateSnapshotDto::none()
+    );
+    assert_eq!(engine.ports().videos(), 1, "only the new video is kept");
 }
 
 #[test]

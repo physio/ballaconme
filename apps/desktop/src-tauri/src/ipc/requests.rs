@@ -106,6 +106,36 @@ impl LoadVideoThumbnailRequest {
     }
 }
 
+/// `load_candidate_snapshot`: the candidate of the prepared choreography whose candidate
+/// snapshot the ready screen shows.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+pub struct LoadCandidateSnapshotRequest {
+    /// The video source id of the prepared choreography, so that a late request for another
+    /// video gets no snapshot.
+    pub video_source_id: String,
+    /// The track id of a candidate of the prepared choreography.
+    pub track_id: u32,
+}
+
+impl LoadCandidateSnapshotRequest {
+    /// The video source id of the prepared choreography the request is for.
+    ///
+    /// # Errors
+    ///
+    /// Returns [`ErrorCode::InvalidRequest`] when the text is not a video source id.
+    pub fn video_source_id(&self) -> Result<VideoSourceId, IpcError> {
+        VideoSourceId::parse(&self.video_source_id)
+            .map_err(|error| IpcError::new(ErrorCode::InvalidRequest, error.to_string()))
+    }
+
+    /// The track id of the candidate.
+    #[must_use]
+    pub const fn track_id(&self) -> TrackId {
+        TrackId::new(self.track_id)
+    }
+}
+
 /// The dance trim the teacher set, in seconds from the start of the video. Both ends are
 /// optional.
 #[derive(Debug, Clone, Copy, PartialEq, Default, Serialize, Deserialize)]
@@ -487,6 +517,41 @@ mod tests {
             )
             .is_err()
         );
+    }
+
+    #[test]
+    fn reads_the_candidate_whose_snapshot_is_shown() {
+        let request: LoadCandidateSnapshotRequest =
+            serde_json::from_value(json!({ "videoSourceId": "youtube:abcdefghijk", "trackId": 4 }))
+                .unwrap();
+        assert_eq!(
+            request.video_source_id().unwrap().as_str(),
+            "youtube:abcdefghijk"
+        );
+        assert_eq!(request.track_id(), TrackId::new(4));
+    }
+
+    #[test]
+    fn rejects_a_snapshot_request_that_is_incomplete_or_names_no_video_source() {
+        let request = LoadCandidateSnapshotRequest {
+            video_source_id: "youtube:short".into(),
+            track_id: 1,
+        };
+        assert_eq!(
+            request.video_source_id().unwrap_err().code,
+            ErrorCode::InvalidRequest
+        );
+        for body in [
+            json!({ "videoSourceId": "youtube:abcdefghijk" }),
+            json!({ "trackId": 1 }),
+            json!({ "videoSourceId": "youtube:abcdefghijk", "trackId": -1 }),
+            json!({ "videoSourceId": "youtube:abcdefghijk", "trackId": 1, "path": "C:/v.mp4" }),
+        ] {
+            assert!(
+                serde_json::from_value::<LoadCandidateSnapshotRequest>(body.clone()).is_err(),
+                "{body}"
+            );
+        }
     }
 
     fn base_settings() -> RoundSettings {

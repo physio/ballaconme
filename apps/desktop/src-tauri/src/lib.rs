@@ -67,6 +67,7 @@ pub fn run() {
             commands::discard_choreography,
             commands::list_choreographies,
             commands::load_video_thumbnail,
+            commands::load_candidate_snapshot,
             commands::delete_choreography,
             commands::list_cameras,
             commands::start_round,

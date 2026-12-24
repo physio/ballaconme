@@ -212,6 +212,13 @@ describe("DemoEngine", () => {
     });
   });
 
+  it("has no candidate snapshots, so that the picker draws the skeletons", async () => {
+    const engine = new DemoEngine(() => 0, new ManualTimers());
+    await expect(
+      engine.loadCandidateSnapshot({ videoSourceId: "youtube:abcdefghijk", trackId: 0 }),
+    ).resolves.toEqual({ dataUrl: null, highlight: null });
+  });
+
   it("takes any reference mirroring the teacher chooses", async () => {
     const engine = new DemoEngine(() => 0, new ManualTimers());
     await expect(engine.selectReferenceMirroring({ mirroring: "asIs" })).resolves.toEqual({

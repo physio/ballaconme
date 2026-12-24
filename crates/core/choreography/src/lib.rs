@@ -2,7 +2,8 @@
 //!
 //! Turns a reference video into a choreography: reference videos, person tracking, the cast
 //! with its reference dancer and reference mirroring, choreographies, dance segments and moves,
-//! and the choreography library of stored casts, with their video thumbnails and signature poses.
+//! and the choreography library of stored casts, with their video thumbnails and signature poses,
+//! and the candidate snapshots the teacher recognises the candidates by.
 //! See `docs/domain.md`.
 //!
 //! This crate is pure. Downloading and decoding videos, estimating poses and
@@ -11,6 +12,7 @@
 
 mod brief_candidates;
 mod cancellation;
+mod candidate_snapshot;
 mod candidates;
 mod cast;
 mod choreography;
@@ -22,10 +24,12 @@ mod duplicate_pose;
 mod extraction;
 mod extraction_time;
 mod frame_decoder;
+mod jpeg;
 mod library;
 mod pose_distance;
 mod reference_mirroring;
 mod signature_pose;
+mod snapshot_plan;
 mod stitching;
 #[cfg(test)]
 mod test_support;
@@ -41,6 +45,10 @@ pub use brief_candidates::{
     BriefCandidates, ScreenTimeThreshold, ScreenTimeThresholdError, dance_time,
 };
 pub use cancellation::Cancellation;
+pub use candidate_snapshot::{
+    CandidateSnapshot, SNAPSHOT_PICTURE_HEIGHT, SnapshotError, SnapshotPicture,
+    SnapshotPictureError, SnapshotTaker, take_candidate_snapshot,
+};
 pub use candidates::{CandidateAssessment, CandidateRanking};
 pub use cast::{Cast, CastError, PersonTrack, TrackId};
 pub use choreography::{Choreography, ChoreographyError, PoseSample};
@@ -61,6 +69,11 @@ pub use frame_decoder::{DecodedFrame, FrameDecoder, FrameDecoderError, VideoInfo
 pub use library::{ChoreographyLibrary, LibraryEntry, choreography_library};
 pub use reference_mirroring::ReferenceMirroring;
 pub use signature_pose::{SIGNATURE_MAX_REACH, SIGNATURE_MIN_RELIABLE_KEYPOINTS, signature_pose};
+pub use snapshot_plan::{
+    FrameSize, FrameSizeError, SNAPSHOT_ASPECT, SNAPSHOT_EDGE_MARGIN, SNAPSHOT_HIGHLIGHT_PAD,
+    SNAPSHOT_MARGIN, SNAPSHOT_MAX_COVER, SNAPSHOT_MIN_HEIGHT, SNAPSHOT_MIN_RELIABLE_KEYPOINTS,
+    SnapshotCrop, SnapshotCropError, SnapshotHighlight, SnapshotMoment, SnapshotPlan,
+};
 pub use stitching::{StitchedTracks, StitchingLimits, StitchingLimitsError, TrackStitching};
 pub use timeline::{FrameRate, TimelineError, Timestamp};
 pub use tracking::PersonTracker;

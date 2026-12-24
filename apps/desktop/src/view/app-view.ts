@@ -145,6 +145,7 @@ export class AppView {
         };
       }
       case "ready": {
+        const snapshots = flow.snapshots;
         const view = new ReadyView(
           strings,
           screen,
@@ -157,11 +158,19 @@ export class AppView {
           },
           this.repeat,
         );
+        // The candidate snapshots: loaded while the ready screen shows, held for the video.
+        view.showSnapshots(snapshots.state);
+        const stopShowing = snapshots.subscribe((state) => view.showSnapshots(state));
+        void snapshots.load(screen.setup.prepared);
         return {
           name: screen.name,
           root: view.root,
           update: (next) => next.name === "ready" && view.update(strings, next),
           focus: () => view.focus(),
+          dispose: () => {
+            stopShowing();
+            snapshots.stop();
+          },
         };
       }
       case "round": {

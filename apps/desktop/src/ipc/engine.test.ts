@@ -137,6 +137,26 @@ describe("TauriEngine", () => {
     ]);
   });
 
+  it("loads the snapshot of a candidate", async () => {
+    const answer = commandSamples.load_candidate_snapshot.results[0];
+    const { bindings, invocations } = fakeBindings(async () => answer);
+    const request = { videoSourceId: "youtube:abcdefghijk", trackId: 4 };
+    const snapshot = await new TauriEngine(bindings).loadCandidateSnapshot(request);
+    expect(snapshot).toEqual(answer);
+    expect(invocations).toEqual([{ command: "load_candidate_snapshot", args: { request } }]);
+  });
+
+  it("rejects a snapshot of no candidate with the engine's error", async () => {
+    const { bindings } = fakeBindings(() =>
+      Promise.reject({ code: "invalidRequest", message: "track 9 is not a candidate" }),
+    );
+    const rejection = new TauriEngine(bindings).loadCandidateSnapshot({
+      videoSourceId: "youtube:abcdefghijk",
+      trackId: 9,
+    });
+    await expect(rejection).rejects.toMatchObject({ code: "invalidRequest" });
+  });
+
   it("deletes a library entry with the request and resolves to nothing", async () => {
     const { bindings, invocations } = fakeBindings(async () => null);
     const deleted = await new TauriEngine(bindings).deleteChoreography({

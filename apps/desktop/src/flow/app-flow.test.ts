@@ -4,9 +4,11 @@ import type { Judgement, RoundEvent } from "../ipc/contract";
 import { preparationProgressSamples, roundEventSamples } from "../ipc/contract.fixtures";
 import {
   FakeEngine,
+  sampleCandidateSnapshot,
   sampleChoreographyLibrary,
   samplePreparedChoreography,
 } from "../ipc/fake-engine";
+import { NO_SNAPSHOTS } from "./candidate-snapshots";
 import { JUDGEMENT_EMOJI, MISS_RUN_EMOJI } from "../feedback/emoji";
 import { DEFAULT_ROUND_CHOICE } from "./round-choice";
 import { AppFlow, type Screen, type VideoPort } from "./app-flow";
@@ -410,6 +412,35 @@ describe("choosing the reference dancer", () => {
     await inRound();
     await flow.selectReferenceDancer(0);
     expect(engine.calls.some((call) => call.command === "select_reference_dancer")).toBe(false);
+  });
+});
+
+describe("candidate snapshots", () => {
+  it("keeps the snapshots of the prepared video across rounds", async () => {
+    engine.snapshots.set(3, sampleCandidateSnapshot());
+    await prepared();
+    await flow.snapshots.load(screen("ready").setup.prepared);
+    expect(flow.snapshots.state.snapshots.get(3)?.dataUrl).toBe(sampleCandidateSnapshot().dataUrl);
+    await flow.startRound(DEFAULT_ROUND_CHOICE);
+    expect(flow.snapshots.state.snapshots.size).toBe(3);
+  });
+
+  it("forgets them when a video is prepared", async () => {
+    engine.snapshots.set(3, sampleCandidateSnapshot());
+    await flow.snapshots.load(samplePreparedChoreography());
+    expect(flow.snapshots.state.snapshots.size).toBe(3);
+    const preparing = flow.prepare("https://www.youtube.com/watch?v=abcdefghijk");
+    expect(flow.snapshots.state).toBe(NO_SNAPSHOTS);
+    engine.finishPreparation();
+    await preparing;
+    expect(flow.snapshots.state).toBe(NO_SNAPSHOTS);
+  });
+
+  it("forgets them when the teacher goes back for a new video", async () => {
+    await prepared();
+    await flow.snapshots.load(screen("ready").setup.prepared);
+    await flow.newVideo();
+    expect(flow.snapshots.state).toBe(NO_SNAPSHOTS);
   });
 });
 

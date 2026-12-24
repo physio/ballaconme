@@ -4,8 +4,9 @@ use std::path::Path;
 
 use body::Pose;
 use choreography::{
-    BriefCandidates, Cast, ChoreographyLibrary, ChoreographyStoreError, DanceSegment,
-    DanceSegments, LibraryEntry, Move, ObtainedCast, VideoSourceId, VideoThumbnail,
+    BriefCandidates, CandidateSnapshot, Cast, ChoreographyLibrary, ChoreographyStoreError,
+    DanceSegment, DanceSegments, LibraryEntry, Move, ObtainedCast, SnapshotHighlight,
+    VideoSourceId, VideoThumbnail,
 };
 use media::CaptureFormat;
 use serde::{Deserialize, Serialize};
@@ -352,10 +353,74 @@ pub struct VideoThumbnailDto {
 impl From<Option<&VideoThumbnail>> for VideoThumbnailDto {
     fn from(thumbnail: Option<&VideoThumbnail>) -> Self {
         Self {
-            data_url: thumbnail
-                .map(|thumbnail| format!("data:image/jpeg;base64,{}", base64(thumbnail.as_jpeg()))),
+            data_url: thumbnail.map(|thumbnail| jpeg_data_url(thumbnail.as_jpeg())),
         }
     }
+}
+
+/// Where the candidate is in their candidate snapshot, as shares of the picture's width and
+/// height from its top-left corner, each in [0, 1].
+#[derive(Debug, Clone, Copy, PartialEq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+pub struct SnapshotHighlightDto {
+    /// The left edge.
+    pub left: f32,
+    /// The top edge.
+    pub top: f32,
+    /// The width.
+    pub width: f32,
+    /// The height.
+    pub height: f32,
+}
+
+impl From<SnapshotHighlight> for SnapshotHighlightDto {
+    fn from(highlight: SnapshotHighlight) -> Self {
+        Self {
+            left: highlight.left(),
+            top: highlight.top(),
+            width: highlight.width(),
+            height: highlight.height(),
+        }
+    }
+}
+
+/// `load_candidate_snapshot`: the candidate snapshot of a candidate, as the `<img>` element
+/// shows it. It is made from the prepared video for this answer and kept by the engine no
+/// longer: the UI holds it in memory while it shows it.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+pub struct CandidateSnapshotDto {
+    /// The JPEG picture as a `data:image/jpeg;base64,…` URL, or `None` when there is none (the
+    /// video is no longer there, the candidate is never seen clearly, or taking it failed):
+    /// the UI then draws the candidate's skeleton.
+    pub data_url: Option<String>,
+    /// Where the candidate is in the picture, when another candidate is close by, or `None`.
+    pub highlight: Option<SnapshotHighlightDto>,
+}
+
+impl CandidateSnapshotDto {
+    /// No candidate snapshot: the UI draws the skeleton.
+    #[must_use]
+    pub const fn none() -> Self {
+        Self {
+            data_url: None,
+            highlight: None,
+        }
+    }
+}
+
+impl From<Option<&CandidateSnapshot>> for CandidateSnapshotDto {
+    fn from(snapshot: Option<&CandidateSnapshot>) -> Self {
+        snapshot.map_or_else(Self::none, |snapshot| Self {
+            data_url: Some(jpeg_data_url(snapshot.picture().as_jpeg())),
+            highlight: snapshot.highlight().map(SnapshotHighlightDto::from),
+        })
+    }
+}
+
+/// `jpeg` as a `data:image/jpeg;base64,…` URL.
+fn jpeg_data_url(jpeg: &[u8]) -> String {
+    format!("data:image/jpeg;base64,{}", base64(jpeg))
 }
 
 /// `bytes` in standard Base64 (RFC 4648, section 4), with padding.
@@ -711,6 +776,61 @@ mod tests {
             dto.data_url
                 .unwrap()
                 .starts_with("data:image/jpeg;base64,/9j/")
+        );
+    }
+
+    #[test]
+    fn gives_a_candidate_snapshot_as_a_jpeg_data_url_with_its_highlight() {
+        // A JPEG header of 180×240 pixels, not a picture of any video.
+        let mut jpeg = vec![
+            0xFF, 0xD8, 0xFF, 0xC0, 0x00, 0x0B, 0x08, 0x00, 0xF0, 0x00, 0xB4,
+        ];
+        jpeg.extend([0x01, 0x01, 0x11, 0x00, 0xFF, 0xD9]);
+        let picture = choreography::SnapshotPicture::from_jpeg(jpeg.clone()).unwrap();
+        let alone = CandidateSnapshot::new(picture.clone(), None);
+        assert_eq!(
+            serde_json::to_value(CandidateSnapshotDto::from(Some(&alone))).unwrap(),
+            json!({
+                "dataUrl": format!("data:image/jpeg;base64,{}", base64(&jpeg)),
+                "highlight": null,
+            })
+        );
+        let frame = choreography::FrameSize::new(1280, 720).unwrap();
+        let crop = choreography::SnapshotCrop::new(frame, 360, 0, 360, 720).unwrap();
+        let pose = Pose::from_fn(|landmark| {
+            let (x, y) = if landmark.index() % 2 == 0 {
+                (0.625, 0.25)
+            } else {
+                (0.875, 0.75)
+            };
+            Keypoint::from_raw(x, y, 0.9).unwrap()
+        });
+        let body_box = body::BodyBox::of(&pose, body::Confidence::new(0.5).unwrap()).unwrap();
+        let highlight = SnapshotHighlight::of(body_box, crop, frame);
+        let crowded = CandidateSnapshot::new(picture, highlight);
+        // The body box (x 0.625 to 0.875, y 0.25 to 0.75), grown by 0.04 on every side, in a
+        // crop spanning x 0.5 to 1 and y 0 to 1.
+        let wire = serde_json::to_value(CandidateSnapshotDto::from(Some(&crowded))).unwrap();
+        for (side, expected) in [
+            ("left", 0.17),
+            ("top", 0.21),
+            ("width", 0.66),
+            ("height", 0.58),
+        ] {
+            let value = wire["highlight"][side].as_f64().unwrap();
+            assert!((value - expected).abs() < 1e-5, "{side}: {value}");
+        }
+    }
+
+    #[test]
+    fn gives_null_without_a_candidate_snapshot() {
+        assert_eq!(
+            serde_json::to_value(CandidateSnapshotDto::from(None)).unwrap(),
+            json!({ "dataUrl": null, "highlight": null })
+        );
+        assert_eq!(
+            CandidateSnapshotDto::from(None),
+            CandidateSnapshotDto::none()
         );
     }
 

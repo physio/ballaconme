@@ -270,6 +270,16 @@ picture and sound.
   back, bounded and checked, as a `data:` URL, one entry at a time, so `list_choreographies` stays
   small. Without one, the UI draws the entry's signature pose (`signature_pose`, chosen in the
   `choreography` crate) as an SVG skeleton.
+- **Candidate snapshots** ([ADR 0013](adr/0013-candidate-snapshots.md)): on the ready screen the UI
+  asks `load_candidate_snapshot` for each candidate, one at a time. `take_candidate_snapshot` (use
+  case, `choreography`) reads the frame size through the `SnapshotTaker` port, plans the snapshot in
+  pure code (`SnapshotPlan`: the snapshot moment, the 3:4 snapshot crop and the highlight when
+  another candidate is close by) and has the port cut it: `FfmpegSnapshotTaker` reads the size with
+  ffprobe and pipes one seeked, cropped and scaled frame as a JPEG (180×240, a few KiB), which
+  `SnapshotPicture` checks. Nothing is stored: the engine answers a `data:` URL and the UI holds it
+  in memory for the prepared video. The prepared video is shared (`Arc`) with the snapshot being
+  cut, so that discarding it never deletes the file under ffmpeg, and each discard, preparation,
+  deletion or round start cancels the snapshots in flight.
 
 ## Live camera and playback clock
 

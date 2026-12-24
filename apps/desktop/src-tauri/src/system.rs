@@ -1,5 +1,6 @@
-//! The real ports of the engine: yt-dlp, ffmpeg (frames and video thumbnails), the JSON
-//! choreography store, the ONNX pose estimator and the webcam, in the app's folders.
+//! The real ports of the engine: yt-dlp, ffmpeg (frames, video thumbnails and candidate
+//! snapshots), the JSON choreography store, the ONNX pose estimator and the webcam, in the
+//! app's folders.
 
 use std::io;
 use std::path::{Path, PathBuf};
@@ -7,12 +8,13 @@ use std::time::SystemTime;
 
 use body::PoseEstimatorError;
 use choreography::{
-    Cancellation, ChoreographyStore, DownloadProgress, FrameDecoder, VideoSource, VideoSourceError,
-    VideoThumbnail, VideoUrl,
+    Cancellation, ChoreographyStore, DownloadProgress, FrameDecoder, SnapshotTaker, VideoSource,
+    VideoSourceError, VideoThumbnail, VideoUrl,
 };
 use media::{
-    CachedVideo, CaptureFormat, FfmpegFrameDecoder, FfmpegThumbnailMaker, ModelStore,
-    OnnxPoseEstimator, PoseEstimatorConfig, ThumbnailError, VideoCache, YtDlpVideoSource,
+    CachedVideo, CaptureFormat, FfmpegFrameDecoder, FfmpegSnapshotTaker, FfmpegThumbnailMaker,
+    ModelStore, OnnxPoseEstimator, PoseEstimatorConfig, ThumbnailError, VideoCache,
+    YtDlpVideoSource,
 };
 use session::CameraError;
 use storage::JsonChoreographyStore;
@@ -117,6 +119,11 @@ impl EnginePorts for SystemPorts {
     fn frame_decoder(&self) -> Box<dyn FrameDecoder<Video = Path> + '_> {
         let tools = self.tools.locate();
         Box::new(FfmpegFrameDecoder::new(tools.ffmpeg, tools.ffprobe))
+    }
+
+    fn snapshot_taker(&self) -> Box<dyn SnapshotTaker<Video = Path> + '_> {
+        let tools = self.tools.locate();
+        Box::new(FfmpegSnapshotTaker::new(tools.ffmpeg, tools.ffprobe))
     }
 
     fn reference_pose_estimator(&self) -> Result<OnnxPoseEstimator, PoseEstimatorError> {

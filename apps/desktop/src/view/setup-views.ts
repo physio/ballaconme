@@ -23,6 +23,7 @@ import {
 import { formatClock, formatSegments, progressView } from "../i18n/format";
 import type { Strings } from "../i18n/strings";
 import type { Screen } from "../flow/app-flow";
+import type { SnapshotsState } from "../flow/candidate-snapshots";
 import {
   PLAYER_COUNTS,
   bibColours,
@@ -392,6 +393,11 @@ export class ReadyView {
         : el("li", "warning", strings.noDanceSegments),
     );
     this.info.replaceChildren(...items);
+  }
+
+  /** Shows the candidate snapshots loaded so far, instead of the candidates' skeletons. */
+  showSnapshots(state: SnapshotsState): void {
+    this.candidates.showSnapshots(state.snapshots);
   }
 
   update(strings: Strings, screen: ScreenOf<"ready">): void {

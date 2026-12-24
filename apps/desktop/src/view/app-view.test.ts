@@ -4,7 +4,12 @@ import { beforeEach, describe, expect, it } from "vitest";
 
 import type { Judgement, RoundEvent } from "../ipc/contract";
 import { roundEventSamples } from "../ipc/contract.fixtures";
-import { FakeEngine, samplePreparedChoreography, sampleThumbnailDataUrl } from "../ipc/fake-engine";
+import {
+  FakeEngine,
+  sampleCandidateSnapshot,
+  samplePreparedChoreography,
+  sampleThumbnailDataUrl,
+} from "../ipc/fake-engine";
 import {
   FUN_TITLE_EMOJI,
   JUDGEMENT_EMOJI,
@@ -737,7 +742,7 @@ describe("choosing the reference dancer", () => {
     expect(second!.classList.contains("selected")).toBe(false);
   });
 
-  it("draws thumbnails on canvases, never pictures from the video", async () => {
+  it("draws skeletons on canvases when the video gives no snapshots", async () => {
     await toReady();
     expect($(".candidates").querySelectorAll("canvas")).toHaveLength(
       root.querySelectorAll("button.candidate").length,
@@ -816,6 +821,62 @@ describe("choosing the reference dancer", () => {
     await toReady();
     expect(visibleText(".candidates legend")).toBe(en.candidatesLegend);
     expect(cards()[0]!.textContent).toContain(en.proposedCandidate);
+  });
+
+  it("shows the snapshot of each candidate once it is cut from the video", async () => {
+    engine.snapshots.set(3, sampleCandidateSnapshot());
+    await toReady();
+    await settle();
+    const [first, second] = cards();
+    expect(first!.dataset.picture).toBe("snapshot");
+    expect(first!.querySelector<HTMLImageElement>("img")!.src).toBe(sampleCandidateSnapshot().dataUrl);
+    expect(first!.querySelector(".candidate-highlight")).not.toBeNull();
+    expect(second!.dataset.picture).toBe("skeleton");
+    expect(second!.querySelector("canvas")).not.toBeNull();
+    expect(
+      engine.calls.filter((call) => call.command === "load_candidate_snapshot").map((call) => call.request),
+    ).toEqual([
+      { videoSourceId: "youtube:abcdefghijk", trackId: 3 },
+      { videoSourceId: "youtube:abcdefghijk", trackId: 0 },
+      { videoSourceId: "youtube:abcdefghijk", trackId: 5 },
+    ]);
+  });
+
+  it("can be used while the snapshots load", async () => {
+    engine.holdSnapshots = true;
+    await toReady();
+    expect(cards().every((card) => card.dataset.picture === "loading")).toBe(true);
+    cards()[1]!.click();
+    await settle();
+    expect(engine.calls.at(-1)).toEqual({ command: "select_reference_dancer", request: { trackId: 0 } });
+    expect(cards()[1]!.classList.contains("selected")).toBe(true);
+  });
+
+  it("stops loading snapshots when the ready screen is left, and forgets them with the video", async () => {
+    engine.holdSnapshots = true;
+    await toReady();
+    expect(engine.heldSnapshotCount).toBe(1);
+    click("button.secondary", it_.newVideo);
+    await settle();
+    engine.finishSnapshot();
+    await settle();
+    expect(engine.calls.filter((call) => call.command === "load_candidate_snapshot")).toHaveLength(1);
+    expect(flow.snapshots.state.snapshots.size).toBe(0);
+  });
+
+  it("keeps the snapshots of the video for the next round", async () => {
+    engine.snapshots.set(3, sampleCandidateSnapshot());
+    await toReady();
+    await settle();
+    click("button.primary", it_.start);
+    await settle();
+    expect(root.dataset.screen).toBe("round");
+    engine.emitRoundEvent(roundEventSamples.finished[0]!);
+    click("button.secondary", it_.changePlayers);
+    await settle();
+    expect(root.dataset.screen).toBe("ready");
+    expect(cards()[0]!.dataset.picture).toBe("snapshot");
+    expect(engine.calls.filter((call) => call.command === "load_candidate_snapshot")).toHaveLength(3);
   });
 
   it("animates the thumbnails while the ready screen is on show, then stops", async () => {

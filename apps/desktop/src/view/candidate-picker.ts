@@ -1,8 +1,11 @@
 /**
- * The choice of the reference dancer on the ready screen: one animated skeleton thumbnail per
- * candidate, drawn from keypoints only, never from the video's pictures.
+ * The choice of the reference dancer on the ready screen: one card per candidate, with their
+ * candidate snapshot (a small picture cut from the prepared video, framed when others are close
+ * by) once it is loaded, and an animated skeleton drawn from keypoints until then, or when there
+ * is none.
  */
 
+import type { ShownSnapshot } from "../flow/candidate-snapshots";
 import type { Candidate, PreparedChoreography } from "../ipc/contract";
 import { formatClock } from "../i18n/format";
 import type { Strings } from "../i18n/strings";
@@ -34,11 +37,46 @@ export const browserRepeat: Repeat = (ms, tick) => {
 /** The colour of the thumbnails' skeletons. */
 export const THUMBNAIL_COLOR = "#2fd8ff";
 
-/** One candidate: its thumbnail, its name and how long it is on screen. */
+/** A share in [0, 1] as a CSS percentage. */
+function percent(share: number): string {
+  return `${Math.min(Math.max(share, 0), 1) * 100}%`;
+}
+
+/**
+ * The picture of a candidate snapshot, with a frame around the candidate when it has a highlight:
+ * the rest of the picture is dimmed.
+ */
+export function snapshotPicture(snapshot: ShownSnapshot, onError: () => void): HTMLElement {
+  const frame = el("div", "candidate-snapshot");
+  const image = el("img", "candidate-snapshot-image");
+  image.alt = "";
+  image.decoding = "async";
+  image.draggable = false;
+  image.addEventListener("error", onError);
+  image.src = snapshot.dataUrl;
+  frame.append(image);
+  if (snapshot.highlight !== null) {
+    const { left, top, width, height } = snapshot.highlight;
+    const mark = el("div", "candidate-highlight");
+    mark.style.left = percent(left);
+    mark.style.top = percent(top);
+    mark.style.width = percent(width);
+    mark.style.height = percent(height);
+    frame.append(mark);
+  }
+  return frame;
+}
+
+/** One candidate: their picture, their name and how long they are on screen. */
 class CandidateCard {
   readonly root: HTMLButtonElement;
   private readonly canvas = el("canvas", "candidate-skeleton");
   private readonly bounds: Bounds | null;
+  /** The candidate snapshot on show, instead of the skeleton, or `undefined`. */
+  private snapshot: ShownSnapshot | null | undefined;
+  private picture: HTMLElement | undefined;
+  /** A snapshot whose picture could not be shown: the skeleton shows instead. */
+  private broken: ShownSnapshot | undefined;
 
   constructor(
     strings: Strings,
@@ -70,8 +108,38 @@ class CandidateCard {
     this.root.disabled = selecting !== null;
   }
 
-  /** Draws the pose of animation step `step`. */
+  /**
+   * Shows `snapshot` instead of the skeleton; the skeleton while it is `undefined` (loading) or
+   * `null` (none), or when the picture cannot be shown.
+   */
+  showSnapshot(snapshot: ShownSnapshot | null | undefined): void {
+    const showing = snapshot !== undefined && snapshot === this.broken ? null : snapshot;
+    if (showing === this.snapshot && this.root.dataset.picture !== undefined) {
+      return;
+    }
+    this.snapshot = showing;
+    this.root.dataset.picture =
+      showing === undefined ? "loading" : showing === null ? "skeleton" : "snapshot";
+    const shown = this.picture ?? this.canvas;
+    if (showing === undefined || showing === null) {
+      this.picture = undefined;
+      if (shown !== this.canvas) {
+        shown.replaceWith(this.canvas);
+      }
+      return;
+    }
+    this.picture = snapshotPicture(showing, () => {
+      this.broken = showing;
+      this.showSnapshot(null);
+    });
+    shown.replaceWith(this.picture);
+  }
+
+  /** Draws the pose of animation step `step`, unless the snapshot shows instead. */
   draw(step: number): void {
+    if (this.picture !== undefined) {
+      return;
+    }
     const context = this.canvas.getContext("2d") as SkeletonCanvas | null;
     if (!context) {
       return;
@@ -119,6 +187,7 @@ export class CandidatePicker {
   private shownCandidates: readonly Candidate[] | undefined;
   private referenceDancer: number | null = null;
   private showEveryone = false;
+  private snapshots: ReadonlyMap<number, ShownSnapshot | null> = new Map();
   private step = 0;
   private attached = false;
 
@@ -162,6 +231,7 @@ export class CandidatePicker {
     this.referenceDancer = prepared.referenceDancer;
     for (const card of this.cards) {
       card.update(prepared.referenceDancer, selecting);
+      card.showSnapshot(this.snapshots.get(card.candidate.trackId));
     }
     this.layout();
     if (rebuilt) {
@@ -186,6 +256,17 @@ export class CandidatePicker {
       ? this.strings.showFewerCandidates
       : this.strings.showEveryoneCandidates(brief.length);
     this.toggle.setAttribute("aria-expanded", String(this.showEveryone));
+  }
+
+  /**
+   * Shows the candidate snapshots loaded so far, by `trackId`: `null` for a candidate without one,
+   * missing while loading. The cards show skeletons meanwhile.
+   */
+  showSnapshots(snapshots: ReadonlyMap<number, ShownSnapshot | null>): void {
+    this.snapshots = snapshots;
+    for (const card of this.cards) {
+      card.showSnapshot(snapshots.get(card.candidate.trackId));
+    }
   }
 
   /** Moves the thumbnails on by one pose; `false` once the picker left the page for good. */

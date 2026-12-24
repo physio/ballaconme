@@ -6,8 +6,9 @@
 //! - times are seconds, as JSON numbers, in fields whose names end in `Secs`;
 //! - optional request fields may be left out; response and event fields are always present,
 //!   with `null` when there is no value;
-//! - only poses, judgements and scores cross the boundary, never a camera image; the one
-//!   picture that does is the video thumbnail the video site published.
+//! - only poses, judgements and scores cross the boundary, never a camera image; the only
+//!   pictures that do are the video thumbnail the video site published and the candidate
+//!   snapshots cut from the prepared reference video, held in memory only.
 //!
 //! The Rust tests write a sample of every command, event and error to
 //! `apps/desktop/src/ipc/contract.fixtures.ts`, which the TypeScript type check verifies
@@ -29,14 +30,16 @@ pub use events::{
     ScorecardDto,
 };
 pub use requests::{
-    BibColourDto, DanceTrimRequest, DeleteChoreographyRequest, LoadVideoThumbnailRequest,
-    MirroringDto, PlaybackReport, PrepareChoreographyRequest, RoundSettingsRequest,
-    SelectReferenceDancerRequest, SelectReferenceMirroringRequest, StartRoundRequest,
+    BibColourDto, DanceTrimRequest, DeleteChoreographyRequest, LoadCandidateSnapshotRequest,
+    LoadVideoThumbnailRequest, MirroringDto, PlaybackReport, PrepareChoreographyRequest,
+    RoundSettingsRequest, SelectReferenceDancerRequest, SelectReferenceMirroringRequest,
+    StartRoundRequest,
 };
 pub use responses::{
-    CameraFormatDto, CameraInfo, CandidateDto, CandidatePoseDto, ChoreographyLibraryDto,
-    DanceSegmentDto, LibraryEntryDto, MoveDto, PreparedChoreography, ReferenceDancerSelected,
-    ReferenceMirroringSelected, RoundStarted, VideoThumbnailDto,
+    CameraFormatDto, CameraInfo, CandidateDto, CandidatePoseDto, CandidateSnapshotDto,
+    ChoreographyLibraryDto, DanceSegmentDto, LibraryEntryDto, MoveDto, PreparedChoreography,
+    ReferenceDancerSelected, ReferenceMirroringSelected, RoundStarted, SnapshotHighlightDto,
+    VideoThumbnailDto,
 };
 #[cfg(test)]
 pub use sink::RecordingSink;

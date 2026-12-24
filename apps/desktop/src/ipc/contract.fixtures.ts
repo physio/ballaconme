@@ -195,6 +195,35 @@ export const commandSamples = {
       }
     ]
   },
+  "load_candidate_snapshot": {
+    "args": [
+      {
+        "request": {
+          "trackId": 4,
+          "videoSourceId": "youtube:abcdefghijk"
+        }
+      }
+    ],
+    "results": [
+      {
+        "dataUrl": "data:image/jpeg;base64,/9j/wAALCAABAAEBAREA/9k=",
+        "highlight": {
+          "height": 0.75,
+          "left": 0.25,
+          "top": 0.125,
+          "width": 0.5
+        }
+      },
+      {
+        "dataUrl": "data:image/jpeg;base64,/9j/wAALCAABAAEBAREA/9k=",
+        "highlight": null
+      },
+      {
+        "dataUrl": null,
+        "highlight": null
+      }
+    ]
+  },
   "load_video_thumbnail": {
     "args": [
       {

@@ -9,10 +9,12 @@
 import { commandSamples } from "./contract.fixtures";
 import type {
   CameraInfo,
+  CandidateSnapshot,
   ChoreographyLibrary,
   CommandName,
   DeleteChoreographyRequest,
   ErrorCode,
+  LoadCandidateSnapshotRequest,
   LoadVideoThumbnailRequest,
   PlaybackReport,
   PreparationProgress,
@@ -39,6 +41,7 @@ export type EngineCall =
   | { command: "discard_choreography" }
   | { command: "list_choreographies" }
   | { command: "load_video_thumbnail"; request: LoadVideoThumbnailRequest }
+  | { command: "load_candidate_snapshot"; request: LoadCandidateSnapshotRequest }
   | { command: "delete_choreography"; request: DeleteChoreographyRequest }
   | { command: "list_cameras" }
   | { command: "start_round"; request: StartRoundRequest }
@@ -78,6 +81,11 @@ export function sampleThumbnailDataUrl(): string {
   return sample(commandSamples.load_video_thumbnail.results[0]?.dataUrl ?? undefined);
 }
 
+/** A sample candidate snapshot with a picture and a highlight, from the contract fixtures. */
+export function sampleCandidateSnapshot(): CandidateSnapshot {
+  return sample(commandSamples.load_candidate_snapshot.results[0]);
+}
+
 /** A sample started round, from the contract fixtures. */
 export function sampleRoundStarted(): RoundStarted {
   return sample(commandSamples.start_round.results[0]);
@@ -98,6 +106,14 @@ export class FakeEngine implements Engine {
    * removes the thumbnail of the entry it deletes.
    */
   thumbnails = new Map<string, string>([["youtube:abcdefghijk", sampleThumbnailDataUrl()]]);
+  /**
+   * The candidate snapshots `loadCandidateSnapshot` answers, by `trackId`; any other candidate
+   * has none. They resolve at once unless `holdSnapshots` is set.
+   */
+  snapshots = new Map<number, CandidateSnapshot>();
+  /** Whether candidate snapshots wait for `finishSnapshot`. */
+  holdSnapshots = false;
+  private readonly heldSnapshots: (() => void)[] = [];
   /** What `listCameras` answers. */
   cameras: CameraInfo[] = sample(commandSamples.list_cameras.results[0]);
   /**
@@ -265,6 +281,31 @@ export class FakeEngine implements Engine {
     return this.settle("load_video_thumbnail").then(() => ({
       dataUrl: this.thumbnails.get(request.videoSourceId) ?? null,
     }));
+  }
+
+  loadCandidateSnapshot(request: LoadCandidateSnapshotRequest): Promise<CandidateSnapshot> {
+    this.calls.push({ command: "load_candidate_snapshot", request });
+    const failure = this.takeFailure("load_candidate_snapshot");
+    if (failure) {
+      return Promise.reject(failure);
+    }
+    const answer = structuredClone(
+      this.snapshots.get(request.trackId) ?? { dataUrl: null, highlight: null },
+    );
+    if (!this.holdSnapshots) {
+      return Promise.resolve(answer);
+    }
+    return new Promise((resolve) => this.heldSnapshots.push(() => resolve(answer)));
+  }
+
+  /** How many candidate snapshots wait for `finishSnapshot`. */
+  get heldSnapshotCount(): number {
+    return this.heldSnapshots.length;
+  }
+
+  /** Answers the oldest candidate snapshot held back by `holdSnapshots`. */
+  finishSnapshot(): void {
+    this.heldSnapshots.shift()?.();
   }
 
   deleteChoreography(request: DeleteChoreographyRequest): Promise<void> {
