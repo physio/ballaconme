@@ -16,6 +16,7 @@ use crate::{CandidateRanking, Cast, DuplicatePoses, PersonTrack, Timestamp, Trac
 ///   default), since a person moves on while unseen.
 /// - The **stitching size ratio**: their body sizes, larger over smaller, at most this far apart
 ///   (2 by default): poses of one person change size with their arms and legs, but not twofold.
+/// - The **ghost limit**: how long a ghost part of a track may last at most (1 s by default).
 ///
 /// The defaults suit one camera that does not cut: camera cuts (#22) will need their own
 /// limits, wider in place and size but at one instant.
@@ -25,6 +26,7 @@ pub struct StitchingLimits {
     max_shift: f32,
     shift_growth: f32,
     max_size_ratio: f32,
+    max_ghost: Duration,
 }
 
 /// Why stitching limits are not valid.
@@ -62,9 +64,12 @@ impl StitchingLimits {
     pub const DEFAULT_SHIFT_GROWTH: f32 = 0.5;
     /// The stitching size ratio used by default.
     pub const DEFAULT_MAX_SIZE_RATIO: f32 = 2.0;
+    /// The ghost limit used by default.
+    pub const DEFAULT_MAX_GHOST: Duration = Duration::from_secs(1);
 
     /// Limits of `max_gap` in time, `max_shift` body sizes plus `shift_growth` body sizes per
-    /// second of the gap in place, and `max_size_ratio` in body size.
+    /// second of the gap in place, and `max_size_ratio` in body size, with the default ghost
+    /// limit.
     ///
     /// # Errors
     ///
@@ -90,7 +95,21 @@ impl StitchingLimits {
             max_shift,
             shift_growth,
             max_size_ratio,
+            max_ghost: Self::DEFAULT_MAX_GHOST,
         })
+    }
+
+    /// The same limits with a ghost limit of `max_ghost`; zero trims no ghost part.
+    #[must_use]
+    pub const fn with_max_ghost(mut self, max_ghost: Duration) -> Self {
+        self.max_ghost = max_ghost;
+        self
+    }
+
+    /// The longest a ghost part of a track may last.
+    #[must_use]
+    pub const fn max_ghost(self) -> Duration {
+        self.max_ghost
     }
 
     /// The longest time between the two poses of a hand-over.
@@ -131,6 +150,7 @@ impl Default for StitchingLimits {
             max_shift: Self::DEFAULT_MAX_SHIFT,
             shift_growth: Self::DEFAULT_SHIFT_GROWTH,
             max_size_ratio: Self::DEFAULT_MAX_SIZE_RATIO,
+            max_ghost: Self::DEFAULT_MAX_GHOST,
         }
     }
 }
@@ -187,6 +207,16 @@ impl StitchedTracks {
 /// no two can be joined; stitching its own result changes nothing. The joined track keeps the
 /// smaller track id, that of the part seen first; in a frame where both parts have a pose, it
 /// keeps the better pose.
+///
+/// A track may end or start with a **ghost part**: a track that lost its person, when two
+/// people come close, may jump to a weak copy of the other one and follow it for a moment before
+/// it ends, while its own person goes on in a new track. A ghost part lies across a **track
+/// jump**, two consecutive poses of a track farther apart than a hand-over may be: it is the
+/// part after the last jump (a ghost tail) or before the first one (a ghost head), it spans at
+/// most the ghost limit, and each of its poses has fewer reliable keypoints than the pose across
+/// the jump. Before joining, the ghost parts that keep two tracks from being joined are split off
+/// as tracks of their own, with new track ids after all others, unless that would keep their
+/// track from a join it could make with them.
 #[derive(Debug, Clone, Copy, PartialEq)]
 pub struct TrackStitching {
     threshold: Confidence,
@@ -220,7 +250,11 @@ impl TrackStitching {
     /// Joins those of `tracks` that are the same person. Track ids are expected distinct.
     #[must_use]
     pub fn stitch(&self, tracks: Vec<PersonTrack>) -> StitchedTracks {
-        let mut slots: Vec<Option<PersonTrack>> = tracks.into_iter().map(Some).collect();
+        let mut slots: Vec<Option<PersonTrack>> = self
+            .without_blocking_ghosts(tracks)
+            .into_iter()
+            .map(Some)
+            .collect();
         slots.sort_by_key(|slot| slot.as_ref().map(PersonTrack::id));
         let mut pairs: Vec<(f32, usize, usize)> = Vec::new();
         for first in 0..slots.len() {
@@ -299,6 +333,131 @@ impl TrackStitching {
                 .with_video_title(cast.video_title().cloned())
                 .with_extraction_time(cast.extraction_time()),
         )
+    }
+
+    /// `tracks`, in track id order, with the ghost parts that keep two of them from being joined
+    /// split off as tracks of their own, after them, with new track ids after all others. A
+    /// ghost part is kept when its track could be joined with another track with it but not
+    /// without it.
+    fn without_blocking_ghosts(&self, mut tracks: Vec<PersonTrack>) -> Vec<PersonTrack> {
+        tracks.sort_by_key(PersonTrack::id);
+        let ghostless: Vec<Option<Ghostless>> =
+            tracks.iter().map(|track| self.ghostless(track)).collect();
+        let core = |index: usize, trim: bool| -> Option<&PersonTrack> {
+            if trim {
+                ghostless[index].as_ref().map(|ghostless| &ghostless.core)
+            } else {
+                Some(&tracks[index])
+            }
+        };
+        let mut trim = vec![false; tracks.len()];
+        let mut keep = vec![false; tracks.len()];
+        for first in 0..tracks.len() {
+            for second in first + 1..tracks.len() {
+                if ghostless[first].is_none() && ghostless[second].is_none() {
+                    continue;
+                }
+                if self.join_cost(&tracks[first], &tracks[second]).is_some() {
+                    // A join their ghost parts take part in: keep those that it needs.
+                    for (index, other) in [(first, second), (second, first)] {
+                        if let Some(trimmed) = core(index, true)
+                            && self.join_cost(trimmed, &tracks[other]).is_none()
+                        {
+                            keep[index] = true;
+                        }
+                    }
+                    continue;
+                }
+                for (trim_first, trim_second) in [(true, false), (false, true), (true, true)] {
+                    if let (Some(a), Some(b)) = (core(first, trim_first), core(second, trim_second))
+                        && self.join_cost(a, b).is_some()
+                    {
+                        trim[first] |= trim_first;
+                        trim[second] |= trim_second;
+                        break;
+                    }
+                }
+            }
+        }
+        let mut next_id = tracks
+            .iter()
+            .map(|track| track.id().value().saturating_add(1))
+            .max()
+            .unwrap_or(0);
+        let mut kept = Vec::with_capacity(tracks.len());
+        let mut ghosts = Vec::new();
+        for (((track, ghostless), trim), keep) in
+            tracks.into_iter().zip(ghostless).zip(trim).zip(keep)
+        {
+            match ghostless {
+                Some(ghostless) if trim && !keep => {
+                    kept.push(ghostless.core);
+                    for part in ghostless.parts {
+                        let ghost = PersonTrack::new(TrackId::new(next_id), part)
+                            .unwrap_or_else(|_| unreachable!("a ghost part has increasing poses"));
+                        next_id = next_id.saturating_add(1);
+                        ghosts.push(ghost);
+                    }
+                }
+                _ => kept.push(track),
+            }
+        }
+        kept.extend(ghosts);
+        kept
+    }
+
+    /// `track` split into its core and its ghost parts, or `None` when it has no ghost part.
+    fn ghostless(&self, track: &PersonTrack) -> Option<Ghostless> {
+        let poses = track.poses();
+        let jumps: Vec<usize> = (1..poses.len())
+            .filter(|&index| self.is_jump(&poses[index - 1], &poses[index]))
+            .collect();
+        let mut end = poses.len();
+        if let Some(&jump) = jumps.last()
+            && self.is_ghost(&poses[jump..], &poses[jump - 1].1)
+        {
+            end = jump;
+        }
+        let mut start = 0;
+        if let Some(&jump) = jumps.first()
+            && jump < end
+            && self.is_ghost(&poses[..jump], &poses[jump].1)
+        {
+            start = jump;
+        }
+        if start == 0 && end == poses.len() {
+            return None;
+        }
+        let parts = [&poses[..start], &poses[end..]]
+            .into_iter()
+            .filter(|part| !part.is_empty())
+            .map(<[_]>::to_vec)
+            .collect();
+        let core = PersonTrack::new(track.id(), poses[start..end].to_vec())
+            .unwrap_or_else(|_| unreachable!("the core of a track has increasing poses"));
+        Some(Ghostless { core, parts })
+    }
+
+    /// Whether the step from `from` to `to`, two consecutive poses of a track, is a track jump:
+    /// farther than a hand-over may be. A step from or to a pose without a body size is not.
+    fn is_jump(&self, from: &(Timestamp, Pose), to: &(Timestamp, Pose)) -> bool {
+        Located::of(&from.1, self.threshold).is_some()
+            && Located::of(&to.1, self.threshold).is_some()
+            && self.hand_over_cost(from.0, &from.1, to.0, &to.1).is_none()
+    }
+
+    /// Whether `part`, the poses of a track on one side of a track jump, is a ghost part, given
+    /// `across`, the pose on the other side of the jump.
+    fn is_ghost(&self, part: &[(Timestamp, Pose)], across: &Pose) -> bool {
+        let quality = DuplicatePoses::new(self.threshold);
+        let (Some(first), Some(last)) = (part.first(), part.last()) else {
+            return false;
+        };
+        let reliable = quality.reliable_quality(across).0;
+        last.0.offset().saturating_sub(first.0.offset()) <= self.limits.max_ghost
+            && part
+                .iter()
+                .all(|(_, pose)| quality.reliable_quality(pose).0 < reliable)
     }
 
     /// How far apart `a` and `b` are at their farthest hand-over, in shares of the allowed
@@ -393,6 +552,13 @@ impl TrackStitching {
     }
 }
 
+/// A track split into its core and its ghost parts.
+#[derive(Debug, Clone, PartialEq)]
+struct Ghostless {
+    core: PersonTrack,
+    parts: Vec<Vec<(Timestamp, Pose)>>,
+}
+
 /// One of two tracks taken together.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 enum Side {
@@ -450,7 +616,7 @@ impl<'t> Iterator for Merged<'t> {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::test_support::{pose_at, rate, threshold, video_of_secs};
+    use crate::test_support::{pose_at, rate, threshold, video_of_secs, weak_copy};
     use crate::{ExtractionTime, ReferenceMirroring, VideoTitle};
     use body::{BodyBox, Keypoint};
 
@@ -708,6 +874,171 @@ mod tests {
         assert_eq!(ids(&stitching().stitch(vec![seen, unseen])), [0, 1]);
     }
 
+    /// The dancer on the right of two close together, as person tracking split her: track 1
+    /// follows her at 1.1 until sample 30, then jumps to a weak copy of the dancer on the left
+    /// (track 0, at 0.5 all along) for samples 32 to 37, while track 2 follows her from sample
+    /// 31 on.
+    fn split_by_a_ghost_tail() -> Vec<PersonTrack> {
+        vec![
+            track(0, 0..60, standing(0.5)),
+            track(1, (0..=30).chain(32..=37), |index| {
+                if index <= 30 {
+                    pose_at(1.1, 0.8)
+                } else {
+                    weak_copy(0.5)
+                }
+            }),
+            track(2, 31..60, standing(1.1)),
+        ]
+    }
+
+    #[test]
+    fn joins_a_dancer_whose_track_ended_in_a_ghost_tail() {
+        let stitched = stitching().stitch(split_by_a_ghost_tail());
+        assert_eq!(ids(&stitched), [0, 1], "{stitched:?}");
+        assert_eq!(counts(&stitched), [60, 60]);
+        let right = &stitched.tracks()[1];
+        assert!(
+            right
+                .poses()
+                .iter()
+                .all(|(_, pose)| *pose == pose_at(1.1, 0.8)),
+            "the ghost tail is not part of her"
+        );
+        assert_eq!(stitched.stitched_id(TrackId::new(2)), TrackId::new(1));
+        assert_eq!(
+            stitched.tracks()[0].pose_at(at(33)),
+            Some(&pose_at(0.5, 0.8)),
+            "the weak copy joined the dancer on the left, who keeps her better poses"
+        );
+    }
+
+    #[test]
+    fn a_ghost_tail_left_alone_becomes_a_track_of_its_own() {
+        // The copy is someone else's than the dancer on the left: too far to be a duplicate.
+        let mut tracks = split_by_a_ghost_tail();
+        tracks[0] = track(0, 0..60, standing(0.2));
+        let stitched = stitching().stitch(tracks);
+        assert_eq!(ids(&stitched), [0, 1, 3], "a new track id after all others");
+        assert_eq!(counts(&stitched), [60, 60, 6]);
+        assert_eq!(stitched.tracks()[2].first_seen(), at(32));
+    }
+
+    #[test]
+    fn joins_a_dancer_whose_track_started_with_a_ghost_head() {
+        // Mirrored in time: track 2 starts on a weak copy of the dancer on the left, then
+        // jumps to the one on the right, whom track 1 followed until then.
+        let tracks = vec![
+            track(0, 0..60, standing(0.5)),
+            track(1, 0..30, standing(1.1)),
+            track(2, (24..=28).chain(30..60), |index| {
+                if index <= 28 {
+                    weak_copy(0.5)
+                } else {
+                    pose_at(1.1, 0.8)
+                }
+            }),
+        ];
+        let stitched = stitching().stitch(tracks);
+        assert_eq!(ids(&stitched), [0, 1], "{stitched:?}");
+        assert_eq!(counts(&stitched), [60, 60]);
+    }
+
+    #[test]
+    fn never_trims_a_tail_as_complete_as_the_track() {
+        // The jump goes to someone as well found as the dancer was: not a ghost.
+        let mut tracks = split_by_a_ghost_tail();
+        tracks[1] = track(1, (0..=30).chain(32..=37), |index| {
+            pose_at(if index <= 30 { 1.1 } else { 0.62 }, 0.8)
+        });
+        assert_eq!(ids(&stitching().stitch(tracks)), [0, 1, 2]);
+    }
+
+    #[test]
+    fn never_trims_a_tail_longer_than_the_ghost_limit() {
+        let mut tracks = split_by_a_ghost_tail();
+        tracks[1] = track(1, (0..=30).chain(32..=45), |index| {
+            if index <= 30 {
+                pose_at(1.1, 0.8)
+            } else {
+                weak_copy(0.5)
+            }
+        });
+        assert_eq!(ids(&stitching().stitch(tracks.clone())), [0, 1, 2]);
+        let longer = StitchingLimits::default().with_max_ghost(Duration::from_secs(2));
+        assert_eq!(ids(&stitching().with_limits(longer).stitch(tracks)), [0, 1]);
+    }
+
+    #[test]
+    fn a_zero_ghost_limit_trims_only_single_poses() {
+        let none = StitchingLimits::default().with_max_ghost(Duration::ZERO);
+        assert_eq!(none.max_ghost(), Duration::ZERO);
+        let strict = stitching().with_limits(none);
+        assert_eq!(ids(&strict.stitch(split_by_a_ghost_tail())), [0, 1, 2]);
+        let mut tracks = split_by_a_ghost_tail();
+        tracks[1] = track(1, (0..=30).chain([32]), |index| {
+            if index <= 30 {
+                pose_at(1.1, 0.8)
+            } else {
+                weak_copy(0.5)
+            }
+        });
+        assert_eq!(ids(&strict.stitch(tracks)), [0, 1]);
+    }
+
+    #[test]
+    fn never_joins_two_dancers_on_screen_at_once_even_without_a_ghost_tail() {
+        // Track 2 is a third dancer at 1.6, seen while track 1 still follows the one at 1.1.
+        let mut tracks = split_by_a_ghost_tail();
+        tracks[2] = track(2, 20..60, standing(1.6));
+        assert_eq!(ids(&stitching().stitch(tracks)), [0, 1, 2]);
+    }
+
+    #[test]
+    fn keeps_a_ghost_tail_that_joins_its_track_to_another() {
+        // Track 1's "ghost tail" is someone found weakly, who goes on as track 2: trimming it
+        // would join track 1 to track 3 instead, and keep it from track 2.
+        let tracks = vec![
+            track(1, (0..=30).chain(32..=37), |index| {
+                if index <= 30 {
+                    pose_at(1.1, 0.8)
+                } else {
+                    weak_copy(0.5)
+                }
+            }),
+            track(2, 38..60, |_| weak_copy(0.5)),
+            track(3, 32..60, standing(1.1)),
+        ];
+        let stitched = stitching().stitch(tracks);
+        assert_eq!(ids(&stitched), [1, 3], "{stitched:?}");
+        assert_eq!(counts(&stitched), [59, 28]);
+    }
+
+    #[test]
+    fn stitching_a_result_with_a_ghost_tail_split_off_changes_nothing() {
+        let once = stitching().stitch(split_by_a_ghost_tail()).into_tracks();
+        let twice = stitching().stitch(once.clone());
+        assert!(!twice.joined_any());
+        assert_eq!(twice.into_tracks(), once);
+    }
+
+    #[test]
+    fn stitches_a_cast_split_by_a_ghost_tail_and_keeps_the_teachers_choice() {
+        let cast = Cast::with_reference_dancer(
+            video_of_secs(10),
+            rate(10.0),
+            (0..60).map(at).collect(),
+            split_by_a_ghost_tail(),
+            TrackId::new(2),
+        )
+        .unwrap();
+        let stitched = stitching().stitch_cast(&cast).unwrap();
+        assert_eq!(stitched.candidates().len(), 2);
+        assert_eq!(stitched.reference_dancer(), TrackId::new(1));
+        assert_eq!(stitched.choreography().pose_count(), 60);
+        assert_eq!(stitching().stitch_cast(&stitched), None, "already stitched");
+    }
+
     #[test]
     fn validates_the_stitching_limits() {
         let limits = StitchingLimits::default();
@@ -715,6 +1046,13 @@ mod tests {
         assert_eq!(limits.max_shift(), 0.3);
         assert_eq!(limits.shift_growth(), 0.5);
         assert_eq!(limits.max_size_ratio(), 2.0);
+        assert_eq!(limits.max_ghost(), Duration::from_secs(1));
+        assert_eq!(
+            StitchingLimits::new(Duration::ZERO, 0.0, 0.0, 1.0)
+                .unwrap()
+                .max_ghost(),
+            Duration::from_secs(1)
+        );
         assert_eq!(limits.allowed_shift(Duration::ZERO), 0.3);
         assert!((limits.allowed_shift(Duration::from_secs(2)) - 1.3).abs() < 1e-6);
         assert_eq!(

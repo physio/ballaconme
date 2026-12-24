@@ -9,6 +9,7 @@ for the pose estimation pipeline, [ADR 0003](adr/0003-desktop-shell-and-ipc.md) 
 [ADR 0008](adr/0008-choreography-library.md) for the choreography library,
 [ADR 0011](adr/0011-library-pictures.md) for the pictures of the library entries,
 [ADR 0012](adr/0012-brief-candidates.md) for hiding the candidates seen only briefly,
+[ADR 0014](adr/0014-identity-when-dancers-come-close.md) for keeping each dancer's track when dancers come close,
 [ipc.md](ipc.md) for the IPC contract and [domain.md](domain.md) for the domain model.
 
 ## Overview
@@ -205,12 +206,16 @@ picture and sound.
   choreography is derived from the cast: the reference dancer's pose at each sampled frame, a gap elsewhere.
   See [ADR 0004](adr/0004-track-everyone-select-later.md).
 - **Person tracking** (`PersonTracker`, pure) first suppresses duplicate poses (`DuplicatePoses`: the same
-  person found twice in a frame, keeping the pose with more reliable keypoints), then links each person to their
+  person found twice in a frame, keeping the pose with more reliable keypoints; a weak duplicate, a weaker copy
+  inside the person's body box, counts too) and drops merged poses (`MergedPoses`: one unsure pose spread over
+  two people close together), then links each person to their
   pose in the next frame: greedy nearest-first matching on the mean distance between the keypoints both poses
   show, as they are or with left and right swapped (a dancer who spins), in body sizes, against where a
   constant-velocity prediction expects the person (the body-box centre when fewer than 3 keypoints are
   shared). A match must be closer than 0.5 body size plus 1.5 per second since the track was last seen, and
-  the two body sizes may differ by at most 3 times. A track survives 2 s without a match (track memory), so a
+  the two body sizes may differ by at most 3 times. A person at least twice as near to another track is claimed
+  by it (`ClaimRatio`) and never goes to this one, even as the only person left. A track survives 2 s without a
+  match (track memory), so a
   dancer hidden for a moment, or crossing another one, keeps their track id; after that, or after a camera cut,
   the person gets a new track.
 - **Track stitching** (`TrackStitching`, pure) then joins the tracks of one person that tracking split: two
@@ -218,7 +223,9 @@ picture and sound.
   lies within the stitching limits (`StitchingLimits`: at most 3 s apart, a pose distance of at most 0.3 body
   sizes plus 0.5 per second of the gap, body sizes at most 2 times apart). Pairs are joined nearest first until
   none is left; the joined track keeps the smaller track id. Two people seen at the same time anywhere else are
-  never joined. See [ADR 0009](adr/0009-track-stitching.md).
+  never joined. A short, weak end of a track across a track jump (a ghost part, at most 1 s) that keeps it from
+  being joined is split off first as a track of its own. See [ADR 0009](adr/0009-track-stitching.md) and
+  [ADR 0014](adr/0014-identity-when-dancers-come-close.md).
 - **Candidate ranking** (`CandidateRanking`, pure) keeps the tracks on screen at least 2 s with a median body
   size of at least 0.08 (keeping the best one when none qualifies), scores each by screen time × median body
   size × activity, where activity grows with the pose variety (how much the keypoints move around the body
