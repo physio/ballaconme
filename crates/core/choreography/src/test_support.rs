@@ -60,3 +60,66 @@ pub fn pose_with_confidence(x: f32, height: f32, confidence: f32) -> Pose {
         )
     })
 }
+
+/// A merged pose of the two dancers standing at `left` and `right`, both 0.8 tall: most
+/// keypoints on the dancer at `left`, the right wrist and ankle on the far side of the one at
+/// `right`, every keypoint at `confidence`, and the eyes and ears not found.
+pub fn merged_pose(left: f32, right: f32, confidence: f32) -> Pose {
+    let on_left = pose_with_confidence(left, 0.8, confidence);
+    let on_right = pose_with_confidence(right, 0.8, confidence);
+    Pose::from_fn(|landmark| match landmark {
+        Landmark::RightWrist | Landmark::RightAnkle => on_right.keypoint(landmark.mirrored()),
+        Landmark::LeftEye | Landmark::RightEye | Landmark::LeftEar | Landmark::RightEar => {
+            Keypoint::new(on_left.keypoint(landmark).position(), Confidence::ZERO)
+        }
+        _ => on_left.keypoint(landmark),
+    })
+}
+
+/// `pose` with only the landmarks `keep` reliable.
+pub fn only(pose: &Pose, keep: &[Landmark]) -> Pose {
+    Pose::from_fn(|landmark| {
+        let keypoint = pose.keypoint(landmark);
+        if keep.contains(&landmark) {
+            keypoint
+        } else {
+            Keypoint::new(keypoint.position(), Confidence::ZERO)
+        }
+    })
+}
+
+/// The landmarks of a weak copy of a person: the upper body and the knees, without the wrists
+/// and ankles.
+pub const WEAK_COPY_LANDMARKS: [Landmark; 13] = [
+    Landmark::Nose,
+    Landmark::LeftEye,
+    Landmark::RightEye,
+    Landmark::LeftEar,
+    Landmark::RightEar,
+    Landmark::LeftShoulder,
+    Landmark::RightShoulder,
+    Landmark::LeftElbow,
+    Landmark::RightElbow,
+    Landmark::LeftHip,
+    Landmark::RightHip,
+    Landmark::LeftKnee,
+    Landmark::RightKnee,
+];
+
+/// `pose` moved down by `dy`.
+pub fn lowered(pose: &Pose, dy: f32) -> Pose {
+    Pose::from_fn(|landmark| {
+        let keypoint = pose.keypoint(landmark);
+        let position = keypoint.position();
+        Keypoint::new(
+            Position::new(position.x(), position.y() + dy).unwrap(),
+            keypoint.confidence(),
+        )
+    })
+}
+
+/// A weak copy of the dancer standing at `x`, 0.8 tall, as the pose estimator reports beside
+/// them: 13 landmarks, 0.1 lower, about 0.14 body sizes away and inside the dancer's body box.
+pub fn weak_copy(x: f32) -> Pose {
+    only(&lowered(&pose_at(x, 0.8), 0.1), &WEAK_COPY_LANDMARKS)
+}

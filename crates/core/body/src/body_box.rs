@@ -96,13 +96,37 @@ impl BodyBox {
             .unwrap_or(Position::ORIGIN)
     }
 
+    /// Whether `position` lies inside the box or on its edge.
+    #[must_use]
+    pub fn contains(self, position: Position) -> bool {
+        (self.left..=self.right).contains(&position.x())
+            && (self.top..=self.bottom).contains(&position.y())
+    }
+
+    /// The share of this box's area that lies inside `other`, in [0, 1]: 1 for a box inside
+    /// `other`, 0 for boxes apart, and 0 when this box has no area or is not finite.
+    #[must_use]
+    pub fn share_within(self, other: Self) -> f32 {
+        let share = self.intersection(other) / self.area();
+        if self.area() > 0.0 && share.is_finite() {
+            share.clamp(0.0, 1.0)
+        } else {
+            0.0
+        }
+    }
+
+    /// The area the two boxes have in common.
+    fn intersection(self, other: Self) -> f32 {
+        let width = self.right.min(other.right) - self.left.max(other.left);
+        let height = self.bottom.min(other.bottom) - self.top.max(other.top);
+        width.max(0.0) * height.max(0.0)
+    }
+
     /// The intersection over union of the two boxes, in [0, 1]: 1 for the same box, 0 for boxes
     /// apart, and 0 when the union has no area or is not finite.
     #[must_use]
     pub fn intersection_over_union(self, other: Self) -> f32 {
-        let width = self.right.min(other.right) - self.left.max(other.left);
-        let height = self.bottom.min(other.bottom) - self.top.max(other.top);
-        let intersection = width.max(0.0) * height.max(0.0);
+        let intersection = self.intersection(other);
         let union = self.area() + other.area() - intersection;
         let ratio = intersection / union;
         if union > 0.0 && ratio.is_finite() {
@@ -251,6 +275,43 @@ mod tests {
         let apart = box_of(&pose_spanning(5.0, 5.0, 6.0, 6.0));
         assert_eq!(left.intersection_over_union(touching), 0.0);
         assert_eq!(left.intersection_over_union(apart), 0.0);
+    }
+
+    #[test]
+    fn contains_the_positions_inside_and_on_the_edge_only() {
+        let body_box = box_of(&pose_spanning(0.1, 0.2, 0.5, 1.2));
+        let at = |x: f32, y: f32| Position::new(x, y).unwrap();
+        assert!(body_box.contains(at(0.3, 0.7)));
+        assert!(body_box.contains(at(0.1, 0.2)), "a corner");
+        assert!(body_box.contains(at(0.5, 1.2)), "the opposite corner");
+        assert!(!body_box.contains(at(0.51, 0.7)));
+        assert!(!body_box.contains(at(0.3, 0.19)));
+        let point = box_of(&pose_reliable_at(&[(0.4, 0.6)]));
+        assert!(point.contains(at(0.4, 0.6)));
+        assert!(!point.contains(at(0.4, 0.61)));
+    }
+
+    #[test]
+    fn measures_the_share_of_a_box_within_another() {
+        let large = box_of(&pose_spanning(0.0, 0.0, 2.0, 2.0));
+        let inner = box_of(&pose_spanning(0.5, 0.5, 1.0, 1.0));
+        let straddling = box_of(&pose_spanning(1.5, 0.0, 2.5, 1.0));
+        let apart = box_of(&pose_spanning(5.0, 5.0, 6.0, 6.0));
+        assert!((inner.share_within(large) - 1.0).abs() < 1e-6);
+        assert!((large.share_within(inner) - 0.0625).abs() < 1e-6);
+        assert!((straddling.share_within(large) - 0.5).abs() < 1e-6);
+        assert_eq!(apart.share_within(large), 0.0);
+        assert!((large.share_within(large) - 1.0).abs() < 1e-6);
+    }
+
+    #[test]
+    fn a_box_without_area_has_no_share_within_another() {
+        let large = box_of(&pose_spanning(0.0, 0.0, 2.0, 2.0));
+        let point = box_of(&pose_reliable_at(&[(0.5, 0.5)]));
+        let line = box_of(&pose_reliable_at(&[(0.5, 0.1), (0.5, 0.9)]));
+        assert_eq!(point.share_within(large), 0.0);
+        assert_eq!(line.share_within(large), 0.0);
+        assert_eq!(large.share_within(point), 0.0);
     }
 
     #[test]

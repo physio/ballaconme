@@ -26,6 +26,7 @@ mod extraction_time;
 mod frame_decoder;
 mod jpeg;
 mod library;
+mod merged_pose;
 mod pose_distance;
 mod reference_mirroring;
 mod signature_pose;
@@ -60,13 +61,14 @@ pub use dance_move::{Move, MoveLength, MoveLengthError};
 pub use dance_segment::{
     DanceSegment, DanceSegmentError, DanceSegments, DanceTrim, DanceTrimError,
 };
-pub use duplicate_pose::DuplicatePoses;
+pub use duplicate_pose::{DuplicatePoses, WeakDuplicateLimits, WeakDuplicateLimitsError};
 pub use extraction::{
     ChoreographyExtractor, DEFAULT_SAMPLING_FPS, ExtractionError, ExtractionProgress,
 };
 pub use extraction_time::ExtractionTime;
 pub use frame_decoder::{DecodedFrame, FrameDecoder, FrameDecoderError, VideoInfo};
 pub use library::{ChoreographyLibrary, LibraryEntry, choreography_library};
+pub use merged_pose::{MergedPoseLimits, MergedPoseLimitsError, MergedPoses};
 pub use reference_mirroring::ReferenceMirroring;
 pub use signature_pose::{SIGNATURE_MAX_REACH, SIGNATURE_MIN_RELIABLE_KEYPOINTS, signature_pose};
 pub use snapshot_plan::{
@@ -76,7 +78,7 @@ pub use snapshot_plan::{
 };
 pub use stitching::{StitchedTracks, StitchingLimits, StitchingLimitsError, TrackStitching};
 pub use timeline::{FrameRate, TimelineError, Timestamp};
-pub use tracking::PersonTracker;
+pub use tracking::{ClaimRatio, ClaimRatioError, PersonTracker};
 pub use video_source::{DownloadProgress, VideoSource, VideoSourceError};
 pub use video_source_id::{VideoSourceId, VideoSourceIdError};
 pub use video_thumbnail::{VideoThumbnail, VideoThumbnailError};

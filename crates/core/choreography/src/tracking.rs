@@ -1,12 +1,15 @@
 //! Person tracking: following each person found in the sampled frames of a reference video
 //! from one frame to the next.
 
+use core::fmt;
 use core::time::Duration;
 
 use body::{BodyBox, Confidence, Pose};
 
 use crate::pose_distance::{Located, has_body_size, pose_distance};
-use crate::{ChoreographyError, DuplicatePoses, PersonTrack, Timestamp, TrackId, VideoInfo};
+use crate::{
+    ChoreographyError, DuplicatePoses, MergedPoses, PersonTrack, Timestamp, TrackId, VideoInfo,
+};
 
 /// The body size ratio, larger over smaller, beyond which two poses are never the same person:
 /// nobody doubles or triples in size from one frame to the next, a background figure is not the
@@ -20,17 +23,84 @@ const MAX_PREDICTION: Duration = Duration::from_millis(500);
 /// How much the newest movement counts in a track's velocity; the rest is the earlier velocity.
 const VELOCITY_SMOOTHING: f32 = 0.5;
 
+/// How much nearer to another track a person must be for a track not to take them: the **claim
+/// ratio** (2 by default).
+///
+/// A person found within the match distance of a track is **claimed** by it when they lie at
+/// least the claim ratio times nearer to it than to another track. Only the claiming track may
+/// take them, even when it takes someone else in that frame: a pose that close to one person and
+/// that far from another is the first person found twice or in part, not the second one moving
+/// that far in a single step. Two people who cross are about as near to both tracks, and keep
+/// their own.
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub struct ClaimRatio(f32);
+
+/// Why a claim ratio is not valid.
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub struct ClaimRatioError(pub f32);
+
+impl fmt::Display for ClaimRatioError {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        write!(
+            f,
+            "a claim ratio must be a finite number of at least 1, not {}",
+            self.0
+        )
+    }
+}
+
+impl std::error::Error for ClaimRatioError {}
+
+impl ClaimRatio {
+    /// The claim ratio used by default.
+    pub const DEFAULT: Self = Self(2.0);
+
+    /// The claim ratio `ratio`.
+    ///
+    /// # Errors
+    ///
+    /// Returns [`ClaimRatioError`] when `ratio` is below 1 or not finite.
+    pub fn new(ratio: f32) -> Result<Self, ClaimRatioError> {
+        if ratio.is_finite() && ratio >= 1.0 {
+            Ok(Self(ratio))
+        } else {
+            Err(ClaimRatioError(ratio))
+        }
+    }
+
+    /// The ratio.
+    #[must_use]
+    pub const fn value(self) -> f32 {
+        self.0
+    }
+
+    /// Whether a person `distance` body sizes from a track may go to it, when the nearest track
+    /// to them lies `nearest` body sizes away.
+    #[must_use]
+    pub fn allows(self, distance: f32, nearest: f32) -> bool {
+        distance <= nearest * self.0
+    }
+}
+
+impl Default for ClaimRatio {
+    fn default() -> Self {
+        Self::DEFAULT
+    }
+}
+
 /// Follows each person found in the sampled frames of a reference video from one frame to the
 /// next, giving each a person track with a stable track id.
 ///
 /// Duplicate poses of a frame, the same person found twice, are suppressed first: only the
-/// better pose is tracked. A person found in a frame is then matched to the open track whose
+/// better pose is tracked. Merged poses, one pose spread over two people seen just before, are
+/// dropped: they are nobody. A person found in a frame is then matched to the open track whose
 /// last pose, moved on at the track's velocity, is nearest by pose distance: the mean distance
 /// of the keypoints reliable in both poses, as they are or with left and right swapped (a
 /// dancer who spins), in body sizes. A match must lie within the **match distance** (0.5 body
 /// sizes by default, plus 1.5 body sizes per second since the track was last seen) and the body
-/// sizes must not differ more than threefold. Matches are made nearest first, each track and
-/// person at most once. The velocity lets two people who cross keep their tracks. A person not
+/// sizes must not differ more than threefold, and no other track may claim the person (see
+/// [`ClaimRatio`]). Matches are made nearest first, each track and person at most once. The
+/// velocity lets two people who cross keep their tracks. A person not
 /// matched starts a new track. A track not seen for longer than the **track memory** (2 s by
 /// default) is closed: the person was lost, and is a new track when found again; track
 /// stitching may join the two tracks later.
@@ -42,6 +112,8 @@ pub struct PersonTracker {
     memory: Duration,
     match_distance: f32,
     match_distance_growth: f32,
+    claim_ratio: ClaimRatio,
+    merged_poses: MergedPoses,
     video: VideoInfo,
     timestamps: Vec<Timestamp>,
     open: Vec<OpenTrack>,
@@ -99,6 +171,8 @@ impl PersonTracker {
             memory: Self::DEFAULT_MEMORY,
             match_distance: Self::DEFAULT_MATCH_DISTANCE,
             match_distance_growth: Self::DEFAULT_MATCH_DISTANCE_GROWTH,
+            claim_ratio: ClaimRatio::DEFAULT,
+            merged_poses: MergedPoses::new(threshold),
             video,
             timestamps: Vec::new(),
             open: Vec::new(),
@@ -118,6 +192,26 @@ impl PersonTracker {
     #[must_use]
     pub const fn memory(&self) -> Duration {
         self.memory
+    }
+
+    /// The same tracker, with a claim ratio of `claim_ratio`.
+    #[must_use]
+    pub const fn with_claim_ratio(mut self, claim_ratio: ClaimRatio) -> Self {
+        self.claim_ratio = claim_ratio;
+        self
+    }
+
+    /// The claim ratio.
+    #[must_use]
+    pub const fn claim_ratio(&self) -> ClaimRatio {
+        self.claim_ratio
+    }
+
+    /// The same tracker, telling merged poses apart by `merged_poses`.
+    #[must_use]
+    pub const fn with_merged_poses(mut self, merged_poses: MergedPoses) -> Self {
+        self.merged_poses = merged_poses;
+        self
     }
 
     /// Whether no frame was tracked yet.
@@ -155,8 +249,9 @@ impl PersonTracker {
         self.timestamps.push(timestamp);
         self.close_lost_tracks(timestamp);
 
-        let detections: Vec<Detection> = DuplicatePoses::new(self.threshold)
-            .suppress(people)
+        let people = DuplicatePoses::new(self.threshold).suppress(people);
+        let detections: Vec<Detection> = self
+            .without_merged_poses(people, timestamp)
             .into_iter()
             .filter_map(|pose| {
                 let body_box = BodyBox::of(&pose, self.threshold)?;
@@ -172,6 +267,13 @@ impl PersonTracker {
                 }
             }
         }
+        let mut nearest = vec![f32::INFINITY; detections.len()];
+        for &(distance, _, detection_index) in &pairs {
+            nearest[detection_index] = nearest[detection_index].min(distance);
+        }
+        pairs.retain(|&(distance, _, detection_index)| {
+            self.claim_ratio.allows(distance, nearest[detection_index])
+        });
         pairs.sort_by(|a, b| a.0.total_cmp(&b.0));
 
         let mut matched_tracks = vec![false; self.open.len()];
@@ -208,6 +310,35 @@ impl PersonTracker {
             .extend(self.open.into_iter().map(OpenTrack::close));
         self.closed.sort_by_key(PersonTrack::id);
         (self.timestamps, self.closed)
+    }
+
+    /// `people`, found at `now`, without the merged poses of the other people found with them
+    /// and the people last seen within the merge window.
+    fn without_merged_poses(&self, people: Vec<Pose>, now: Timestamp) -> Vec<Pose> {
+        let window = self.merged_poses.limits().window();
+        let recent: Vec<&Pose> = self
+            .open
+            .iter()
+            .filter(|track| now.offset().saturating_sub(track.last_seen().offset()) <= window)
+            .map(OpenTrack::last_pose)
+            .collect();
+        let merged: Vec<bool> = (0..people.len())
+            .map(|index| {
+                let others: Vec<&Pose> = people
+                    .iter()
+                    .enumerate()
+                    .filter(|&(other, _)| other != index)
+                    .map(|(_, pose)| pose)
+                    .chain(recent.iter().copied())
+                    .collect();
+                self.merged_poses.is_merged(&people[index], &others)
+            })
+            .collect();
+        people
+            .into_iter()
+            .zip(merged)
+            .filter_map(|(pose, merged)| (!merged).then_some(pose))
+            .collect()
     }
 
     /// Closes the tracks not seen for longer than the track memory before `now`.
@@ -273,7 +404,10 @@ fn continue_track(track: &mut OpenTrack, now: Timestamp, detection: Detection) {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::test_support::{pose_at, pose_with_confidence, threshold, video_of_secs};
+    use crate::MergedPoseLimits;
+    use crate::test_support::{
+        merged_pose, pose_at, pose_with_confidence, threshold, video_of_secs, weak_copy,
+    };
     use body::Keypoint;
 
     fn at(millis: u64) -> Timestamp {
@@ -286,11 +420,46 @@ mod tests {
 
     /// Tracks `frames`, one every 100 ms, and returns the tracks.
     fn track_frames(frames: Vec<Vec<Pose>>) -> Vec<PersonTrack> {
-        let mut tracker = tracker();
+        track_frames_with(tracker(), frames)
+    }
+
+    /// Tracks `frames` with `tracker`, one every 100 ms, and returns the tracks.
+    fn track_frames_with(mut tracker: PersonTracker, frames: Vec<Vec<Pose>>) -> Vec<PersonTrack> {
         for (index, people) in (0_u64..).zip(frames) {
             tracker.track(at(index * 100), people).unwrap();
         }
         tracker.finish().1
+    }
+
+    /// The track that has a pose at `millis` whose body box is centred at `x` (in hundredths).
+    #[expect(clippy::cast_possible_truncation, reason = "small test values")]
+    fn track_at(tracks: &[PersonTrack], millis: u64, x: i32) -> TrackId {
+        tracks
+            .iter()
+            .find(|track| {
+                track.pose_at(at(millis)).is_some_and(|pose| {
+                    let centre = BodyBox::of(pose, threshold()).unwrap().centre().x();
+                    (centre * 100.0).round() as i32 == x
+                })
+            })
+            .map(PersonTrack::id)
+            .unwrap()
+    }
+
+    /// Two dancers, 0.8 tall, standing at 0.55 and 1.15 for 2 s, close together: in frame 10
+    /// the one on the right is not found, and a copy of the one on the left is found beside
+    /// her, 0.13 to her right and less sure, as the pose estimator sometimes reports.
+    fn dancers_close_together() -> Vec<Vec<Pose>> {
+        (0..20)
+            .map(|step| {
+                let (left, right) = (pose_at(0.55, 0.8), pose_at(1.15, 0.8));
+                if step == 10 {
+                    vec![left, pose_with_confidence(0.68, 0.8, 0.6)]
+                } else {
+                    vec![left, right]
+                }
+            })
+            .collect()
     }
 
     /// The horizontal centre of each pose of `track`, rounded to hundredths.
@@ -444,6 +613,181 @@ mod tests {
                 > Confidence::ZERO),
             "the full pose is kept"
         );
+    }
+
+    #[test]
+    fn a_track_never_jumps_to_a_copy_of_the_dancer_beside_it() {
+        let tracks = track_frames(dancers_close_together());
+        let left = track_at(&tracks, 0, 55);
+        let right = track_at(&tracks, 0, 115);
+        assert_eq!(
+            track_at(&tracks, 1100, 115),
+            right,
+            "the right dancer keeps her track"
+        );
+        let ghost = track_at(&tracks, 1000, 68);
+        assert_ne!(
+            ghost, right,
+            "the copy is claimed by the left dancer's track"
+        );
+        assert_ne!(ghost, left);
+        let right_track = tracks.iter().find(|track| track.id() == right).unwrap();
+        assert_eq!(right_track.pose_count(), 19);
+        assert_eq!(right_track.pose_at(at(1000)), None);
+        assert_eq!(
+            tracks.len(),
+            3,
+            "the copy is a track of its own: {tracks:?}"
+        );
+    }
+
+    #[test]
+    fn without_a_claim_a_track_would_jump_to_the_copy() {
+        // What happened before the claim ratio: the copy, the only person left, went to the
+        // track of the dancer on the right, half a frame away.
+        let unclaimed = tracker().with_claim_ratio(ClaimRatio::new(f32::MAX).unwrap());
+        let tracks = track_frames_with(unclaimed, dancers_close_together());
+        let right = track_at(&tracks, 0, 115);
+        assert_eq!(track_at(&tracks, 1000, 68), right);
+    }
+
+    #[test]
+    fn a_track_takes_a_person_nearer_to_it_than_the_claim_ratio_allows_another() {
+        // Lost for a moment and found again at the same place, beside someone: the dancer is
+        // still nearer to her own track than half as near to the other.
+        let frames = (0..10)
+            .map(|step| {
+                let (left, right) = (pose_at(0.5, 0.8), pose_at(0.9, 0.8));
+                if step == 5 {
+                    vec![right]
+                } else {
+                    vec![left, right]
+                }
+            })
+            .collect();
+        let tracks = track_frames(frames);
+        assert_eq!(tracks.len(), 2);
+        assert_eq!(path(&tracks[0]), vec![50; 9]);
+        assert_eq!(path(&tracks[1]), vec![90; 10]);
+    }
+
+    #[test]
+    fn validates_the_claim_ratio() {
+        assert_eq!(ClaimRatio::default(), ClaimRatio::DEFAULT);
+        assert_eq!(ClaimRatio::DEFAULT.value(), 2.0);
+        assert_eq!(tracker().claim_ratio(), ClaimRatio::DEFAULT);
+        assert_eq!(ClaimRatio::new(1.0).unwrap().value(), 1.0);
+        for ratio in [0.99, -2.0, f32::NAN, f32::INFINITY] {
+            assert!(matches!(ClaimRatio::new(ratio), Err(ClaimRatioError(_))));
+        }
+        assert!(ClaimRatioError(0.5).to_string().contains("0.5"));
+        let ratio = ClaimRatio::DEFAULT;
+        assert!(ratio.allows(0.4, 0.2), "exactly twice as far");
+        assert!(!ratio.allows(0.41, 0.2));
+        assert!(ratio.allows(0.0, 0.0));
+        assert!(!ratio.allows(0.1, 0.0), "a person exactly on another track");
+    }
+
+    #[test]
+    fn drops_a_merged_pose_spanning_two_dancers() {
+        // In frames 5 and 6 the estimator finds only one pose spread over both dancers, then
+        // in frame 7 the one on the right alone.
+        let frames = (0..12)
+            .map(|step| match step {
+                5 | 6 => vec![merged_pose(0.5, 1.1, 0.6)],
+                7 => vec![pose_at(1.1, 0.8)],
+                _ => vec![pose_at(0.5, 0.8), pose_at(1.1, 0.8)],
+            })
+            .collect();
+        let tracks = track_frames(frames);
+        assert_eq!(tracks.len(), 2, "{tracks:?}");
+        assert_eq!(
+            path(&tracks[0]),
+            vec![50; 9],
+            "no merged pose, nowhere between"
+        );
+        assert_eq!(path(&tracks[1]), vec![110; 10]);
+    }
+
+    #[test]
+    fn drops_a_merged_pose_found_with_one_of_the_dancers() {
+        let frames = (0..10)
+            .map(|step| {
+                if step == 5 {
+                    vec![merged_pose(0.5, 1.1, 0.6), pose_at(1.1, 0.8)]
+                } else {
+                    vec![pose_at(0.5, 0.8), pose_at(1.1, 0.8)]
+                }
+            })
+            .collect();
+        let tracks = track_frames(frames);
+        assert_eq!(tracks.len(), 2, "{tracks:?}");
+        assert_eq!(path(&tracks[0]), vec![50; 9]);
+        assert_eq!(path(&tracks[1]), vec![110; 10]);
+    }
+
+    #[test]
+    fn tracks_a_wide_pose_that_is_not_merged() {
+        // Merged pose limits that never find one: the pose goes to the left dancer.
+        let never = MergedPoseLimits::new(Duration::ZERO, f32::MAX).unwrap();
+        let tracker = tracker().with_merged_poses(MergedPoses::new(threshold()).with_limits(never));
+        let frames = (0..10)
+            .map(|step| {
+                if step == 5 {
+                    vec![merged_pose(0.5, 1.1, 0.6), pose_at(1.1, 0.8)]
+                } else {
+                    vec![pose_at(0.5, 0.8), pose_at(1.1, 0.8)]
+                }
+            })
+            .collect();
+        let tracks = track_frames_with(tracker, frames);
+        assert_eq!(tracks[0].pose_count(), 10);
+    }
+
+    #[test]
+    fn keeps_two_dancers_side_by_side_apart_even_when_one_is_seen_worse() {
+        // Shoulder to shoulder, the one on the right found with only her upper body and knees.
+        let frames = (0..10)
+            .map(|_| vec![pose_at(0.5, 0.8), weak_copy(0.69)])
+            .collect();
+        let tracks = track_frames(frames);
+        assert_eq!(tracks.len(), 2);
+        assert_eq!(tracks[0].pose_count(), 10);
+        assert_eq!(tracks[1].pose_count(), 10);
+    }
+
+    #[test]
+    fn suppresses_a_weak_copy_beside_the_dancer() {
+        let frames = (0..10)
+            .map(|_| vec![weak_copy(0.5), pose_at(0.5, 0.8)])
+            .collect();
+        let tracks = track_frames(frames);
+        assert_eq!(tracks.len(), 1);
+        assert_eq!(tracks[0].poses()[0].1, pose_at(0.5, 0.8));
+    }
+
+    #[test]
+    fn keeps_the_tracks_of_two_dancers_of_one_size_who_cross() {
+        // Walking towards each other at one height; where they cross, they cover each other
+        // and only the one in front is found.
+        let frames: Vec<Vec<Pose>> = (0..13_u8)
+            .map(|step| {
+                let step = f32::from(step);
+                let rightwards = pose_at(0.3 + step * 0.05, 0.8);
+                let leftwards = pose_at(0.9 - step * 0.05, 0.8);
+                if (step - 6.0).abs() < f32::EPSILON {
+                    vec![rightwards]
+                } else {
+                    vec![leftwards, rightwards]
+                }
+            })
+            .collect();
+        let tracks = track_frames(frames);
+        assert_eq!(tracks.len(), 2, "{tracks:?}");
+        let rightwards = track_at(&tracks, 0, 30);
+        let leftwards = track_at(&tracks, 0, 90);
+        assert_eq!(track_at(&tracks, 1200, 90), rightwards);
+        assert_eq!(track_at(&tracks, 1200, 30), leftwards);
     }
 
     #[test]

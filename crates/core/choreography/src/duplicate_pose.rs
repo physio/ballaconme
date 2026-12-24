@@ -1,10 +1,104 @@
 //! Duplicate poses: the same person found twice in one frame.
 
 use core::cmp::Ordering;
+use core::fmt;
 
 use body::{Confidence, Landmark, Pose};
 
 use crate::pose_distance::{Located, MIN_COMMON_KEYPOINTS};
+
+/// How far a weaker copy of a person may lie from the better one and still be a **weak
+/// duplicate**:
+///
+/// - the **weak duplicate radius**: at least half of the landmarks reliable in both lie within
+///   this many body sizes of each other (0.2 by default, twice the duplicate radius);
+/// - the **weak duplicate containment**: at least this share of the weaker pose's body box lies
+///   inside the better pose's (0.9 by default).
+///
+/// The pose estimator sometimes reports, next to a person, a weaker copy of them with fewer
+/// reliable keypoints, a little beside the person: just beyond the duplicate radius, but inside
+/// their body box. Two people side by side are as near, but their body boxes stick out of each
+/// other, and they are found as well as each other.
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub struct WeakDuplicateLimits {
+    radius: f32,
+    containment: f32,
+}
+
+/// Why weak duplicate limits are not valid.
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub enum WeakDuplicateLimitsError {
+    /// The weak duplicate radius is negative or not finite. Holds the value.
+    Radius(f32),
+    /// The weak duplicate containment is not a share between 0 and 1. Holds the value.
+    Containment(f32),
+}
+
+impl fmt::Display for WeakDuplicateLimitsError {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        match self {
+            Self::Radius(value) => write!(
+                f,
+                "a weak duplicate radius must be a finite, non-negative number of body sizes, not {value}"
+            ),
+            Self::Containment(value) => write!(
+                f,
+                "a weak duplicate containment must be a share between 0 and 1, not {value}"
+            ),
+        }
+    }
+}
+
+impl std::error::Error for WeakDuplicateLimitsError {}
+
+impl WeakDuplicateLimits {
+    /// The weak duplicate radius used by default, in body sizes.
+    pub const DEFAULT_RADIUS: f32 = 0.2;
+    /// The weak duplicate containment used by default.
+    pub const DEFAULT_CONTAINMENT: f32 = 0.9;
+    /// The limits used by default.
+    const DEFAULT: Self = Self {
+        radius: Self::DEFAULT_RADIUS,
+        containment: Self::DEFAULT_CONTAINMENT,
+    };
+
+    /// Limits of `radius` body sizes and a containment of `containment`.
+    ///
+    /// # Errors
+    ///
+    /// Returns [`WeakDuplicateLimitsError::Radius`] when `radius` is negative or not finite,
+    /// and [`WeakDuplicateLimitsError::Containment`] when `containment` is not in [0, 1].
+    pub fn new(radius: f32, containment: f32) -> Result<Self, WeakDuplicateLimitsError> {
+        if !radius.is_finite() || radius < 0.0 {
+            return Err(WeakDuplicateLimitsError::Radius(radius));
+        }
+        if !(0.0..=1.0).contains(&containment) {
+            return Err(WeakDuplicateLimitsError::Containment(containment));
+        }
+        Ok(Self {
+            radius,
+            containment,
+        })
+    }
+
+    /// The weak duplicate radius, in body sizes.
+    #[must_use]
+    pub const fn radius(self) -> f32 {
+        self.radius
+    }
+
+    /// The weak duplicate containment.
+    #[must_use]
+    pub const fn containment(self) -> f32 {
+        self.containment
+    }
+}
+
+impl Default for WeakDuplicateLimits {
+    fn default() -> Self {
+        Self::DEFAULT
+    }
+}
 
 /// Tells duplicate poses apart from different people, and keeps the better of two duplicates.
 ///
@@ -15,11 +109,17 @@ use crate::pose_distance::{Located, MIN_COMMON_KEYPOINTS};
 /// landmarks reliable in both, they are duplicates when their body boxes overlap with an
 /// intersection over union of at least 0.7.
 ///
+/// They are also duplicates when one is a **weak duplicate** of the other: it has fewer
+/// reliable keypoints, its body box lies mostly inside the other's, and at least half of the
+/// landmarks reliable in both (at least 3) lie within the wider radius of the
+/// [`WeakDuplicateLimits`].
+///
 /// Of two duplicate poses, the **better pose** has more reliable keypoints, then the higher
 /// total confidence of its reliable keypoints; on a tie, the first one.
 #[derive(Debug, Clone, Copy, PartialEq)]
 pub struct DuplicatePoses {
     threshold: Confidence,
+    weak: WeakDuplicateLimits,
 }
 
 impl DuplicatePoses {
@@ -31,10 +131,27 @@ impl DuplicatePoses {
     /// landmarks are duplicates.
     pub const MIN_BOX_OVERLAP: f32 = 0.7;
 
-    /// The rule that trusts only keypoints reliable under the pose model's `threshold`.
+    /// The rule that trusts only keypoints reliable under the pose model's `threshold`, with
+    /// the default weak duplicate limits.
     #[must_use]
     pub const fn new(threshold: Confidence) -> Self {
-        Self { threshold }
+        Self {
+            threshold,
+            weak: WeakDuplicateLimits::DEFAULT,
+        }
+    }
+
+    /// The same rule with the weak duplicate limits `weak`.
+    #[must_use]
+    pub const fn with_weak_limits(mut self, weak: WeakDuplicateLimits) -> Self {
+        self.weak = weak;
+        self
+    }
+
+    /// The weak duplicate limits.
+    #[must_use]
+    pub const fn weak_limits(self) -> WeakDuplicateLimits {
+        self.weak
     }
 
     /// Whether `a` and `b`, found in the same frame, are the same person found twice. A pose
@@ -47,18 +164,36 @@ impl DuplicatePoses {
         ) else {
             return false;
         };
-        let radius = Self::RADIUS * (a.body_box().diagonal() / 2.0 + b.body_box().diagonal() / 2.0);
+        let body_size = a.body_box().diagonal() / 2.0 + b.body_box().diagonal() / 2.0;
+        let duplicate = match self.share_coinciding(a, b, Self::RADIUS * body_size) {
+            Some(share) => share >= Self::MIN_SHARE,
+            None => a.body_box().intersection_over_union(b.body_box()) >= Self::MIN_BOX_OVERLAP,
+        };
+        duplicate
+            || self.is_weak_duplicate(a, b, body_size)
+            || self.is_weak_duplicate(b, a, body_size)
+    }
+
+    /// Whether `weak` is a weak duplicate of `strong`, given the mean of their body sizes.
+    fn is_weak_duplicate(self, weak: Located<'_>, strong: Located<'_>, body_size: f32) -> bool {
+        self.reliable_quality(weak.pose()).0 < self.reliable_quality(strong.pose()).0
+            && weak.body_box().share_within(strong.body_box()) >= self.weak.containment
+            && self
+                .share_coinciding(weak, strong, self.weak.radius * body_size)
+                .is_some_and(|share| share >= Self::MIN_SHARE)
+    }
+
+    /// The share of the landmarks reliable in both `a` and `b` that lie within `radius` of each
+    /// other, as they are or with left and right swapped, whichever is larger, or `None` when
+    /// fewer than [`MIN_COMMON_KEYPOINTS`] are reliable in both either way.
+    fn share_coinciding(self, a: Located<'_>, b: Located<'_>, radius: f32) -> Option<f32> {
         let as_is = self.coinciding(a.pose(), b.pose(), radius, |landmark| landmark);
         let swapped = self.coinciding(a.pose(), b.pose(), radius, Landmark::mirrored);
-        let best = [as_is, swapped]
+        [as_is, swapped]
             .into_iter()
             .filter(|&(_, common)| common >= MIN_COMMON_KEYPOINTS)
             .map(|(near, common)| f32::from(near) / f32::from(common))
-            .reduce(f32::max);
-        match best {
-            Some(share) => share >= Self::MIN_SHARE,
-            None => a.body_box().intersection_over_union(b.body_box()) >= Self::MIN_BOX_OVERLAP,
-        }
+            .reduce(f32::max)
     }
 
     /// The better of `a` and `b`: `a` unless `b` is strictly better.
@@ -128,7 +263,7 @@ impl DuplicatePoses {
 
     /// How `a` compares with `b` as a pose of the person: more reliable keypoints first, then
     /// a higher total confidence of them.
-    fn quality_order(self, a: &Pose, b: &Pose) -> Ordering {
+    pub(crate) fn quality_order(self, a: &Pose, b: &Pose) -> Ordering {
         let (count_a, total_a) = self.reliable_quality(a);
         let (count_b, total_b) = self.reliable_quality(b);
         count_a
@@ -137,7 +272,7 @@ impl DuplicatePoses {
     }
 
     /// How many keypoints of `pose` are reliable, and their total confidence.
-    fn reliable_quality(self, pose: &Pose) -> (usize, f32) {
+    pub(crate) fn reliable_quality(self, pose: &Pose) -> (usize, f32) {
         pose.keypoints()
             .filter(|(_, keypoint)| keypoint.is_reliable(self.threshold))
             .fold((0, 0.0), |(count, total), (_, keypoint)| {
@@ -149,23 +284,13 @@ impl DuplicatePoses {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::test_support::{pose_at, pose_with_confidence, threshold};
-    use body::Keypoint;
+    use crate::test_support::{
+        self, WEAK_COPY_LANDMARKS as COPIED, lowered, only, pose_at, pose_with_confidence,
+        threshold,
+    };
 
     fn rule() -> DuplicatePoses {
         DuplicatePoses::new(threshold())
-    }
-
-    /// `pose` with only the landmarks `keep` reliable.
-    fn only(pose: &Pose, keep: &[Landmark]) -> Pose {
-        Pose::from_fn(|landmark| {
-            let keypoint = pose.keypoint(landmark);
-            if keep.contains(&landmark) {
-                keypoint
-            } else {
-                Keypoint::new(keypoint.position(), Confidence::ZERO)
-            }
-        })
     }
 
     #[test]
@@ -271,6 +396,86 @@ mod tests {
         assert_eq!(rule().suppress(Vec::new()), Vec::<Pose>::new());
         let alone = vec![pose_at(0.3, 0.8)];
         assert_eq!(rule().suppress(alone.clone()), alone);
+    }
+
+    fn weak_copy() -> Pose {
+        test_support::weak_copy(0.5)
+    }
+
+    #[test]
+    fn finds_a_weak_copy_beside_the_person_inside_their_body_box() {
+        let dancer = pose_at(0.5, 0.8);
+        let copy = weak_copy();
+        assert!(rule().are_duplicates(&dancer, &copy));
+        assert!(rule().are_duplicates(&copy, &dancer));
+        assert_eq!(
+            rule().suppress(vec![copy, dancer.clone()]),
+            vec![dancer],
+            "the weak copy is suppressed"
+        );
+    }
+
+    #[test]
+    fn a_copy_as_complete_as_the_person_is_no_weak_duplicate() {
+        // As near, as far inside, but with as many reliable keypoints: someone else.
+        let dancer = only(&pose_at(0.5, 0.8), &COPIED);
+        assert!(!rule().are_duplicates(&dancer, &weak_copy()));
+    }
+
+    #[test]
+    fn a_weaker_person_shoulder_to_shoulder_is_no_weak_duplicate() {
+        // A fifth of a body size aside, but their body box sticks out of the dancer's.
+        let neighbour = only(&pose_at(0.66, 0.8), &COPIED);
+        assert!(!rule().are_duplicates(&pose_at(0.5, 0.8), &neighbour));
+    }
+
+    #[test]
+    fn a_weak_pose_inside_the_body_box_but_beyond_the_radius_is_no_weak_duplicate() {
+        // A small figure in front of the dancer's legs: inside their box, its landmarks far
+        // from the dancer's.
+        let small = only(&pose_at(0.5, 0.2), &COPIED);
+        let small = lowered(&small, 0.55);
+        assert!(!rule().are_duplicates(&pose_at(0.5, 0.8), &small));
+    }
+
+    #[test]
+    fn narrower_weak_limits_find_fewer_weak_duplicates() {
+        let none = WeakDuplicateLimits::new(0.0, 1.0).unwrap();
+        let strict = rule().with_weak_limits(none);
+        assert_eq!(strict.weak_limits(), none);
+        assert!(!strict.are_duplicates(&pose_at(0.5, 0.8), &weak_copy()));
+        assert!(strict.are_duplicates(&pose_at(0.5, 0.8), &pose_at(0.51, 0.8)));
+        assert_eq!(rule().weak_limits(), WeakDuplicateLimits::default());
+    }
+
+    #[test]
+    fn validates_the_weak_duplicate_limits() {
+        let limits = WeakDuplicateLimits::default();
+        assert_eq!(limits.radius(), 0.2);
+        assert_eq!(limits.containment(), 0.9);
+        assert!(WeakDuplicateLimits::new(0.0, 0.0).is_ok());
+        for radius in [-0.1, f32::NAN, f32::INFINITY] {
+            assert!(matches!(
+                WeakDuplicateLimits::new(radius, 0.9),
+                Err(WeakDuplicateLimitsError::Radius(_))
+            ));
+        }
+        for containment in [-0.1, 1.1, f32::NAN] {
+            assert!(matches!(
+                WeakDuplicateLimits::new(0.2, containment),
+                Err(WeakDuplicateLimitsError::Containment(_))
+            ));
+        }
+        assert!(
+            WeakDuplicateLimitsError::Radius(-1.0)
+                .to_string()
+                .contains("-1")
+        );
+        assert!(
+            WeakDuplicateLimitsError::Containment(1.5)
+                .to_string()
+                .contains("1.5")
+        );
     }
 
     #[test]
