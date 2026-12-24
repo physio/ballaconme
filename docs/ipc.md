@@ -79,7 +79,7 @@ same video, until it is discarded or another video is prepared.
 | `load_candidate_snapshot` | `request: { videoSourceId, trackId }` | `CandidateSnapshot` | `invalidRequest` |
 | `delete_choreography` | `request: { videoSourceId }` | `null` | `invalidRequest`, `busy`, `storeUnavailable` |
 | `list_cameras` | — | `CameraInfo[]` | `cameraFailed` |
-| `start_round` | `request: StartRoundRequest`, `onEvent: Channel<RoundEvent>` | `RoundStarted` | `noChoreography`, `busy`, `invalidTrim`, `invalidSettings`, `noDanceSegment`, `cameraNotFound`, `cameraUnavailable`, `cameraFailed`, `poseModelUnavailable` |
+| `start_round` | `request: StartRoundRequest`, `onEvent: Channel<RoundEvent>` | `RoundStarted` | `noChoreography`, `busy`, `invalidTrim`, `invalidSettings`, `invalidRequest`, `noDanceSegment`, `cameraNotFound`, `cameraUnavailable`, `cameraFailed`, `poseModelUnavailable` |
 | `report_playback` | `report: PlaybackReport` | `null` | `invalidRequest` |
 | `stop_round` | — | `null` | — |
 
@@ -120,7 +120,11 @@ and detects its dance segments.
     dancer. The picker hides those until the teacher asks to show everyone, and numbers the others
     first, as the library does. `parts` lists, in increasing order, the track ids of the candidates
     the teacher joined into this one with `join_candidates` (its own `trackId` is the smallest);
-    it is empty for a candidate nobody joined;
+    it is empty for a candidate nobody joined. `stagePosition` is where the candidate stands
+    across the video, from left to right as the video shows it: the median x of the centre of
+    their body box, in the normalized image coordinates of the video (see *Stage position* in
+    `domain.md`), or `null` when their body boxes never have an area. The UI makes the line-up
+    proposal from it;
   - `referenceDancer`: the `trackId` of the reference dancer. The proposed candidate, unless the
     teacher chose another one for this video before (the choice is remembered in the
     choreography store);
@@ -128,6 +132,10 @@ and detects its dance segments.
     move the arm they see on their side of the screen) or `"asIs"` (with the same arm as the
     dancer). `"mirrored"` unless the teacher chose otherwise for this video before (remembered
     in the choreography store). Every round of the video uses it;
+  - `dancerLineup: number[] | null`: the dancer line-up of the last round started of this video:
+    the `trackId` of the candidate each player followed, from player 1 (1 to 4 of them, each a
+    candidate, the same one possibly more than once), remembered in the choreography store; `null`
+    when every player followed the reference dancer. The ready screen starts from it;
   - `storeProblems: string[]`: choreography store failures that were worked around. Informational;
   - `carriedOver`: `null`; see `reanalyse_choreography`.
 - Rejects with `busy` while another preparation or a round runs, and with `cancelled` after
@@ -230,14 +238,18 @@ video.
 - Progress, through `onProgress`: `downloading`, `preparingPoseModels`, then `extracting`, as for
   `prepare_choreography`; none is skipped for the store.
 - Result `PreparedChoreography`, as for `prepare_choreography`, with `fromStore: false` and
-  `carriedOver: { referenceDancer, joinsKept, joinsDropped }`:
+  `carriedOver: { referenceDancer, joinsKept, joinsDropped, playerDancersDropped }`:
   - `referenceDancer`: whether the reference dancer was found again among the fresh candidates;
     if not, `referenceDancer` of the result is the proposed candidate, and the UI tells the teacher
     to check whom to follow;
   - `joinsKept`: how many of the teacher's candidate joins hold for the fresh candidates, made
     again or no longer needed because track stitching joined their parts by itself;
   - `joinsDropped`: how many were dropped, fewer than two of their parts being found again. The UI
-    tells the teacher.
+    tells the teacher;
+  - `playerDancersDropped`: how many players of the dancer line-up had their dancer dropped, not
+    found again among the fresh candidates: `dancerLineup` of the result gives them the reference
+    dancer instead, and the UI tells the teacher. The other players' dancers are carried over like
+    the reference dancer, following joins made again.
   The reference mirroring is always kept. The video title and thumbnail are refreshed as for
   `prepare_choreography`; without a title reported, the stored one is kept.
 - Rejects with `invalidRequest` when `videoSourceId` is not a video source id, `noChoreography`
@@ -362,16 +374,31 @@ choreography, which starts counting down.
     or `"blue"` (`BIB_COLOURS`). The players are then told apart by bib colour, with a zone fallback;
     by zone alone when left out. No colour, more than four, a colour given twice, or a number of
     colours other than `players` is `invalidSettings`; an unknown colour is `invalidRequest`;
-  - `trim: { startSecs?, endSecs? }`: the dance trim, applied to the detected dance segments;
+  - `dancers`: the dancer line-up, when each player follows their own dancer: the `trackId` of the
+    candidate each player follows, from player 1, one per player (the same one possibly more than
+    once). Every player follows the reference dancer when left out. A number of dancers other than
+    `players` is `invalidSettings`; a `trackId` that is no candidate is `invalidRequest`. Once the
+    round has started, the engine keeps the line-up with the choreography, for
+    `PreparedChoreography.dancerLineup`, or forgets the one it kept when `dancers` is left out or
+    gives every player the reference dancer;
+  - `trim: { startSecs?, endSecs? }`: the dance trim, applied to the dance segments of each
+    player's dancer;
   - `settings: { countdownSecs?, moveLengthSecs?, lagToleranceSecs? }`: countdown 0–10 s
     (default 3), move length 0.1–5 s (default 1), lag tolerance 0–2 s (default 0.5). There is no
     mirroring setting: the round uses the reference mirroring of the prepared choreography
     (`PreparedChoreography.mirroring`, changed with `select_reference_mirroring`), and a
     `mirroring` field is rejected (`invalidRequest`) like any unknown field.
-- Result `RoundStarted`: `danceSegments` (trim applied, never empty), `moves: { index, startSecs,
-  endSecs }[]` (never empty, `index` from 0 in timeline order), `countdownSecs`, `players` (as
-  requested), `bibs` (the bib colours as requested, or `null` by zone), and
-  `camera: { width, height, framesPerSecond }`.
+- Result `RoundStarted`: `danceSegments` (trim applied, never empty: the round segments, those of
+  every player's dancer together), `moves: { index, startSecs, endSecs }[]` (never empty, `index`
+  from 0 in timeline order, cut from the round segments and shared by every player),
+  `countdownSecs`, `players` (as requested), `bibs` (the bib colours as requested, or `null` by
+  zone), `camera: { width, height, framesPerSecond }`, and `storeProblems: string[]` (the dancer
+  line-up could not be remembered; the round runs all the same. Informational).
+- **Parts.** Each player is judged against the choreography of their own dancer, on the moves of
+  their dancer's dance segments only: a move in which their dancer does not dance (off stage, or
+  resting) is a resting move for them, with no event, no points and their streak unchanged.
+  The playback clock, the moves and the lag tolerance are the same for every player. Without
+  `dancers`, every player's part is the reference dancer's, as before.
 - **Zones.** With several players, the players' view (the camera image mirrored, as the UI draws
   the skeletons) is split into `players` equal vertical columns: player 1 (index 0) dances in the
   leftmost, as the players see it, which is the right of the camera image. With one player the
@@ -384,9 +411,11 @@ choreography, which starts counting down.
 - Events through `onEvent` (see *Round events*). They may arrive **before** the promise resolves;
   the client passes the handler with the call, so none is lost.
 - Rejects with `noChoreography` when nothing is prepared, `busy` while preparing or during another
-  round, `invalidTrim` when the trim does not fit the video, `invalidSettings` for a setting or a
-  number of players out of range, `noDanceSegment` when nothing is left to dance, or a camera or
-  pose model error. Nothing is left running when it fails.
+  round, `invalidTrim` when the trim does not fit the video, `invalidSettings` for a setting, a
+  number of players out of range or a number of dancers other than `players`, `invalidRequest`
+  for a dancer who is no candidate, `noDanceSegment` when no player's dancer has anything left to
+  dance, or a camera or pose model error. Nothing is left running, and no line-up is kept, when
+  it fails.
 
 ### `report_playback`
 
@@ -420,7 +449,7 @@ Sent through the `onEvent` channel of `start_round`, in the order they happen.
 |---|---|---|
 | `countdownTick` | `secondsLeft` | each new whole second of the countdown (3, 2, 1); never 0 |
 | `countdownFinished` | — | the countdown is over: **the UI plays the video from 0** |
-| `moveJudged` | `move: Move`, `judgement`, `points`, `scorecard` | a move was judged for one player (`scorecard.player`): one `moveJudged` or `moveUnseen` per player, from player 1 |
+| `moveJudged` | `move: Move`, `judgement`, `points`, `scorecard` | a move was judged for one player (`scorecard.player`): at most one `moveJudged` or `moveUnseen` per player, from player 1; none for a player resting in it (see *Parts* in `start_round`) |
 | `moveUnseen` | `move: Move`, `scorecard` | the camera saw no pose of one player (`scorecard.player`) in the whole move window: not judged for them, no points, streak kept |
 | `moveSkipped` | `move: Move` | a seek jumped over or into a move: not judged, for any player |
 | `paused` | — | the round paused, after a `paused` report |
@@ -474,8 +503,9 @@ Sent through the `onEvent` channel of `start_round`, in the order they happen.
    with the other events. They are best effort: frames may be dropped, never queued.
 3. `moveJudged`, `moveUnseen` and `moveSkipped` come in increasing `move.index` order. A move is
    skipped at most once, or has at most one `moveJudged` or `moveUnseen` per player: those of one
-   move come together, in player order. A move without any reference pose is judged for nobody and
-   sends nothing.
+   move come together, in player order. A player resting in a move, their dancer not dancing in it,
+   gets nothing for it; a move without any reference pose of a player's dancer is judged for
+   nobody following that dancer, and sends nothing for them.
 4. Exactly one of `finished` and `stopped` ends every round that started, and **nothing follows
    it** on the channel, not even `livePoses`.
 5. The `moveJudged`, `moveUnseen` or `moveSkipped` of every move comes before `finished`.

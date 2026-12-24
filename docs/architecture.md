@@ -108,7 +108,10 @@ it is domain logic. The UI owns playback and the screens; the engine owns everyt
   derives the choreography and its dance segments again (no extraction, a few milliseconds) and
   saves the cast, outside the lock. `select_reference_mirroring` sets the reference mirroring of
   the cast and saves it the same way; `start_round` takes the round's reference mirroring from
-  the cast, so the UI never sends it with a round. Each command
+  the cast, so the UI never sends it with a round. `start_round` with a dancer line-up builds each
+  player's part from the cast (the dancer's choreography and dance segments, derived once per dancer)
+  and, once the round has started, keeps the line-up with the cast and saves it, outside the lock,
+  only when it changed. Each command
   takes the engine's lock only to check and change that state, never while working, so a
   preparation or the setup of a round never blocks `report_playback` or `cancel_preparation`.
 - **Ports.** The engine reaches the outside world only through the `EnginePorts` trait: video
@@ -280,7 +283,9 @@ picture and sound.
   `extracted_at` (unix seconds) fields came the same way, for the choreography library: a file
   without them reads with none, and a blank title reads as none. So did `joins` (the teacher's candidate
   joins, each with its parts' tracks), written only when there is one; the joined candidate is also among
-  the candidates. A file of an older version is treated as missing,
+  the candidates. And so did `dancer_lineup` (the track id each player followed in the last round started,
+  [ADR 0017](adr/0017-reference-dancer-per-player.md)), written only when there is one; a line-up with
+  somebody who is no candidate makes the file corrupted. A file of an older version is treated as missing,
   so the video is extracted again and the file replaced; a file of a newer version, or that breaks the cast's
   invariants, is rejected with a clear error and also replaced. Cast files hold pose data only.
 - **The choreography library** ([ADR 0008](adr/0008-choreography-library.md)) lists the store:
@@ -450,8 +455,12 @@ tests read the events directly.
   come from independent streams that may race with the teacher's commands, so a report that does not fit the
   round phase is ignored. Commands (pause, resume, seek, end of playback, stop) are checked, and rejected in a
   phase that does not accept them.
-- **Judging.** The dance segments are split into moves when the round is set up. A round with no dance segment
-  refuses to start: the teacher sets a dance trim instead. Each player has their own pose buffer and scorecard.
+- **Judging.** Each player has a **part**: the choreography of their own dancer and its dance segments
+  (`PlayerParts`; the reference dancer's for everyone by default, ADR 0017). The **round segments**, the dance
+  segments of every part taken together, are split into moves when the round is set up, so every player shares
+  the moves, the playback clock and the lag tolerance. A round with no round segment refuses to start: the
+  teacher sets a dance trim instead. A move whose middle lies outside a player's part is a **resting move** for
+  them: they get no outcome, no event, and their score and streak stay as they are. Each player has their own pose buffer and scorecard.
   Player poses are buffered while their move may still be judged; each move is judged once the playback passes
   the end of its lag-tolerance window, or reaches the end of the video, and so does the pose watermark (or the
   playback passed the window by the maximum judging delay), for every player in turn, from player 1,

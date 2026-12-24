@@ -6,7 +6,7 @@ use core::time::Duration;
 use choreography::{Choreography, DanceSegments, Move, Timestamp};
 use scoring::{MoveOutcome, PlayerPose, Scorecard};
 
-use crate::{Player, PlayerCount, RoundEvent, RoundSettings, Scorecards};
+use crate::{Part, Player, PlayerCount, PlayerParts, RoundEvent, RoundSettings, Scorecards};
 
 /// Where a round is in its lifecycle.
 ///
@@ -101,6 +101,13 @@ pub enum RoundError {
         /// How long the video of the choreography lasts.
         choreography: Duration,
     },
+    /// Two players' parts belong to different videos: their videos last differently.
+    PartsOfAnotherVideo {
+        /// How long the video of player 1's part lasts.
+        first: Duration,
+        /// How long the video of another player's part lasts.
+        other: Duration,
+    },
 }
 
 impl fmt::Display for RoundError {
@@ -117,14 +124,20 @@ impl fmt::Display for RoundError {
                 "the dance segments belong to a video of {segments:?}, but the choreography's \
                  video lasts {choreography:?}"
             ),
+            Self::PartsOfAnotherVideo { first, other } => write!(
+                f,
+                "the players' parts belong to videos of {first:?} and {other:?}: they must \
+                 belong to one video"
+            ),
         }
     }
 }
 
 impl std::error::Error for RoundError {}
 
-/// The round of 1 to 4 players: a countdown, then the choreography played and judged move by
-/// move, for every player, with pauses and seeks, until the results or a stop.
+/// The round of 1 to 4 players: a countdown, then the reference video played and judged move by
+/// move, for every player, each dancing their part, with pauses and seeks, until the results or
+/// a stop.
 ///
 /// The round never reads a clock or a camera. The caller reports, as they happen:
 /// - the time elapsed since the countdown began ([`Round::advance_countdown`]);
@@ -139,11 +152,15 @@ impl std::error::Error for RoundError {}
 /// seek, end of playback, stop) are checked instead, and rejected with an
 /// [`InvalidTransition`] in a phase that does not accept them.
 ///
-/// Each move gets one move outcome per player, after the playback passes the end of its
-/// lag-tolerance window (or reaches the end of the video), from the poses buffered for that
-/// player: every player has their own pose buffer and scorecard, and the players of a move are
-/// judged in order, from player 1. A player with no pose in the move window is not judged:
-/// the move is unseen for them. Poses still in the live pose pipeline must count, so a move waits for
+/// The moves are cut from the round segments, the dance segments of every player's part taken
+/// together, so that every player shares them, with the playback clock and the lag tolerance.
+/// Each move gets one move outcome for each player whose part it is in, after the playback
+/// passes the end of its lag-tolerance window (or reaches the end of the video), from the poses
+/// buffered for that player, compared with the choreography of their own part: every player has
+/// their own pose buffer and scorecard, and the players of a move are judged in order, from
+/// player 1. A move that is not in a player's part is a resting move for them: it has no
+/// outcome for them, as a move of their part with only gaps. A player with no pose in the move
+/// window is not judged: the move is unseen for them. Poses still in the live pose pipeline must count, so a move waits for
 /// the judging delay: until the pose watermark passes the end of its window too, or until the
 /// playback has passed it by [`Round::MAX_JUDGING_DELAY`], so that a stalled camera never
 /// holds judging back. Poses that can no longer match any move left are dropped, so each
@@ -166,8 +183,8 @@ impl Round {
     /// after the window comes within this much playback, the move is judged without them.
     pub const MAX_JUDGING_DELAY: Duration = Duration::from_secs(1);
 
-    /// A round of `players` dancing the dance `segments` of `choreography`, judged with
-    /// `settings`. It starts counting down.
+    /// A round of `players` all dancing the dance `segments` of `choreography`, judged with
+    /// `settings`: everyone follows the same dancer. It starts counting down.
     ///
     /// # Errors
     ///
@@ -180,20 +197,25 @@ impl Round {
         settings: RoundSettings,
         players: PlayerCount,
     ) -> Result<Self, RoundError> {
-        let video = choreography.video().duration();
-        if segments.video_duration() != video {
-            return Err(RoundError::SegmentsOfAnotherVideo {
-                segments: segments.video_duration(),
-                choreography: video,
-            });
-        }
-        if segments.is_empty() {
+        let part = Part::new(choreography, segments.clone())?;
+        Self::with_parts(PlayerParts::same(players, part), settings)
+    }
+
+    /// A round of the players of `parts`, each dancing their own part, judged with `settings`.
+    /// It starts counting down.
+    ///
+    /// # Errors
+    ///
+    /// Returns [`RoundError::NoDanceSegment`] when no part has a dance segment.
+    pub fn with_parts(parts: PlayerParts, settings: RoundSettings) -> Result<Self, RoundError> {
+        if parts.segments().is_empty() {
             return Err(RoundError::NoDanceSegment);
         }
-        let moves = segments.moves(settings.move_length());
+        let moves = parts.segments().moves(settings.move_length());
+        let players = parts.players();
         Ok(Self {
             plan: Plan {
-                choreography,
+                parts,
                 moves,
                 settings,
             },
@@ -238,10 +260,23 @@ impl Round {
         &self.plan.settings
     }
 
-    /// The moves of the round, in timeline order. Never empty.
+    /// The moves of the round, in timeline order, cut from its round segments. Never empty.
     #[must_use]
     pub fn moves(&self) -> &[Move] {
         &self.plan.moves
+    }
+
+    /// The round segments: the dance segments of every player's part taken together. Never
+    /// empty.
+    #[must_use]
+    pub const fn segments(&self) -> &DanceSegments {
+        self.plan.parts.segments()
+    }
+
+    /// What each player dances.
+    #[must_use]
+    pub const fn parts(&self) -> &PlayerParts {
+        &self.plan.parts
     }
 
     /// Reports that `elapsed` has passed since the countdown began.
@@ -455,7 +490,7 @@ impl Round {
 /// What a round plays and how it judges: fixed for the whole round.
 #[derive(Debug, Clone, PartialEq)]
 struct Plan {
-    choreography: Choreography,
+    parts: PlayerParts,
     moves: Vec<Move>,
     settings: RoundSettings,
 }
@@ -463,7 +498,7 @@ struct Plan {
 impl Plan {
     /// The end of the reference video.
     fn video_end(&self) -> Timestamp {
-        Timestamp::from_offset(self.choreography.video().duration())
+        Timestamp::from_offset(self.parts.video_duration())
     }
 
     /// Whether a player pose at `timestamp` may still match a reference pose of a move from
@@ -554,9 +589,11 @@ impl Plan {
         }
     }
 
-    /// Judges `dance_move` for every player, each from their own `poses`, and records its
-    /// outcome on their scorecard: judged when the player was seen in its move window, unseen
-    /// otherwise. A move without any reference pose has no outcome for anybody.
+    /// Judges `dance_move` for every player whose part it is in, each from their own `poses`
+    /// against the choreography of their part, and records its outcome on their scorecard:
+    /// judged when the player was seen in its move window, unseen otherwise. A move that is not
+    /// in a player's part (a resting move), or without any reference pose of their part, has no
+    /// outcome for them.
     fn judge(
         &self,
         dance_move: Move,
@@ -568,14 +605,22 @@ impl Plan {
         let mirroring = self.settings.mirroring();
         let before = *scorecards;
         for (player, scorecard) in before.iter() {
+            let Some(part) = self
+                .parts
+                .part_of(player)
+                .filter(|part| part.includes(dance_move))
+            else {
+                // A resting move: the player's dancer does not dance it.
+                continue;
+            };
             let Some(outcome) = self.settings.judge().outcome(
-                &self.choreography,
+                part.choreography(),
                 dance_move,
                 &poses[usize::from(player.index())],
                 |reference, pose| comparison.compare_poses(reference, pose, mirroring),
             ) else {
-                // Only gaps: the same for every player.
-                return;
+                // Only gaps: the player's dancer is not seen during the move.
+                continue;
             };
             // Moves are judged once per player, in timeline order, so the scorecard always
             // accepts them.

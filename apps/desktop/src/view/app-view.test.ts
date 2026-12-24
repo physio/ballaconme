@@ -473,12 +473,13 @@ describe("the library on the home screen", () => {
     click(".library-confirm-reanalyse");
     engine.finishPreparation({
       ...sampleReanalysedChoreography(),
-      carriedOver: { referenceDancer: false, joinsKept: 0, joinsDropped: 2 },
+      carriedOver: { referenceDancer: false, joinsKept: 0, joinsDropped: 2, playerDancersDropped: 1 },
     });
     await settle();
     expect(texts(".warning.carried-over")).toEqual([
       it_.carriedOverReferenceLost,
       it_.carriedOverJoinsDropped(2),
+      it_.carriedOverPlayerDancersDropped(1),
     ]);
   });
 
@@ -1616,5 +1617,180 @@ describe("the winner and fun titles", () => {
     engine.emitRoundEvent(finishedWith([0]));
     expect($(".count-miss").title).toBe(it_.levels.miss);
     expect($(".count-miss .count-emoji").getAttribute("aria-label")).toBe(it_.levels.miss);
+  });
+});
+
+describe("each player following their own dancer", () => {
+  function switchOwnDancers(on: boolean): void {
+    const input = $("#own-dancers") as HTMLInputElement;
+    input.checked = on;
+    input.dispatchEvent(new Event("change"));
+  }
+
+  function dancerSelects(): HTMLSelectElement[] {
+    return [...root.querySelectorAll<HTMLSelectElement>(".dancer-select")];
+  }
+
+  /** The dancers chosen for the players whose dancer choice shows. */
+  function shownDancers(): string[] {
+    return dancerSelects()
+      .filter((select) => !(select.parentElement as HTMLElement).hidden)
+      .map((select) => select.value);
+  }
+
+  function chooseDancer(player: number, trackId: number): void {
+    const select = dancerSelects()[player]!;
+    select.value = String(trackId);
+    select.dispatchEvent(new Event("change"));
+  }
+
+  async function start(): Promise<void> {
+    click("button.primary", it_.start);
+    await settle();
+  }
+
+  it("offers it only to two players or more, when the video shows several people", async () => {
+    await toReady();
+    expect($(".own-dancers").hidden).toBe(true);
+    choosePlayers(2);
+    expect($(".own-dancers").hidden).toBe(false);
+    expect(visibleText(".own-dancers .switch-state")).toBe(it_.ownDancers);
+    expect(($("#own-dancers") as HTMLInputElement).checked).toBe(false);
+    expect(shownDancers()).toEqual([]);
+    expect($(".own-dancers-hint").hidden).toBe(true);
+  });
+
+  it("offers nothing when the video shows a single person", async () => {
+    ($("#video-url") as HTMLInputElement).value = "https://www.youtube.com/watch?v=abcdefghijk";
+    $("form").dispatchEvent(new Event("submit", { cancelable: true }));
+    const prepared = samplePreparedChoreography();
+    engine.finishPreparation({ ...prepared, candidates: prepared.candidates.slice(0, 1) });
+    await settle();
+    choosePlayers(4);
+    expect($(".own-dancers").hidden).toBe(true);
+    await start();
+    expect(engine.calls.at(-1)).toEqual({ command: "start_round", request: { cameraIndex: 0, players: 4 } });
+  });
+
+  it("proposes whom each player follows, from where the dancers stand, and starts with it", async () => {
+    await toReady();
+    choosePlayers(2);
+    switchOwnDancers(true);
+    // Person 2 (track 0) stands on the left of the video, person 1 (track 3) on the right.
+    expect(shownDancers()).toEqual(["0", "3"]);
+    expect(visibleText(".own-dancers-hint")).toBe(it_.ownDancersHint);
+    expect([...dancerSelects()[0]!.options].map((option) => option.textContent)).toEqual([
+      it_.candidate(1),
+      it_.candidate(2),
+      it_.candidate(3),
+    ]);
+    expect(dancerSelects()[1]!.getAttribute("aria-label")).toBe(it_.dancerLabel(2));
+    await start();
+    expect(engine.calls.at(-1)).toEqual({
+      command: "start_round",
+      request: { cameraIndex: 0, players: 2, dancers: [0, 3] },
+    });
+  });
+
+  it("follows the proposal as the players change, until the teacher changes a dancer", async () => {
+    await toReady();
+    choosePlayers(2);
+    switchOwnDancers(true);
+    choosePlayers(3);
+    expect(shownDancers()).toEqual(["0", "0", "3"]);
+    chooseDancer(0, 5);
+    expect(shownDancers()).toEqual(["5", "0", "3"]);
+    choosePlayers(2);
+    expect(shownDancers()).toEqual(["5", "0"]);
+    choosePlayers(3);
+    expect(shownDancers()).toEqual(["5", "0", "3"]);
+    await start();
+    expect((engine.calls.at(-1) as { request: { dancers?: number[] } }).request.dancers).toEqual([5, 0, 3]);
+  });
+
+  it("reverses the proposal when the players copy the dancers as they are", async () => {
+    await toReady();
+    choosePlayers(2);
+    switchOwnDancers(true);
+    const mirror = $("#mirror") as HTMLInputElement;
+    mirror.checked = false;
+    mirror.dispatchEvent(new Event("change"));
+    await settle();
+    expect(shownDancers()).toEqual(["3", "0"]);
+  });
+
+  it("lets everyone follow the reference dancer again when switched off", async () => {
+    await toReady();
+    choosePlayers(2);
+    switchOwnDancers(true);
+    chooseDancer(1, 0);
+    switchOwnDancers(false);
+    expect(shownDancers()).toEqual([]);
+    await start();
+    expect(engine.calls.at(-1)).toEqual({ command: "start_round", request: { cameraIndex: 0, players: 2 } });
+  });
+
+  it("starts with the line-up of the last round of the video, and keeps it for the next round", async () => {
+    ($("#video-url") as HTMLInputElement).value = "https://www.youtube.com/watch?v=abcdefghijk";
+    $("form").dispatchEvent(new Event("submit", { cancelable: true }));
+    engine.finishPreparation({ ...samplePreparedChoreography(), dancerLineup: [3, 3, 0] });
+    await settle();
+    choosePlayers(3);
+    expect(($("#own-dancers") as HTMLInputElement).checked).toBe(true);
+    expect(shownDancers()).toEqual(["3", "3", "0"]);
+    await start();
+    engine.emitRoundEvent(roundEventSamples.finished[1]!);
+    click("button.secondary", it_.changePlayers);
+    expect(shownDancers()).toEqual(["3", "3", "0"]);
+  });
+
+  it("lets a player whose dancer is joined to another candidate follow the joined one", async () => {
+    await toReady();
+    choosePlayers(2);
+    switchOwnDancers(true);
+    chooseDancer(0, 5);
+    expect(shownDancers()).toEqual(["5", "3"]);
+    await flow.joinCandidates([3, 5]);
+    await settle();
+    expect(shownDancers()).toEqual(["3", "3"]);
+    expect(dancerSelects()[0]!.options).toHaveLength(2);
+  });
+
+  it("shows the snapshot of each player's dancer next to their choice", async () => {
+    engine.snapshots.set(0, sampleCandidateSnapshot());
+    await toReady();
+    await settle();
+    choosePlayers(2);
+    switchOwnDancers(true);
+    const thumbs = [...root.querySelectorAll<HTMLElement>(".dancer-thumb")];
+    expect(thumbs[0]!.querySelector("img")?.getAttribute("src")).toBe(sampleCandidateSnapshot().dataUrl);
+    expect(thumbs[1]!.querySelector("img")).toBeNull();
+  });
+
+  it("says in the results that the players danced different parts, and whom each followed", async () => {
+    await toReady();
+    choosePlayers(2);
+    switchOwnDancers(true);
+    await start();
+    engine.emitRoundEvents([{ type: "countdownFinished" }, roundEventSamples.finished[1]!]);
+    expect(root.dataset.screen).toBe("results");
+    expect(visibleText(".different-parts")).toBe(it_.differentParts);
+    // Player 2 wins: they followed person 1 (track 3); player 1 followed person 2 (track 0).
+    expect(texts(".followed-dancer")).toEqual([
+      it_.followedDancer(it_.candidate(1)),
+      it_.followedDancer(it_.candidate(2)),
+    ]);
+  });
+
+  it("says nothing about parts when every player followed the same dancer", async () => {
+    await toReady();
+    choosePlayers(2);
+    switchOwnDancers(true);
+    chooseDancer(0, 0);
+    chooseDancer(1, 0);
+    await start();
+    engine.emitRoundEvents([{ type: "countdownFinished" }, roundEventSamples.finished[1]!]);
+    expect(root.querySelector(".different-parts")).toBeNull();
+    expect(root.querySelector(".followed-dancer")).toBeNull();
   });
 });

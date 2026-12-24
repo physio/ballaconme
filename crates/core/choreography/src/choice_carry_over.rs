@@ -5,7 +5,7 @@ use core::fmt;
 
 use body::{BodyBox, Confidence};
 
-use crate::{CandidateJoining, Cast, PersonTrack, TrackId};
+use crate::{CandidateJoining, Cast, DancerLineup, PersonTrack, TrackId};
 
 /// When a person track of the previous cast is carried over to a candidate of the fresh one:
 ///
@@ -101,6 +101,7 @@ pub struct CarriedOver {
     reference_dancer: bool,
     joins_kept: usize,
     joins_dropped: usize,
+    player_dancers_dropped: usize,
 }
 
 impl CarriedOver {
@@ -112,7 +113,16 @@ impl CarriedOver {
             reference_dancer,
             joins_kept,
             joins_dropped,
+            player_dancers_dropped: 0,
         }
+    }
+
+    /// The same report, with `dropped` player's dancers of the dancer line-up not carried
+    /// over.
+    #[must_use]
+    pub const fn with_player_dancers_dropped(mut self, dropped: usize) -> Self {
+        self.player_dancers_dropped = dropped;
+        self
     }
 
     /// Whether the reference dancer was carried over; if not, the fresh cast's proposed
@@ -135,10 +145,17 @@ impl CarriedOver {
         self.joins_dropped
     }
 
+    /// How many players of the dancer line-up had their dancer dropped, not found again: they
+    /// follow the reference dancer instead. Zero without a line-up.
+    #[must_use]
+    pub const fn player_dancers_dropped(self) -> usize {
+        self.player_dancers_dropped
+    }
+
     /// Whether every choice was carried over.
     #[must_use]
     pub const fn all(self) -> bool {
-        self.reference_dancer && self.joins_dropped == 0
+        self.reference_dancer && self.joins_dropped == 0 && self.player_dancers_dropped == 0
     }
 }
 
@@ -156,6 +173,9 @@ impl CarriedOver {
 /// - Each **candidate join** is made again of the candidates its parts are carried over to, when
 ///   at least two of its parts are; parts carried over to one candidate need no join. A join
 ///   with fewer parts carried over is dropped.
+/// - Each player's dancer of the **dancer line-up** goes to the candidate their dancer is carried
+///   over to, as the reference dancer does, then to the joined candidate it may be part of. A
+///   player whose dancer is not carried over follows the reference dancer of the result.
 /// - The **reference mirroring** is kept.
 #[derive(Debug, Clone, Copy, PartialEq)]
 pub struct ChoiceCarryOver {
@@ -191,7 +211,14 @@ impl ChoiceCarryOver {
     #[must_use]
     pub fn carry_over(&self, previous: &Cast, fresh: Cast) -> (Cast, CarriedOver) {
         let mut cast = fresh.with_reference_mirroring(previous.reference_mirroring());
-        let reference = self.reference_counterpart(previous, &cast);
+        let reference = self.candidate_counterpart(previous, previous.reference_dancer(), &cast);
+        let lineup: Option<Vec<Option<TrackId>>> = previous.dancer_lineup().map(|lineup| {
+            lineup
+                .dancers()
+                .iter()
+                .map(|&dancer| self.candidate_counterpart(previous, dancer, &cast))
+                .collect()
+        });
         if let Some(id) = reference {
             let chosen = cast.choose_reference_dancer(id);
             debug_assert!(chosen.is_ok(), "a counterpart is a fresh candidate");
@@ -218,17 +245,42 @@ impl ChoiceCarryOver {
             }
         }
         let cast = CandidateJoining::new(self.threshold).join_groups(cast, &groups);
-        (cast, CarriedOver::new(reference.is_some(), kept, dropped))
+        let player_dancers_dropped = lineup
+            .iter()
+            .flatten()
+            .filter(|counterpart| counterpart.is_none())
+            .count();
+        let lineup = lineup.and_then(|dancers| {
+            // Joined candidates take their parts' place; a dancer not found follows the
+            // reference dancer.
+            let dancers = dancers
+                .into_iter()
+                .map(|dancer| {
+                    dancer
+                        .and_then(|id| cast.candidate_with(id))
+                        .unwrap_or_else(|| cast.reference_dancer())
+                })
+                .collect();
+            DancerLineup::new(dancers).ok()
+        });
+        let mut cast = cast;
+        let chosen = cast.choose_dancer_lineup(lineup);
+        debug_assert!(chosen.is_ok(), "every player's dancer is a fresh candidate");
+        let report = CarriedOver::new(reference.is_some(), kept, dropped)
+            .with_player_dancers_dropped(player_dancers_dropped);
+        (cast, report)
     }
 
-    /// The fresh candidate the reference dancer of `previous` is carried over to, if any.
-    fn reference_counterpart(&self, previous: &Cast, fresh: &Cast) -> Option<TrackId> {
-        let reference = previous.candidate(previous.reference_dancer())?;
-        if let Some(id) = self.counterpart(reference, fresh) {
+    /// The fresh candidate the candidate `id` of `previous` is carried over to, if any: the
+    /// one its track is carried over to, or, for a joined candidate whose whole track is not,
+    /// the one its largest part carried over is.
+    fn candidate_counterpart(&self, previous: &Cast, id: TrackId, fresh: &Cast) -> Option<TrackId> {
+        let track = previous.candidate(id)?;
+        if let Some(id) = self.counterpart(track, fresh) {
             return Some(id);
         }
         let mut parts: Vec<&PersonTrack> = previous
-            .join_of(reference.id())
+            .join_of(track.id())
             .map_or_else(Vec::new, |join| join.parts().iter().collect());
         parts.sort_by_key(|part| core::cmp::Reverse(part.pose_count()));
         parts
@@ -463,6 +515,88 @@ mod tests {
             TrackId::new(1),
             "the joined reference dancer, through her largest part found again"
         );
+    }
+
+    fn lineup(ids: &[u32]) -> DancerLineup {
+        DancerLineup::new(ids.iter().copied().map(TrackId::new).collect()).unwrap()
+    }
+
+    #[test]
+    fn carries_each_players_dancer_over_to_the_same_person() {
+        let previous = cast(
+            vec![track(3, 0..100, |_| 0.5), track(7, 0..100, |_| 1.2)],
+            3,
+        )
+        .with_dancer_lineup(Some(lineup(&[3, 7, 7])))
+        .unwrap();
+        let fresh = cast(
+            vec![track(0, 0..100, |_| 1.2), track(1, 0..100, |_| 0.5)],
+            0,
+        );
+        let (carried, report) = carry_over().carry_over(&previous, fresh);
+        assert_eq!(carried.dancer_lineup(), Some(&lineup(&[1, 0, 0])));
+        assert_eq!(carried.reference_dancer(), TrackId::new(1));
+        assert_eq!(report.player_dancers_dropped(), 0);
+        assert!(report.all());
+    }
+
+    #[test]
+    fn a_player_whose_dancer_is_found_nowhere_follows_the_reference_dancer() {
+        let previous = cast(
+            vec![track(3, 0..100, |_| 0.5), track(7, 0..100, |_| 1.6)],
+            3,
+        )
+        .with_dancer_lineup(Some(lineup(&[3, 7])))
+        .unwrap();
+        let fresh = cast(
+            vec![track(0, 0..100, |_| 0.5), track(1, 0..100, |_| 1.0)],
+            1,
+        );
+        let (carried, report) = carry_over().carry_over(&previous, fresh);
+        assert_eq!(carried.reference_dancer(), TrackId::new(0));
+        assert_eq!(carried.dancer_lineup(), Some(&lineup(&[0, 0])));
+        assert_eq!(report.player_dancers_dropped(), 1);
+        assert!(report.reference_dancer());
+        assert!(!report.all(), "the teacher is told");
+    }
+
+    #[test]
+    fn carries_no_line_up_when_there_was_none() {
+        let previous = cast(vec![track(3, 0..100, |_| 0.5)], 3);
+        let fresh = cast(vec![track(0, 0..100, |_| 0.5)], 0);
+        let (carried, report) = carry_over().carry_over(&previous, fresh);
+        assert_eq!(carried.dancer_lineup(), None);
+        assert_eq!(report.player_dancers_dropped(), 0);
+    }
+
+    #[test]
+    fn a_players_dancer_joined_again_follows_the_joined_candidate() {
+        let previous = joined_cast()
+            .with_dancer_lineup(Some(lineup(&[2, 8])))
+            .unwrap();
+        let fresh = cast(
+            vec![
+                track(0, 0..100, |_| 1.6),
+                track(1, 0..50, |_| 0.5),
+                track(4, 50..100, |_| 1.0),
+            ],
+            0,
+        );
+        let (carried, report) = carry_over().carry_over(&previous, fresh);
+        assert_eq!(carried.dancer_lineup(), Some(&lineup(&[1, 0])));
+        assert_eq!(report.player_dancers_dropped(), 0);
+        let fresh_parts = cast(
+            vec![track(0, 0..100, |_| 1.6), track(4, 50..100, |_| 1.0)],
+            0,
+        );
+        let (carried, report) = carry_over().carry_over(&previous, fresh_parts);
+        assert_eq!(
+            carried.dancer_lineup(),
+            Some(&lineup(&[4, 0])),
+            "through her largest part found again"
+        );
+        assert_eq!(report.player_dancers_dropped(), 0);
+        assert_eq!(report.joins_dropped(), 1);
     }
 
     #[test]

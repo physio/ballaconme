@@ -1564,3 +1564,248 @@ fn finishes_and_stops_with_the_scorecard_of_every_player() {
     assert_eq!(scorecards.players(), players(3));
     assert_eq!(scorecards.get(player(2)).unwrap().score().points(), 100);
 }
+
+// Players dancing different parts.
+
+/// The part of dancing `choreography` over the dance segments `ranges`.
+fn part(choreography: Choreography, ranges: &[(u64, u64)]) -> Part {
+    Part::new(choreography, segments(ranges)).unwrap()
+}
+
+/// A playing round of two players, player 1 dancing `first` and player 2 `second`.
+fn round_of_parts(first: Part, second: Part) -> Round {
+    let mut parts = [first, second].into_iter();
+    let parts = PlayerParts::new(players(2), |_| parts.next().unwrap()).unwrap();
+    let mut round = Round::with_parts(parts, settings()).unwrap();
+    round.advance_countdown(Duration::ZERO);
+    round
+}
+
+/// The player and outcome of each move with an outcome among `events`, by the move's start in
+/// whole seconds, in order.
+fn outcomes_by_player(events: &[RoundEvent]) -> Vec<(u64, u8, MoveOutcome)> {
+    events
+        .iter()
+        .filter_map(|event| match event {
+            RoundEvent::MoveJudged {
+                dance_move,
+                player,
+                judgement,
+                ..
+            } => Some((
+                dance_move.start().offset().as_secs(),
+                player.number(),
+                MoveOutcome::Judged(*judgement),
+            )),
+            RoundEvent::MoveUnseen {
+                dance_move, player, ..
+            } => Some((
+                dance_move.start().offset().as_secs(),
+                player.number(),
+                MoveOutcome::Unseen,
+            )),
+            _ => None,
+        })
+        .collect()
+}
+
+#[test]
+fn judges_each_player_against_the_choreography_of_their_own_dancer() {
+    use Judgement::{Miss, Perfect};
+    // Two dancers with different, symmetric parts, so that the mirroring does not matter.
+    let mut round = round_of_parts(
+        part(choreography_of(|_| Some(arms_up())), &[(2_000, 4_000)]),
+        part(
+            choreography_of(|_| Some(opposite_of_arms_up())),
+            &[(2_000, 4_000)],
+        ),
+    );
+    let up = always(arms_up);
+    let opposite = always(opposite_of_arms_up);
+    let events = dance_together(
+        &mut round,
+        0,
+        5_000,
+        &[(player(0), &up), (player(1), &opposite)],
+    );
+    assert_eq!(
+        judged(&events),
+        [
+            (2, 1, Perfect),
+            (2, 2, Perfect),
+            (3, 1, Perfect),
+            (3, 2, Perfect)
+        ]
+    );
+
+    let mut swapped = round_of_parts(
+        part(choreography_of(|_| Some(arms_up())), &[(2_000, 3_000)]),
+        part(
+            choreography_of(|_| Some(opposite_of_arms_up())),
+            &[(2_000, 3_000)],
+        ),
+    );
+    let up = always(arms_up);
+    let events = dance_together(
+        &mut swapped,
+        0,
+        4_000,
+        &[(player(0), &up), (player(1), &up)],
+    );
+    assert_eq!(
+        judged(&events),
+        [(2, 1, Perfect), (2, 2, Miss)],
+        "player 2 copied player 1's dancer, not their own"
+    );
+}
+
+#[test]
+fn cuts_the_moves_from_every_players_dance_segments_together() {
+    let round = round_of_parts(
+        part(arms_up_all_along(), &[(2_000, 4_000)]),
+        part(arms_up_all_along(), &[(3_000, 6_000), (8_000, 9_000)]),
+    );
+    let starts: Vec<u64> = round
+        .moves()
+        .iter()
+        .map(|dance_move| dance_move.start().offset().as_secs())
+        .collect();
+    assert_eq!(starts, [2, 3, 4, 5, 8]);
+    assert_eq!(
+        round.segments(),
+        &segments(&[(2_000, 6_000), (8_000, 9_000)])
+    );
+    assert_eq!(round.parts().players(), players(2));
+}
+
+#[test]
+fn judges_a_player_only_on_the_moves_their_dancer_dances() {
+    use Judgement::Perfect;
+    let mut round = round_of_parts(
+        part(arms_up_all_along(), &[(2_000, 4_000)]),
+        part(arms_up_all_along(), &[(3_000, 5_000)]),
+    );
+    let up = always(arms_up);
+    let events = dance_together(&mut round, 0, 6_000, &[(player(0), &up), (player(1), &up)]);
+    assert_eq!(
+        outcomes_by_player(&events),
+        [
+            (2, 1, MoveOutcome::Judged(Perfect)),
+            (3, 1, MoveOutcome::Judged(Perfect)),
+            (3, 2, MoveOutcome::Judged(Perfect)),
+            (4, 2, MoveOutcome::Judged(Perfect)),
+        ],
+        "move 2 rests player 2, move 4 rests player 1"
+    );
+    let first = round.scorecard(player(0)).unwrap();
+    let second = round.scorecard(player(1)).unwrap();
+    assert_eq!((first.judged_moves(), first.unseen_moves()), (2, 0));
+    assert_eq!((second.judged_moves(), second.unseen_moves()), (2, 0));
+    assert_eq!(first.score().points(), 200);
+    assert_eq!(finished_count(&events), 1);
+}
+
+#[test]
+fn judges_nothing_while_a_players_dancer_is_off_stage() {
+    use Judgement::Perfect;
+    // Player 2's dancer leaves the stage from 3 s to 5 s, inside her dance segment.
+    let leaving = choreography_of(|millis| (!(3_000..5_000).contains(&millis)).then(arms_up));
+    let mut round = round_of_parts(
+        part(arms_up_all_along(), &[(2_000, 6_000)]),
+        part(leaving, &[(2_000, 6_000)]),
+    );
+    let up = always(arms_up);
+    // Player 2 keeps dancing, then leaves too during the last move.
+    let until_five = |millis: u64| (millis < 5_000).then(arms_up);
+    let events = dance_together(
+        &mut round,
+        0,
+        7_000,
+        &[(player(0), &up), (player(1), &until_five)],
+    );
+    let second: Vec<_> = outcomes_by_player(&events)
+        .into_iter()
+        .filter(|&(_, number, _)| number == 2)
+        .collect();
+    assert_eq!(
+        second,
+        [
+            (2, 2, MoveOutcome::Judged(Perfect)),
+            (5, 2, MoveOutcome::Unseen),
+        ],
+        "moves 3 and 4 are not judged, not even as unseen"
+    );
+    let card = round.scorecard(player(1)).unwrap();
+    assert_eq!(
+        card.streak().moves(),
+        1,
+        "the dancer's absence keeps the streak"
+    );
+    assert_eq!(card.judged_moves(), 1);
+    assert_eq!(round.scorecard(player(0)).unwrap().judged_moves(), 4);
+}
+
+#[test]
+fn a_resting_move_leaves_the_streak_and_score_as_they_are() {
+    use Judgement::Perfect;
+    let mut round = round_of_parts(
+        part(arms_up_all_along(), &[(2_000, 6_000)]),
+        part(arms_up_all_along(), &[(2_000, 3_000), (4_000, 6_000)]),
+    );
+    let up = always(arms_up);
+    let events = dance_together(&mut round, 0, 7_000, &[(player(0), &up), (player(1), &up)]);
+    let second: Vec<_> = judged(&events)
+        .into_iter()
+        .filter(|&(_, number, _)| number == 2)
+        .collect();
+    assert_eq!(second, [(2, 2, Perfect), (4, 2, Perfect), (5, 2, Perfect)]);
+    let card = round.scorecard(player(1)).unwrap();
+    assert_eq!(card.streak().moves(), 3, "unbroken by the rest at 3 s");
+    assert_eq!(card.score().points(), 300);
+}
+
+#[test]
+fn players_following_the_same_dancer_dance_as_in_a_round_of_one_part() {
+    let shared = part(arms_up_all_along(), &[(2_000, 5_000)]);
+    let mut parted = round_of_parts(shared.clone(), shared);
+    let mut plain = round_of(2);
+    let copying = always(arms_up);
+    let opposite = always(opposite_of_arms_up);
+    let dancers: [Dancer<'_>; 2] = [(player(0), &copying), (player(1), &opposite)];
+    assert_eq!(
+        dance_together(&mut parted, 0, 6_000, &dancers),
+        dance_together(&mut plain, 0, 6_000, &dancers)
+    );
+    assert_eq!(parted.scorecards(), plain.scorecards());
+}
+
+#[test]
+fn refuses_a_round_where_no_players_dancer_dances() {
+    let parts = PlayerParts::new(players(2), |_| part(arms_up_all_along(), &[])).unwrap();
+    assert_eq!(
+        Round::with_parts(parts, settings()),
+        Err(RoundError::NoDanceSegment)
+    );
+    let one_dancing = PlayerParts::new(players(2), |player| {
+        part(
+            arms_up_all_along(),
+            if player.index() == 0 {
+                &[]
+            } else {
+                &[(2_000, 3_000)]
+            },
+        )
+    })
+    .unwrap();
+    let round = Round::with_parts(one_dancing, settings()).unwrap();
+    assert_eq!(round.moves().len(), 1);
+}
+
+#[test]
+fn explains_parts_of_another_video() {
+    let error = RoundError::PartsOfAnotherVideo {
+        first: Duration::from_secs(10),
+        other: Duration::from_secs(20),
+    };
+    assert!(error.to_string().contains("one video"), "{error}");
+}

@@ -1054,3 +1054,77 @@ describe("player names", () => {
     expect(screen("ready").setup.choice.names).toEqual(DEFAULT_ROUND_CHOICE.names);
   });
 });
+
+describe("each player following their own dancer", () => {
+  beforeEach(() => create());
+
+  /** Prepares the sample video, whose kept dancer line-up is `dancerLineup`. */
+  async function preparedWithLineup(dancerLineup: number[] | null): Promise<void> {
+    const preparing = flow.prepare("https://www.youtube.com/watch?v=abcdefghijk");
+    engine.finishPreparation({ ...samplePreparedChoreography(), dancerLineup });
+    await preparing;
+  }
+
+  it("starts a video with the dancer line-up the engine kept for it", async () => {
+    await preparedWithLineup([3, 0]);
+    expect(screen("ready").setup.choice.dancers).toEqual([3, 0]);
+  });
+
+  it("starts a video where everyone follows the reference dancer without a kept line-up", async () => {
+    await preparedWithLineup(null);
+    expect(screen("ready").setup.choice.dancers).toBeNull();
+  });
+
+  it("starts a video without a kept line-up whose dancers are no candidates", async () => {
+    await preparedWithLineup([3, 42]);
+    expect(screen("ready").setup.choice.dancers).toBeNull();
+  });
+
+  it("never takes one video's line-up to the next", async () => {
+    await preparedWithLineup([3, 0]);
+    await flow.startRound({ ...screen("ready").setup.choice, players: 2 });
+    engine.emitRoundEvent(roundEventSamples.finished[1]!);
+    await flow.newVideo();
+    await preparedWithLineup(null);
+    const { choice } = screen("ready").setup;
+    expect(choice.players).toBe(2);
+    expect(choice.dancers).toBeNull();
+  });
+
+  it("starts a round where each player follows their dancer, and says so in the results", async () => {
+    await preparedWithLineup(null);
+    await flow.startRound({ ...DEFAULT_ROUND_CHOICE, players: 2, dancers: [0, 3] });
+    expect(engine.calls.at(-1)).toEqual({
+      command: "start_round",
+      request: { players: 2, dancers: [0, 3] },
+    });
+    expect(screen("round").dancers).toEqual([0, 3]);
+    engine.emitRoundEvent(roundEventSamples.finished[1]!);
+    expect(screen("results").dancers).toEqual([0, 3]);
+  });
+
+  it("lets everyone follow the reference dancer when the line-up gives them all the reference dancer", async () => {
+    await preparedWithLineup(null);
+    await flow.startRound({ ...DEFAULT_ROUND_CHOICE, players: 2, dancers: [3, 3] });
+    expect(engine.calls.at(-1)).toEqual({ command: "start_round", request: { players: 2 } });
+    engine.emitRoundEvent(roundEventSamples.finished[1]!);
+    expect(screen("results").dancers).toBeNull();
+  });
+
+  it("logs the problems met remembering the line-up, and plays on", async () => {
+    await preparedWithLineup(null);
+    engine.roundStarted = {
+      ...engine.roundStarted,
+      storeProblems: ["the choreography storage is not available: disk full"],
+    };
+    await flow.startRound({ ...DEFAULT_ROUND_CHOICE, players: 2, dancers: [0, 3] });
+    expect(logged).toContain("choreography store problems");
+    expect(screen("round").started).not.toBeNull();
+  });
+
+  it("logs nothing when the line-up was remembered", async () => {
+    await preparedWithLineup(null);
+    await flow.startRound({ ...DEFAULT_ROUND_CHOICE, players: 2, dancers: [0, 3] });
+    expect(logged).not.toContain("choreography store problems");
+  });
+});

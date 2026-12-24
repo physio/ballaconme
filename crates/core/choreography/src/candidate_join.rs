@@ -174,8 +174,8 @@ impl CandidateJoin {
 /// The candidates are ranked again afterwards, none dropped: a joined candidate on screen for
 /// longer may become the proposed candidate. A reference dancer joined to others becomes the
 /// joined candidate; a joined candidate separated again leaves the reference dancer on the part
-/// with its track id, the smallest. The reference mirroring, the video title and the extraction
-/// time stay as they were.
+/// with its track id, the smallest. So does each player's dancer of the dancer line-up. The
+/// reference mirroring, the video title and the extraction time stay as they were.
 #[derive(Debug, Clone, Copy, PartialEq)]
 pub struct CandidateJoining {
     threshold: Confidence,
@@ -303,6 +303,7 @@ impl CandidateJoining {
             .with_reference_mirroring(cast.reference_mirroring())
             .with_video_title(cast.video_title().cloned())
             .with_extraction_time(cast.extraction_time())
+            .with_lineup_followed(cast.dancer_lineup(), Some)
     }
 }
 
@@ -534,6 +535,27 @@ mod tests {
         let separated = joining().separate(&joined, id(2)).unwrap();
         assert_eq!(separated, cast);
         assert_eq!(separated.joins(), &[]);
+    }
+
+    fn lineup(ids: &[u32]) -> crate::DancerLineup {
+        crate::DancerLineup::new(ids.iter().copied().map(id).collect()).unwrap()
+    }
+
+    #[test]
+    fn players_whose_dancers_are_joined_follow_the_joined_candidate() {
+        let cast = cut_cast()
+            .with_dancer_lineup(Some(lineup(&[5, 1, 2])))
+            .unwrap();
+        let joined = joining().join(&cast, &[id(2), id(5)]).unwrap();
+        assert_eq!(joined.dancer_lineup(), Some(&lineup(&[2, 1, 2])));
+        let separated = joining().separate(&joined, id(2)).unwrap();
+        assert_eq!(
+            separated.dancer_lineup(),
+            Some(&lineup(&[2, 1, 2])),
+            "on the part with the joined candidate's track id"
+        );
+        let plain = joining().join(&cut_cast(), &[id(2), id(5)]).unwrap();
+        assert_eq!(plain.dancer_lineup(), None, "no line-up stays none");
     }
 
     #[test]

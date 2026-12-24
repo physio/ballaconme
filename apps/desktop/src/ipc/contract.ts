@@ -164,6 +164,13 @@ export interface StartRoundRequest {
    * identified by bib colour, with a zone fallback. By zone alone when left out.
    */
   bibs?: BibColour[];
+  /**
+   * The dancer line-up: the `trackId` of the candidate each player follows, from player 1, one
+   * per player, the same one possibly more than once. Every player follows the reference dancer
+   * when left out. The engine keeps it with the choreography once the round has started (and
+   * forgets the one it kept when it is left out or gives everyone the reference dancer).
+   */
+  dancers?: number[];
   trim?: DanceTrim;
   settings?: RoundSettings;
 }
@@ -218,6 +225,12 @@ export interface Candidate {
    * own among them: what `separate_candidate` gives back. Empty for a candidate that joins nothing.
    */
   parts: number[];
+  /**
+   * Where the candidate stands across the video, from left to right as the video shows it: the
+   * median x of the centre of their body box, in normalized image coordinates of the video. For
+   * the line-up proposal. `null` when their body boxes never have an area.
+   */
+  stagePosition: number | null;
 }
 
 /** `prepare_choreography`: the reference video is ready to be played and danced. */
@@ -236,6 +249,11 @@ export interface PreparedChoreography {
   referenceDancer: number;
   /** How players copy the reference dancer: `mirrored`, unless the teacher chose otherwise before. */
   mirroring: Mirroring;
+  /**
+   * The dancer line-up of the last round started of this video: the `trackId` each player
+   * followed, from player 1; `null` when every player followed the reference dancer.
+   */
+  dancerLineup: number[] | null;
   /** Choreography store failures that were worked around, in English. Informational. */
   storeProblems: string[];
   /**
@@ -256,6 +274,11 @@ export interface CarriedOver {
   joinsKept: number;
   /** How many of the teacher's candidate joins were dropped, their parts not found again. */
   joinsDropped: number;
+  /**
+   * How many players of the dancer line-up had their dancer dropped, not found again: they follow
+   * the reference dancer instead.
+   */
+  playerDancersDropped: number;
 }
 
 /** `select_reference_dancer`: the chosen candidate is the reference dancer. */
@@ -392,6 +415,11 @@ export interface RoundStarted {
   bibs: BibColour[] | null;
   /** Keypoints run from 0 to `width / height` in x and from 0 to 1 in y. */
   camera: CameraFormat;
+  /**
+   * Choreography store failures met while remembering the round's dancer line-up, in English.
+   * Informational.
+   */
+  storeProblems: string[];
 }
 
 // ---------------------------------------------------------------------------------------------

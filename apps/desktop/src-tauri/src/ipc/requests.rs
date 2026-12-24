@@ -7,7 +7,8 @@
 use core::time::Duration;
 
 use choreography::{
-    DanceTrim, MoveLength, ReferenceMirroring, Timestamp, TrackId, VideoSourceId, VideoUrl,
+    DanceTrim, DancerLineup, MoveLength, ReferenceMirroring, Timestamp, TrackId, VideoSourceId,
+    VideoUrl,
 };
 use scoring::{LagTolerance, MoveJudge};
 use serde::{Deserialize, Serialize};
@@ -388,8 +389,8 @@ fn invalid_settings(error: impl std::error::Error) -> IpcError {
     IpcError::new(ErrorCode::InvalidSettings, error.to_string())
 }
 
-/// `start_round`: the camera, the number of players and how they are identified, the dance
-/// trim and the round settings. Every field is optional.
+/// `start_round`: the camera, the number of players and how they are identified, the dancer
+/// each player follows, the dance trim and the round settings. Every field is optional.
 #[derive(Debug, Clone, PartialEq, Default, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase", deny_unknown_fields)]
 pub struct StartRoundRequest {
@@ -404,6 +405,10 @@ pub struct StartRoundRequest {
     /// identified by bib colour, with a zone fallback. By zone alone when left out.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub bibs: Option<Vec<BibColourDto>>,
+    /// The track id of the candidate each player follows, from player 1, one per player: the
+    /// dancer line-up. Every player follows the reference dancer when left out.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub dancers: Option<Vec<u32>>,
     /// The dance trim. Dance segment detection alone decides when left out.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub trim: Option<DanceTrimRequest>,
@@ -455,6 +460,34 @@ impl StartRoundRequest {
             )),
             _ => Ok(PlayerSlots::Bibs(bibs)),
         }
+    }
+
+    /// The dancer line-up of `players`: the request's dancers, or none, every player following
+    /// the reference dancer, when it gives none. Whether each one is a candidate is for the cast
+    /// to tell.
+    ///
+    /// # Errors
+    ///
+    /// Returns [`ErrorCode::InvalidSettings`] when the number of dancers is not the number of
+    /// players.
+    pub fn dancer_lineup(&self, players: PlayerCount) -> Result<Option<DancerLineup>, IpcError> {
+        let Some(dancers) = &self.dancers else {
+            return Ok(None);
+        };
+        if dancers.len() != usize::from(players.get()) {
+            return Err(IpcError::new(
+                ErrorCode::InvalidSettings,
+                format!(
+                    "{} players need {} dancers, got {}",
+                    players.get(),
+                    players.get(),
+                    dancers.len()
+                ),
+            ));
+        }
+        DancerLineup::new(dancers.iter().copied().map(TrackId::new).collect())
+            .map(Some)
+            .map_err(invalid_settings)
     }
 
     /// The dance trim: none unless the request sets one.
@@ -890,6 +923,56 @@ mod tests {
         assert_eq!(request.dance_trim().unwrap().start(), Some(secs(2.0)));
         let settings = request.round_settings(base_settings()).unwrap();
         assert_eq!(settings.countdown(), CountdownDuration::NONE);
+    }
+
+    #[test]
+    fn lets_every_player_follow_the_reference_dancer_unless_given_dancers() {
+        let request: StartRoundRequest = serde_json::from_value(json!({ "players": 2 })).unwrap();
+        assert_eq!(
+            request.dancer_lineup(PlayerCount::new(2).unwrap()),
+            Ok(None)
+        );
+    }
+
+    #[test]
+    fn gives_each_player_the_dancer_of_the_request() {
+        let request: StartRoundRequest = serde_json::from_value(json!({
+            "players": 3,
+            "dancers": [4, 1, 4]
+        }))
+        .unwrap();
+        let lineup = request
+            .dancer_lineup(request.player_count().unwrap())
+            .unwrap()
+            .unwrap();
+        assert_eq!(
+            lineup.dancers(),
+            [TrackId::new(4), TrackId::new(1), TrackId::new(4)]
+        );
+    }
+
+    #[test]
+    fn rejects_a_number_of_dancers_other_than_the_players() {
+        for (players, dancers) in [(2, json!([1])), (1, json!([1, 2])), (2, json!([]))] {
+            let request: StartRoundRequest = serde_json::from_value(json!({
+                "players": players,
+                "dancers": dancers
+            }))
+            .unwrap();
+            let error = request
+                .dancer_lineup(request.player_count().unwrap())
+                .unwrap_err();
+            assert_eq!(error.code, ErrorCode::InvalidSettings, "{dancers}");
+        }
+    }
+
+    #[test]
+    fn rejects_dancers_that_are_no_track_ids() {
+        for dancers in [json!([-1]), json!([1.5]), json!("1"), json!([null])] {
+            let request =
+                serde_json::from_value::<StartRoundRequest>(json!({ "dancers": dancers }));
+            assert!(request.is_err(), "{dancers}");
+        }
     }
 
     #[test]

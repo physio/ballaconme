@@ -209,6 +209,33 @@ impl DanceSegments {
         self.segments.iter().map(|segment| segment.duration()).sum()
     }
 
+    /// The dance segments danced in `self` or in `other`, taken together: segments that
+    /// overlap or touch become one. `None` when `other` belongs to a video of another length.
+    #[must_use]
+    pub fn union(&self, other: &Self) -> Option<Self> {
+        if self.video_duration != other.video_duration {
+            return None;
+        }
+        let mut all: Vec<DanceSegment> = self
+            .segments
+            .iter()
+            .chain(&other.segments)
+            .copied()
+            .collect();
+        all.sort_by_key(|segment| segment.start);
+        let mut segments: Vec<DanceSegment> = Vec::with_capacity(all.len());
+        for segment in all {
+            match segments.last_mut() {
+                Some(last) if segment.start <= last.end => last.end = last.end.max(segment.end),
+                _ => segments.push(segment),
+            }
+        }
+        Some(Self {
+            video_duration: self.video_duration,
+            segments,
+        })
+    }
+
     /// The dance segments once the teacher's `trim` overrides the start and end of dancing.
     ///
     /// Segments that end at or before the trim's start, or begin at or after its end, are
@@ -383,6 +410,44 @@ mod tests {
 
     fn trim(start: Option<u64>, end: Option<u64>) -> DanceTrim {
         DanceTrim::new(start.map(secs), end.map(secs)).unwrap()
+    }
+
+    #[test]
+    fn takes_the_segments_of_two_dancers_together() {
+        let first = segments(60, &[(5, 20), (30, 40)]);
+        let second = segments(60, &[(10, 25), (45, 50)]);
+        let union = first.union(&second).unwrap();
+        assert_eq!(spans(&union), [(5, 25), (30, 40), (45, 50)]);
+        assert_eq!(union.video_duration(), Duration::from_secs(60));
+        assert_eq!(second.union(&first), Some(union), "in either order");
+    }
+
+    #[test]
+    fn segments_that_touch_or_lie_inside_others_become_one() {
+        let first = segments(60, &[(5, 20)]);
+        let touching = segments(60, &[(8, 12), (20, 30)]);
+        assert_eq!(spans(&first.union(&touching).unwrap()), [(5, 30)]);
+        assert_eq!(
+            first.union(&first),
+            Some(first.clone()),
+            "the same segments"
+        );
+    }
+
+    #[test]
+    fn the_union_with_no_segment_changes_nothing() {
+        let first = segments(60, &[(5, 20)]);
+        let none = DanceSegments::none(video_of_secs(60));
+        assert_eq!(first.union(&none), Some(first.clone()));
+        assert_eq!(none.union(&first), Some(first));
+        assert!(none.union(&none).unwrap().is_empty());
+    }
+
+    #[test]
+    fn refuses_to_take_together_segments_of_another_video() {
+        let first = segments(60, &[(5, 20)]);
+        let other = segments(90, &[(5, 20)]);
+        assert_eq!(first.union(&other), None);
     }
 
     #[test]

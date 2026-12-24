@@ -24,7 +24,8 @@
 //!   ],
 //!   "joins": [
 //!     { "parts": [{ "track_id": 3, "poses": ["…"] }, { "track_id": 8, "poses": ["…"] }] }
-//!   ]
+//!   ],
+//!   "dancer_lineup": [3, 9]
 //! }
 //! ```
 //!
@@ -47,6 +48,11 @@
 //! its parts. It came later too: a file without it (or with an empty list, which is left out
 //! when writing) joins nothing.
 //!
+//! `dancer_lineup` is the teacher's dancer line-up: the track id of the candidate each player
+//! follows, from player 1, one to four of them. It came later too: a file without it (it is left
+//! out when there is none) has every player follow the reference dancer. A line-up that is empty,
+//! too long or names no candidate breaks the cast's invariants, as a bad join does.
+//!
 //! Version 1 held a single choreography, picked before the teacher could choose. Files of an
 //! older version are treated as missing, so that the video is processed again and the file
 //! replaced.
@@ -55,8 +61,8 @@ use core::time::Duration;
 
 use body::{Keypoint, Landmark, Pose};
 use choreography::{
-    CandidateJoin, Cast, ChoreographyStoreError, ExtractionTime, FrameRate, PersonTrack,
-    ReferenceMirroring, Timestamp, TrackId, VideoInfo, VideoSourceId, VideoTitle,
+    CandidateJoin, Cast, ChoreographyStoreError, DancerLineup, ExtractionTime, FrameRate,
+    PersonTrack, ReferenceMirroring, Timestamp, TrackId, VideoInfo, VideoSourceId, VideoTitle,
 };
 use serde::{Deserialize, Serialize};
 
@@ -91,6 +97,10 @@ struct CastFile {
     /// is no join.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     joins: Vec<JoinDto>,
+    /// Left out by the files written before each player could follow their own dancer, and
+    /// when every player follows the reference dancer.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    dancer_lineup: Option<Vec<u32>>,
 }
 
 /// A candidate join: the person tracks it takes together, as they were.
@@ -192,6 +202,9 @@ pub fn encode(source: &VideoSourceId, cast: &Cast) -> Result<Vec<u8>, Choreograp
         extracted_at: cast.extraction_time().map(ExtractionTime::unix_secs),
         candidates,
         joins,
+        dancer_lineup: cast
+            .dancer_lineup()
+            .map(|lineup| lineup.dancers().iter().map(|id| id.value()).collect()),
     };
     serde_json::to_vec(&file).map_err(|error| {
         ChoreographyStoreError::Unavailable(format!("cannot write the choreography: {error}"))
@@ -301,6 +314,12 @@ fn cast_of(file: &CastFile) -> Result<Cast, ChoreographyStoreError> {
             CandidateJoin::new(parts).map_err(corrupted)
         })
         .collect::<Result<Vec<_>, _>>()?;
+    let lineup = file
+        .dancer_lineup
+        .as_ref()
+        .map(|ids| DancerLineup::new(ids.iter().copied().map(TrackId::new).collect()))
+        .transpose()
+        .map_err(corrupted)?;
     let cast = Cast::with_reference_dancer(
         video,
         frame_rate(file.sampling_rate)?,
@@ -309,6 +328,7 @@ fn cast_of(file: &CastFile) -> Result<Cast, ChoreographyStoreError> {
         TrackId::new(file.reference_dancer),
     )
     .and_then(|cast| cast.with_joins(joins))
+    .and_then(|cast| cast.with_dancer_lineup(lineup))
     .map_err(corrupted)?;
     let mirroring = file
         .reference_mirroring
@@ -577,6 +597,53 @@ mod tests {
         let mut value = sample();
         value["joins"] = json!({ "parts": [] });
         assert_corrupted(&value, "joins that are no list");
+    }
+
+    fn with_lineup(ids: &[u32]) -> Cast {
+        cast_with_two_candidates()
+            .with_dancer_lineup(Some(
+                DancerLineup::new(ids.iter().copied().map(TrackId::new).collect()).unwrap(),
+            ))
+            .unwrap()
+    }
+
+    #[test]
+    fn round_trips_the_teachers_dancer_line_up() {
+        let chosen = with_lineup(&[2, 5, 5]);
+        let value = encoded_value(&chosen);
+        assert_eq!(value["dancer_lineup"], json!([2, 5, 5]));
+        let json = encode(&source(), &chosen).unwrap();
+        assert_eq!(decode(&source(), &json), Ok(Some(chosen)));
+    }
+
+    #[test]
+    fn writes_no_line_up_when_everyone_follows_the_reference_dancer() {
+        assert_eq!(sample().get("dancer_lineup"), None);
+    }
+
+    #[test]
+    fn reads_a_file_without_a_line_up_or_with_none_as_everyone_following_the_reference_dancer() {
+        let mut value = encoded_value(&with_lineup(&[2, 5]));
+        value.as_object_mut().unwrap().remove("dancer_lineup");
+        assert_eq!(decode_value(&value), Ok(Some(cast_with_two_candidates())));
+        let mut value = sample();
+        value["dancer_lineup"] = Value::Null;
+        assert_eq!(decode_value(&value).unwrap().unwrap().dancer_lineup(), None);
+    }
+
+    #[test]
+    fn rejects_a_line_up_that_does_not_fit_its_cast() {
+        for (wrong, case) in [
+            (json!([]), "no player"),
+            (json!([5, 5, 5, 5, 5]), "five players"),
+            (json!([5, 7]), "a dancer who is no candidate"),
+            (json!([5, -1]), "no track id"),
+            (json!(5), "no list"),
+        ] {
+            let mut value = sample();
+            value["dancer_lineup"] = wrong;
+            assert_corrupted(&value, case);
+        }
     }
 
     #[test]

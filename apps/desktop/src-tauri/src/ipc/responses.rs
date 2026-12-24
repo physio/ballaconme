@@ -2,11 +2,11 @@
 
 use std::path::Path;
 
-use body::Pose;
+use body::{Confidence, Pose};
 use choreography::{
     BriefCandidates, CandidateSnapshot, CarriedOver, Cast, ChoreographyLibrary,
     ChoreographyStoreError, DanceSegment, DanceSegments, LibraryEntry, Move, ObtainedCast,
-    SnapshotHighlight, TrackId, VideoSourceId, VideoThumbnail,
+    SnapshotHighlight, StagePosition, TrackId, VideoSourceId, VideoThumbnail,
 };
 use media::CaptureFormat;
 use serde::{Deserialize, Serialize};
@@ -124,15 +124,21 @@ pub struct CandidateDto {
     /// its own among them: what `separate_candidate` gives back. Empty for a candidate that
     /// joins nothing.
     pub parts: Vec<u32>,
+    /// Where the candidate stands across the video, from left to right as the video shows it:
+    /// the median x of the centre of their body box, in normalized image coordinates of the
+    /// video (from 0 to its width over its height), to propose a dancer line-up. `None` when
+    /// their body boxes never have an area.
+    pub stage_position: Option<f32>,
 }
 
 impl CandidateDto {
     /// How many poses each candidate brings for its thumbnail, at most.
     pub const THUMBNAIL_POSES: usize = 8;
 
-    /// Every candidate of `cast`, best first, those among `brief` hidden.
+    /// Every candidate of `cast`, best first, those among `brief` hidden, placed on the stage by
+    /// their keypoints reliable from `threshold` up.
     #[must_use]
-    pub fn all(cast: &Cast, brief: &BriefCandidates) -> Vec<Self> {
+    pub fn all(cast: &Cast, brief: &BriefCandidates, threshold: Confidence) -> Vec<Self> {
         let proposed = cast.proposed().id();
         cast.candidates()
             .iter()
@@ -149,6 +155,7 @@ impl CandidateDto {
                 parts: cast.join_of(track.id()).map_or_else(Vec::new, |join| {
                     join.part_ids().map(TrackId::value).collect()
                 }),
+                stage_position: StagePosition::of(track, threshold).map(StagePosition::x),
             })
             .collect()
     }
@@ -185,6 +192,10 @@ pub struct PreparedChoreography {
     /// Whether the players copy the reference dancer as they are or like a mirror: like a
     /// mirror, unless the teacher chose otherwise last time for this video.
     pub mirroring: MirroringDto,
+    /// The dancer line-up of the last round started of this video: the track id of the
+    /// candidate each player followed, from player 1; `None` when every player followed the
+    /// reference dancer.
+    pub dancer_lineup: Option<Vec<u32>>,
     /// The choreography store failures that were worked around, in English. Informational.
     pub store_problems: Vec<String>,
     /// After `reanalyse_choreography`, which of the teacher's choices were carried over to the
@@ -204,6 +215,9 @@ pub struct CarriedOverDto {
     pub joins_kept: u32,
     /// How many of the teacher's candidate joins were dropped, their parts not found again.
     pub joins_dropped: u32,
+    /// How many players of the dancer line-up had their dancer dropped, not found again: they
+    /// follow the reference dancer instead.
+    pub player_dancers_dropped: u32,
 }
 
 impl From<CarriedOver> for CarriedOverDto {
@@ -213,6 +227,7 @@ impl From<CarriedOver> for CarriedOverDto {
             reference_dancer: carried.reference_dancer(),
             joins_kept: count(carried.joins_kept()),
             joins_dropped: count(carried.joins_dropped()),
+            player_dancers_dropped: count(carried.player_dancers_dropped()),
         }
     }
 }
@@ -220,7 +235,7 @@ impl From<CarriedOver> for CarriedOverDto {
 impl PreparedChoreography {
     /// The answer for the cast `obtained` for `source`, whose local copy is at `video_path`,
     /// whose reference dancer's detected dance segments are `segments` and whose brief
-    /// candidates are `brief`.
+    /// candidates are `brief`, keypoints being reliable from `threshold` up.
     #[must_use]
     pub fn new(
         source: &VideoSourceId,
@@ -228,6 +243,7 @@ impl PreparedChoreography {
         obtained: &ObtainedCast,
         segments: &DanceSegments,
         brief: &BriefCandidates,
+        threshold: Confidence,
     ) -> Self {
         let cast = obtained.cast();
         Self {
@@ -236,9 +252,12 @@ impl PreparedChoreography {
             duration_secs: cast.video().duration().as_secs_f64(),
             from_store: obtained.from_store(),
             dance_segments: DanceSegmentDto::all(segments),
-            candidates: CandidateDto::all(cast, brief),
+            candidates: CandidateDto::all(cast, brief, threshold),
             reference_dancer: cast.reference_dancer().value(),
             mirroring: cast.reference_mirroring().into(),
+            dancer_lineup: cast
+                .dancer_lineup()
+                .map(|lineup| lineup.dancers().iter().map(|id| id.value()).collect()),
             store_problems: problems(obtained.store_problems()),
             carried_over: None,
         }
@@ -303,17 +322,18 @@ pub struct CandidatesChanged {
 
 impl CandidatesChanged {
     /// The answer once `cast` has its candidates changed, its reference dancer's detected dance
-    /// segments being `segments`, its brief candidates `brief`, and saving it met
-    /// `store_problems`.
+    /// segments being `segments`, its brief candidates `brief`, keypoints being reliable from
+    /// `threshold` up, and saving it met `store_problems`.
     #[must_use]
     pub fn new(
         cast: &Cast,
         segments: &DanceSegments,
         brief: &BriefCandidates,
+        threshold: Confidence,
         store_problems: &[ChoreographyStoreError],
     ) -> Self {
         Self {
-            candidates: CandidateDto::all(cast, brief),
+            candidates: CandidateDto::all(cast, brief, threshold),
             reference_dancer: cast.reference_dancer().value(),
             dance_segments: DanceSegmentDto::all(segments),
             store_problems: problems(store_problems),
@@ -587,6 +607,9 @@ pub struct RoundStarted {
     /// The format the camera films at. Keypoints are in normalized image coordinates: x runs
     /// from 0 to `width / height` and y from 0 to 1.
     pub camera: CameraFormatDto,
+    /// The choreography store failures met while remembering the round's dancer line-up, in
+    /// English. Informational: the line-up holds until the video is discarded anyway.
+    pub store_problems: Vec<String>,
 }
 
 #[cfg(test)]
@@ -717,8 +740,12 @@ mod tests {
         }
     }
 
+    fn threshold() -> Confidence {
+        Confidence::new(0.3).unwrap()
+    }
+
     fn detector() -> DanceSegmentDetector {
-        DanceSegmentDetector::new(body::Confidence::new(0.3).unwrap())
+        DanceSegmentDetector::new(threshold())
     }
 
     /// The brief candidates of `cast`, by the default screen time threshold.
@@ -1007,6 +1034,7 @@ mod tests {
             &obtained,
             &segments(&[(1.0, 20.0)]),
             &brief(obtained.cast()),
+            threshold(),
         );
         assert_eq!(prepared.video_source_id, source.as_str());
         assert_eq!(prepared.video_path, "C:/cache/videos/download-1/video.mp4");
@@ -1032,6 +1060,7 @@ mod tests {
                 reference_dancer: false,
                 joins_kept: 2,
                 joins_dropped: 1,
+                player_dancers_dropped: 0,
             })
         );
     }
@@ -1044,13 +1073,18 @@ mod tests {
         assert_eq!(carried.joins_dropped, u32::MAX);
         assert_eq!(
             serde_json::to_value(carried).unwrap(),
-            json!({ "referenceDancer": true, "joinsKept": 0, "joinsDropped": u32::MAX })
+            json!({
+                "referenceDancer": true,
+                "joinsKept": 0,
+                "joinsDropped": u32::MAX,
+                "playerDancersDropped": 0
+            })
         );
     }
 
     #[test]
     fn describes_the_candidates_best_first_with_thumbnail_poses() {
-        let candidates = CandidateDto::all(&cast(), &brief(&cast()));
+        let candidates = CandidateDto::all(&cast(), &brief(&cast()), threshold());
         let ids: Vec<u32> = candidates
             .iter()
             .map(|candidate| candidate.track_id)
@@ -1080,7 +1114,7 @@ mod tests {
     fn keeps_marking_the_proposed_candidate_after_another_choice() {
         let mut cast = cast();
         cast.choose_reference_dancer(TrackId::new(1)).unwrap();
-        let candidates = CandidateDto::all(&cast, &brief(&cast));
+        let candidates = CandidateDto::all(&cast, &brief(&cast), threshold());
         assert!(candidates[0].proposed);
         assert!(
             !candidates[1].hidden,
@@ -1119,6 +1153,7 @@ mod tests {
             &obtained,
             &segments(&[]),
             &brief(obtained.cast()),
+            threshold(),
         );
         assert_eq!(prepared.mirroring, MirroringDto::AsIs);
         assert_eq!(
@@ -1144,7 +1179,9 @@ mod tests {
 
     #[test]
     fn serializes_a_candidate_in_camel_case() {
-        let value = serde_json::to_value(&CandidateDto::all(&cast(), &brief(&cast()))[1]).unwrap();
+        let value =
+            serde_json::to_value(&CandidateDto::all(&cast(), &brief(&cast()), threshold())[1])
+                .unwrap();
         assert_eq!(
             value,
             json!({
@@ -1153,7 +1190,8 @@ mod tests {
                 "proposed": false,
                 "hidden": true,
                 "poses": [{ "keypoints": vec![json!({ "x": 1.5, "y": 0.5, "confidence": 0.9_f32 }); 17] }],
-                "parts": []
+                "parts": [],
+                "stagePosition": null
             })
         );
     }
@@ -1167,6 +1205,7 @@ mod tests {
             &joined,
             &segments(&[(1.0, 2.0)]),
             &brief(&joined),
+            threshold(),
             &[ChoreographyStoreError::Unavailable("disk full".into())],
         );
         assert_eq!(changed.candidates.len(), 1);
@@ -1183,7 +1222,8 @@ mod tests {
         assert_eq!(value["candidates"][0]["parts"], json!([1, 4]));
         assert_eq!(value["referenceDancer"], json!(1));
 
-        let plain = CandidatesChanged::new(&cast(), &segments(&[]), &brief(&cast()), &[]);
+        let plain =
+            CandidatesChanged::new(&cast(), &segments(&[]), &brief(&cast()), threshold(), &[]);
         assert!(
             plain
                 .candidates
@@ -1207,6 +1247,7 @@ mod tests {
                 height: 720,
                 frames_per_second: 30,
             },
+            store_problems: Vec::new(),
         };
         assert_eq!(
             serde_json::to_value(started).unwrap(),
@@ -1216,7 +1257,8 @@ mod tests {
                 "countdownSecs": 3.0,
                 "players": 2,
                 "bibs": ["green", "red"],
-                "camera": { "width": 1280, "height": 720, "framesPerSecond": 30 }
+                "camera": { "width": 1280, "height": 720, "framesPerSecond": 30 },
+                "storeProblems": []
             })
         );
     }
@@ -1234,6 +1276,7 @@ mod tests {
                 height: 480,
                 frames_per_second: 15,
             },
+            store_problems: Vec::new(),
         };
         assert_eq!(serde_json::to_value(started).unwrap()["bibs"], json!(null));
     }

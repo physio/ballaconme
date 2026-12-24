@@ -31,7 +31,7 @@ describe("browserRepeat", () => {
 
 /** A candidate `trackId`, brief when `hidden`, joining `parts`. */
 function candidate(trackId: number, hidden: boolean, proposed = false, parts: number[] = []): Candidate {
-  return { trackId, screenTimeSecs: hidden ? 4 : 120, proposed, hidden, poses: [], parts };
+  return { trackId, screenTimeSecs: hidden ? 4 : 120, proposed, hidden, poses: [], parts, stagePosition: null };
 }
 
 /** The sample preparation with `candidates`, the first being the reference dancer. */

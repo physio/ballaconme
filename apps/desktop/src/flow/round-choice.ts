@@ -34,6 +34,12 @@ export interface RoundChoice {
    * part of the `start_round` request.
    */
   readonly names: readonly string[];
+  /**
+   * The dancer line-up when each player follows their own dancer: the `trackId` of the candidate
+   * each player follows, from player 1, at least one per player who dances; `null` when every
+   * player follows the reference dancer, as by default.
+   */
+  readonly dancers: readonly number[] | null;
   /** The dance trim start as typed (`m:ss`, `h:mm:ss` or seconds), or `""`. */
   readonly trimStart: string;
   /** The dance trim end as typed, or `""`. */
@@ -47,6 +53,7 @@ export const DEFAULT_ROUND_CHOICE: RoundChoice = {
   identification: "zones",
   bibs: ["red", "blue", "yellow", "green"],
   names: ["", "", "", ""],
+  dancers: null,
   trimStart: "",
   trimEnd: "",
 };
@@ -117,9 +124,14 @@ export function withBib(bibs: readonly BibColour[], index: number, colour: BibCo
 
 /**
  * The `start_round` request for `choice`, or `undefined` when a typed time cannot be read.
- * Player names are never part of it: the engine knows players by number.
+ * Player names are never part of it: the engine knows players by number. The dancer line-up is,
+ * for two players or more, unless every player follows `referenceDancer`: the engine then
+ * forgets the line-up it kept.
  */
-export function startRoundRequest(choice: RoundChoice): StartRoundRequest | undefined {
+export function startRoundRequest(
+  choice: RoundChoice,
+  referenceDancer?: number,
+): StartRoundRequest | undefined {
   const startSecs = parseTime(choice.trimStart);
   const endSecs = parseTime(choice.trimEnd);
   if (startSecs === undefined || endSecs === undefined) {
@@ -132,6 +144,15 @@ export function startRoundRequest(choice: RoundChoice): StartRoundRequest | unde
   }
   if (choice.cameraIndex !== null) {
     request.cameraIndex = choice.cameraIndex;
+  }
+  const dancers = choice.dancers?.slice(0, players);
+  if (
+    dancers !== undefined &&
+    players >= 2 &&
+    dancers.length === players &&
+    dancers.some((dancer) => dancer !== referenceDancer)
+  ) {
+    request.dancers = dancers;
   }
   if (startSecs !== null || endSecs !== null) {
     const trim: DanceTrim = {};

@@ -8,9 +8,11 @@ use body::Confidence;
 use choreography::{
     BriefCandidates, Cancellation, Cast, CastError, ChoiceCarryOver, Choreography,
     ChoreographyExtractor, ChoreographyStoreError, DEFAULT_SAMPLING_FPS, DanceSegmentDetector,
-    DanceSegments, ExtractionTime, FrameRate, ObtainedCast, ScreenTimeThreshold, TrackId,
-    TrackStitching, VideoSourceId, VideoTitle, VideoUrl, obtain_cast, reanalyse_cast,
+    DanceSegments, DanceTrim, DancerLineup, ExtractionTime, FrameRate, ObtainedCast,
+    ScreenTimeThreshold, TrackId, TrackStitching, VideoSourceId, VideoTitle, VideoUrl, obtain_cast,
+    reanalyse_cast,
 };
+use session::{Part, PlayerCount, PlayerParts};
 
 use super::EnginePorts;
 use crate::ipc::{EventSink, IpcError, PreparationProgress, PreparedChoreography};
@@ -89,6 +91,52 @@ impl<V> Prepared<V> {
 }
 
 impl<V> Prepared<V> {
+    /// The part of each of `players`: the choreography of their player's dancer (their own in
+    /// `lineup`, or the reference dancer), with its detected dance segments and `trim` applied
+    /// to them, keypoints being reliable from `threshold` up. Players who follow the same dancer
+    /// share the part, which is detected once.
+    ///
+    /// # Errors
+    ///
+    /// Returns `invalidRequest` when a player's dancer is no candidate, `invalidTrim` when
+    /// `trim` does not fit the video, and `internal` when the parts do not belong to one video.
+    pub fn parts(
+        &self,
+        lineup: Option<&DancerLineup>,
+        players: PlayerCount,
+        trim: DanceTrim,
+        threshold: Confidence,
+    ) -> Result<PlayerParts, IpcError> {
+        let reference = self.cast.reference_dancer();
+        let detector = DanceSegmentDetector::new(threshold);
+        let mut known: Vec<(TrackId, Part)> = Vec::new();
+        let mut parts: Vec<Part> = Vec::with_capacity(usize::from(players.get()));
+        for index in 0..usize::from(players.get()) {
+            let dancer = lineup
+                .and_then(|lineup| lineup.dancer_of(index))
+                .unwrap_or(reference);
+            if let Some((_, part)) = known.iter().find(|(id, _)| *id == dancer) {
+                parts.push(part.clone());
+                continue;
+            }
+            let part = if dancer == reference {
+                Part::new(self.choreography.clone(), self.segments.trimmed(trim)?)?
+            } else {
+                let choreography = self
+                    .cast
+                    .choreography_of(dancer)
+                    .ok_or(CastError::UnknownCandidate(dancer))?;
+                let segments = detector.detect(&choreography).trimmed(trim)?;
+                Part::new(choreography, segments)?
+            };
+            known.push((dancer, part.clone()));
+            parts.push(part);
+        }
+        Ok(PlayerParts::new(players, |player| {
+            parts[usize::from(player.index())].clone()
+        })?)
+    }
+
     /// Replaces the cast with `cast`, the same video's after the teacher joined or separated
     /// candidates, and derives the choreography and dance segments of its reference dancer,
     /// keypoints being reliable from `threshold` up.
@@ -262,7 +310,14 @@ fn finish<P: EnginePorts + ?Sized>(
     let detector = DanceSegmentDetector::new(threshold);
     let segments = detector.detect(&choreography);
     let brief = BriefCandidates::of(obtained.cast(), detector, ScreenTimeThreshold::default());
-    let mut answer = PreparedChoreography::new(&source, video.path(), &obtained, &segments, &brief);
+    let mut answer = PreparedChoreography::new(
+        &source,
+        video.path(),
+        &obtained,
+        &segments,
+        &brief,
+        threshold,
+    );
     if let Some(problem) = keep_video_thumbnail(ports, &source, &video, cancellation) {
         answer.store_problems.push(problem.to_string());
     }

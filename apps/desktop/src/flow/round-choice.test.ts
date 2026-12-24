@@ -169,3 +169,40 @@ describe("player names in the round choice", () => {
     expect(JSON.stringify(request)).not.toContain("Anna");
   });
 });
+
+describe("the dancer line-up in the round choice", () => {
+  it("lets every player follow the reference dancer by default", () => {
+    expect(DEFAULT_ROUND_CHOICE.dancers).toBeNull();
+    expect(startRoundRequest({ ...DEFAULT_ROUND_CHOICE, players: 3 }, 7)).toEqual({ players: 3 });
+  });
+
+  it("asks for each player's dancer, one per player who dances", () => {
+    expect(startRoundRequest({ ...DEFAULT_ROUND_CHOICE, players: 2, dancers: [2, 7, 9] }, 7)).toEqual({
+      players: 2,
+      dancers: [2, 7],
+    });
+  });
+
+  it("lets two players follow the same dancer who is not the reference dancer", () => {
+    expect(startRoundRequest({ ...DEFAULT_ROUND_CHOICE, players: 2, dancers: [9, 9] }, 7)?.dancers).toEqual([
+      9, 9,
+    ]);
+  });
+
+  it("asks for no line-up when every player follows the reference dancer", () => {
+    expect(startRoundRequest({ ...DEFAULT_ROUND_CHOICE, players: 2, dancers: [7, 7] }, 7)?.dancers).toBeUndefined();
+  });
+
+  it("asks for no line-up for a single player", () => {
+    expect(startRoundRequest({ ...DEFAULT_ROUND_CHOICE, players: 1, dancers: [9, 2] }, 7)).toEqual({ players: 1 });
+  });
+
+  it("asks for no line-up that leaves a player without a dancer", () => {
+    expect(startRoundRequest({ ...DEFAULT_ROUND_CHOICE, players: 3, dancers: [9, 2] }, 7)?.dancers).toBeUndefined();
+    expect(startRoundRequest({ ...DEFAULT_ROUND_CHOICE, players: 2, dancers: [] }, 7)?.dancers).toBeUndefined();
+  });
+
+  it("asks for the line-up as it is when the reference dancer is not told", () => {
+    expect(startRoundRequest({ ...DEFAULT_ROUND_CHOICE, players: 2, dancers: [7, 7] })?.dancers).toEqual([7, 7]);
+  });
+});

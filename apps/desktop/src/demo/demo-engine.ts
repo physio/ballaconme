@@ -175,7 +175,7 @@ export class DemoEngine implements Engine {
     return this.simulatePreparation(onProgress, (prepared) => ({
       ...prepared,
       fromStore: false,
-      carriedOver: { referenceDancer: true, joinsKept: 0, joinsDropped: 0 },
+      carriedOver: { referenceDancer: true, joinsKept: 0, joinsDropped: 0, playerDancersDropped: 0 },
     }));
   }
 

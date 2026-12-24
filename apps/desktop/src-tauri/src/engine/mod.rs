@@ -539,6 +539,7 @@ impl<P: EnginePorts> Engine<P> {
             &cast,
             &segments,
             &brief,
+            threshold,
             &store_problems,
         ))
     }
@@ -698,15 +699,20 @@ impl<P: EnginePorts> Engine<P> {
     }
 
     /// `start_round`: opens the camera, starts the live pose pipeline and the round of the
-    /// prepared choreography, which counts down. The round compares poses with the reference
-    /// mirroring of the cast. Round events go to `events`, possibly before this returns.
+    /// prepared choreography, which counts down. Each player dances the part of their player's
+    /// dancer, the request's or the reference dancer, compared with the reference mirroring of
+    /// the cast. Round events go to `events`, possibly before this returns. Once the round has
+    /// started, the request's dancer line-up is kept with the cast (none when every player
+    /// follows the reference dancer) and saved in the choreography store when it changed, so
+    /// that the next preparation of the video starts with it.
     ///
     /// # Errors
     ///
     /// Returns `invalidTrim` or `invalidSettings` (including a number of players other than
-    /// 1 to 4) for a bad request, `busy` while a
-    /// preparation or another round runs, `noChoreography`, `noDanceSegment`, or the camera
-    /// or pose model error. Nothing is left running then.
+    /// 1 to 4, or of dancers other than the players) for a bad request, `invalidRequest` for a
+    /// dancer who is no candidate, `busy` while a preparation or another round runs,
+    /// `noChoreography`, `noDanceSegment`, or the camera or pose model error. Nothing is left
+    /// running, and nothing is saved, then.
     pub fn start_round(
         &self,
         request: &StartRoundRequest,
@@ -720,9 +726,10 @@ impl<P: EnginePorts> Engine<P> {
         let trim = request.dance_trim()?;
         let slots = request.player_slots()?;
         let players = slots.players();
+        let lineup = request.dancer_lineup(players)?;
         let base = RoundSettings::new(PoseComparison::new(self.settings.confidence_threshold));
         let settings = request.round_settings(base)?;
-        let (round, segments, ended_round) = {
+        let (round, ended_round) = {
             let mut state = self.lock_state();
             if state.shut_down {
                 return Err(IpcError::busy());
@@ -732,39 +739,66 @@ impl<P: EnginePorts> Engine<P> {
                 .prepared
                 .as_ref()
                 .ok_or_else(IpcError::no_choreography)?;
-            let segments = prepared.segments.trimmed(trim)?;
+            let parts = prepared.parts(
+                lineup.as_ref(),
+                players,
+                trim,
+                self.settings.confidence_threshold,
+            )?;
             let settings = settings.with_mirroring(prepared.cast.reference_mirroring());
-            let round = Round::new(prepared.choreography.clone(), &segments, settings, players)?;
+            let round = Round::with_parts(parts, settings)?;
             state.activity = Activity::StartingRound;
             state.cancel_snapshots();
-            (round, segments, ended_round)
+            (round, ended_round)
         };
         drop(ended_round);
 
+        let segments = round.segments().clone();
         let started = self.open_round(round, slots, request.camera_index(), events);
-        let mut state = self.lock_state();
-        match started {
-            Ok((running, mut answer)) => {
-                answer.dance_segments = DanceSegmentDto::all(&segments);
-                if state.shut_down {
-                    state.activity = Activity::Idle;
-                    drop(state);
-                    running.stop();
-                } else {
+        let (mut answer, to_save) = {
+            let mut state = self.lock_state();
+            match started {
+                Ok((running, mut answer)) => {
+                    answer.dance_segments = DanceSegmentDto::all(&segments);
+                    if state.shut_down {
+                        state.activity = Activity::Idle;
+                        drop(state);
+                        running.stop();
+                        return Ok(answer);
+                    }
                     state.activity = Activity::Round(running);
+                    let to_save = state.prepared.as_mut().and_then(|prepared| {
+                        // A line-up where everyone follows the reference dancer is none.
+                        let reference = prepared.cast.reference_dancer();
+                        let kept = lineup.filter(|lineup| {
+                            lineup.dancers().iter().any(|&dancer| dancer != reference)
+                        });
+                        if prepared.cast.dancer_lineup() == kept.as_ref() {
+                            return None;
+                        }
+                        // Every dancer is a candidate: the round was set up with them.
+                        prepared.cast.choose_dancer_lineup(kept).ok()?;
+                        Some((prepared.source.clone(), prepared.cast.clone()))
+                    });
+                    (answer, to_save)
                 }
-                Ok(answer)
+                Err(error) => {
+                    state.activity = Activity::Idle;
+                    return Err(error);
+                }
             }
-            Err(error) => {
-                state.activity = Activity::Idle;
-                Err(error)
-            }
+        };
+        if let Some((source, cast)) = to_save
+            && let Err(problem) = self.ports.choreography_store().save(&source, &cast)
+        {
+            answer.store_problems.push(problem.to_string());
         }
+        Ok(answer)
     }
 
     /// Loads the live pose estimator, opens the camera at `camera_index` with the live pose
     /// pipeline, and starts the round runner, identifying the players by `slots`. The answer's
-    /// dance segments are left empty.
+    /// dance segments and store problems are left empty.
     fn open_round(
         &self,
         round: Round,
@@ -811,6 +845,7 @@ impl<P: EnginePorts> Engine<P> {
             players: round.players().get(),
             bibs: BibColourDto::of(&slots),
             camera: CameraFormatDto::from(format),
+            store_problems: Vec::new(),
         };
         let session = Arc::new(Mutex::new(RoundSession::new(
             round,

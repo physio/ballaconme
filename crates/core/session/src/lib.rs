@@ -11,6 +11,7 @@ mod bib;
 mod camera;
 mod live_poses;
 mod monotonic;
+mod part;
 mod playback_clock;
 mod player;
 mod player_bibs;
@@ -25,6 +26,7 @@ pub use bib::{BibColour, BibColours, BibError, BibPalette, BibReading, Hue, HueT
 pub use camera::{Camera, CameraError};
 pub use live_poses::LivePoses;
 pub use monotonic::{MonotonicClock, MonotonicInstant};
+pub use part::{Part, PlayerParts};
 pub use playback_clock::PlaybackClock;
 pub use player::{Player, PlayerCount, PlayerCountError, Scorecards};
 pub use player_bibs::PlayerBibs;
