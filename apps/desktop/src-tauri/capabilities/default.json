@@ -12,6 +12,7 @@
     "allow-select-reference-mirroring",
     "allow-discard-choreography",
     "allow-list-choreographies",
+    "allow-load-video-thumbnail",
     "allow-delete-choreography",
     "allow-list-cameras",
     "allow-start-round",

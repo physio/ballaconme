@@ -116,6 +116,7 @@ impl Drop for DownloadFolder {
 pub struct CachedVideo {
     file: PathBuf,
     title: Option<VideoTitle>,
+    thumbnail: Option<PathBuf>,
     // Declared after the file so that it is dropped last, deleting the folder.
     folder: DownloadFolder,
 }
@@ -127,6 +128,7 @@ impl CachedVideo {
         Self {
             file: folder.path().join(file_name),
             title: None,
+            thumbnail: None,
             folder,
         }
     }
@@ -141,6 +143,22 @@ impl CachedVideo {
     #[must_use]
     pub const fn title(&self) -> Option<&VideoTitle> {
         self.title.as_ref()
+    }
+
+    /// The same video, with the picture the video site publishes for it in the file
+    /// `file_name` of its download folder, deleted with it.
+    #[must_use]
+    pub fn with_thumbnail_file(self, file_name: Option<&str>) -> Self {
+        let thumbnail = file_name.map(|name| self.folder.path().join(name));
+        Self { thumbnail, ..self }
+    }
+
+    /// The picture the video site publishes for the video, as it was downloaded (any picture
+    /// format, any size), when there is one. It lies in the download folder and is deleted
+    /// with the video.
+    #[must_use]
+    pub fn thumbnail_file(&self) -> Option<&Path> {
+        self.thumbnail.as_deref()
     }
 
     /// Where the video file is.
@@ -287,6 +305,23 @@ mod tests {
         assert_eq!(video.title(), Some(&title));
         assert!(video.path().is_file(), "naming it keeps the file");
         drop(video);
+        test.assert_empty();
+    }
+
+    #[test]
+    fn keeps_the_published_thumbnail_with_the_video_until_it_is_deleted() {
+        let test = TestCache::new();
+        let folder = test.cache.new_download_folder().unwrap();
+        fs::write(folder.path().join("video.mp4"), b"video").unwrap();
+        fs::write(folder.path().join("thumbnail.webp"), b"picture").unwrap();
+        let video = CachedVideo::new(folder, "video.mp4");
+        assert_eq!(video.thumbnail_file(), None);
+        let video = video.with_thumbnail_file(Some("thumbnail.webp"));
+        let thumbnail = video.thumbnail_file().unwrap().to_owned();
+        assert_eq!(thumbnail, video.folder().join("thumbnail.webp"));
+        assert!(thumbnail.is_file());
+        drop(video);
+        assert!(!thumbnail.exists());
         test.assert_empty();
     }
 

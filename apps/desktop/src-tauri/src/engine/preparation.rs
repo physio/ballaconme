@@ -5,9 +5,9 @@ use std::time::{SystemTime, UNIX_EPOCH};
 
 use body::Confidence;
 use choreography::{
-    Cancellation, Cast, CastError, Choreography, ChoreographyExtractor, DEFAULT_SAMPLING_FPS,
-    DanceSegmentDetector, DanceSegments, ExtractionTime, FrameRate, TrackId, TrackStitching,
-    VideoSourceId, VideoTitle, VideoUrl, obtain_cast,
+    Cancellation, Cast, CastError, Choreography, ChoreographyExtractor, ChoreographyStoreError,
+    DEFAULT_SAMPLING_FPS, DanceSegmentDetector, DanceSegments, ExtractionTime, FrameRate, TrackId,
+    TrackStitching, VideoSourceId, VideoTitle, VideoUrl, obtain_cast,
 };
 
 use super::EnginePorts;
@@ -20,6 +20,10 @@ pub trait LocalVideo {
 
     /// The title of the video, as the video source reported it, when known.
     fn title(&self) -> Option<&VideoTitle>;
+
+    /// The picture the video site publishes for the video, as the video source downloaded it,
+    /// when there is one. It is deleted with the video.
+    fn thumbnail_file(&self) -> Option<&Path>;
 }
 
 impl LocalVideo for media::CachedVideo {
@@ -29,6 +33,10 @@ impl LocalVideo for media::CachedVideo {
 
     fn title(&self) -> Option<&VideoTitle> {
         Self::title(self)
+    }
+
+    fn thumbnail_file(&self) -> Option<&Path> {
+        Self::thumbnail_file(self)
     }
 }
 
@@ -82,7 +90,10 @@ impl<V> Prepared<V> {
 /// are reliable from `threshold` up. Progress goes to `progress`.
 ///
 /// The cast keeps the title the download reported, and a freshly extracted one the time its
-/// extraction finished, for the choreography library. A stored cast is never extracted again:
+/// extraction finished, for the choreography library. The picture the video site published,
+/// made into a video thumbnail, is kept with it, replacing any earlier one, so that preparing a
+/// library entry again fills in a missing thumbnail; a thumbnail that cannot be made or kept
+/// never fails the preparation. A stored cast is never extracted again:
 /// preparing a library entry only downloads the video. A stored cast whose candidates are the
 /// same person is stitched and saved again. When the download fails (the video site
 /// refusing it, for example), the stored cast is left as it is.
@@ -140,7 +151,10 @@ pub fn prepare<P: EnginePorts + ?Sized>(
     }
     let choreography = obtained.cast().choreography();
     let segments = DanceSegmentDetector::new(threshold).detect(&choreography);
-    let answer = PreparedChoreography::new(&source, video.path(), &obtained, &segments);
+    let mut answer = PreparedChoreography::new(&source, video.path(), &obtained, &segments);
+    if let Some(problem) = keep_video_thumbnail(ports, &source, &video, cancellation) {
+        answer.store_problems.push(problem.to_string());
+    }
     let prepared = Prepared {
         video,
         source,
@@ -149,6 +163,25 @@ pub fn prepare<P: EnginePorts + ?Sized>(
         segments,
     };
     Ok((prepared, answer))
+}
+
+/// Makes the picture the video site published for `video` into a video thumbnail and keeps it
+/// in the choreography store for `source`. A video without such a picture, or whose picture
+/// cannot be made into a thumbnail, keeps the thumbnail it had, if any.
+///
+/// Returns the store failure, when the thumbnail could not be kept.
+fn keep_video_thumbnail<P: EnginePorts + ?Sized>(
+    ports: &P,
+    source: &VideoSourceId,
+    video: &P::Video,
+    cancellation: &Cancellation,
+) -> Option<ChoreographyStoreError> {
+    let published = video.thumbnail_file()?;
+    let thumbnail = ports.make_thumbnail(published, cancellation).ok()?;
+    ports
+        .choreography_store()
+        .save_thumbnail(source, &thumbnail)
+        .err()
 }
 
 #[cfg(test)]

@@ -11,13 +11,15 @@ use choreography::{
 use media::{LiveSettings, SystemMonotonicClock};
 use session::CameraError;
 
-use super::fakes::{CAMERA_FORMAT, Dancer, Download, FakePorts, NOW_UNIX_SECS, left_arm_up};
+use super::fakes::{
+    CAMERA_FORMAT, Dancer, Download, FakePorts, NOW_UNIX_SECS, left_arm_up, thumbnail_of,
+};
 use super::{Engine, EngineSettings};
 use crate::ipc::{
     BibColourDto, CameraFormatDto, CameraInfo, DanceTrimRequest, DeleteChoreographyRequest,
-    ErrorCode, IpcError, JudgementDto, LibraryEntryDto, MirroringDto, PlaybackReport,
-    PreparationProgress, PrepareChoreographyRequest, PreparedChoreography, RecordingSink,
-    ReferenceMirroringSelected, RoundEventDto, RoundSettingsRequest, RoundStarted,
+    ErrorCode, IpcError, JudgementDto, LibraryEntryDto, LoadVideoThumbnailRequest, MirroringDto,
+    PlaybackReport, PreparationProgress, PrepareChoreographyRequest, PreparedChoreography,
+    RecordingSink, ReferenceMirroringSelected, RoundEventDto, RoundSettingsRequest, RoundStarted,
     SelectReferenceDancerRequest, SelectReferenceMirroringRequest, StartRoundRequest,
 };
 use crate::test_support::eventually;
@@ -607,12 +609,19 @@ fn lists_a_prepared_choreography_with_its_title_date_and_choices() {
     let prepared = prepare(&engine).unwrap();
     mirror(&engine, MirroringDto::AsIs).unwrap();
     let entries = library_entries(&engine);
+    let signature_pose = entries[0].signature_pose.clone();
+    assert_eq!(
+        signature_pose.as_ref().map(|pose| pose.keypoints.len()),
+        Some(17),
+        "the dancer is seen clearly"
+    );
     assert_eq!(
         entries,
         [LibraryEntryDto {
             video_source_id: "youtube:abcdefghijk".into(),
             video_url: "https://www.youtube.com/watch?v=abcdefghijk".into(),
             title: Some("Fake dance".into()),
+            signature_pose,
             duration_secs: 10.0,
             candidate_count: 2,
             reference_dancer: prepared.reference_dancer,
@@ -834,6 +843,181 @@ fn reports_an_entry_that_cannot_be_deleted_and_keeps_it() {
     assert!(error.message.contains("read-only"));
     assert_eq!(library_entries(&engine).len(), 1);
     assert_eq!(engine.ports().videos(), 1, "the prepared video is kept");
+}
+
+// Video thumbnails.
+
+fn thumbnail(
+    engine: &Engine<FakePorts>,
+    video_source_id: &str,
+) -> Result<Option<String>, IpcError> {
+    engine
+        .load_video_thumbnail(&LoadVideoThumbnailRequest {
+            video_source_id: video_source_id.into(),
+        })
+        .map(|thumbnail| thumbnail.data_url)
+}
+
+fn stored_thumbnail(engine: &Engine<FakePorts>) -> Option<choreography::VideoThumbnail> {
+    engine
+        .ports()
+        .thumbnails
+        .lock()
+        .unwrap()
+        .get(&source_of("https://youtu.be/abcdefghijk"))
+        .cloned()
+}
+
+#[test]
+fn keeps_the_published_thumbnail_of_a_prepared_video_and_shows_it_as_a_data_url() {
+    let engine = engine();
+    let prepared = prepare(&engine).unwrap();
+    assert_eq!(prepared.store_problems, Vec::<String>::new());
+    assert_eq!(
+        *engine.ports().thumbnails_made_from.lock().unwrap(),
+        [std::path::PathBuf::from(
+            "C:/cache/videos/download-0/thumbnail.webp"
+        )]
+    );
+    assert_eq!(stored_thumbnail(&engine), Some(thumbnail_of(320, 180)));
+    let data_url = thumbnail(&engine, "youtube:abcdefghijk").unwrap().unwrap();
+    assert!(
+        data_url.starts_with("data:image/jpeg;base64,/9j/"),
+        "{data_url}"
+    );
+}
+
+#[test]
+fn prepares_a_video_without_a_published_thumbnail() {
+    let engine = engine();
+    engine
+        .ports()
+        .publishes_thumbnail
+        .store(false, std::sync::atomic::Ordering::SeqCst);
+    let prepared = prepare(&engine).unwrap();
+    assert_eq!(prepared.store_problems, Vec::<String>::new());
+    assert!(
+        engine
+            .ports()
+            .thumbnails_made_from
+            .lock()
+            .unwrap()
+            .is_empty()
+    );
+    assert_eq!(thumbnail(&engine, "youtube:abcdefghijk").unwrap(), None);
+}
+
+#[test]
+fn never_fails_a_preparation_for_a_thumbnail_that_cannot_be_made() {
+    let engine = engine();
+    *engine.ports().thumbnail_made.lock().unwrap() =
+        Err(media::ThumbnailError::Failed("Invalid data found".into()));
+    let prepared = prepare(&engine).unwrap();
+    assert_eq!(prepared.store_problems, Vec::<String>::new());
+    assert_eq!(stored_thumbnail(&engine), None);
+    assert_eq!(engine.ports().videos(), 1, "the video is ready to play");
+}
+
+#[test]
+fn reports_a_thumbnail_that_cannot_be_kept_among_the_store_problems() {
+    let engine = engine();
+    *engine.ports().thumbnail_save_error.lock().unwrap() =
+        Some(ChoreographyStoreError::Unavailable("disk full".into()));
+    let prepared = prepare(&engine).unwrap();
+    assert_eq!(
+        prepared.store_problems,
+        ["the choreography storage is not available: disk full"]
+    );
+    assert_eq!(library_entries(&engine).len(), 1, "the cast is kept");
+}
+
+#[test]
+fn fills_in_a_missing_thumbnail_when_a_library_entry_is_prepared_again() {
+    let engine = engine();
+    engine
+        .ports()
+        .publishes_thumbnail
+        .store(false, std::sync::atomic::Ordering::SeqCst);
+    prepare(&engine).unwrap();
+    assert_eq!(stored_thumbnail(&engine), None);
+
+    engine
+        .ports()
+        .publishes_thumbnail
+        .store(true, std::sync::atomic::Ordering::SeqCst);
+    let again = prepare(&engine).unwrap();
+    assert!(again.from_store);
+    assert_eq!(stored_thumbnail(&engine), Some(thumbnail_of(320, 180)));
+}
+
+#[test]
+fn replaces_the_thumbnail_with_the_one_published_now_but_keeps_it_when_none_comes() {
+    let engine = engine();
+    prepare(&engine).unwrap();
+    *engine.ports().thumbnail_made.lock().unwrap() = Ok(thumbnail_of(180, 320));
+    prepare(&engine).unwrap();
+    assert_eq!(stored_thumbnail(&engine), Some(thumbnail_of(180, 320)));
+
+    *engine.ports().thumbnail_made.lock().unwrap() = Err(media::ThumbnailError::ToolMissing);
+    prepare(&engine).unwrap();
+    engine
+        .ports()
+        .publishes_thumbnail
+        .store(false, std::sync::atomic::Ordering::SeqCst);
+    prepare(&engine).unwrap();
+    assert_eq!(stored_thumbnail(&engine), Some(thumbnail_of(180, 320)));
+}
+
+#[test]
+fn keeps_no_thumbnail_when_the_preparation_fails() {
+    let engine = engine();
+    *engine.ports().dancer.lock().unwrap() = Dancer::Absent;
+    assert_eq!(code(prepare(&engine)), ErrorCode::NoDancerFound);
+    assert_eq!(stored_thumbnail(&engine), None);
+}
+
+#[test]
+fn deletes_the_thumbnail_with_its_library_entry() {
+    let engine = engine();
+    prepare(&engine).unwrap();
+    delete(&engine, "youtube:abcdefghijk").unwrap();
+    assert_eq!(stored_thumbnail(&engine), None);
+    assert_eq!(thumbnail(&engine, "youtube:abcdefghijk").unwrap(), None);
+}
+
+#[test]
+fn shows_no_thumbnail_for_an_unknown_entry_or_one_that_cannot_be_read() {
+    let engine = engine();
+    assert_eq!(
+        thumbnail(&engine, "url:https://example.com/x.mp4").unwrap(),
+        None
+    );
+    prepare(&engine).unwrap();
+    *engine.ports().thumbnail_load_error.lock().unwrap() =
+        Some(ChoreographyStoreError::Corrupted("not a JPEG".into()));
+    assert_eq!(thumbnail(&engine, "youtube:abcdefghijk").unwrap(), None);
+}
+
+#[test]
+fn refuses_a_thumbnail_request_that_is_no_video_source_id() {
+    let engine = engine();
+    for id in ["", "abcdefghijk", "youtube:short"] {
+        assert_eq!(
+            code(thumbnail(&engine, id)),
+            ErrorCode::InvalidRequest,
+            "{id}"
+        );
+    }
+}
+
+#[test]
+fn shows_thumbnails_while_a_preparation_runs() {
+    let engine = engine();
+    prepare(&engine).unwrap();
+    let preparing = prepare_until_cancelled(&engine);
+    assert!(thumbnail(&engine, "youtube:abcdefghijk").unwrap().is_some());
+    engine.cancel_preparation();
+    assert_eq!(code(preparing.join().unwrap()), ErrorCode::Cancelled);
 }
 
 #[test]

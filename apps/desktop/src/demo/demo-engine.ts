@@ -12,6 +12,7 @@ import type {
   DeleteChoreographyRequest,
   Judgement,
   Keypoint,
+  LoadVideoThumbnailRequest,
   Person,
   PlaybackReport,
   PreparationProgress,
@@ -25,6 +26,7 @@ import type {
   SelectReferenceDancerRequest,
   SelectReferenceMirroringRequest,
   StartRoundRequest,
+  VideoThumbnail,
 } from "../ipc/contract";
 import { commandSamples, roundEventSamples } from "../ipc/contract.fixtures";
 import { EngineError, type Engine } from "../ipc/engine";
@@ -197,6 +199,11 @@ export class DemoEngine implements Engine {
 
   listChoreographies(): Promise<ChoreographyLibrary> {
     return Promise.resolve(structuredClone(this.library));
+  }
+
+  /** The demo has no video thumbnails: the library draws the signature poses instead. */
+  loadVideoThumbnail(_request: LoadVideoThumbnailRequest): Promise<VideoThumbnail> {
+    return Promise.resolve({ dataUrl: null });
   }
 
   deleteChoreography(request: DeleteChoreographyRequest): Promise<void> {

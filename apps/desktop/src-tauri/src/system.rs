@@ -1,5 +1,5 @@
-//! The real ports of the engine: yt-dlp, ffmpeg, the JSON choreography store, the ONNX pose
-//! estimator and the webcam, in the app's folders.
+//! The real ports of the engine: yt-dlp, ffmpeg (frames and video thumbnails), the JSON
+//! choreography store, the ONNX pose estimator and the webcam, in the app's folders.
 
 use std::io;
 use std::path::{Path, PathBuf};
@@ -8,11 +8,11 @@ use std::time::SystemTime;
 use body::PoseEstimatorError;
 use choreography::{
     Cancellation, ChoreographyStore, DownloadProgress, FrameDecoder, VideoSource, VideoSourceError,
-    VideoUrl,
+    VideoThumbnail, VideoUrl,
 };
 use media::{
-    CachedVideo, CaptureFormat, FfmpegFrameDecoder, ModelStore, OnnxPoseEstimator,
-    PoseEstimatorConfig, VideoCache, YtDlpVideoSource,
+    CachedVideo, CaptureFormat, FfmpegFrameDecoder, FfmpegThumbnailMaker, ModelStore,
+    OnnxPoseEstimator, PoseEstimatorConfig, ThumbnailError, VideoCache, YtDlpVideoSource,
 };
 use session::CameraError;
 use storage::JsonChoreographyStore;
@@ -100,6 +100,14 @@ impl EnginePorts for SystemPorts {
 
     fn choreography_store(&self) -> &dyn ChoreographyStore {
         &self.store
+    }
+
+    fn make_thumbnail(
+        &self,
+        published: &Path,
+        cancellation: &Cancellation,
+    ) -> Result<VideoThumbnail, ThumbnailError> {
+        FfmpegThumbnailMaker::new(self.tools.locate().ffmpeg).make(published, cancellation)
     }
 
     fn now(&self) -> SystemTime {

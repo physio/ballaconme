@@ -198,6 +198,20 @@ describe("DemoEngine", () => {
     expect((await engine.listChoreographies()).entries).toHaveLength(1);
   });
 
+  it("has no video thumbnails, so that the library draws the signature poses", async () => {
+    const engine = new DemoEngine(() => 0, new ManualTimers());
+    const library = await engine.listChoreographies();
+    expect(library.entries.some((entry) => entry.signaturePose !== null)).toBe(true);
+    for (const entry of library.entries) {
+      await expect(engine.loadVideoThumbnail({ videoSourceId: entry.videoSourceId })).resolves.toEqual({
+        dataUrl: null,
+      });
+    }
+    await expect(engine.loadVideoThumbnail({ videoSourceId: "youtube:notthereatall" })).resolves.toEqual({
+      dataUrl: null,
+    });
+  });
+
   it("takes any reference mirroring the teacher chooses", async () => {
     const engine = new DemoEngine(() => 0, new ManualTimers());
     await expect(engine.selectReferenceMirroring({ mirroring: "asIs" })).resolves.toEqual({

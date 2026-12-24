@@ -3,17 +3,23 @@
 use core::cmp::Reverse;
 use core::time::Duration;
 
+use body::Pose;
+
 use crate::{
     Cast, ChoreographyStore, ChoreographyStoreError, DanceSegmentDetector, ExtractionTime,
     ReferenceMirroring, TrackId, TrackStitching, VideoSourceId, VideoTitle, VideoUrl,
+    signature_pose,
 };
 
 /// What the teacher needs to recognise a stored cast and pick it again: one entry of the
-/// choreography library. It is a summary: the poses stay in the choreography store.
-#[derive(Debug, Clone, PartialEq, Eq)]
+/// choreography library. It is a summary: the poses stay in the choreography store, but for
+/// the signature pose. The video thumbnail is not part of it: the store keeps it apart, to be
+/// loaded on its own.
+#[derive(Debug, Clone, PartialEq)]
 pub struct LibraryEntry {
     source: VideoSourceId,
     video_title: Option<VideoTitle>,
+    signature_pose: Option<Pose>,
     duration: Duration,
     candidate_count: usize,
     reference_dancer: TrackId,
@@ -33,15 +39,18 @@ impl LibraryEntry {
             .iter()
             .position(|track| track.id() == reference_dancer)
             .map_or(1, |index| index + 1);
+        let choreography = cast.choreography();
+        let segments = detector.detect(&choreography);
         Self {
             source,
             video_title: cast.video_title().cloned(),
+            signature_pose: signature_pose(&choreography, &segments, detector.threshold()).cloned(),
             duration: cast.video().duration(),
             candidate_count: cast.candidates().len(),
             reference_dancer,
             reference_dancer_rank,
             reference_mirroring: cast.reference_mirroring(),
-            dance_segment_count: detector.detect(&cast.choreography()).len(),
+            dance_segment_count: segments.len(),
             extraction_time: cast.extraction_time(),
         }
     }
@@ -62,6 +71,13 @@ impl LibraryEntry {
     #[must_use]
     pub const fn video_title(&self) -> Option<&VideoTitle> {
         self.video_title.as_ref()
+    }
+
+    /// The signature pose of the reference dancer, drawn when the video has no video
+    /// thumbnail, or `None` when no pose is eligible.
+    #[must_use]
+    pub const fn signature_pose(&self) -> Option<&Pose> {
+        self.signature_pose.as_ref()
     }
 
     /// How long the reference video lasts.
@@ -110,7 +126,7 @@ impl LibraryEntry {
 
 /// The choreography library: an entry for every stored cast that could be read, the most
 /// recently extracted first, and the store failures met while listing them.
-#[derive(Debug, Clone, PartialEq, Eq, Default)]
+#[derive(Debug, Clone, PartialEq, Default)]
 pub struct ChoreographyLibrary {
     entries: Vec<LibraryEntry>,
     problems: Vec<ChoreographyStoreError>,
@@ -181,8 +197,8 @@ where
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::test_support::{pose_at, rate, video_of_secs};
-    use crate::{PersonTrack, StoredCasts, Timestamp};
+    use crate::test_support::{pose_at, pose_with_confidence, rate, video_of_secs};
+    use crate::{PersonTrack, StoredCasts, Timestamp, VideoThumbnail};
     use body::{Confidence, Keypoint, Pose};
     use std::cell::RefCell;
 
@@ -217,6 +233,21 @@ mod tests {
 
         fn delete(&self, _: &VideoSourceId) -> Result<(), ChoreographyStoreError> {
             Ok(())
+        }
+
+        fn save_thumbnail(
+            &self,
+            _: &VideoSourceId,
+            _: &VideoThumbnail,
+        ) -> Result<(), ChoreographyStoreError> {
+            Ok(())
+        }
+
+        fn load_thumbnail(
+            &self,
+            _: &VideoSourceId,
+        ) -> Result<Option<VideoThumbnail>, ChoreographyStoreError> {
+            Ok(None)
         }
     }
 
@@ -315,6 +346,46 @@ mod tests {
         assert_eq!(entry.dance_segment_count(), 1);
         assert_eq!(entry.reference_dancer_rank(), 1);
         assert_eq!(entry.reference_mirroring(), ReferenceMirroring::Mirrored);
+    }
+
+    #[test]
+    fn gives_the_entry_the_signature_pose_of_the_reference_dancer() {
+        let entry = LibraryEntry::of(
+            source("https://example.com/dance.mp4"),
+            &danced_cast(),
+            detector(),
+        );
+        let pose = entry.signature_pose().expect("the dancer is seen clearly");
+        assert!(
+            [moved(0.5, 0.1), moved(0.5, 0.2)].contains(pose),
+            "a pose of the reference dancer: {pose:?}"
+        );
+    }
+
+    #[test]
+    fn gives_the_signature_pose_of_the_chosen_reference_dancer() {
+        let mut cast = danced_cast();
+        cast.choose_reference_dancer(TrackId::new(2)).unwrap();
+        let entry = LibraryEntry::of(source("https://example.com/dance.mp4"), &cast, detector());
+        assert_eq!(entry.signature_pose(), Some(&pose_at(1.2, 0.8)));
+    }
+
+    #[test]
+    fn gives_no_signature_pose_when_the_reference_dancer_is_never_seen_clearly() {
+        let blurred = PersonTrack::new(
+            TrackId::new(0),
+            vec![(Timestamp::ZERO, pose_with_confidence(0.5, 0.8, 0.1))],
+        )
+        .unwrap();
+        let cast = Cast::new(
+            video_of_secs(1),
+            rate(10.0),
+            vec![Timestamp::ZERO],
+            vec![blurred],
+        )
+        .unwrap();
+        let entry = LibraryEntry::of(source("https://example.com/v.mp4"), &cast, detector());
+        assert_eq!(entry.signature_pose(), None);
     }
 
     #[test]

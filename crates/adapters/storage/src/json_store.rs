@@ -1,10 +1,12 @@
 //! The choreography store as one JSON file per video source id.
 
 use std::fs;
-use std::io;
+use std::io::{self, Read as _};
 use std::path::{Path, PathBuf};
 
-use choreography::{Cast, ChoreographyStore, ChoreographyStoreError, StoredCasts, VideoSourceId};
+use choreography::{
+    Cast, ChoreographyStore, ChoreographyStoreError, StoredCasts, VideoSourceId, VideoThumbnail,
+};
 
 use crate::format;
 
@@ -21,6 +23,10 @@ const MAX_READABLE_NAME: usize = 48;
 /// Listing reads every `.json` file of the folder, in file name order; a file whose name is not
 /// the one its video source id gives (renamed or copied by hand) is reported, not listed, since
 /// it could be neither loaded nor deleted under that id.
+///
+/// The video thumbnail of a cast is a `.jpg` file next to it, with the same name: it is
+/// replaced in one step too, read back only up to [`VideoThumbnail::MAX_BYTES`] and checked,
+/// and deleted with the cast.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct JsonChoreographyStore {
     folder: PathBuf,
@@ -46,6 +52,29 @@ impl JsonChoreographyStore {
     pub fn path_of(&self, source: &VideoSourceId) -> PathBuf {
         self.folder.join(file_name(source))
     }
+
+    /// The file that holds the video thumbnail of `source`, next to its cast.
+    #[must_use]
+    pub fn thumbnail_path_of(&self, source: &VideoSourceId) -> PathBuf {
+        self.path_of(source).with_extension("jpg")
+    }
+
+    /// Writes `bytes` to `path` in one step: into a partial file first, then renamed.
+    fn replace(&self, path: &Path, bytes: &[u8]) -> Result<(), ChoreographyStoreError> {
+        fs::create_dir_all(&self.folder)
+            .map_err(|error| unavailable("cannot create", &self.folder, &error))?;
+        let mut partial = path.as_os_str().to_owned();
+        partial.push(".partial");
+        let partial = PathBuf::from(partial);
+        fs::write(&partial, bytes).map_err(|error| {
+            let _ = fs::remove_file(&partial);
+            unavailable("cannot write", &partial, &error)
+        })?;
+        fs::rename(&partial, path).map_err(|error| {
+            let _ = fs::remove_file(&partial);
+            unavailable("cannot replace", path, &error)
+        })
+    }
 }
 
 impl ChoreographyStore for JsonChoreographyStore {
@@ -61,18 +90,7 @@ impl ChoreographyStore for JsonChoreographyStore {
 
     fn save(&self, source: &VideoSourceId, cast: &Cast) -> Result<(), ChoreographyStoreError> {
         let json = format::encode(source, cast)?;
-        fs::create_dir_all(&self.folder)
-            .map_err(|error| unavailable("cannot create", &self.folder, &error))?;
-        let path = self.path_of(source);
-        let partial = path.with_extension("json.partial");
-        fs::write(&partial, json).map_err(|error| {
-            let _ = fs::remove_file(&partial);
-            unavailable("cannot write", &partial, &error)
-        })?;
-        fs::rename(&partial, &path).map_err(|error| {
-            let _ = fs::remove_file(&partial);
-            unavailable("cannot replace", &path, &error)
-        })
+        self.replace(&self.path_of(source), &json)
     }
 
     fn list(&self) -> Result<StoredCasts, ChoreographyStoreError> {
@@ -110,12 +128,48 @@ impl ChoreographyStore for JsonChoreographyStore {
     }
 
     fn delete(&self, source: &VideoSourceId) -> Result<(), ChoreographyStoreError> {
-        let path = self.path_of(source);
-        match fs::remove_file(&path) {
-            Ok(()) => Ok(()),
-            Err(error) if error.kind() == io::ErrorKind::NotFound => Ok(()),
-            Err(error) => Err(unavailable("cannot delete", &path, &error)),
-        }
+        // The thumbnail first: when it cannot be deleted, the entry is still whole.
+        remove_if_present(&self.thumbnail_path_of(source))?;
+        remove_if_present(&self.path_of(source))
+    }
+
+    fn save_thumbnail(
+        &self,
+        source: &VideoSourceId,
+        thumbnail: &VideoThumbnail,
+    ) -> Result<(), ChoreographyStoreError> {
+        self.replace(&self.thumbnail_path_of(source), thumbnail.as_jpeg())
+    }
+
+    fn load_thumbnail(
+        &self,
+        source: &VideoSourceId,
+    ) -> Result<Option<VideoThumbnail>, ChoreographyStoreError> {
+        let path = self.thumbnail_path_of(source);
+        let file = match fs::File::open(&path) {
+            Ok(file) => file,
+            Err(error) if error.kind() == io::ErrorKind::NotFound => return Ok(None),
+            Err(error) => return Err(unavailable("cannot read", &path, &error)),
+        };
+        // One byte more than a thumbnail may hold, so that a larger file is told apart
+        // without reading it all.
+        let limit = u64::try_from(VideoThumbnail::MAX_BYTES).map_or(u64::MAX, |max| max + 1);
+        let mut jpeg = Vec::new();
+        file.take(limit)
+            .read_to_end(&mut jpeg)
+            .map_err(|error| unavailable("cannot read", &path, &error))?;
+        VideoThumbnail::from_jpeg(jpeg).map(Some).map_err(|error| {
+            ChoreographyStoreError::Corrupted(format!("{}: {error}", path.display()))
+        })
+    }
+}
+
+/// Deletes the file at `path`, if there is one.
+fn remove_if_present(path: &Path) -> Result<(), ChoreographyStoreError> {
+    match fs::remove_file(path) {
+        Ok(()) => Ok(()),
+        Err(error) if error.kind() == io::ErrorKind::NotFound => Ok(()),
+        Err(error) => Err(unavailable("cannot delete", path, &error)),
     }
 }
 
@@ -185,7 +239,7 @@ fn fnv1a_64(bytes: &[u8]) -> u64 {
 mod tests {
     use super::*;
     use crate::test_support::{
-        TestFolder, cast_with_two_candidates, described_cast, source, source_of,
+        TestFolder, cast_with_two_candidates, described_cast, jpeg_of, source, source_of,
     };
 
     #[test]
@@ -481,6 +535,165 @@ mod tests {
             store.delete(&source()),
             Err(ChoreographyStoreError::Unavailable(_))
         ));
+    }
+
+    fn thumbnail(width: u16, height: u16) -> VideoThumbnail {
+        VideoThumbnail::from_jpeg(jpeg_of(width, height)).unwrap()
+    }
+
+    #[test]
+    fn keeps_a_video_thumbnail_next_to_its_cast() {
+        let folder = TestFolder::new();
+        let store = JsonChoreographyStore::new(folder.path());
+        store.save(&source(), &cast_with_two_candidates()).unwrap();
+        store
+            .save_thumbnail(&source(), &thumbnail(320, 180))
+            .unwrap();
+        assert_eq!(
+            store.load_thumbnail(&source()),
+            Ok(Some(thumbnail(320, 180)))
+        );
+        let json = file_name(&source());
+        let jpg = json.replace(".json", ".jpg");
+        let mut expected = vec![json, jpg];
+        expected.sort();
+        assert_eq!(folder.entries(), expected, "no partial file is left");
+    }
+
+    #[test]
+    fn replaces_an_earlier_video_thumbnail() {
+        let folder = TestFolder::new();
+        let store = JsonChoreographyStore::new(folder.path());
+        store
+            .save_thumbnail(&source(), &thumbnail(320, 180))
+            .unwrap();
+        store
+            .save_thumbnail(&source(), &thumbnail(180, 320))
+            .unwrap();
+        assert_eq!(
+            store.load_thumbnail(&source()),
+            Ok(Some(thumbnail(180, 320)))
+        );
+    }
+
+    #[test]
+    fn finds_no_video_thumbnail_for_a_cast_stored_without_one() {
+        let folder = TestFolder::new();
+        let store = JsonChoreographyStore::new(folder.path());
+        assert_eq!(store.load_thumbnail(&source()), Ok(None));
+        store.save(&source(), &cast_with_two_candidates()).unwrap();
+        assert_eq!(store.load_thumbnail(&source()), Ok(None));
+    }
+
+    #[test]
+    fn keeps_video_thumbnails_of_different_sources_apart() {
+        let folder = TestFolder::new();
+        let store = JsonChoreographyStore::new(folder.path());
+        let other = source_of("https://example.com/dance.mp4");
+        store
+            .save_thumbnail(&source(), &thumbnail(320, 180))
+            .unwrap();
+        store.save_thumbnail(&other, &thumbnail(100, 100)).unwrap();
+        assert_eq!(
+            store.load_thumbnail(&source()),
+            Ok(Some(thumbnail(320, 180)))
+        );
+        assert_eq!(store.load_thumbnail(&other), Ok(Some(thumbnail(100, 100))));
+    }
+
+    #[test]
+    fn reports_a_damaged_video_thumbnail() {
+        let folder = TestFolder::new();
+        let store = JsonChoreographyStore::new(folder.path());
+        fs::create_dir_all(folder.path()).unwrap();
+        fs::write(
+            store.thumbnail_path_of(&source()),
+            b"<html>not a picture</html>",
+        )
+        .unwrap();
+        assert!(matches!(
+            store.load_thumbnail(&source()),
+            Err(ChoreographyStoreError::Corrupted(detail)) if detail.contains("JPEG")
+        ));
+    }
+
+    #[test]
+    fn reports_an_oversized_video_thumbnail_without_reading_it_all() {
+        let folder = TestFolder::new();
+        let store = JsonChoreographyStore::new(folder.path());
+        fs::create_dir_all(folder.path()).unwrap();
+        let mut huge = jpeg_of(320, 180);
+        huge.resize(5 * VideoThumbnail::MAX_BYTES, 0);
+        huge.extend([0xFF, 0xD9]);
+        fs::write(store.thumbnail_path_of(&source()), huge).unwrap();
+        let expected = format!("{} bytes", VideoThumbnail::MAX_BYTES + 1);
+        assert!(matches!(
+            store.load_thumbnail(&source()),
+            Err(ChoreographyStoreError::Corrupted(detail)) if detail.contains(&expected)
+        ));
+    }
+
+    #[test]
+    fn reports_a_video_thumbnail_that_cannot_be_read_or_written() {
+        let folder = TestFolder::new();
+        let store = JsonChoreographyStore::new(folder.path());
+        // A non-empty folder where the picture should be can be neither read nor replaced.
+        fs::create_dir_all(store.thumbnail_path_of(&source()).join("inside")).unwrap();
+        assert!(matches!(
+            store.load_thumbnail(&source()),
+            Err(ChoreographyStoreError::Unavailable(_))
+        ));
+        assert!(matches!(
+            store.save_thumbnail(&source(), &thumbnail(320, 180)),
+            Err(ChoreographyStoreError::Unavailable(_))
+        ));
+        let mut partial = store.thumbnail_path_of(&source()).into_os_string();
+        partial.push(".partial");
+        assert!(!Path::new(&partial).exists(), "the partial file is removed");
+    }
+
+    #[test]
+    fn deletes_the_video_thumbnail_with_its_cast() {
+        let folder = TestFolder::new();
+        let store = JsonChoreographyStore::new(folder.path());
+        let other = source_of("https://example.com/dance.mp4");
+        store.save(&source(), &cast_with_two_candidates()).unwrap();
+        store
+            .save_thumbnail(&source(), &thumbnail(320, 180))
+            .unwrap();
+        store.save_thumbnail(&other, &thumbnail(320, 180)).unwrap();
+        store.delete(&source()).unwrap();
+        assert_eq!(store.load(&source()), Ok(None));
+        assert_eq!(store.load_thumbnail(&source()), Ok(None));
+        assert_eq!(store.load_thumbnail(&other), Ok(Some(thumbnail(320, 180))));
+    }
+
+    #[test]
+    fn keeps_the_cast_when_its_video_thumbnail_cannot_be_deleted() {
+        let folder = TestFolder::new();
+        let store = JsonChoreographyStore::new(folder.path());
+        store.save(&source(), &cast_with_two_candidates()).unwrap();
+        fs::create_dir_all(store.thumbnail_path_of(&source()).join("inside")).unwrap();
+        assert!(matches!(
+            store.delete(&source()),
+            Err(ChoreographyStoreError::Unavailable(_))
+        ));
+        assert_eq!(store.load(&source()), Ok(Some(cast_with_two_candidates())));
+    }
+
+    #[test]
+    fn lists_casts_without_mistaking_their_video_thumbnails_for_entries() {
+        let folder = TestFolder::new();
+        let store = JsonChoreographyStore::new(folder.path());
+        store.save(&source(), &cast_with_two_candidates()).unwrap();
+        store
+            .save_thumbnail(&source(), &thumbnail(320, 180))
+            .unwrap();
+        let orphan = source_of("https://example.com/orphan");
+        store.save_thumbnail(&orphan, &thumbnail(320, 180)).unwrap();
+        let listed = store.list().unwrap();
+        assert_eq!(listed.casts(), &[(source(), cast_with_two_candidates())]);
+        assert_eq!(listed.problems(), &[]);
     }
 
     #[test]

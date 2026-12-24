@@ -1,8 +1,9 @@
 /**
  * The choreography library on the home screen: the videos prepared before, the most recent
- * first, each with what the teacher needs to recognise it, a button to dance it again and one
- * to delete it, confirmed in place (never with a browser dialog). A search field shows when the
- * list is long.
+ * first, each as a card with what the teacher needs to recognise it (its video thumbnail, or the
+ * skeleton of its signature pose, its title and its key facts), a button to dance it again and
+ * one to delete it, confirmed in place (never with a browser dialog). The address is not shown:
+ * a small button copies it. A search field shows when the list is long.
  */
 
 import type { LibraryEntry } from "../ipc/contract";
@@ -10,6 +11,7 @@ import { showsSearch, visibleEntries, type LibraryState } from "../flow/library"
 import { formatClock, formatDate } from "../i18n/format";
 import type { Strings } from "../i18n/strings";
 import { button, el, setMessage } from "./dom";
+import { skeletonFigure } from "./skeleton-figure";
 
 /** What the library asks of the flow. */
 export interface LibraryActions {
@@ -18,6 +20,36 @@ export interface LibraryActions {
   askToDelete(videoSourceId: string): void;
   confirmDelete(): void;
   cancelDelete(): void;
+  copyLink(videoSourceId: string): void;
+}
+
+/**
+ * The picture of an entry: its video thumbnail once loaded, the skeleton of its signature pose
+ * when it has none, or an empty frame while loading or when it has neither.
+ */
+export function entryPicture(entry: LibraryEntry, thumbnail: string | null | undefined): HTMLElement {
+  const frame = el("div", "library-entry-picture");
+  if (typeof thumbnail === "string") {
+    const image = el("img", "library-entry-thumbnail");
+    image.alt = "";
+    image.decoding = "async";
+    image.draggable = false;
+    image.src = thumbnail;
+    frame.append(image);
+    frame.dataset.picture = "thumbnail";
+    return frame;
+  }
+  const figure =
+    thumbnail === null && entry.signaturePose !== null
+      ? skeletonFigure(entry.signaturePose, "library-entry-skeleton")
+      : null;
+  if (figure !== null) {
+    frame.append(figure);
+    frame.dataset.picture = "skeleton";
+    return frame;
+  }
+  frame.dataset.picture = thumbnail === undefined ? "loading" : "none";
+  return frame;
 }
 
 /** How an entry is named: its title, or its address when it has none. */
@@ -51,6 +83,8 @@ export class LibraryView {
   private readonly actions: LibraryActions;
   /** The entry whose confirmation was on show, to focus it only when it appears. */
   private shownConfirming: string | null = null;
+  /** The entry whose link was on show to copy by hand, to focus it only when it appears. */
+  private shownLink: string | null = null;
 
   constructor(strings: Strings, state: LibraryState, actions: LibraryActions) {
     this.actions = actions;
@@ -82,6 +116,11 @@ export class LibraryView {
       this.shownConfirming = state.confirming;
       this.list.querySelector<HTMLButtonElement>(".library-keep")?.focus();
     }
+    const byHand = state.link?.copied === false ? state.link.videoSourceId : null;
+    if (byHand !== this.shownLink) {
+      this.shownLink = byHand;
+      this.list.querySelector<HTMLInputElement>(".library-entry-url")?.focus();
+    }
   }
 
   private statusText(strings: Strings, state: LibraryState, shown: number): string {
@@ -98,12 +137,14 @@ export class LibraryView {
     const item = el("li", "library-entry");
     item.dataset.videoSourceId = entry.videoSourceId;
     const text = el("div", "library-entry-text");
-    text.append(el("strong", "library-entry-title", entryName(entry)));
-    if (entry.title !== null) {
-      text.append(el("span", "library-entry-url", entry.videoUrl));
-    }
-    text.append(el("span", "library-entry-details", entryDetails(entry, strings).join(" · ")));
-    item.append(text);
+    const title = el("strong", "library-entry-title", entryName(entry));
+    title.title = entryName(entry);
+    text.append(
+      title,
+      el("span", "library-entry-details", entryDetails(entry, strings).join(" · ")),
+      this.link(strings, state, entry),
+    );
+    item.append(entryPicture(entry, state.thumbnails[entry.videoSourceId]), text);
 
     const busy = state.deleting !== null;
     if (state.confirming === entry.videoSourceId) {
@@ -125,6 +166,34 @@ export class LibraryView {
     row.append(pick, remove);
     item.append(row);
     return item;
+  }
+
+  /**
+   * The small "copy link" button of an entry, which says so once the link is copied; when it
+   * could not be copied, the link shows, selected, for the teacher to copy by hand.
+   */
+  private link(strings: Strings, state: LibraryState, entry: LibraryEntry): HTMLElement {
+    const row = el("div", "library-entry-link");
+    const outcome = state.link?.videoSourceId === entry.videoSourceId ? state.link : null;
+    const copy = button(
+      "library-copy-link",
+      outcome?.copied === true ? strings.libraryLinkCopied : strings.libraryCopyLink,
+      () => this.actions.copyLink(entry.videoSourceId),
+    );
+    copy.setAttribute("aria-label", `${strings.libraryCopyLink}: ${entryName(entry)}`);
+    row.append(copy);
+    if (outcome?.copied === false) {
+      const label = el("label", "library-entry-url-label", strings.libraryCopyLinkByHand);
+      const url = el("input", "library-entry-url");
+      url.type = "text";
+      url.readOnly = true;
+      url.spellcheck = false;
+      url.value = entry.videoUrl;
+      url.addEventListener("focus", () => url.select());
+      label.append(url);
+      row.append(label);
+    }
+    return row;
   }
 
   private confirmation(strings: Strings, state: LibraryState, entry: LibraryEntry): HTMLElement {

@@ -7,6 +7,7 @@ for the pose estimation pipeline, [ADR 0003](adr/0003-desktop-shell-and-ipc.md) 
 [ADR 0006](adr/0006-players-by-bib-colour.md) for telling players apart by bib colour,
 [ADR 0007](adr/0007-judge-after-the-pose-watermark.md) for when a move is judged,
 [ADR 0008](adr/0008-choreography-library.md) for the choreography library,
+[ADR 0011](adr/0011-library-pictures.md) for the pictures of the library entries,
 [ipc.md](ipc.md) for the IPC contract and [domain.md](domain.md) for the domain model.
 
 ## Overview
@@ -243,7 +244,7 @@ picture and sound.
   `extracted_at` (unix seconds) fields came the same way, for the choreography library: a file
   without them reads with none, and a blank title reads as none. A file of an older version is treated as missing,
   so the video is extracted again and the file replaced; a file of a newer version, or that breaks the cast's
-  invariants, is rejected with a clear error and also replaced. Files hold pose data only.
+  invariants, is rejected with a clear error and also replaced. Cast files hold pose data only.
 - **The choreography library** ([ADR 0008](adr/0008-choreography-library.md)) lists the store:
   `ChoreographyStore::list` reads every `.json` file of the folder, leaves out (and reports) the
   damaged ones, the ones of another format version and a file whose name is not its video source
@@ -251,7 +252,17 @@ picture and sound.
   first. Its address is derived from the video source id. Picking an entry prepares that address:
   the cast comes from the store, so only the video is downloaded again. A download the site refuses
   (`VideoSourceError::Refused`, from yt-dlp's HTTP 403/429 and bot-check messages) leaves the store
-  untouched. `ChoreographyStore::delete` removes one file; a missing one is not an error.
+  untouched. `ChoreographyStore::delete` removes the cast file and its video thumbnail; a missing
+  one is not an error.
+- **Library pictures** ([ADR 0011](adr/0011-library-pictures.md)): yt-dlp writes the thumbnail the
+  video site publishes (`--write-thumbnail`) into the download folder; after a successful
+  preparation, `FfmpegThumbnailMaker` pipes it through ffmpeg as a JPEG fitted into 320×320 pixels,
+  `VideoThumbnail` checks it (a complete JPEG, at most 640 px a side and 64 KiB) and
+  `ChoreographyStore::save_thumbnail` keeps it as `<cast file name>.jpg`, replaced in one step. A
+  thumbnail that cannot be made or kept never fails the preparation. `load_video_thumbnail` reads it
+  back, bounded and checked, as a `data:` URL, one entry at a time, so `list_choreographies` stays
+  small. Without one, the UI draws the entry's signature pose (`signature_pose`, chosen in the
+  `choreography` crate) as an SVG skeleton.
 
 ## Live camera and playback clock
 

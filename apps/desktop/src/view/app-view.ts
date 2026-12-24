@@ -121,6 +121,7 @@ export class AppView {
           askToDelete: (id) => library.askToDelete(id),
           confirmDelete: () => void library.confirmDelete(),
           cancelDelete: () => library.cancelDelete(),
+          copyLink: (id) => void library.copyLink(id),
         });
         view.librarySlot.append(libraryView.root);
         const stopListening = library.subscribe((state) => libraryView.update(strings, state));

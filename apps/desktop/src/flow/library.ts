@@ -1,7 +1,8 @@
 /**
  * The choreography library on the home screen: the videos prepared before, so that the teacher
- * picks one instead of pasting its address again, searches them by title, and deletes the ones
- * no longer wanted (after confirming). It knows nothing about the DOM.
+ * picks one instead of pasting its address again, recognises them by their video thumbnail and
+ * title, searches them by title, copies the link of one, and deletes the ones no longer wanted
+ * (after confirming). It knows nothing about the DOM.
  */
 
 import type { LibraryEntry } from "../ipc/contract";
@@ -11,10 +12,36 @@ import type { UiErrorCode } from "../i18n/strings";
 /** From how many entries the library shows a search field. */
 export const LIBRARY_SEARCH_MIN_ENTRIES = 6;
 
+/** What became of the teacher's request to copy the link of an entry. */
+export interface CopiedLink {
+  /** The `videoSourceId` of the entry. */
+  readonly videoSourceId: string;
+  /** Whether the link is on the clipboard; if not, the teacher copies it by hand. */
+  readonly copied: boolean;
+}
+
+/** Puts `text` on the clipboard; rejects when it cannot. */
+export type CopyText = (text: string) => Promise<void>;
+
+/** The system clipboard of the web view. */
+export const clipboardCopy: CopyText = async (text) => {
+  if (typeof navigator === "undefined" || navigator.clipboard === undefined) {
+    throw new Error("no clipboard");
+  }
+  await navigator.clipboard.writeText(text);
+};
+
 /** What the library shows. */
 export interface LibraryState {
   /** The entries, the most recently prepared first, or `null` until they are first loaded. */
   readonly entries: readonly LibraryEntry[] | null;
+  /**
+   * The video thumbnails of the entries, as data URLs by `videoSourceId`: `null` for an entry
+   * without one (draw its signature pose), missing while it has not been loaded yet.
+   */
+  readonly thumbnails: Readonly<Record<string, string | null>>;
+  /** The last entry whose link the teacher asked to copy, or `null`. */
+  readonly link: CopiedLink | null;
   /** Whether the entries are being loaded. */
   readonly loading: boolean;
   /** What the teacher typed in the search field. */
@@ -30,6 +57,8 @@ export interface LibraryState {
 /** The library before anything is loaded. */
 export const INITIAL_LIBRARY_STATE: LibraryState = {
   entries: null,
+  thumbnails: {},
+  link: null,
   loading: false,
   query: "",
   confirming: null,
@@ -66,14 +95,20 @@ export function showsSearch(state: LibraryState): boolean {
 export class LibraryFlow {
   private readonly engine: Engine;
   private readonly log: (message: string, detail?: unknown) => void;
+  private readonly copyText: CopyText;
   private readonly listeners = new Set<(state: LibraryState) => void>();
   private current: LibraryState = INITIAL_LIBRARY_STATE;
   /** Changes with each load, so that an older answer never replaces a newer one. */
   private loads = 0;
 
-  constructor(engine: Engine, log: (message: string, detail?: unknown) => void) {
+  constructor(
+    engine: Engine,
+    log: (message: string, detail?: unknown) => void,
+    copyText: CopyText = clipboardCopy,
+  ) {
     this.engine = engine;
     this.log = log;
+    this.copyText = copyText;
   }
 
   /** What the library shows. */
@@ -94,7 +129,11 @@ export class LibraryFlow {
     }
   }
 
-  /** Loads the entries again, keeping the query. The old entries stay on show meanwhile. */
+  /**
+   * Loads the entries again, keeping the query, then their video thumbnails, all at once. The
+   * old entries and thumbnails stay on show meanwhile. A thumbnail that cannot be loaded counts
+   * as none.
+   */
   async refresh(): Promise<void> {
     this.loads += 1;
     const load = this.loads;
@@ -110,13 +149,57 @@ export class LibraryFlow {
       const confirming = library.entries.some((entry) => entry.videoSourceId === this.current.confirming)
         ? this.current.confirming
         : null;
-      this.show({ ...this.current, entries: library.entries, loading: false, confirming, error: null });
+      const link = library.entries.some((entry) => entry.videoSourceId === this.current.link?.videoSourceId)
+        ? this.current.link
+        : null;
+      this.show({ ...this.current, entries: library.entries, loading: false, confirming, link, error: null });
     } catch (reason) {
       if (load !== this.loads) {
         return;
       }
       this.show({ ...this.current, loading: false, error: EngineError.from(reason).code });
+      return;
     }
+    await this.loadThumbnails(load);
+  }
+
+  /** Loads the video thumbnail of every entry, unless a newer load started meanwhile. */
+  private async loadThumbnails(load: number): Promise<void> {
+    const entries = this.current.entries ?? [];
+    const loaded = await Promise.all(
+      entries.map(async ({ videoSourceId }): Promise<[string, string | null]> => {
+        try {
+          const thumbnail = await this.engine.loadVideoThumbnail({ videoSourceId });
+          return [videoSourceId, thumbnail.dataUrl];
+        } catch (reason) {
+          this.log("video thumbnail not loaded", reason);
+          return [videoSourceId, null];
+        }
+      }),
+    );
+    if (load !== this.loads) {
+      return;
+    }
+    this.show({ ...this.current, thumbnails: Object.fromEntries(loaded) });
+  }
+
+  /**
+   * Copies the link of the entry `videoSourceId` to the clipboard. When it cannot, the link is
+   * shown for the teacher to copy by hand.
+   */
+  async copyLink(videoSourceId: string): Promise<void> {
+    const entry = (this.current.entries ?? []).find((shown) => shown.videoSourceId === videoSourceId);
+    if (entry === undefined) {
+      return;
+    }
+    let copied = true;
+    try {
+      await this.copyText(entry.videoUrl);
+    } catch (reason) {
+      this.log("link not copied", reason);
+      copied = false;
+    }
+    this.show({ ...this.current, link: { videoSourceId, copied } });
   }
 
   /** Shows only the entries matching `query`. */
