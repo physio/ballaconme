@@ -103,10 +103,14 @@ and detects its dance segments.
     dance trim. **Empty** when nothing was detected: the teacher must set a dance trim to start a
     round;
   - `candidates: Candidate[]`: the people who could be the reference dancer, best first, never
-    empty. Each has `trackId`, `screenTimeSecs`, `proposed` (true for the first only) and `poses`:
-    up to 8 poses spread over the video, in order, each `{ keypoints: Keypoint[] }` with 17
-    keypoints in normalized image coordinates **of the video**. They are for skeleton thumbnails:
-    the engine never sends pictures from the video;
+    empty. Each has `trackId`, `screenTimeSecs`, `proposed` (true for the first only), `hidden`
+    and `poses`: up to 8 poses spread over the video, in order, each `{ keypoints: Keypoint[] }`
+    with 17 keypoints in normalized image coordinates **of the video**. They are for skeleton
+    thumbnails: the engine never sends pictures from the video. `hidden` is true for a **brief
+    candidate**, on screen for less than the screen time threshold of the video (10 % of its dance
+    time, at least 5 s; see `domain.md`), never for the proposed candidate nor the reference
+    dancer. The picker hides those until the teacher asks to show everyone, and numbers the others
+    first, as the library does;
   - `referenceDancer`: the `trackId` of the reference dancer. The proposed candidate, unless the
     teacher chose another one for this video before (the choice is remembered in the
     choreography store);
@@ -193,8 +197,9 @@ a problem.
       when the entry has no video thumbnail, or `null` when the dancer is never seen clearly. See
       *Signature pose* in `domain.md` for how it is chosen;
     - `durationSecs`: the video's length, from its sampled timeline;
-    - `candidateCount`, `referenceDancer` (its `trackId`) and `referenceDancerRank` (its place
-      among the candidates, from 1);
+    - `candidateCount` (the offered candidates: those `prepare_choreography` would not mark
+      `hidden`), `referenceDancer` (its `trackId`) and `referenceDancerRank` (its place among the
+      offered candidates, from 1: the ready screen's number);
     - `mirroring`: the reference mirroring the teacher chose last;
     - `danceSegmentCount`: the dance segments detected for the reference dancer, before any dance
       trim;

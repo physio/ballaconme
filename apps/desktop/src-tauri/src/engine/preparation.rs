@@ -5,9 +5,10 @@ use std::time::{SystemTime, UNIX_EPOCH};
 
 use body::Confidence;
 use choreography::{
-    Cancellation, Cast, CastError, Choreography, ChoreographyExtractor, ChoreographyStoreError,
-    DEFAULT_SAMPLING_FPS, DanceSegmentDetector, DanceSegments, ExtractionTime, FrameRate, TrackId,
-    TrackStitching, VideoSourceId, VideoTitle, VideoUrl, obtain_cast,
+    BriefCandidates, Cancellation, Cast, CastError, Choreography, ChoreographyExtractor,
+    ChoreographyStoreError, DEFAULT_SAMPLING_FPS, DanceSegmentDetector, DanceSegments,
+    ExtractionTime, FrameRate, ScreenTimeThreshold, TrackId, TrackStitching, VideoSourceId,
+    VideoTitle, VideoUrl, obtain_cast,
 };
 
 use super::EnginePorts;
@@ -86,7 +87,8 @@ impl<V> Prepared<V> {
 }
 
 /// Prepares the reference video at `url`: downloads it, gets its cast from the choreography
-/// store or by extraction, and detects the dance segments of its reference dancer. Keypoints
+/// store or by extraction, detects the dance segments of its reference dancer, and finds its
+/// brief candidates with the default screen time threshold, for the picker to hide. Keypoints
 /// are reliable from `threshold` up. Progress goes to `progress`.
 ///
 /// The cast keeps the title the download reported, and a freshly extracted one the time its
@@ -150,8 +152,10 @@ pub fn prepare<P: EnginePorts + ?Sized>(
         return Err(IpcError::cancelled());
     }
     let choreography = obtained.cast().choreography();
-    let segments = DanceSegmentDetector::new(threshold).detect(&choreography);
-    let mut answer = PreparedChoreography::new(&source, video.path(), &obtained, &segments);
+    let detector = DanceSegmentDetector::new(threshold);
+    let segments = detector.detect(&choreography);
+    let brief = BriefCandidates::of(obtained.cast(), detector, ScreenTimeThreshold::default());
+    let mut answer = PreparedChoreography::new(&source, video.path(), &obtained, &segments, &brief);
     if let Some(problem) = keep_video_thumbnail(ports, &source, &video, cancellation) {
         answer.store_problems.push(problem.to_string());
     }

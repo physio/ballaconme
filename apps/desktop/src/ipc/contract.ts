@@ -173,6 +173,11 @@ export interface Candidate {
   screenTimeSecs: number;
   /** Whether this is the candidate the engine proposes: the best ranked, always the first. */
   proposed: boolean;
+  /**
+   * Whether this is a brief candidate, on screen too little for the video: the picker hides it
+   * until the teacher asks to show everyone. Never the proposed candidate nor the reference dancer.
+   */
+  hidden: boolean;
   /** A few poses spread over the video, in order, for an animated thumbnail. */
   poses: CandidatePose[];
 }

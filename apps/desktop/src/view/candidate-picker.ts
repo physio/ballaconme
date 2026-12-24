@@ -14,7 +14,7 @@ import {
   thumbnailPose,
   type Bounds,
 } from "../overlay/thumbnail";
-import { el, setMessage } from "./dom";
+import { button, el, setMessage } from "./dom";
 
 /**
  * Calls `tick` every `ms` milliseconds until it returns `false`, like `setInterval`.
@@ -94,13 +94,31 @@ class CandidateCard {
   }
 }
 
-/** The candidates for the reference dancer, shown when there is more than one. */
+/**
+ * The order of the picker's cards, and of their numbers: the offered candidates first, then the
+ * brief ones (`hidden`), each in the engine's order. The offered keep their numbers whether
+ * everyone is shown or not, the same numbers as the choreography library's.
+ */
+export function pickerOrder(candidates: readonly Candidate[]): Candidate[] {
+  return [
+    ...candidates.filter((candidate) => !candidate.hidden),
+    ...candidates.filter((candidate) => candidate.hidden),
+  ];
+}
+
+/**
+ * The candidates for the reference dancer, shown when there is more than one. Brief candidates
+ * stay hidden, unless one is the reference dancer, until the teacher asks to show everyone.
+ */
 export class CandidatePicker {
   readonly root = el("fieldset", "candidates");
   private readonly row = el("div", "candidate-row");
+  private readonly toggle: HTMLButtonElement;
   private readonly status = el("p", "candidate-status");
   private cards: CandidateCard[] = [];
   private shownCandidates: readonly Candidate[] | undefined;
+  private referenceDancer: number | null = null;
+  private showEveryone = false;
   private step = 0;
   private attached = false;
 
@@ -109,10 +127,17 @@ export class CandidatePicker {
     private readonly select: (trackId: number) => void,
     repeat: Repeat = browserRepeat,
   ) {
+    this.toggle = button("candidate-toggle", "", () => {
+      this.showEveryone = !this.showEveryone;
+      this.layout();
+      this.draw();
+    });
+    this.toggle.title = strings.briefCandidatesHint;
     this.root.append(
       el("legend", "field-label", strings.candidatesLegend),
       el("p", "hint", strings.candidatesHint),
       this.row,
+      this.toggle,
       this.status,
     );
     repeat(THUMBNAIL_STEP_MS, () => this.tick());
@@ -120,23 +145,47 @@ export class CandidatePicker {
 
   /** The track ids of the candidates on show, in order. */
   get trackIds(): number[] {
-    return this.cards.map((card) => card.candidate.trackId);
+    return this.cards.filter((card) => !card.root.hidden).map((card) => card.candidate.trackId);
   }
 
   update(prepared: PreparedChoreography, selecting: number | null): void {
-    if (prepared.candidates !== this.shownCandidates) {
+    const rebuilt = prepared.candidates !== this.shownCandidates;
+    if (rebuilt) {
       this.shownCandidates = prepared.candidates;
-      this.cards = prepared.candidates.map(
+      this.showEveryone = false;
+      this.cards = pickerOrder(prepared.candidates).map(
         (candidate, index) => new CandidateCard(this.strings, candidate, index + 1, this.select),
       );
       this.row.replaceChildren(...this.cards.map((card) => card.root));
-      this.draw();
     }
     this.root.hidden = prepared.candidates.length < 2;
+    this.referenceDancer = prepared.referenceDancer;
     for (const card of this.cards) {
       card.update(prepared.referenceDancer, selecting);
     }
+    this.layout();
+    if (rebuilt) {
+      this.draw();
+    }
     setMessage(this.status, selecting === null ? "" : this.strings.selectingCandidate);
+  }
+
+  /**
+   * Hides the brief candidates, but for the reference dancer, unless the teacher asked to show
+   * everyone, and offers the toggle when there is someone to show or hide.
+   */
+  private layout(): void {
+    const brief = this.cards.filter(
+      (card) => card.candidate.hidden && card.candidate.trackId !== this.referenceDancer,
+    );
+    for (const card of this.cards) {
+      card.root.hidden = !this.showEveryone && brief.includes(card);
+    }
+    this.toggle.hidden = brief.length === 0;
+    this.toggle.textContent = this.showEveryone
+      ? this.strings.showFewerCandidates
+      : this.strings.showEveryoneCandidates(brief.length);
+    this.toggle.setAttribute("aria-expanded", String(this.showEveryone));
   }
 
   /** Moves the thumbnails on by one pose; `false` once the picker left the page for good. */

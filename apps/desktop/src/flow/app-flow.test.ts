@@ -317,7 +317,7 @@ describe("choosing the reference dancer", () => {
     const ready = screen("ready");
     expect(ready.selecting).toBeNull();
     expect(ready.setup.prepared.referenceDancer).toBe(3);
-    expect(ready.setup.prepared.candidates.map((candidate) => candidate.trackId)).toEqual([3, 0]);
+    expect(ready.setup.prepared.candidates.map((candidate) => candidate.trackId)).toEqual([3, 0, 5]);
   });
 
   it("makes another candidate the reference dancer, with its dance segments", async () => {
@@ -334,7 +334,7 @@ describe("choosing the reference dancer", () => {
     expect(ready.selecting).toBeNull();
     expect(ready.setup.prepared.referenceDancer).toBe(0);
     expect(ready.setup.prepared.danceSegments).toEqual([{ startSecs: 1, endSecs: 9 }]);
-    expect(ready.setup.prepared.candidates).toHaveLength(2);
+    expect(ready.setup.prepared.candidates).toHaveLength(3);
     expect(engine.calls.at(-1)).toEqual({ command: "select_reference_dancer", request: { trackId: 0 } });
   });
 

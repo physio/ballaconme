@@ -9,6 +9,7 @@
 //! storing choreographies are reached through ports implemented in
 //! `crates/adapters`.
 
+mod brief_candidates;
 mod cancellation;
 mod candidates;
 mod cast;
@@ -36,6 +37,9 @@ mod video_thumbnail;
 mod video_title;
 mod video_url;
 
+pub use brief_candidates::{
+    BriefCandidates, ScreenTimeThreshold, ScreenTimeThresholdError, dance_time,
+};
 pub use cancellation::Cancellation;
 pub use candidates::{CandidateAssessment, CandidateRanking};
 pub use cast::{Cast, CastError, PersonTrack, TrackId};

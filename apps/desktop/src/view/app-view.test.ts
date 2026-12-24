@@ -716,8 +716,9 @@ describe("the mirror switch", () => {
 });
 
 describe("choosing the reference dancer", () => {
+  /** The candidate cards on show: brief candidates stay hidden until asked for. */
   function cards(): HTMLButtonElement[] {
-    return [...root.querySelectorAll<HTMLButtonElement>("button.candidate")];
+    return [...root.querySelectorAll<HTMLButtonElement>("button.candidate")].filter((card) => !card.hidden);
   }
 
   it("shows each candidate as a skeleton thumbnail, the proposed one chosen", async () => {
@@ -738,8 +739,19 @@ describe("choosing the reference dancer", () => {
 
   it("draws thumbnails on canvases, never pictures from the video", async () => {
     await toReady();
-    expect($(".candidates").querySelectorAll("canvas")).toHaveLength(2);
+    expect($(".candidates").querySelectorAll("canvas")).toHaveLength(
+      root.querySelectorAll("button.candidate").length,
+    );
     expect($(".candidates").querySelectorAll("img, video")).toHaveLength(0);
+  });
+
+  it("shows the brief candidates only when the teacher asks to show everyone", async () => {
+    await toReady();
+    expect(cards()).toHaveLength(2);
+    click(".candidate-toggle");
+    expect(cards()).toHaveLength(3);
+    expect(cards()[2]!.textContent).toContain(it_.candidate(3));
+    expect(visibleText(".candidate-toggle")).toBe(it_.showFewerCandidates);
   });
 
   it("asks nothing when the video shows a single candidate", async () => {
