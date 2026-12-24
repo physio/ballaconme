@@ -27,9 +27,10 @@ use std::time::{Instant, SystemTime};
 
 use body::{Confidence, MostProminentPerson, PoseEstimator, PoseEstimatorError};
 use choreography::{
-    Cancellation, ChoreographyStore, DanceSegmentDetector, DownloadProgress, FrameDecoder,
-    ScreenTimeThreshold, SnapshotError, SnapshotTaker, TrackStitching, VideoSourceError,
-    VideoThumbnail, VideoUrl, choreography_library, take_candidate_snapshot,
+    BriefCandidates, Cancellation, CandidateJoinError, CandidateJoining, Cast, ChoreographyStore,
+    DanceSegmentDetector, DownloadProgress, FrameDecoder, ScreenTimeThreshold, SnapshotError,
+    SnapshotTaker, TrackStitching, VideoSourceError, VideoSourceId, VideoThumbnail, VideoUrl,
+    choreography_library, take_candidate_snapshot,
 };
 use media::{CaptureFormat, LivePosePipeline, LiveSettings, SharedPlaybackClock, ThumbnailError};
 use scoring::PoseComparison;
@@ -43,12 +44,13 @@ use round_runner::{RoundRunner, SharedSession, lock};
 use round_session::RoundSession;
 
 use crate::ipc::{
-    BibColourDto, CameraFormatDto, CameraInfo, CandidateSnapshotDto, ChoreographyLibraryDto,
-    DanceSegmentDto, DeleteChoreographyRequest, ErrorCode, EventSink, IpcError,
-    LoadCandidateSnapshotRequest, LoadVideoThumbnailRequest, MoveDto, PlaybackReport,
-    PreparationProgress, PrepareChoreographyRequest, PreparedChoreography, ReferenceDancerSelected,
-    ReferenceMirroringSelected, RoundEventDto, RoundStarted, SelectReferenceDancerRequest,
-    SelectReferenceMirroringRequest, StartRoundRequest, VideoThumbnailDto,
+    BibColourDto, CameraFormatDto, CameraInfo, CandidateSnapshotDto, CandidatesChanged,
+    ChoreographyLibraryDto, DanceSegmentDto, DeleteChoreographyRequest, ErrorCode, EventSink,
+    IpcError, JoinCandidatesRequest, LoadCandidateSnapshotRequest, LoadVideoThumbnailRequest,
+    MoveDto, PlaybackReport, PreparationProgress, PrepareChoreographyRequest, PreparedChoreography,
+    ReferenceDancerSelected, ReferenceMirroringSelected, RoundEventDto, RoundStarted,
+    SelectReferenceDancerRequest, SelectReferenceMirroringRequest, SeparateCandidateRequest,
+    StartRoundRequest, VideoThumbnailDto,
 };
 
 /// Port: everything the engine needs from the outside world.
@@ -417,6 +419,90 @@ impl<P: EnginePorts> Engine<P> {
             .into_iter()
             .collect();
         Ok(ReferenceMirroringSelected::new(&cast, &store_problems))
+    }
+
+    /// `join_candidates`: joins the request's candidates of the prepared choreography into one,
+    /// as the teacher tells that they are one person, ranks the candidates again, and saves the
+    /// join in the choreography store, so that it holds next time too. A reference dancer
+    /// among them becomes the joined candidate. The candidate snapshots being taken are
+    /// cancelled, since the candidates changed.
+    ///
+    /// # Errors
+    ///
+    /// Returns `invalidRequest` when the id is not a video source id, when a track id is no
+    /// candidate's, or with fewer than two different candidates; `busy` while preparing or
+    /// during a round; and `noChoreography` when nothing is prepared, or another video is.
+    /// Nothing changes then.
+    pub fn join_candidates(
+        &self,
+        request: &JoinCandidatesRequest,
+    ) -> Result<CandidatesChanged, IpcError> {
+        let source = request.video_source_id()?;
+        let ids = request.track_ids();
+        self.change_candidates(&source, |joining, cast| joining.join(cast, &ids))
+    }
+
+    /// `separate_candidate`: separates the request's joined candidate of the prepared
+    /// choreography again into its parts, exactly as they were, ranks the candidates again, and
+    /// saves it in the choreography store. A reference dancer separated stays on the part with
+    /// its track id. The candidate snapshots being taken are cancelled.
+    ///
+    /// # Errors
+    ///
+    /// Returns `invalidRequest` when the id is not a video source id, or the track id is no
+    /// joined candidate's; `busy` while preparing or during a round; and `noChoreography` when
+    /// nothing is prepared, or another video is. Nothing changes then.
+    pub fn separate_candidate(
+        &self,
+        request: &SeparateCandidateRequest,
+    ) -> Result<CandidatesChanged, IpcError> {
+        let source = request.video_source_id()?;
+        let id = request.track_id();
+        self.change_candidates(&source, |joining, cast| joining.separate(cast, id))
+    }
+
+    /// Changes the candidates of the prepared choreography of `source` with `change`, then
+    /// saves the cast, outside the lock.
+    fn change_candidates(
+        &self,
+        source: &VideoSourceId,
+        change: impl FnOnce(&CandidateJoining, &Cast) -> Result<Cast, CandidateJoinError>,
+    ) -> Result<CandidatesChanged, IpcError> {
+        let threshold = self.settings.confidence_threshold;
+        let (cast, segments) = {
+            let mut state = self.lock_state();
+            if state.round_runs() || matches!(state.activity, Activity::Preparing(_)) {
+                return Err(IpcError::busy());
+            }
+            let prepared = state
+                .prepared
+                .as_mut()
+                .filter(|prepared| prepared.source == *source)
+                .ok_or_else(IpcError::no_choreography)?;
+            let changed = change(&CandidateJoining::new(threshold), &prepared.cast)?;
+            prepared.change_cast(changed, threshold);
+            let answer = (prepared.cast.clone(), prepared.segments.clone());
+            state.cancel_snapshots();
+            answer
+        };
+        let store_problems: Vec<_> = self
+            .ports
+            .choreography_store()
+            .save(source, &cast)
+            .err()
+            .into_iter()
+            .collect();
+        let brief = BriefCandidates::of(
+            &cast,
+            DanceSegmentDetector::new(threshold),
+            ScreenTimeThreshold::default(),
+        );
+        Ok(CandidatesChanged::new(
+            &cast,
+            &segments,
+            &brief,
+            &store_problems,
+        ))
     }
 
     /// `discard_choreography`: forgets the prepared choreography and deletes its video.

@@ -396,6 +396,52 @@ mod tests {
     }
 
     #[test]
+    fn counts_the_candidates_the_teacher_joined_once() {
+        // A 20 s cast: the dancer, and someone else split into two parts of 6 s, one chosen.
+        let timeline: Vec<Timestamp> = (0..200).map(|i| Timestamp::from_millis(i * 100)).collect();
+        let seen = |id: u32, samples: core::ops::Range<usize>, x: f32| {
+            let poses = timeline[samples]
+                .iter()
+                .map(|&at| (at, pose_at(x, 0.8)))
+                .collect();
+            PersonTrack::new(TrackId::new(id), poses).unwrap()
+        };
+        let cast = Cast::with_reference_dancer(
+            video_of_secs(20),
+            rate(10.0),
+            timeline.clone(),
+            vec![
+                seen(0, 0..200, 0.5),
+                seen(1, 0..60, 1.2),
+                seen(4, 100..160, 1.6),
+            ],
+            TrackId::new(4),
+        )
+        .unwrap();
+        let joined = crate::CandidateJoining::new(Confidence::new(0.3).unwrap())
+            .join(&cast, &[TrackId::new(1), TrackId::new(4)])
+            .unwrap();
+        let store = ListedStore::with(
+            vec![
+                (source("https://example.com/plain.mp4"), cast),
+                (source("https://example.com/joined.mp4"), joined),
+            ],
+            Vec::new(),
+        );
+        let library = choreography_library(&store, detector(), &stitching(), screen_time());
+        let count_of = |text: &str| {
+            library
+                .entries()
+                .iter()
+                .find(|entry| entry.source() == &source(text))
+                .map(|entry| (entry.candidate_count(), entry.reference_dancer().value()))
+                .unwrap()
+        };
+        assert_eq!(count_of("https://example.com/plain.mp4"), (3, 4));
+        assert_eq!(count_of("https://example.com/joined.mp4"), (2, 1));
+    }
+
+    #[test]
     fn counts_a_brief_candidate_the_teacher_chose() {
         let mut cast = danced_cast();
         let entry = LibraryEntry::of(

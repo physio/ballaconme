@@ -123,6 +123,46 @@ describe("CandidateSnapshots", () => {
     expect(snapshots.state.snapshots.size).toBe(3);
   });
 
+  it("loads again the snapshots of the candidates that changed, and keeps the others", async () => {
+    const snapshot = sampleCandidateSnapshot();
+    engine.snapshots.set(3, snapshot);
+    await snapshots.load(samplePreparedChoreography());
+    const joined: PreparedChoreography = {
+      ...samplePreparedChoreography(),
+      candidates: samplePreparedChoreography()
+        .candidates.filter((candidate) => candidate.trackId !== 5)
+        .map((candidate) => (candidate.trackId === 0 ? { ...candidate, parts: [0, 5] } : candidate)),
+    };
+    engine.snapshots.set(0, snapshot);
+    await snapshots.reload(joined, [0, 5]);
+    expect(asked()).toEqual([3, 0, 5, 0]);
+    expect(snapshots.state.snapshots.get(0)?.dataUrl).toBe(snapshot.dataUrl);
+    expect(snapshots.state.snapshots.get(3)?.dataUrl).toBe(snapshot.dataUrl);
+    expect(snapshots.state.snapshots.has(5)).toBe(false);
+  });
+
+  it("stops the loading under way when candidates change, and ignores its late answer", async () => {
+    engine.holdSnapshots = true;
+    const loading = snapshots.load(samplePreparedChoreography());
+    await settle();
+    const reloading = snapshots.reload(samplePreparedChoreography(), [3]);
+    await settle();
+    engine.finishSnapshot();
+    await loading;
+    engine.holdSnapshots = false;
+    engine.finishSnapshot();
+    await reloading;
+    expect(asked()).toEqual([3, 3, 0, 5]);
+    expect(snapshots.state.snapshots.size).toBe(3);
+  });
+
+  it("reloads the snapshots of another video from nothing", async () => {
+    await snapshots.load(samplePreparedChoreography());
+    await snapshots.reload(otherVideo(), [3]);
+    expect(snapshots.state.videoSourceId).toBe("url:https://example.org/other.mp4");
+    expect(asked()).toEqual([3, 0, 5, 3, 0, 5]);
+  });
+
   it("asks for nothing more once stopped, and ignores a late answer", async () => {
     engine.holdSnapshots = true;
     const loading = snapshots.load(samplePreparedChoreography());

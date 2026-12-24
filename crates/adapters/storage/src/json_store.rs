@@ -267,6 +267,19 @@ mod tests {
     }
 
     #[test]
+    fn remembers_the_candidates_the_teacher_joined_and_lists_them_joined() {
+        let folder = TestFolder::new();
+        let store = JsonChoreographyStore::new(folder.path());
+        store
+            .save(&source(), &crate::test_support::joined_cast())
+            .unwrap();
+        let loaded = store.load(&source()).unwrap().unwrap();
+        assert_eq!(loaded, crate::test_support::joined_cast());
+        let listed = store.list().unwrap();
+        assert_eq!(listed.casts()[0].1.joins().len(), 1);
+    }
+
+    #[test]
     fn finds_nothing_for_a_source_never_saved() {
         let folder = TestFolder::new();
         let store = JsonChoreographyStore::new(folder.path());

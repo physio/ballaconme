@@ -88,6 +88,17 @@ impl<V> Prepared<V> {
     }
 }
 
+impl<V> Prepared<V> {
+    /// Replaces the cast with `cast`, the same video's after the teacher joined or separated
+    /// candidates, and derives the choreography and dance segments of its reference dancer,
+    /// keypoints being reliable from `threshold` up.
+    pub fn change_cast(&mut self, cast: Cast, threshold: Confidence) {
+        self.cast = cast;
+        self.choreography = self.cast.choreography();
+        self.segments = DanceSegmentDetector::new(threshold).detect(&self.choreography);
+    }
+}
+
 /// Prepares the reference video at `url`: downloads it, gets its cast from the choreography
 /// store or by extraction, detects the dance segments of its reference dancer, and finds its
 /// brief candidates with the default screen time threshold, for the picker to hide. Keypoints

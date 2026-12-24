@@ -10,6 +10,7 @@ for the pose estimation pipeline, [ADR 0003](adr/0003-desktop-shell-and-ipc.md) 
 [ADR 0011](adr/0011-library-pictures.md) for the pictures of the library entries,
 [ADR 0012](adr/0012-brief-candidates.md) for hiding the candidates seen only briefly,
 [ADR 0014](adr/0014-identity-when-dancers-come-close.md) for keeping each dancer's track when dancers come close,
+[ADR 0015](adr/0015-teacher-joins-candidates.md) for letting the teacher join candidates that are the same person,
 [ipc.md](ipc.md) for the IPC contract and [domain.md](domain.md) for the domain model.
 
 ## Overview
@@ -238,6 +239,12 @@ picture and sound.
   The proposed candidate and the reference dancer are never brief. Brief candidates stay in the cast: the
   ready screen hides them behind a "show everyone" toggle and the library does not count them. See
   [ADR 0012](adr/0012-brief-candidates.md).
+- **Candidate joins** (`CandidateJoin`, `CandidateJoining`, pure) are the teacher's answer to what track
+  stitching cannot join, such as a dancer split by a camera cut: the candidates joined become the parts of one
+  joined candidate, with the smallest track id, all their poses (the better pose where two parts overlap, by
+  the duplicate-pose rule) and their screen time added up. The candidates are ranked again, none dropped. The
+  cast keeps each join with its parts as they were, so separating is exact. A stored cast is stitched on its
+  separated tracks, then the joins are made again. See [ADR 0015](adr/0015-teacher-joins-candidates.md).
 - 10 fps gives 5 to 10 pose samples per move (0.5–1 s) and a 100 ms grid, finer than the lag tolerance, while a
   3-minute video costs about 1 800 pose estimations (roughly 1–2 minutes on a CPU-only laptop, see ADR 0002)
   instead of three times as many at the native frame rate.
@@ -256,7 +263,9 @@ picture and sound.
   mirroring and keeps its poses, and older builds ignore it. An unknown value makes the file corrupted, so a
   future third choice needs a new version. The `video_title` (the title yt-dlp reported) and
   `extracted_at` (unix seconds) fields came the same way, for the choreography library: a file
-  without them reads with none, and a blank title reads as none. A file of an older version is treated as missing,
+  without them reads with none, and a blank title reads as none. So did `joins` (the teacher's candidate
+  joins, each with its parts' tracks), written only when there is one; the joined candidate is also among
+  the candidates. A file of an older version is treated as missing,
   so the video is extracted again and the file replaced; a file of a newer version, or that breaks the cast's
   invariants, is rejected with a clear error and also replaced. Cast files hold pose data only.
 - **The choreography library** ([ADR 0008](adr/0008-choreography-library.md)) lists the store:

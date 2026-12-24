@@ -6,7 +6,9 @@ use core::time::Duration;
 use body::{Confidence, Pose};
 
 use crate::pose_distance::{Located, pose_distance};
-use crate::{CandidateRanking, Cast, DuplicatePoses, PersonTrack, Timestamp, TrackId};
+use crate::{
+    CandidateJoining, CandidateRanking, Cast, DuplicatePoses, PersonTrack, Timestamp, TrackId,
+};
 
 /// How far apart the two poses of a hand-over may be for track stitching to join their tracks.
 ///
@@ -301,12 +303,20 @@ impl TrackStitching {
     /// `CandidateRanking` with its default settings, or `None` when no two candidates are the
     /// same person. The reference dancer becomes the joined track they are part of, the
     /// proposed candidate when it is no longer a candidate; everything else is kept.
+    ///
+    /// The teacher's candidate joins are taken apart first, so that stitching sees the tracks
+    /// as they were, and made again afterwards, on the tracks their parts are now part of.
     #[must_use]
     pub fn stitch_cast(&self, cast: &Cast) -> Option<Cast> {
-        let stitched = self.stitch(cast.candidates().to_vec());
+        let stitched = self.stitch(cast.separated_tracks());
         if !stitched.joined_any() {
             return None;
         }
+        let groups: Vec<Vec<TrackId>> = cast
+            .joins()
+            .iter()
+            .map(|join| join.part_ids().map(|id| stitched.stitched_id(id)).collect())
+            .collect();
         let reference_dancer = stitched.stitched_id(cast.reference_dancer());
         let candidates = CandidateRanking::new(self.threshold)
             .rank(stitched.into_tracks(), cast.sampling_rate());
@@ -326,13 +336,12 @@ impl TrackStitching {
             reference_dancer,
         );
         debug_assert!(restitched.is_ok(), "{restitched:?}");
-        Some(
-            restitched
-                .ok()?
-                .with_reference_mirroring(cast.reference_mirroring())
-                .with_video_title(cast.video_title().cloned())
-                .with_extraction_time(cast.extraction_time()),
-        )
+        let restitched = restitched
+            .ok()?
+            .with_reference_mirroring(cast.reference_mirroring())
+            .with_video_title(cast.video_title().cloned())
+            .with_extraction_time(cast.extraction_time());
+        Some(CandidateJoining::new(self.threshold).join_groups(restitched, &groups))
     }
 
     /// `tracks`, in track id order, with the ghost parts that keep two of them from being joined
@@ -1153,6 +1162,72 @@ mod tests {
         let stitched = stitching().stitch_cast(&cast).unwrap();
         assert_eq!(stitched.reference_dancer(), TrackId::new(2));
         assert_eq!(stitched.proposed().id(), TrackId::new(1));
+    }
+
+    /// `split_cast` with the teacher's join of the candidates `ids`, and someone else standing
+    /// at 1.0 throughout (5).
+    fn split_cast_joined(ids: &[u32]) -> Cast {
+        let cast = split_cast();
+        let mut candidates = cast.candidates().to_vec();
+        candidates.push(track(5, 0..300, standing(1.0)));
+        let with_other = Cast::with_reference_dancer(
+            cast.video(),
+            cast.sampling_rate(),
+            cast.timeline().to_vec(),
+            candidates,
+            cast.reference_dancer(),
+        )
+        .unwrap();
+        let ids: Vec<TrackId> = ids.iter().copied().map(TrackId::new).collect();
+        CandidateJoining::new(threshold())
+            .join(&with_other, &ids)
+            .unwrap()
+    }
+
+    #[test]
+    fn stitches_a_cast_the_teacher_joined_and_makes_the_join_again() {
+        let cast = split_cast_joined(&[2, 5]);
+        let stitched = stitching().stitch_cast(&cast).unwrap();
+        let ids: Vec<u32> = stitched
+            .candidates()
+            .iter()
+            .map(|track| track.id().value())
+            .collect();
+        assert_eq!(ids, [1, 2]);
+        assert_eq!(stitched.candidates()[0].pose_count(), 295);
+        assert_eq!(stitched.reference_dancer(), TrackId::new(1));
+        assert_eq!(stitched.joins().len(), 1);
+        assert_eq!(
+            stitched.join_of(TrackId::new(2)),
+            cast.join_of(TrackId::new(2))
+        );
+        assert_eq!(stitching().stitch_cast(&stitched), None, "already stitched");
+    }
+
+    #[test]
+    fn a_teachers_join_follows_its_part_into_the_track_it_was_stitched_into() {
+        // The teacher joined the later part of the dancer (4), the reference dancer, with 5.
+        let cast = split_cast_joined(&[4, 5]);
+        assert_eq!(cast.reference_dancer(), TrackId::new(4));
+        let stitched = stitching().stitch_cast(&cast).unwrap();
+        let join = stitched.join_of(TrackId::new(1)).unwrap();
+        let parts: Vec<u32> = join.part_ids().map(TrackId::value).collect();
+        assert_eq!(parts, [1, 5]);
+        assert_eq!(join.parts()[0].pose_count(), 295, "the dancer stitched");
+        assert_eq!(stitched.reference_dancer(), TrackId::new(1));
+        assert_eq!(stitched.candidate(TrackId::new(4)), None);
+        assert!(stitched.candidate(TrackId::new(2)).is_some());
+        assert_eq!(stitching().stitch_cast(&stitched), None);
+    }
+
+    #[test]
+    fn leaves_a_joined_cast_with_nothing_to_stitch_as_it_is() {
+        let stitched = stitching().stitch_cast(&split_cast()).unwrap();
+        let cast = CandidateJoining::new(threshold())
+            .join(&stitched, &[TrackId::new(1), TrackId::new(2)])
+            .unwrap();
+        assert_eq!(cast.joins().len(), 1);
+        assert_eq!(stitching().stitch_cast(&cast), None);
     }
 
     #[test]

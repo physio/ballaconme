@@ -16,12 +16,13 @@ use super::fakes::{
 };
 use super::{Engine, EngineSettings};
 use crate::ipc::{
-    BibColourDto, CameraFormatDto, CameraInfo, CandidateSnapshotDto, DanceTrimRequest,
-    DeleteChoreographyRequest, ErrorCode, IpcError, JudgementDto, LibraryEntryDto,
-    LoadCandidateSnapshotRequest, LoadVideoThumbnailRequest, MirroringDto, PlaybackReport,
-    PreparationProgress, PrepareChoreographyRequest, PreparedChoreography, RecordingSink,
-    ReferenceMirroringSelected, RoundEventDto, RoundSettingsRequest, RoundStarted,
-    SelectReferenceDancerRequest, SelectReferenceMirroringRequest, StartRoundRequest,
+    BibColourDto, CameraFormatDto, CameraInfo, CandidateSnapshotDto, CandidatesChanged,
+    DanceTrimRequest, DeleteChoreographyRequest, ErrorCode, IpcError, JoinCandidatesRequest,
+    JudgementDto, LibraryEntryDto, LoadCandidateSnapshotRequest, LoadVideoThumbnailRequest,
+    MirroringDto, PlaybackReport, PreparationProgress, PrepareChoreographyRequest,
+    PreparedChoreography, RecordingSink, ReferenceMirroringSelected, RoundEventDto,
+    RoundSettingsRequest, RoundStarted, SelectReferenceDancerRequest,
+    SelectReferenceMirroringRequest, SeparateCandidateRequest, StartRoundRequest,
 };
 use crate::test_support::eventually;
 
@@ -425,6 +426,198 @@ fn is_busy_selecting_while_preparing() {
     assert_eq!(code(select(&engine, 0)), ErrorCode::Busy);
     engine.cancel_preparation();
     assert_eq!(code(preparing.join().unwrap()), ErrorCode::Cancelled);
+}
+
+// Candidate joins.
+
+const SOURCE: &str = "youtube:abcdefghijk";
+
+fn join(engine: &Engine<FakePorts>, track_ids: &[u32]) -> Result<CandidatesChanged, IpcError> {
+    engine.join_candidates(&JoinCandidatesRequest {
+        video_source_id: SOURCE.into(),
+        track_ids: track_ids.to_vec(),
+    })
+}
+
+fn separate(engine: &Engine<FakePorts>, track_id: u32) -> Result<CandidatesChanged, IpcError> {
+    engine.separate_candidate(&SeparateCandidateRequest {
+        video_source_id: SOURCE.into(),
+        track_id,
+    })
+}
+
+fn engine_with_cut() -> Arc<Engine<FakePorts>> {
+    let ports = FakePorts::new();
+    *ports.dancer.lock().unwrap() = Dancer::CutAway;
+    engine_with(ports)
+}
+
+fn track_ids(candidates: &[crate::ipc::CandidateDto]) -> Vec<u32> {
+    candidates
+        .iter()
+        .map(|candidate| candidate.track_id)
+        .collect()
+}
+
+#[test]
+fn offers_a_dancer_split_by_a_camera_cut_as_two_candidates() {
+    let engine = engine_with_cut();
+    let prepared = prepare(&engine).unwrap();
+    assert_eq!(track_ids(&prepared.candidates), [0, 1]);
+    assert!(
+        prepared
+            .candidates
+            .iter()
+            .all(|candidate| candidate.parts.is_empty())
+    );
+    assert_eq!(prepared.reference_dancer, 0);
+}
+
+#[test]
+fn joins_two_candidates_and_follows_the_joined_one() {
+    let engine = engine_with_cut();
+    let prepared = prepare(&engine).unwrap();
+    let joined = join(&engine, &[1, 0]).unwrap();
+    assert_eq!(track_ids(&joined.candidates), [0]);
+    let candidate = &joined.candidates[0];
+    assert_eq!(candidate.parts, [0, 1]);
+    assert!(candidate.proposed);
+    assert!(!candidate.hidden);
+    assert!((candidate.screen_time_secs - 10.0).abs() < 1e-6);
+    assert_eq!(joined.reference_dancer, 0);
+    assert_eq!(joined.store_problems, Vec::<String>::new());
+    let danced = |segments: &[crate::ipc::DanceSegmentDto]| -> f64 {
+        segments
+            .iter()
+            .map(|segment| segment.end_secs - segment.start_secs)
+            .sum()
+    };
+    assert!(
+        danced(&joined.dance_segments) > danced(&prepared.dance_segments) + 3.0,
+        "both halves are danced: {:?}",
+        joined.dance_segments
+    );
+    let (started, _events) = start(&engine, no_countdown());
+    assert_eq!(started.unwrap().dance_segments, joined.dance_segments);
+    engine.stop_round();
+}
+
+#[test]
+fn remembers_a_join_for_the_next_preparation_and_the_library() {
+    let engine = engine_with_cut();
+    prepare(&engine).unwrap();
+    join(&engine, &[0, 1]).unwrap();
+    let again = prepare(&engine).unwrap();
+    assert!(again.from_store);
+    assert_eq!(track_ids(&again.candidates), [0]);
+    assert_eq!(again.candidates[0].parts, [0, 1]);
+    let library = engine.list_choreographies();
+    assert_eq!(library.entries[0].candidate_count, 1);
+    assert_eq!(library.entries[0].reference_dancer, 0);
+}
+
+#[test]
+fn separates_a_joined_candidate_again_and_remembers_it() {
+    let engine = engine_with_cut();
+    let prepared = prepare(&engine).unwrap();
+    join(&engine, &[0, 1]).unwrap();
+    let separated = separate(&engine, 0).unwrap();
+    assert_eq!(separated.candidates, prepared.candidates);
+    assert_eq!(separated.reference_dancer, 0);
+    assert_eq!(separated.dance_segments, prepared.dance_segments);
+    let again = prepare(&engine).unwrap();
+    assert_eq!(again.candidates, prepared.candidates);
+    assert_eq!(engine.list_choreographies().entries[0].candidate_count, 2);
+}
+
+#[test]
+fn keeps_a_join_when_the_store_cannot_remember_it() {
+    let engine = engine_with_cut();
+    prepare(&engine).unwrap();
+    *engine.ports().store_save_error.lock().unwrap() =
+        Some(ChoreographyStoreError::Unavailable("disk full".into()));
+    let joined = join(&engine, &[0, 1]).unwrap();
+    assert_eq!(track_ids(&joined.candidates), [0]);
+    assert_eq!(joined.store_problems.len(), 1);
+    assert!(joined.store_problems[0].contains("disk full"));
+}
+
+#[test]
+fn refuses_to_join_or_separate_what_cannot_be_and_changes_nothing() {
+    let engine = engine_with_cut();
+    let prepared = prepare(&engine).unwrap();
+    assert_eq!(code(join(&engine, &[0])), ErrorCode::InvalidRequest);
+    assert_eq!(code(join(&engine, &[0, 0])), ErrorCode::InvalidRequest);
+    assert_eq!(code(join(&engine, &[0, 7])), ErrorCode::InvalidRequest);
+    assert_eq!(code(separate(&engine, 0)), ErrorCode::InvalidRequest);
+    assert_eq!(code(separate(&engine, 7)), ErrorCode::InvalidRequest);
+    let bad_source = engine.join_candidates(&JoinCandidatesRequest {
+        video_source_id: "not an id".into(),
+        track_ids: vec![0, 1],
+    });
+    assert_eq!(code(bad_source), ErrorCode::InvalidRequest);
+    let other_video = engine.separate_candidate(&SeparateCandidateRequest {
+        video_source_id: "youtube:aEOgKkd-4mM".into(),
+        track_id: 0,
+    });
+    assert_eq!(code(other_video), ErrorCode::NoChoreography);
+    let other_video = engine.join_candidates(&JoinCandidatesRequest {
+        video_source_id: "youtube:aEOgKkd-4mM".into(),
+        track_ids: vec![0, 1],
+    });
+    assert_eq!(code(other_video), ErrorCode::NoChoreography);
+    assert_eq!(prepare(&engine).unwrap().candidates, prepared.candidates);
+}
+
+#[test]
+fn refuses_to_join_without_a_choreography_or_during_a_round() {
+    let engine = engine_with_cut();
+    assert_eq!(code(join(&engine, &[0, 1])), ErrorCode::NoChoreography);
+    assert_eq!(code(separate(&engine, 0)), ErrorCode::NoChoreography);
+    prepare(&engine).unwrap();
+    let (started, _events) = start(&engine, StartRoundRequest::default());
+    started.unwrap();
+    assert_eq!(code(join(&engine, &[0, 1])), ErrorCode::Busy);
+    assert_eq!(code(separate(&engine, 0)), ErrorCode::Busy);
+    engine.stop_round();
+    assert_eq!(join(&engine, &[0, 1]).unwrap().candidates.len(), 1);
+    engine.discard().unwrap();
+    assert_eq!(code(join(&engine, &[0, 1])), ErrorCode::NoChoreography);
+}
+
+#[test]
+fn is_busy_joining_while_preparing() {
+    let engine = engine();
+    let preparing = prepare_until_cancelled(&engine);
+    assert_eq!(code(join(&engine, &[0, 1])), ErrorCode::Busy);
+    assert_eq!(code(separate(&engine, 0)), ErrorCode::Busy);
+    engine.cancel_preparation();
+    assert_eq!(code(preparing.join().unwrap()), ErrorCode::Cancelled);
+}
+
+#[test]
+fn snapshots_the_joined_candidate() {
+    let engine = engine_with_cut();
+    prepare(&engine).unwrap();
+    join(&engine, &[0, 1]).unwrap();
+    let snapshot = engine
+        .load_candidate_snapshot(&LoadCandidateSnapshotRequest {
+            video_source_id: SOURCE.into(),
+            track_id: 0,
+        })
+        .unwrap();
+    assert!(snapshot.data_url.is_some());
+    let part = engine
+        .load_candidate_snapshot(&LoadCandidateSnapshotRequest {
+            video_source_id: SOURCE.into(),
+            track_id: 1,
+        })
+        .unwrap_err();
+    assert_eq!(
+        part.code,
+        ErrorCode::InvalidRequest,
+        "a part is no candidate"
+    );
 }
 
 // Reference mirroring.
@@ -1174,6 +1367,24 @@ fn cancels_a_snapshot_and_deletes_the_video_after_it_when_the_video_is_discarded
         engine.ports().videos(),
         0,
         "deleted once the snapshot let go of it"
+    );
+}
+
+#[test]
+fn cancels_a_snapshot_when_candidates_are_joined_or_separated() {
+    let engine = engine_with_cut();
+    prepare(&engine).unwrap();
+    let taking = snapshot_until_cancelled(&engine, 1);
+    join(&engine, &[0, 1]).unwrap();
+    assert_eq!(
+        taking.join().unwrap().unwrap(),
+        CandidateSnapshotDto::none()
+    );
+    let taking = snapshot_until_cancelled(&engine, 0);
+    separate(&engine, 0).unwrap();
+    assert_eq!(
+        taking.join().unwrap().unwrap(),
+        CandidateSnapshotDto::none()
     );
 }
 

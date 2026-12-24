@@ -6,7 +6,7 @@
 //! `apps/desktop/src/ipc/contract.ts` and the fixtures.
 //!
 //! The commands that wait (`prepare_choreography`, `select_reference_dancer`,
-//! `select_reference_mirroring`, `discard_choreography`, `list_choreographies`,
+//! `select_reference_mirroring`, `join_candidates`, `separate_candidate`, `discard_choreography`, `list_choreographies`,
 //! `load_video_thumbnail`, `load_candidate_snapshot`, `delete_choreography`, `list_cameras`,
 //! `start_round`, `stop_round`) are `async` and run their work on Tauri's blocking thread pool,
 //! never on the main thread. The quick ones (`cancel_preparation`, `report_playback`) run on the main
@@ -21,11 +21,12 @@ use tauri::ipc::Channel;
 
 use crate::engine::Engine;
 use crate::ipc::{
-    CameraInfo, CandidateSnapshotDto, ChoreographyLibraryDto, DeleteChoreographyRequest, IpcError,
-    LoadCandidateSnapshotRequest, LoadVideoThumbnailRequest, PlaybackReport, PreparationProgress,
-    PrepareChoreographyRequest, PreparedChoreography, ReferenceDancerSelected,
-    ReferenceMirroringSelected, RoundEventDto, RoundStarted, SelectReferenceDancerRequest,
-    SelectReferenceMirroringRequest, StartRoundRequest, VideoThumbnailDto,
+    CameraInfo, CandidateSnapshotDto, CandidatesChanged, ChoreographyLibraryDto,
+    DeleteChoreographyRequest, IpcError, JoinCandidatesRequest, LoadCandidateSnapshotRequest,
+    LoadVideoThumbnailRequest, PlaybackReport, PreparationProgress, PrepareChoreographyRequest,
+    PreparedChoreography, ReferenceDancerSelected, ReferenceMirroringSelected, RoundEventDto,
+    RoundStarted, SelectReferenceDancerRequest, SelectReferenceMirroringRequest,
+    SeparateCandidateRequest, StartRoundRequest, VideoThumbnailDto,
 };
 use crate::system::SystemPorts;
 
@@ -103,6 +104,36 @@ pub async fn select_reference_mirroring(
 ) -> Result<ReferenceMirroringSelected, IpcError> {
     let engine = Arc::clone(&engine);
     blocking(move || engine.select_reference_mirroring(request)).await
+}
+
+/// Joins the request's candidates of the prepared choreography into one, the teacher telling
+/// that they are one person, and remembers the join in the choreography store.
+///
+/// # Errors
+///
+/// Rejects with the error codes listed for it in `docs/ipc.md`.
+#[tauri::command]
+pub async fn join_candidates(
+    request: JoinCandidatesRequest,
+    engine: State<'_, AppEngine>,
+) -> Result<CandidatesChanged, IpcError> {
+    let engine = Arc::clone(&engine);
+    blocking(move || engine.join_candidates(&request)).await
+}
+
+/// Separates the request's joined candidate of the prepared choreography again into its parts,
+/// and remembers it in the choreography store.
+///
+/// # Errors
+///
+/// Rejects with the error codes listed for it in `docs/ipc.md`.
+#[tauri::command]
+pub async fn separate_candidate(
+    request: SeparateCandidateRequest,
+    engine: State<'_, AppEngine>,
+) -> Result<CandidatesChanged, IpcError> {
+    let engine = Arc::clone(&engine);
+    blocking(move || engine.separate_candidate(&request)).await
 }
 
 /// Forgets the prepared choreography and deletes the local copy of its reference video.

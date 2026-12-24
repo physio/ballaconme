@@ -30,16 +30,16 @@ pub use events::{
     ScorecardDto,
 };
 pub use requests::{
-    BibColourDto, DanceTrimRequest, DeleteChoreographyRequest, LoadCandidateSnapshotRequest,
-    LoadVideoThumbnailRequest, MirroringDto, PlaybackReport, PrepareChoreographyRequest,
-    RoundSettingsRequest, SelectReferenceDancerRequest, SelectReferenceMirroringRequest,
-    StartRoundRequest,
+    BibColourDto, DanceTrimRequest, DeleteChoreographyRequest, JoinCandidatesRequest,
+    LoadCandidateSnapshotRequest, LoadVideoThumbnailRequest, MirroringDto, PlaybackReport,
+    PrepareChoreographyRequest, RoundSettingsRequest, SelectReferenceDancerRequest,
+    SelectReferenceMirroringRequest, SeparateCandidateRequest, StartRoundRequest,
 };
 pub use responses::{
     CameraFormatDto, CameraInfo, CandidateDto, CandidatePoseDto, CandidateSnapshotDto,
-    ChoreographyLibraryDto, DanceSegmentDto, LibraryEntryDto, MoveDto, PreparedChoreography,
-    ReferenceDancerSelected, ReferenceMirroringSelected, RoundStarted, SnapshotHighlightDto,
-    VideoThumbnailDto,
+    CandidatesChanged, ChoreographyLibraryDto, DanceSegmentDto, LibraryEntryDto, MoveDto,
+    PreparedChoreography, ReferenceDancerSelected, ReferenceMirroringSelected, RoundStarted,
+    SnapshotHighlightDto, VideoThumbnailDto,
 };
 #[cfg(test)]
 pub use sink::RecordingSink;

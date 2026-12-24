@@ -95,6 +95,10 @@ pub enum Dancer {
     /// Sways from side to side with their left arm raised: the whole video is danced, always
     /// in the same, lopsided pose.
     LeftArmUp,
+    /// Swings their arms in every sampled frame, at the centre for the first half of the
+    /// video, then, after a camera cut, far to the right: person tracking and track stitching
+    /// see two people, each on screen for half of the video.
+    CutAway,
 }
 
 /// How the fake camera behaves.
@@ -521,6 +525,22 @@ pub fn person(raised: bool) -> Pose {
     })
 }
 
+/// The last frame before the camera cut of [`Dancer::CutAway`]: half of the fake video.
+pub const CUT_AWAY_FRAME: u64 = 50;
+
+/// `pose` moved `dx` to the right.
+pub fn shifted(pose: &Pose, dx: f32) -> Pose {
+    Pose::from_fn(|landmark| {
+        let keypoint = pose.keypoint(landmark);
+        Keypoint::from_raw(
+            keypoint.position().x() + dx,
+            keypoint.position().y(),
+            keypoint.confidence().value(),
+        )
+        .unwrap()
+    })
+}
+
 /// A person standing `shift` right of the centre with their left arm raised high and out to
 /// their side, and the right arm down.
 pub fn left_arm_up(shift: f32) -> Pose {
@@ -561,6 +581,14 @@ impl PoseEstimator for FakeEstimator {
                     Dancer::WithPoster => vec![poster(), person(*frames % 2 == 0)],
                     Dancer::LeftArmUp => {
                         vec![left_arm_up(if *frames % 2 == 0 { 0.05 } else { -0.05 })]
+                    }
+                    Dancer::CutAway => {
+                        let pose = person(*frames % 2 == 0);
+                        if *frames <= CUT_AWAY_FRAME {
+                            vec![pose]
+                        } else {
+                            vec![shifted(&pose, 1.0)]
+                        }
                     }
                 })
             }

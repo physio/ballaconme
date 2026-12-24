@@ -136,6 +136,66 @@ impl LoadCandidateSnapshotRequest {
     }
 }
 
+/// `join_candidates`: the candidates of the prepared choreography that the teacher says are
+/// one person.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+pub struct JoinCandidatesRequest {
+    /// The video source id of the prepared choreography, so that a late request for another
+    /// video changes nothing.
+    pub video_source_id: String,
+    /// The track ids of two candidates or more of the prepared choreography.
+    pub track_ids: Vec<u32>,
+}
+
+impl JoinCandidatesRequest {
+    /// The video source id of the prepared choreography the request is for.
+    ///
+    /// # Errors
+    ///
+    /// Returns [`ErrorCode::InvalidRequest`] when the text is not a video source id.
+    pub fn video_source_id(&self) -> Result<VideoSourceId, IpcError> {
+        VideoSourceId::parse(&self.video_source_id)
+            .map_err(|error| IpcError::new(ErrorCode::InvalidRequest, error.to_string()))
+    }
+
+    /// The track ids of the candidates to join.
+    #[must_use]
+    pub fn track_ids(&self) -> Vec<TrackId> {
+        self.track_ids.iter().copied().map(TrackId::new).collect()
+    }
+}
+
+/// `separate_candidate`: the joined candidate of the prepared choreography that the teacher
+/// separates again into its parts.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+pub struct SeparateCandidateRequest {
+    /// The video source id of the prepared choreography, so that a late request for another
+    /// video changes nothing.
+    pub video_source_id: String,
+    /// The track id of a joined candidate of the prepared choreography.
+    pub track_id: u32,
+}
+
+impl SeparateCandidateRequest {
+    /// The video source id of the prepared choreography the request is for.
+    ///
+    /// # Errors
+    ///
+    /// Returns [`ErrorCode::InvalidRequest`] when the text is not a video source id.
+    pub fn video_source_id(&self) -> Result<VideoSourceId, IpcError> {
+        VideoSourceId::parse(&self.video_source_id)
+            .map_err(|error| IpcError::new(ErrorCode::InvalidRequest, error.to_string()))
+    }
+
+    /// The track id of the joined candidate.
+    #[must_use]
+    pub const fn track_id(&self) -> TrackId {
+        TrackId::new(self.track_id)
+    }
+}
+
 /// The dance trim the teacher set, in seconds from the start of the video. Both ends are
 /// optional.
 #[derive(Debug, Clone, Copy, PartialEq, Default, Serialize, Deserialize)]

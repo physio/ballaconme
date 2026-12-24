@@ -106,16 +106,7 @@ impl CandidateRanking {
     /// `tracks` is.
     #[must_use]
     pub fn rank(self, tracks: Vec<PersonTrack>, sampling_rate: FrameRate) -> Vec<PersonTrack> {
-        let mut assessed: Vec<(CandidateAssessment, PersonTrack)> = tracks
-            .into_iter()
-            .map(|track| (self.assess(&track, sampling_rate), track))
-            .collect();
-        assessed.sort_by(|(a, first), (b, second)| {
-            b.score()
-                .total_cmp(&a.score())
-                .then(first.first_seen().cmp(&second.first_seen()))
-                .then(first.id().cmp(&second.id()))
-        });
+        let assessed = self.assessed_in_order(tracks, sampling_rate);
         let qualifies = |assessment: &CandidateAssessment| {
             assessment.screen_time() >= self.min_screen_time
                 && assessment.body_size() >= self.min_body_size
@@ -134,6 +125,37 @@ impl CandidateRanking {
             .map(|(_, (_, track))| track)
             .take(self.max_candidates)
             .collect()
+    }
+
+    /// `tracks`, sampled at `sampling_rate`, in ranking order, best first, none dropped and
+    /// however many: to rank the candidates of a cast again after the teacher joined some of
+    /// them or separated a joined one, when every track is a candidate already.
+    #[must_use]
+    pub fn order(self, tracks: Vec<PersonTrack>, sampling_rate: FrameRate) -> Vec<PersonTrack> {
+        self.assessed_in_order(tracks, sampling_rate)
+            .into_iter()
+            .map(|(_, track)| track)
+            .collect()
+    }
+
+    /// `tracks` with what ranking measures on them, best first; ties go to the person who
+    /// appeared first, then to the smaller track id.
+    fn assessed_in_order(
+        self,
+        tracks: Vec<PersonTrack>,
+        sampling_rate: FrameRate,
+    ) -> Vec<(CandidateAssessment, PersonTrack)> {
+        let mut assessed: Vec<(CandidateAssessment, PersonTrack)> = tracks
+            .into_iter()
+            .map(|track| (self.assess(&track, sampling_rate), track))
+            .collect();
+        assessed.sort_by(|(a, first), (b, second)| {
+            b.score()
+                .total_cmp(&a.score())
+                .then(first.first_seen().cmp(&second.first_seen()))
+                .then(first.id().cmp(&second.id()))
+        });
+        assessed
     }
 
     /// What candidate ranking measures on `track`, sampled at `sampling_rate`.
@@ -308,6 +330,25 @@ mod tests {
     #[test]
     fn ranks_nobody_without_tracks() {
         assert_eq!(ranking().rank(Vec::new(), rate(10.0)), Vec::new());
+        assert_eq!(ranking().order(Vec::new(), rate(10.0)), Vec::new());
+    }
+
+    #[test]
+    fn orders_tracks_as_ranking_does_without_dropping_any() {
+        let performer = track(0, 0, 100, |index| dancer(0.5, 0.8, index));
+        let passer_by = track(1, 0, 19, |index| dancer(1.2, 0.8, index));
+        let longer = track(2, 0, 200, |index| dancer(1.5, 0.8, index));
+        let ordered = ranking().order(vec![performer, passer_by, longer], rate(10.0));
+        assert_eq!(ids(&ordered), [2, 0, 1], "the passer-by stays, last");
+    }
+
+    #[test]
+    fn orders_more_tracks_than_the_maximum_candidates() {
+        let tracks: Vec<PersonTrack> = (0..8)
+            .map(|id| track(id, 0, 30 + u64::from(id), |index| dancer(0.5, 0.8, index)))
+            .collect();
+        let ordered = ranking().with_max_candidates(2).order(tracks, rate(10.0));
+        assert_eq!(ids(&ordered), [7, 6, 5, 4, 3, 2, 1, 0]);
     }
 
     #[test]

@@ -110,6 +110,22 @@ export class CandidateSnapshots {
     }
   }
 
+  /**
+   * Forgets the snapshots of `trackIds`, whose candidates changed (joined or separated), and loads
+   * every missing snapshot of `prepared` again: the others stay.
+   */
+  async reload(prepared: PreparedChoreography, trackIds: readonly number[]): Promise<void> {
+    this.loads += 1;
+    if (this.current.videoSourceId === prepared.videoSourceId) {
+      const snapshots = new Map(this.current.snapshots);
+      for (const trackId of trackIds) {
+        snapshots.delete(trackId);
+      }
+      this.show({ ...this.current, snapshots });
+    }
+    await this.load(prepared);
+  }
+
   /** Stops loading, when the ready screen is left: what was loaded stays for the same video. */
   stop(): void {
     this.loads += 1;

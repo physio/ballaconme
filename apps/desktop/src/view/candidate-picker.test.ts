@@ -29,9 +29,9 @@ describe("browserRepeat", () => {
   });
 });
 
-/** A candidate `trackId`, brief when `hidden`. */
-function candidate(trackId: number, hidden: boolean, proposed = false): Candidate {
-  return { trackId, screenTimeSecs: hidden ? 4 : 120, proposed, hidden, poses: [] };
+/** A candidate `trackId`, brief when `hidden`, joining `parts`. */
+function candidate(trackId: number, hidden: boolean, proposed = false, parts: number[] = []): Candidate {
+  return { trackId, screenTimeSecs: hidden ? 4 : 120, proposed, hidden, poses: [], parts };
 }
 
 /** The sample preparation with `candidates`, the first being the reference dancer. */
@@ -59,18 +59,174 @@ describe("pickerOrder", () => {
 });
 
 describe("CandidatePicker", () => {
-  function picker(): { picker: CandidatePicker; chosen: number[]; tick: () => boolean } {
+  function picker(): {
+    picker: CandidatePicker;
+    chosen: number[];
+    joined: number[][];
+    separated: number[];
+    tick: () => boolean;
+  } {
     const chosen: number[] = [];
+    const joined: number[][] = [];
+    const separated: number[] = [];
     let tick: () => boolean = () => true;
     const created = new CandidatePicker(
       strings,
-      (trackId) => chosen.push(trackId),
+      {
+        select: (trackId) => chosen.push(trackId),
+        join: (trackIds) => joined.push(trackIds),
+        separate: (trackId) => separated.push(trackId),
+      },
       (_ms, next) => {
         tick = next;
       },
     );
-    return { picker: created, chosen, tick: () => tick() };
+    return { picker: created, chosen, joined, separated, tick: () => tick() };
   }
+
+  function card(shown: CandidatePicker, trackId: number): HTMLButtonElement {
+    return shown.root.querySelector<HTMLButtonElement>(`button.candidate[data-track-id="${trackId}"]`)!;
+  }
+
+  function control(shown: CandidatePicker, selector: string): HTMLButtonElement {
+    return shown.root.querySelector<HTMLButtonElement>(selector)!;
+  }
+
+  describe("joining the cards of the same person", () => {
+    it("offers to join cards, and joins those the teacher picks", () => {
+      const { picker: shown, chosen, joined } = picker();
+      shown.update(
+        preparedWith([candidate(1, false, true), candidate(2, false), candidate(4, false)]),
+        null,
+      );
+      const same = control(shown, ".candidate-same");
+      const bar = shown.root.querySelector<HTMLElement>(".candidate-join-bar")!;
+      expect(same.hidden).toBe(false);
+      expect(same.textContent).toBe(strings.samePerson);
+      expect(same.title).toBe(strings.samePersonHint);
+      expect(bar.hidden).toBe(true);
+
+      same.click();
+      expect(same.hidden).toBe(true);
+      expect(bar.hidden).toBe(false);
+      expect(bar.textContent).toContain(strings.joinHint);
+      const confirm = control(shown, ".candidate-join");
+      expect(confirm.textContent).toBe(strings.joinCandidates(0));
+      expect(confirm.disabled).toBe(true);
+      expect(card(shown, 1).getAttribute("aria-pressed")).toBe("false");
+      expect(card(shown, 1).classList.contains("selected")).toBe(false);
+
+      card(shown, 4).click();
+      expect(confirm.textContent).toBe(strings.joinCandidates(1));
+      expect(confirm.disabled, "one card is not enough").toBe(true);
+      card(shown, 2).click();
+      expect(confirm.textContent).toBe(strings.joinCandidates(2));
+      expect(confirm.disabled).toBe(false);
+      expect(card(shown, 2).classList.contains("picked")).toBe(true);
+      expect(card(shown, 2).getAttribute("aria-pressed")).toBe("true");
+      expect(chosen, "picking chooses nobody").toEqual([]);
+
+      confirm.click();
+      expect(joined).toEqual([[2, 4]]);
+      expect(bar.hidden, "back to choosing").toBe(true);
+      expect(same.hidden).toBe(false);
+      card(shown, 2).click();
+      expect(chosen).toEqual([2]);
+    });
+
+    it("unpicks a card tapped again, and cancels without joining", () => {
+      const { picker: shown, chosen, joined } = picker();
+      shown.update(preparedWith([candidate(1, false, true), candidate(2, false)]), null);
+      control(shown, ".candidate-same").click();
+      card(shown, 1).click();
+      card(shown, 2).click();
+      card(shown, 2).click();
+      expect(control(shown, ".candidate-join").textContent).toBe(strings.joinCandidates(1));
+      expect(card(shown, 2).classList.contains("picked")).toBe(false);
+      control(shown, ".candidate-join-cancel").click();
+      expect(joined).toEqual([]);
+      expect(chosen).toEqual([]);
+      expect(shown.root.querySelector<HTMLElement>(".candidate-join-bar")!.hidden).toBe(true);
+      expect(card(shown, 1).classList.contains("selected"), "the reference dancer shows again").toBe(
+        true,
+      );
+      expect(card(shown, 1).classList.contains("picked")).toBe(false);
+    });
+
+    it("lets the teacher join brief candidates once everyone is shown", () => {
+      const { picker: shown, joined } = picker();
+      shown.update(
+        preparedWith([candidate(1, false, true), candidate(2, true), candidate(3, true)]),
+        null,
+      );
+      control(shown, ".candidate-same").click();
+      control(shown, ".candidate-toggle").click();
+      expect(shown.trackIds).toEqual([1, 2, 3]);
+      card(shown, 3).click();
+      card(shown, 2).click();
+      control(shown, ".candidate-join").click();
+      expect(joined).toEqual([[2, 3]]);
+    });
+
+    it("shows how many parts a joined card joins, and separates it", () => {
+      const { picker: shown, chosen, separated } = picker();
+      shown.update(
+        preparedWith([candidate(1, false, true, [1, 4, 6]), candidate(2, false)]),
+        null,
+      );
+      const joinedCard = card(shown, 1);
+      expect(joinedCard.querySelector(".candidate-joined")!.textContent).toBe(
+        strings.joinedCandidate(3),
+      );
+      expect(card(shown, 2).querySelector(".candidate-joined")).toBeNull();
+      const separate = shown.root.querySelectorAll<HTMLButtonElement>(".candidate-separate");
+      expect(separate).toHaveLength(1);
+      expect(separate[0]!.textContent).toBe(strings.separateCandidate);
+      expect(separate[0]!.title).toBe(strings.separateCandidateHint);
+      separate[0]!.click();
+      expect(separated).toEqual([1]);
+      expect(chosen, "separating chooses nobody").toEqual([]);
+
+      control(shown, ".candidate-same").click();
+      expect(separate[0]!.hidden, "no separating while picking").toBe(true);
+    });
+
+    it("blocks every card and action while the engine joins or separates", () => {
+      const { picker: shown, chosen, separated } = picker();
+      const prepared = preparedWith([candidate(1, false, true, [1, 4]), candidate(2, false)]);
+      shown.update(prepared, null, true);
+      expect(card(shown, 2).disabled).toBe(true);
+      expect(control(shown, ".candidate-same").disabled).toBe(true);
+      expect(control(shown, ".candidate-separate").disabled).toBe(true);
+      expect(shown.root.querySelector(".candidate-status")!.textContent).toBe(
+        strings.regroupingCandidates,
+      );
+      card(shown, 2).click();
+      control(shown, ".candidate-separate").click();
+      expect(chosen).toEqual([]);
+      expect(separated).toEqual([]);
+      shown.update(prepared, null, false);
+      expect(card(shown, 2).disabled).toBe(false);
+      expect(shown.root.querySelector<HTMLElement>(".candidate-status")!.hidden).toBe(true);
+    });
+
+    it("stops picking when the candidates change, keeping everyone shown after a join", () => {
+      const { picker: shown } = picker();
+      const before = preparedWith([candidate(1, false, true), candidate(2, true), candidate(3, true)]);
+      shown.update(before, null);
+      control(shown, ".candidate-toggle").click();
+      control(shown, ".candidate-same").click();
+      card(shown, 2).click();
+      shown.update(before, null, true);
+      shown.update(
+        preparedWith([candidate(1, false, true), candidate(2, false, false, [2, 3]), candidate(5, true)]),
+        null,
+      );
+      expect(shown.root.querySelector<HTMLElement>(".candidate-join-bar")!.hidden).toBe(true);
+      expect(shown.trackIds, "everyone stays shown").toEqual([1, 2, 5]);
+      expect(card(shown, 2).classList.contains("picked")).toBe(false);
+    });
+  });
 
   it("lists the candidates in the engine's order and reports clicks", () => {
     const { picker: shown, chosen } = picker();

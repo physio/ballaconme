@@ -5,7 +5,7 @@ use std::path::Path;
 use body::Pose;
 use choreography::{
     BriefCandidates, CandidateSnapshot, Cast, ChoreographyLibrary, ChoreographyStoreError,
-    DanceSegment, DanceSegments, LibraryEntry, Move, ObtainedCast, SnapshotHighlight,
+    DanceSegment, DanceSegments, LibraryEntry, Move, ObtainedCast, SnapshotHighlight, TrackId,
     VideoSourceId, VideoThumbnail,
 };
 use media::CaptureFormat;
@@ -120,6 +120,10 @@ pub struct CandidateDto {
     pub hidden: bool,
     /// A few poses spread over the track, in timestamp order, for an animated thumbnail.
     pub poses: Vec<CandidatePoseDto>,
+    /// The track ids of the parts the teacher joined into this candidate, in increasing order,
+    /// its own among them: what `separate_candidate` gives back. Empty for a candidate that
+    /// joins nothing.
+    pub parts: Vec<u32>,
 }
 
 impl CandidateDto {
@@ -142,6 +146,9 @@ impl CandidateDto {
                     .into_iter()
                     .map(CandidatePoseDto::from)
                     .collect(),
+                parts: cast.join_of(track.id()).map_or_else(Vec::new, |join| {
+                    join.part_ids().map(TrackId::value).collect()
+                }),
             })
             .collect()
     }
@@ -233,6 +240,44 @@ impl ReferenceDancerSelected {
         store_problems: &[ChoreographyStoreError],
     ) -> Self {
         Self {
+            reference_dancer: cast.reference_dancer().value(),
+            dance_segments: DanceSegmentDto::all(segments),
+            store_problems: problems(store_problems),
+        }
+    }
+}
+
+/// `join_candidates` and `separate_candidate`: the candidates of the prepared choreography,
+/// after the teacher joined some of them or separated a joined one.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+pub struct CandidatesChanged {
+    /// Every candidate, ranked again, best first, as `PreparedChoreography.candidates`.
+    pub candidates: Vec<CandidateDto>,
+    /// The track id of the reference dancer: the joined candidate when it was one of the
+    /// candidates joined.
+    pub reference_dancer: u32,
+    /// The detected dance segments of the reference dancer, before any dance trim. Empty when
+    /// nothing was detected.
+    pub dance_segments: Vec<DanceSegmentDto>,
+    /// The choreography store failures met while remembering the change, in English.
+    /// Informational: the change holds until the video is discarded anyway.
+    pub store_problems: Vec<String>,
+}
+
+impl CandidatesChanged {
+    /// The answer once `cast` has its candidates changed, its reference dancer's detected dance
+    /// segments being `segments`, its brief candidates `brief`, and saving it met
+    /// `store_problems`.
+    #[must_use]
+    pub fn new(
+        cast: &Cast,
+        segments: &DanceSegments,
+        brief: &BriefCandidates,
+        store_problems: &[ChoreographyStoreError],
+    ) -> Self {
+        Self {
+            candidates: CandidateDto::all(cast, brief),
             reference_dancer: cast.reference_dancer().value(),
             dance_segments: DanceSegmentDto::all(segments),
             store_problems: problems(store_problems),
@@ -1049,9 +1094,46 @@ mod tests {
                 "screenTimeSecs": 0.1,
                 "proposed": false,
                 "hidden": true,
-                "poses": [{ "keypoints": vec![json!({ "x": 1.5, "y": 0.5, "confidence": 0.9_f32 }); 17] }]
+                "poses": [{ "keypoints": vec![json!({ "x": 1.5, "y": 0.5, "confidence": 0.9_f32 }); 17] }],
+                "parts": []
             })
         );
+    }
+
+    #[test]
+    fn tells_the_parts_of_a_joined_candidate_and_the_candidates_changed() {
+        let joined = choreography::CandidateJoining::new(body::Confidence::new(0.3).unwrap())
+            .join(&cast(), &[TrackId::new(1), TrackId::new(4)])
+            .unwrap();
+        let changed = CandidatesChanged::new(
+            &joined,
+            &segments(&[(1.0, 2.0)]),
+            &brief(&joined),
+            &[ChoreographyStoreError::Unavailable("disk full".into())],
+        );
+        assert_eq!(changed.candidates.len(), 1);
+        assert_eq!(changed.candidates[0].track_id, 1);
+        assert_eq!(changed.candidates[0].parts, vec![1, 4]);
+        assert!((changed.candidates[0].screen_time_secs - 1.3).abs() < 1e-9);
+        assert_eq!(changed.reference_dancer, 1);
+        assert_eq!(changed.dance_segments.len(), 1);
+        assert_eq!(
+            changed.store_problems,
+            vec!["the choreography storage is not available: disk full".to_owned()]
+        );
+        let value = serde_json::to_value(&changed).unwrap();
+        assert_eq!(value["candidates"][0]["parts"], json!([1, 4]));
+        assert_eq!(value["referenceDancer"], json!(1));
+
+        let plain = CandidatesChanged::new(&cast(), &segments(&[]), &brief(&cast()), &[]);
+        assert!(
+            plain
+                .candidates
+                .iter()
+                .all(|candidate| candidate.parts.is_empty())
+        );
+        assert_eq!(plain.dance_segments, Vec::new());
+        assert_eq!(plain.store_problems, Vec::<String>::new());
     }
 
     #[test]

@@ -67,9 +67,23 @@ export function snapshotPicture(snapshot: ShownSnapshot, onError: () => void): H
   return frame;
 }
 
-/** One candidate: their picture, their name and how long they are on screen. */
+/** What a candidate card asks of the picker. */
+interface CardActions {
+  /** The card was clicked: chosen as the reference dancer, or picked to join. */
+  click(trackId: number): void;
+  /** The joined card's "separate" button was clicked. */
+  separate(trackId: number): void;
+}
+
+/**
+ * One candidate: their picture, their name, how long they are on screen and, when the teacher
+ * joined several parts into them, how many, with a button to separate them again.
+ */
 class CandidateCard {
-  readonly root: HTMLButtonElement;
+  /** The card and, for a joined candidate, its "separate" button below it. */
+  readonly root = el("div", "candidate-slot");
+  readonly button: HTMLButtonElement;
+  private readonly separate: HTMLButtonElement | undefined;
   private readonly canvas = el("canvas", "candidate-skeleton");
   private readonly bounds: Bounds | null;
   /** The candidate snapshot on show, instead of the skeleton, or `undefined`. */
@@ -82,30 +96,67 @@ class CandidateCard {
     strings: Strings,
     readonly candidate: Candidate,
     number: number,
-    select: (trackId: number) => void,
+    actions: CardActions,
   ) {
-    this.root = el("button", "candidate");
-    this.root.type = "button";
-    this.root.dataset.trackId = String(candidate.trackId);
-    this.root.addEventListener("click", () => select(candidate.trackId));
+    this.button = el("button", "candidate");
+    this.button.type = "button";
+    this.button.dataset.trackId = String(candidate.trackId);
+    this.button.addEventListener("click", () => actions.click(candidate.trackId));
     this.bounds = thumbnailBounds(candidate.poses);
     this.canvas.setAttribute("aria-hidden", "true");
+    const check = el("span", "candidate-check", "✓");
+    check.setAttribute("aria-hidden", "true");
     const name = el("span", "candidate-name", strings.candidate(number));
-    this.root.append(this.canvas, name);
+    this.button.append(check, this.canvas, name);
     if (candidate.proposed) {
-      this.root.append(el("span", "candidate-badge", strings.proposedCandidate));
+      this.button.append(el("span", "candidate-badge", strings.proposedCandidate));
     }
-    this.root.append(
+    if (candidate.parts.length > 0) {
+      this.button.append(
+        el("span", "candidate-joined", strings.joinedCandidate(candidate.parts.length)),
+      );
+    }
+    this.button.append(
       el("span", "candidate-time", strings.candidateScreenTime(formatClock(candidate.screenTimeSecs))),
     );
+    this.root.append(this.button);
+    if (candidate.parts.length > 0) {
+      this.separate = button("secondary small candidate-separate", strings.separateCandidate, () =>
+        actions.separate(candidate.trackId),
+      );
+      this.separate.title = strings.separateCandidateHint;
+      this.root.append(this.separate);
+    }
   }
 
-  update(referenceDancer: number, selecting: number | null): void {
+  /** Whether the card is on show. */
+  get shown(): boolean {
+    return !this.root.hidden;
+  }
+
+  /** Shows or hides the card. */
+  show(shown: boolean): void {
+    this.root.hidden = !shown;
+    this.button.hidden = !shown;
+  }
+
+  /**
+   * Shows whether the candidate is the reference dancer, is being made it (`selecting`), or, while
+   * the teacher picks the cards to join (`picked` is not `null`), whether it is picked. Nothing can
+   * be clicked while the engine is busy with a choice (`busy`).
+   */
+  update(referenceDancer: number, selecting: number | null, picked: ReadonlySet<number> | null, busy: boolean): void {
     const chosen = this.candidate.trackId === referenceDancer;
-    this.root.classList.toggle("selected", chosen);
-    this.root.classList.toggle("pending", this.candidate.trackId === selecting);
-    this.root.setAttribute("aria-pressed", String(chosen));
-    this.root.disabled = selecting !== null;
+    const pressed = picked === null ? chosen : picked.has(this.candidate.trackId);
+    this.button.classList.toggle("selected", picked === null && chosen);
+    this.button.classList.toggle("picked", picked !== null && pressed);
+    this.button.classList.toggle("pending", this.candidate.trackId === selecting);
+    this.button.setAttribute("aria-pressed", String(pressed));
+    this.button.disabled = busy;
+    if (this.separate) {
+      this.separate.hidden = picked !== null;
+      this.separate.disabled = busy;
+    }
   }
 
   /**
@@ -114,11 +165,11 @@ class CandidateCard {
    */
   showSnapshot(snapshot: ShownSnapshot | null | undefined): void {
     const showing = snapshot !== undefined && snapshot === this.broken ? null : snapshot;
-    if (showing === this.snapshot && this.root.dataset.picture !== undefined) {
+    if (showing === this.snapshot && this.button.dataset.picture !== undefined) {
       return;
     }
     this.snapshot = showing;
-    this.root.dataset.picture =
+    this.button.dataset.picture =
       showing === undefined ? "loading" : showing === null ? "skeleton" : "snapshot";
     const shown = this.picture ?? this.canvas;
     if (showing === undefined || showing === null) {
@@ -174,26 +225,51 @@ export function pickerOrder(candidates: readonly Candidate[]): Candidate[] {
   ];
 }
 
+/** What the picker asks of the flow. */
+export interface CandidatePickerActions {
+  /** Makes the candidate `trackId` the reference dancer. */
+  select(trackId: number): void;
+  /** Joins the candidates `trackIds`, which the teacher says are one person. */
+  join(trackIds: number[]): void;
+  /** Separates the joined candidate `trackId` again into its parts. */
+  separate(trackId: number): void;
+}
+
 /**
  * The candidates for the reference dancer, shown when there is more than one. Brief candidates
  * stay hidden, unless one is the reference dancer, until the teacher asks to show everyone.
+ *
+ * When the teacher sees that several cards show the same person (after a camera cut, for
+ * example), "Same person" turns the cards into check boxes: the teacher taps the cards of that
+ * person and joins them, or cancels. A joined card says how many parts it joins, and can be
+ * separated again.
  */
 export class CandidatePicker {
   readonly root = el("fieldset", "candidates");
   private readonly row = el("div", "candidate-row");
   private readonly toggle: HTMLButtonElement;
+  private readonly samePerson: HTMLButtonElement;
+  private readonly joinBar = el("div", "candidate-join-bar");
+  private readonly joinConfirm: HTMLButtonElement;
+  private readonly joinCancel: HTMLButtonElement;
   private readonly status = el("p", "candidate-status");
   private cards: CandidateCard[] = [];
   private shownCandidates: readonly Candidate[] | undefined;
   private referenceDancer: number | null = null;
+  private selecting: number | null = null;
+  private busy = false;
+  /** Whether the engine was joining or separating candidates at the last update. */
+  private regrouping = false;
   private showEveryone = false;
+  /** The cards picked to join, while the teacher picks them, or `null`. */
+  private picked: Set<number> | null = null;
   private snapshots: ReadonlyMap<number, ShownSnapshot | null> = new Map();
   private step = 0;
   private attached = false;
 
   constructor(
     private readonly strings: Strings,
-    private readonly select: (trackId: number) => void,
+    private readonly actions: CandidatePickerActions,
     repeat: Repeat = browserRepeat,
   ) {
     this.toggle = button("candidate-toggle", "", () => {
@@ -202,11 +278,29 @@ export class CandidatePicker {
       this.draw();
     });
     this.toggle.title = strings.briefCandidatesHint;
+    this.samePerson = button("secondary small candidate-same", strings.samePerson, () => {
+      this.picked = new Set();
+      this.refresh();
+    });
+    this.samePerson.title = strings.samePersonHint;
+    this.joinConfirm = button("secondary small candidate-join", "", () => this.join());
+    this.joinCancel = button("secondary small candidate-join-cancel", strings.cancelJoin, () => {
+      this.picked = null;
+      this.refresh();
+    });
+    this.joinBar.append(
+      el("p", "candidate-join-hint", strings.joinHint),
+      this.joinConfirm,
+      this.joinCancel,
+    );
+    const actionsRow = el("div", "candidate-actions");
+    actionsRow.append(this.samePerson, this.toggle);
     this.root.append(
       el("legend", "field-label", strings.candidatesLegend),
       el("p", "hint", strings.candidatesHint),
       this.row,
-      this.toggle,
+      this.joinBar,
+      actionsRow,
       this.status,
     );
     repeat(THUMBNAIL_STEP_MS, () => this.tick());
@@ -214,30 +308,92 @@ export class CandidatePicker {
 
   /** The track ids of the candidates on show, in order. */
   get trackIds(): number[] {
-    return this.cards.filter((card) => !card.root.hidden).map((card) => card.candidate.trackId);
+    return this.cards.filter((card) => card.shown).map((card) => card.candidate.trackId);
   }
 
-  update(prepared: PreparedChoreography, selecting: number | null): void {
+  /**
+   * Shows the candidates of `prepared`, the one being made the reference dancer (`selecting`), and
+   * whether the engine is joining or separating candidates (`regrouping`). New candidates (another
+   * video, or candidates joined or separated) end the picking of cards to join.
+   */
+  update(prepared: PreparedChoreography, selecting: number | null, regrouping = false): void {
     const rebuilt = prepared.candidates !== this.shownCandidates;
     if (rebuilt) {
       this.shownCandidates = prepared.candidates;
-      this.showEveryone = false;
+      // Candidates joined or separated keep everyone shown; another preparation hides them.
+      this.showEveryone = this.regrouping && this.showEveryone;
+      this.picked = null;
       this.cards = pickerOrder(prepared.candidates).map(
-        (candidate, index) => new CandidateCard(this.strings, candidate, index + 1, this.select),
+        (candidate, index) =>
+          new CandidateCard(this.strings, candidate, index + 1, {
+            click: (trackId) => this.click(trackId),
+            separate: (trackId) => this.actions.separate(trackId),
+          }),
       );
       this.row.replaceChildren(...this.cards.map((card) => card.root));
     }
     this.root.hidden = prepared.candidates.length < 2;
     this.referenceDancer = prepared.referenceDancer;
+    this.selecting = selecting;
+    this.regrouping = regrouping;
+    this.busy = selecting !== null || regrouping;
     for (const card of this.cards) {
-      card.update(prepared.referenceDancer, selecting);
       card.showSnapshot(this.snapshots.get(card.candidate.trackId));
     }
-    this.layout();
+    this.refresh();
     if (rebuilt) {
       this.draw();
     }
-    setMessage(this.status, selecting === null ? "" : this.strings.selectingCandidate);
+    setMessage(
+      this.status,
+      regrouping ? this.strings.regroupingCandidates : selecting === null ? "" : this.strings.selectingCandidate,
+    );
+  }
+
+  /** A click on the card `trackId`: picks it to join, or chooses it as the reference dancer. */
+  private click(trackId: number): void {
+    if (this.busy) {
+      return;
+    }
+    if (this.picked === null) {
+      this.actions.select(trackId);
+      return;
+    }
+    if (this.picked.has(trackId)) {
+      this.picked.delete(trackId);
+    } else {
+      this.picked.add(trackId);
+    }
+    this.refresh();
+  }
+
+  /** Joins the cards picked, when there are two or more. */
+  private join(): void {
+    if (this.picked === null || this.picked.size < 2 || this.busy) {
+      return;
+    }
+    const trackIds = this.cards
+      .map((card) => card.candidate.trackId)
+      .filter((trackId) => this.picked?.has(trackId));
+    this.picked = null;
+    this.refresh();
+    this.actions.join(trackIds);
+  }
+
+  /** Shows the cards, the picking of cards to join and the toggle as they stand. */
+  private refresh(): void {
+    const picking = this.picked !== null;
+    for (const card of this.cards) {
+      card.update(this.referenceDancer ?? -1, this.selecting, this.picked, this.busy);
+    }
+    this.row.classList.toggle("picking", picking);
+    this.joinBar.hidden = !picking;
+    this.samePerson.hidden = picking;
+    this.samePerson.disabled = this.busy;
+    const count = this.picked?.size ?? 0;
+    this.joinConfirm.textContent = this.strings.joinCandidates(count);
+    this.joinConfirm.disabled = count < 2 || this.busy;
+    this.layout();
   }
 
   /**
@@ -249,7 +405,7 @@ export class CandidatePicker {
       (card) => card.candidate.hidden && card.candidate.trackId !== this.referenceDancer,
     );
     for (const card of this.cards) {
-      card.root.hidden = !this.showEveryone && brief.includes(card);
+      card.show(this.showEveryone || !brief.includes(card));
     }
     this.toggle.hidden = brief.length === 0;
     this.toggle.textContent = this.showEveryone

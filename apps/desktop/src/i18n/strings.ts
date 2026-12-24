@@ -84,6 +84,15 @@ export interface Strings {
   readonly showEveryoneCandidates: (count: number) => string;
   readonly showFewerCandidates: string;
   readonly briefCandidatesHint: string;
+  readonly samePerson: string;
+  readonly samePersonHint: string;
+  readonly joinHint: string;
+  readonly joinCandidates: (count: number) => string;
+  readonly cancelJoin: string;
+  readonly joinedCandidate: (parts: number) => string;
+  readonly separateCandidate: string;
+  readonly separateCandidateHint: string;
+  readonly regroupingCandidates: string;
   readonly trimLegend: string;
   readonly trimStart: string;
   readonly trimEnd: string;
@@ -215,6 +224,15 @@ const italian: Strings = {
   showEveryoneCandidates: (count) => `Mostra tutti (${count})`,
   showFewerCandidates: "Mostra meno",
   briefCandidatesHint: "Anche le persone che si vedono poco nel video",
+  samePerson: "È la stessa persona",
+  samePersonHint: "Unisci le carte che mostrano la stessa persona, per esempio dopo un cambio di inquadratura",
+  joinHint: "Tocca le carte della stessa persona, poi premi Unisci.",
+  joinCandidates: (count) => `Unisci (${count})`,
+  cancelJoin: "Annulla",
+  joinedCandidate: (parts) => `🔗 ${parts} parti unite`,
+  separateCandidate: "Separa",
+  separateCandidateHint: "Non è la stessa persona: rimetti le carte separate",
+  regroupingCandidates: "Aggiorno le persone…",
   trimLegend: "Inizio e fine (facoltativi)",
   trimStart: "Inizio",
   trimEnd: "Fine",
@@ -393,6 +411,15 @@ const english: Strings = {
   showEveryoneCandidates: (count) => `Show everyone (${count})`,
   showFewerCandidates: "Show fewer",
   briefCandidatesHint: "Also the people seen only briefly in the video",
+  samePerson: "Same person",
+  samePersonHint: "Join the cards that show the same person, for example after a camera cut",
+  joinHint: "Tap the cards of the same person, then press Join.",
+  joinCandidates: (count) => `Join (${count})`,
+  cancelJoin: "Cancel",
+  joinedCandidate: (parts) => `🔗 ${parts} parts joined`,
+  separateCandidate: "Separate",
+  separateCandidateHint: "Not the same person: split the card again",
+  regroupingCandidates: "Updating the people…",
   trimLegend: "Start and end (optional)",
   trimStart: "Start",
   trimEnd: "End",

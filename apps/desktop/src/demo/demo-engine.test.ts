@@ -1,6 +1,7 @@
 import { describe, expect, it } from "vitest";
 
 import type { PreparationProgress, RoundEvent } from "../ipc/contract";
+import { commandSamples } from "../ipc/contract.fixtures";
 import { EngineError } from "../ipc/engine";
 import {
   DEMO_MOVES,
@@ -112,6 +113,27 @@ describe("DemoEngine", () => {
     expect(new Set(progress)).toEqual(new Set(["downloading", "preparingPoseModels", "extracting"]));
     expect(result.videoPath).toBe("");
     expect(timers.running).toBe(0);
+  });
+
+  it("joins candidates of the sample and separates them again", async () => {
+    const engine = new DemoEngine(() => 0, new ManualTimers());
+    const before = commandSamples.prepare_choreography.results[0]!.candidates;
+    const [first, second] = before.map((candidate) => candidate.trackId);
+    const joined = await engine.joinCandidates({ videoSourceId: "x", trackIds: [first!, second!] });
+    const joinedId = Math.min(first!, second!);
+    expect(joined.candidates.find((c) => c.trackId === joinedId)!.parts).toEqual(
+      [first!, second!].sort((a, b) => a - b),
+    );
+    expect(joined.candidates).toHaveLength(before.length - 1);
+    expect(joined.storeProblems).toEqual([]);
+    const separated = await engine.separateCandidate({ videoSourceId: "x", trackId: joinedId });
+    expect(separated.candidates).toHaveLength(before.length);
+    await expect(engine.separateCandidate({ videoSourceId: "x", trackId: joinedId })).rejects.toBeInstanceOf(
+      EngineError,
+    );
+    await expect(engine.joinCandidates({ videoSourceId: "x", trackIds: [first!] })).rejects.toBeInstanceOf(
+      EngineError,
+    );
   });
 
   it("cancels a preparation", async () => {

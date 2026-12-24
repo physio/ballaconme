@@ -8,8 +8,8 @@ use body::Pose;
 
 use crate::choreography::ChoreographyBuilder;
 use crate::{
-    Choreography, ChoreographyError, ExtractionTime, FrameRate, PoseSample, ReferenceMirroring,
-    Timestamp, VideoInfo, VideoTitle,
+    CandidateJoin, Choreography, ChoreographyError, ExtractionTime, FrameRate, PoseSample,
+    ReferenceMirroring, Timestamp, VideoInfo, VideoTitle,
 };
 
 /// Identifies a person track within the cast of one reference video.
@@ -58,6 +58,9 @@ pub enum CastError {
     NoCandidate,
     /// No candidate has this track id.
     UnknownCandidate(TrackId),
+    /// The candidate with this track id is not its parts taken together, as a candidate join
+    /// says it is.
+    JoinMismatch(TrackId),
 }
 
 impl fmt::Display for CastError {
@@ -77,6 +80,10 @@ impl fmt::Display for CastError {
             Self::DuplicateTrack(track) => write!(f, "two person tracks are called {track}"),
             Self::NoCandidate => write!(f, "nobody could be the reference dancer"),
             Self::UnknownCandidate(track) => write!(f, "no candidate is called {track}"),
+            Self::JoinMismatch(track) => write!(
+                f,
+                "the candidate {track} is not the parts the teacher joined into it"
+            ),
         }
     }
 }
@@ -183,7 +190,8 @@ impl PersonTrack {
 /// The cast of a reference video: the person tracks of the candidates, ranked best first, the
 /// timeline of sampled timestamps they lie on, the reference dancer chosen among them, and the
 /// reference mirroring. It also holds, when known, the video title and the extraction time,
-/// which the choreography library shows.
+/// which the choreography library shows, and the candidate joins the teacher made: which
+/// candidates are parts of one person, with the parts as they were.
 ///
 /// It is what choreography extraction produces and what the choreography store keeps, so that
 /// choosing another reference dancer never needs the video again, and the teacher's choices
@@ -194,7 +202,9 @@ impl PersonTrack {
 /// - timestamps strictly increase and lie within the video duration;
 /// - every pose of every track lies on the timeline;
 /// - there is at least one candidate, and track ids are distinct;
-/// - the reference dancer is one of the candidates.
+/// - the reference dancer is one of the candidates;
+/// - each candidate join names a candidate, which is its parts taken together; no other
+///   candidate, nor any part of another join, has the track id of one of its parts.
 #[derive(Debug, Clone, PartialEq)]
 pub struct Cast {
     video: VideoInfo,
@@ -205,6 +215,7 @@ pub struct Cast {
     reference_mirroring: ReferenceMirroring,
     video_title: Option<VideoTitle>,
     extraction_time: Option<ExtractionTime>,
+    joins: Vec<CandidateJoin>,
 }
 
 impl Cast {
@@ -278,6 +289,7 @@ impl Cast {
             reference_mirroring: ReferenceMirroring::default(),
             video_title: None,
             extraction_time: None,
+            joins: Vec::new(),
         };
         cast.choose_reference_dancer(reference_dancer)?;
         Ok(cast)
@@ -388,6 +400,74 @@ impl Cast {
     #[must_use]
     pub const fn extraction_time(&self) -> Option<ExtractionTime> {
         self.extraction_time
+    }
+
+    /// The same cast with the candidate joins `joins`, replacing any it had: each names the
+    /// joined candidate that its parts are taken together into.
+    ///
+    /// # Errors
+    ///
+    /// Returns, and changes nothing:
+    /// - [`CastError::UnknownCandidate`] when no candidate has the track id of a join;
+    /// - [`CastError::DuplicateTrack`] when a part of a join has the track id of another
+    ///   candidate, or of a part of another join;
+    /// - [`CastError::JoinMismatch`] when a joined candidate is not its parts taken together:
+    ///   a pose where no part has one, a part's pose missing, or a pose none of the parts has.
+    pub fn with_joins(self, mut joins: Vec<CandidateJoin>) -> Result<Self, CastError> {
+        joins.sort_by_key(CandidateJoin::id);
+        let mut part_ids: Vec<TrackId> = Vec::new();
+        for join in &joins {
+            let joined = self
+                .candidate(join.id())
+                .ok_or(CastError::UnknownCandidate(join.id()))?;
+            for id in join.part_ids() {
+                if part_ids.contains(&id) || (id != join.id() && self.candidate(id).is_some()) {
+                    return Err(CastError::DuplicateTrack(id));
+                }
+                part_ids.push(id);
+            }
+            if !join.is_taken_together_as(joined) {
+                return Err(CastError::JoinMismatch(join.id()));
+            }
+        }
+        Ok(Self { joins, ..self })
+    }
+
+    /// The candidate joins the teacher made, in track id order: which candidates are several
+    /// parts of one person, taken together.
+    #[must_use]
+    pub fn joins(&self) -> &[CandidateJoin] {
+        &self.joins
+    }
+
+    /// The candidate join that made the candidate `id`, or `None` when that candidate joins
+    /// nothing, or there is no such candidate.
+    #[must_use]
+    pub fn join_of(&self, id: TrackId) -> Option<&CandidateJoin> {
+        self.joins.iter().find(|join| join.id() == id)
+    }
+
+    /// The candidate that the track `id` is now: `id` itself for a candidate, the joined
+    /// candidate for a part of a candidate join, or `None` when it is neither.
+    #[must_use]
+    pub fn candidate_with(&self, id: TrackId) -> Option<TrackId> {
+        if let Some(join) = self.joins.iter().find(|join| join.contains(id)) {
+            return Some(join.id());
+        }
+        self.candidate(id).map(PersonTrack::id)
+    }
+
+    /// The person tracks as they were before the teacher joined any: every candidate that
+    /// joins nothing, and the parts of every joined candidate in its place, in ranking order.
+    #[must_use]
+    pub fn separated_tracks(&self) -> Vec<PersonTrack> {
+        self.candidates
+            .iter()
+            .flat_map(|track| match self.join_of(track.id()) {
+                Some(join) => join.parts().to_vec(),
+                None => vec![track.clone()],
+            })
+            .collect()
     }
 
     /// The choreography of the reference dancer: a pose sample at every sampled timestamp,
@@ -634,6 +714,117 @@ mod tests {
         let cleared = described.with_video_title(None).with_extraction_time(None);
         assert_eq!(cleared.video_title(), None);
         assert_eq!(cleared.extraction_time(), None);
+    }
+
+    /// A cast of the candidates 0 (seen at samples 0–4) and 3, the parts 1 (samples 0–1) and
+    /// 3 (samples 3–4) taken together, with `joined` as the joined candidate.
+    fn joined_cast(joined: PersonTrack) -> Result<Cast, CastError> {
+        let join =
+            CandidateJoin::new(vec![track(1, &[0, 1], 0.5), track(3, &[3, 4], 1.0)]).unwrap();
+        cast(vec![track(0, &[0, 1, 2, 3, 4], 1.5), joined])?.with_joins(vec![join])
+    }
+
+    fn joined_parts() -> PersonTrack {
+        CandidateJoin::new(vec![track(1, &[0, 1], 0.5), track(3, &[3, 4], 1.0)])
+            .unwrap()
+            .joined_track(crate::test_support::threshold())
+    }
+
+    #[test]
+    fn keeps_the_teachers_joins_with_their_parts() {
+        let cast = joined_cast(joined_parts()).unwrap();
+        assert_eq!(cast.joins().len(), 1);
+        let join = cast.join_of(TrackId::new(1)).unwrap();
+        assert_eq!(join.parts()[1], track(3, &[3, 4], 1.0));
+        assert_eq!(cast.join_of(TrackId::new(0)), None);
+        assert_eq!(
+            cast.join_of(TrackId::new(3)),
+            None,
+            "a part is no candidate"
+        );
+        assert_eq!(cast.candidate_with(TrackId::new(3)), Some(TrackId::new(1)));
+        assert_eq!(cast.candidate_with(TrackId::new(1)), Some(TrackId::new(1)));
+        assert_eq!(cast.candidate_with(TrackId::new(0)), Some(TrackId::new(0)));
+        assert_eq!(cast.candidate_with(TrackId::new(9)), None);
+        let separated: Vec<u32> = cast
+            .separated_tracks()
+            .iter()
+            .map(|track| track.id().value())
+            .collect();
+        assert_eq!(separated, [0, 1, 3]);
+        let mut chosen = cast.clone();
+        chosen.choose_reference_dancer(TrackId::new(1)).unwrap();
+        chosen.choose_reference_mirroring(ReferenceMirroring::AsIs);
+        assert_eq!(chosen.joins(), cast.joins(), "choices keep the joins");
+        assert_eq!(cast.clone().with_joins(Vec::new()).unwrap().joins(), &[]);
+    }
+
+    #[test]
+    fn a_cast_joins_nothing_until_told() {
+        let cast = cast(vec![track(0, &[0], 0.5)]).unwrap();
+        assert_eq!(cast.joins(), &[]);
+        assert_eq!(cast.separated_tracks(), cast.candidates());
+    }
+
+    #[test]
+    fn refuses_a_join_of_no_candidate() {
+        let join = CandidateJoin::new(vec![track(1, &[0], 0.5), track(3, &[3], 1.0)]).unwrap();
+        let plain = cast(vec![track(0, &[0], 1.5)]).unwrap();
+        assert_eq!(
+            plain.with_joins(vec![join]),
+            Err(CastError::UnknownCandidate(TrackId::new(1)))
+        );
+    }
+
+    #[test]
+    fn refuses_a_part_that_is_also_another_candidate_or_part() {
+        let joined = joined_parts();
+        let with_part_as_candidate = cast(vec![joined.clone(), track(3, &[7], 1.2)])
+            .unwrap()
+            .with_joins(vec![
+                CandidateJoin::new(vec![track(1, &[0, 1], 0.5), track(3, &[3, 4], 1.0)]).unwrap(),
+            ]);
+        assert_eq!(
+            with_part_as_candidate,
+            Err(CastError::DuplicateTrack(TrackId::new(3)))
+        );
+        let other = CandidateJoin::new(vec![track(0, &[6], 1.5), track(3, &[7], 1.0)]).unwrap();
+        let other_joined = other.joined_track(crate::test_support::threshold());
+        let sharing = cast(vec![joined, other_joined]).unwrap().with_joins(vec![
+            CandidateJoin::new(vec![track(1, &[0, 1], 0.5), track(3, &[3, 4], 1.0)]).unwrap(),
+            other,
+        ]);
+        assert_eq!(sharing, Err(CastError::DuplicateTrack(TrackId::new(3))));
+    }
+
+    #[test]
+    fn refuses_a_joined_candidate_that_is_not_its_parts_taken_together() {
+        let missing = track(1, &[0, 1, 3], 0.5);
+        assert_eq!(
+            joined_cast(missing),
+            Err(CastError::JoinMismatch(TrackId::new(1)))
+        );
+        let extra = track(1, &[0, 1, 3, 4, 6], 0.5);
+        assert_eq!(
+            joined_cast(extra),
+            Err(CastError::JoinMismatch(TrackId::new(1)))
+        );
+        let moved = track(1, &[0, 1, 3, 4], 0.5);
+        assert_eq!(
+            joined_cast(moved),
+            Err(CastError::JoinMismatch(TrackId::new(1))),
+            "the later poses are not the second part's"
+        );
+        let shifted = track(1, &[0, 2, 3, 4], 0.5);
+        assert_eq!(
+            joined_cast(shifted),
+            Err(CastError::JoinMismatch(TrackId::new(1)))
+        );
+        assert!(
+            CastError::JoinMismatch(TrackId::new(1))
+                .to_string()
+                .contains("#1")
+        );
     }
 
     #[test]
