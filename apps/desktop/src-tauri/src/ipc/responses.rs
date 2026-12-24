@@ -392,8 +392,8 @@ mod tests {
     use body::{Keypoint, Pose};
     use choreography::{
         ChoreographyStore, DanceSegmentDetector, ExtractionTime, FrameRate, MoveLength,
-        PersonTrack, ReferenceMirroring, StoredCasts, Timestamp, TrackId, VideoInfo, VideoTitle,
-        VideoUrl, choreography_library, obtain_cast,
+        PersonTrack, ReferenceMirroring, StoredCasts, Timestamp, TrackId, TrackStitching,
+        VideoInfo, VideoTitle, VideoUrl, choreography_library, obtain_cast,
     };
     use serde_json::json;
 
@@ -487,6 +487,10 @@ mod tests {
         DanceSegmentDetector::new(body::Confidence::new(0.3).unwrap())
     }
 
+    fn stitching() -> TrackStitching {
+        TrackStitching::new(body::Confidence::new(0.3).unwrap())
+    }
+
     #[test]
     fn describes_a_library_entry_with_everything_the_teacher_recognises() {
         let source =
@@ -496,7 +500,8 @@ mod tests {
             .with_extraction_time(Some(ExtractionTime::from_unix_secs(1_798_000_000)))
             .with_reference_mirroring(ReferenceMirroring::AsIs);
         cast.choose_reference_dancer(TrackId::new(1)).unwrap();
-        let library = choreography_library(&ListedStore(vec![(source, cast)]), detector());
+        let library =
+            choreography_library(&ListedStore(vec![(source, cast)]), detector(), &stitching());
         let dto = ChoreographyLibraryDto::from(&library);
         assert_eq!(dto.store_problems, Vec::<String>::new());
         assert_eq!(
@@ -520,7 +525,11 @@ mod tests {
     fn describes_an_entry_stored_before_titles_and_dates_with_nulls() {
         let source =
             VideoSourceId::from_url(&VideoUrl::parse("https://example.com/dance.mp4").unwrap());
-        let library = choreography_library(&ListedStore(vec![(source, cast())]), detector());
+        let library = choreography_library(
+            &ListedStore(vec![(source, cast())]),
+            detector(),
+            &stitching(),
+        );
         let value = serde_json::to_value(LibraryEntryDto::from(&library.entries()[0])).unwrap();
         assert_eq!(value["title"], json!(null));
         assert_eq!(value["extractedAt"], json!(null));
@@ -531,7 +540,11 @@ mod tests {
 
     #[test]
     fn describes_an_empty_library_with_the_store_problems() {
-        let dto = ChoreographyLibraryDto::from(&choreography_library(&BrokenStore, detector()));
+        let dto = ChoreographyLibraryDto::from(&choreography_library(
+            &BrokenStore,
+            detector(),
+            &stitching(),
+        ));
         assert_eq!(
             serde_json::to_value(dto).unwrap(),
             json!({
@@ -546,7 +559,8 @@ mod tests {
         let source =
             VideoSourceId::from_url(&VideoUrl::parse("https://example.com/dance.mp4").unwrap());
         let cast = cast().with_extraction_time(Some(ExtractionTime::from_unix_secs(u64::MAX)));
-        let library = choreography_library(&ListedStore(vec![(source, cast)]), detector());
+        let library =
+            choreography_library(&ListedStore(vec![(source, cast)]), detector(), &stitching());
         assert_eq!(
             LibraryEntryDto::from(&library.entries()[0]).extracted_at,
             Some(u64::MAX)
@@ -593,6 +607,7 @@ mod tests {
             &source,
             FrameRate::new(10.0).unwrap(),
             None,
+            &stitching(),
             |_| Ok::<_, ()>(cast()),
         )
         .unwrap();
@@ -672,6 +687,7 @@ mod tests {
             &source,
             FrameRate::new(10.0).unwrap(),
             None,
+            &stitching(),
             |_| Ok::<_, ()>(as_is.clone()),
         )
         .unwrap();

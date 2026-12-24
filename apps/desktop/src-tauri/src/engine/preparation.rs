@@ -6,8 +6,8 @@ use std::time::{SystemTime, UNIX_EPOCH};
 use body::Confidence;
 use choreography::{
     Cancellation, Cast, CastError, Choreography, ChoreographyExtractor, DEFAULT_SAMPLING_FPS,
-    DanceSegmentDetector, DanceSegments, ExtractionTime, FrameRate, TrackId, VideoSourceId,
-    VideoTitle, VideoUrl, obtain_cast,
+    DanceSegmentDetector, DanceSegments, ExtractionTime, FrameRate, TrackId, TrackStitching,
+    VideoSourceId, VideoTitle, VideoUrl, obtain_cast,
 };
 
 use super::EnginePorts;
@@ -83,7 +83,8 @@ impl<V> Prepared<V> {
 ///
 /// The cast keeps the title the download reported, and a freshly extracted one the time its
 /// extraction finished, for the choreography library. A stored cast is never extracted again:
-/// preparing a library entry only downloads the video. When the download fails (the video site
+/// preparing a library entry only downloads the video. A stored cast whose candidates are the
+/// same person is stitched and saved again. When the download fails (the video site
 /// refusing it, for example), the stored cast is left as it is.
 ///
 /// The UI no longer listening cancels the preparation, since nobody would get its result.
@@ -116,6 +117,7 @@ pub fn prepare<P: EnginePorts + ?Sized>(
         &source,
         sampling_rate,
         video.title(),
+        &TrackStitching::new(threshold),
         |sampling_rate| -> Result<Cast, IpcError> {
             send(PreparationProgress::PreparingPoseModels);
             let mut estimator = ports.reference_pose_estimator()?;

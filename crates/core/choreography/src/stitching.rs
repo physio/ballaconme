@@ -1,0 +1,862 @@
+//! Track stitching: joining the person tracks that person tracking split one person into.
+
+use core::fmt;
+use core::time::Duration;
+
+use body::{Confidence, Pose};
+
+use crate::pose_distance::{Located, pose_distance};
+use crate::{CandidateRanking, Cast, DuplicatePoses, PersonTrack, Timestamp, TrackId};
+
+/// How far apart the two poses of a hand-over may be for track stitching to join their tracks.
+///
+/// - The **stitching gap**: at most this long between them (3 s by default).
+/// - The **stitching shift**: their pose distance at most this many body sizes (0.3 by
+///   default), plus the **shift growth** for each second between them (0.5 body sizes by
+///   default), since a person moves on while unseen.
+/// - The **stitching size ratio**: their body sizes, larger over smaller, at most this far apart
+///   (2 by default): poses of one person change size with their arms and legs, but not twofold.
+///
+/// The defaults suit one camera that does not cut: camera cuts (#22) will need their own
+/// limits, wider in place and size but at one instant.
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub struct StitchingLimits {
+    max_gap: Duration,
+    max_shift: f32,
+    shift_growth: f32,
+    max_size_ratio: f32,
+}
+
+/// Why stitching limits are not valid.
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub enum StitchingLimitsError {
+    /// The stitching shift or the shift growth is negative or not finite. Holds the value.
+    Shift(f32),
+    /// The stitching size ratio is below 1 or not finite. Holds the value.
+    SizeRatio(f32),
+}
+
+impl fmt::Display for StitchingLimitsError {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        match self {
+            Self::Shift(value) => write!(
+                f,
+                "a stitching shift must be a finite, non-negative number of body sizes, not {value}"
+            ),
+            Self::SizeRatio(value) => write!(
+                f,
+                "a stitching size ratio must be a finite number of at least 1, not {value}"
+            ),
+        }
+    }
+}
+
+impl std::error::Error for StitchingLimitsError {}
+
+impl StitchingLimits {
+    /// The stitching gap used by default.
+    pub const DEFAULT_MAX_GAP: Duration = Duration::from_secs(3);
+    /// The stitching shift used by default, in body sizes.
+    pub const DEFAULT_MAX_SHIFT: f32 = 0.3;
+    /// The shift growth used by default, in body sizes per second.
+    pub const DEFAULT_SHIFT_GROWTH: f32 = 0.5;
+    /// The stitching size ratio used by default.
+    pub const DEFAULT_MAX_SIZE_RATIO: f32 = 2.0;
+
+    /// Limits of `max_gap` in time, `max_shift` body sizes plus `shift_growth` body sizes per
+    /// second of the gap in place, and `max_size_ratio` in body size.
+    ///
+    /// # Errors
+    ///
+    /// Returns [`StitchingLimitsError::Shift`] when `max_shift` or `shift_growth` is negative
+    /// or not finite, and [`StitchingLimitsError::SizeRatio`] when `max_size_ratio` is below 1
+    /// or not finite.
+    pub fn new(
+        max_gap: Duration,
+        max_shift: f32,
+        shift_growth: f32,
+        max_size_ratio: f32,
+    ) -> Result<Self, StitchingLimitsError> {
+        for shift in [max_shift, shift_growth] {
+            if !shift.is_finite() || shift < 0.0 {
+                return Err(StitchingLimitsError::Shift(shift));
+            }
+        }
+        if !max_size_ratio.is_finite() || max_size_ratio < 1.0 {
+            return Err(StitchingLimitsError::SizeRatio(max_size_ratio));
+        }
+        Ok(Self {
+            max_gap,
+            max_shift,
+            shift_growth,
+            max_size_ratio,
+        })
+    }
+
+    /// The longest time between the two poses of a hand-over.
+    #[must_use]
+    pub const fn max_gap(self) -> Duration {
+        self.max_gap
+    }
+
+    /// The largest pose distance of a hand-over without a gap, in body sizes.
+    #[must_use]
+    pub const fn max_shift(self) -> f32 {
+        self.max_shift
+    }
+
+    /// How much the largest pose distance grows for each second of the gap, in body sizes.
+    #[must_use]
+    pub const fn shift_growth(self) -> f32 {
+        self.shift_growth
+    }
+
+    /// The largest ratio, larger over smaller, of the body sizes of a hand-over.
+    #[must_use]
+    pub const fn max_size_ratio(self) -> f32 {
+        self.max_size_ratio
+    }
+
+    /// The largest pose distance of a hand-over `gap` long, in body sizes.
+    #[must_use]
+    pub fn allowed_shift(self, gap: Duration) -> f32 {
+        self.max_shift + self.shift_growth * gap.as_secs_f32()
+    }
+}
+
+impl Default for StitchingLimits {
+    fn default() -> Self {
+        Self {
+            max_gap: Self::DEFAULT_MAX_GAP,
+            max_shift: Self::DEFAULT_MAX_SHIFT,
+            shift_growth: Self::DEFAULT_SHIFT_GROWTH,
+            max_size_ratio: Self::DEFAULT_MAX_SIZE_RATIO,
+        }
+    }
+}
+
+/// The person tracks after track stitching, and which tracks were joined into which.
+#[derive(Debug, Clone, PartialEq)]
+pub struct StitchedTracks {
+    tracks: Vec<PersonTrack>,
+    joins: Vec<(TrackId, TrackId)>,
+}
+
+impl StitchedTracks {
+    /// The tracks, in track id order.
+    #[must_use]
+    pub fn tracks(&self) -> &[PersonTrack] {
+        &self.tracks
+    }
+
+    /// Takes the tracks, in track id order.
+    #[must_use]
+    pub fn into_tracks(self) -> Vec<PersonTrack> {
+        self.tracks
+    }
+
+    /// Whether any two tracks were joined.
+    #[must_use]
+    pub fn joined_any(&self) -> bool {
+        !self.joins.is_empty()
+    }
+
+    /// The track that the track `id`, as it was before stitching, is now part of: `id` itself
+    /// when it was not joined into another one.
+    #[must_use]
+    pub fn stitched_id(&self, id: TrackId) -> TrackId {
+        let mut current = id;
+        while let Some(&(_, into)) = self.joins.iter().find(|(part, _)| *part == current) {
+            current = into;
+        }
+        current
+    }
+}
+
+/// Joins the person tracks of one person that person tracking split: it loses a person hidden
+/// for longer than the track memory, and a person may move or change more between two sampled
+/// frames than it allows.
+///
+/// Taken together in time, two tracks are the same person when:
+/// - in every sampled frame where both have a pose, the two poses are duplicate poses: two
+///   people seen at the same time, anywhere else, are never joined;
+/// - every **hand-over**, where one track's pose is followed by the other's with no pose of
+///   either between them, lies within the [`StitchingLimits`].
+///
+/// Tracks are joined two at a time, the pair whose farthest hand-over is the nearest first, until
+/// no two can be joined; stitching its own result changes nothing. The joined track keeps the
+/// smaller track id, that of the part seen first; in a frame where both parts have a pose, it
+/// keeps the better pose.
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub struct TrackStitching {
+    threshold: Confidence,
+    limits: StitchingLimits,
+}
+
+impl TrackStitching {
+    /// Track stitching with the default limits, trusting only keypoints reliable under the
+    /// pose model's `threshold`.
+    #[must_use]
+    pub fn new(threshold: Confidence) -> Self {
+        Self {
+            threshold,
+            limits: StitchingLimits::default(),
+        }
+    }
+
+    /// The same stitching with `limits`.
+    #[must_use]
+    pub const fn with_limits(mut self, limits: StitchingLimits) -> Self {
+        self.limits = limits;
+        self
+    }
+
+    /// The stitching limits.
+    #[must_use]
+    pub const fn limits(&self) -> StitchingLimits {
+        self.limits
+    }
+
+    /// Joins those of `tracks` that are the same person. Track ids are expected distinct.
+    #[must_use]
+    pub fn stitch(&self, tracks: Vec<PersonTrack>) -> StitchedTracks {
+        let mut slots: Vec<Option<PersonTrack>> = tracks.into_iter().map(Some).collect();
+        slots.sort_by_key(|slot| slot.as_ref().map(PersonTrack::id));
+        let mut pairs: Vec<(f32, usize, usize)> = Vec::new();
+        for first in 0..slots.len() {
+            for second in first + 1..slots.len() {
+                if let (Some(a), Some(b)) = (&slots[first], &slots[second])
+                    && let Some(cost) = self.join_cost(a, b)
+                {
+                    pairs.push((cost, first, second));
+                }
+            }
+        }
+        let mut joins = Vec::new();
+        // Slots are in track id order, so of two slots the first holds the smaller id.
+        while let Some(&(_, kept, absorbed)) = pairs
+            .iter()
+            .min_by(|a, b| a.0.total_cmp(&b.0).then((a.1, a.2).cmp(&(b.1, b.2))))
+        {
+            let (Some(a), Some(b)) = (slots[kept].take(), slots[absorbed].take()) else {
+                unreachable!("pairs name only tracks not joined yet");
+            };
+            joins.push((b.id(), a.id()));
+            slots[kept] = Some(self.join(&a, &b));
+            pairs.retain(|&(_, first, second)| {
+                first != kept && second != kept && first != absorbed && second != absorbed
+            });
+            for other in 0..slots.len() {
+                if other == kept {
+                    continue;
+                }
+                if let (Some(joined), Some(track)) = (&slots[kept], &slots[other])
+                    && let Some(cost) = self.join_cost(joined, track)
+                {
+                    pairs.push((cost, kept.min(other), kept.max(other)));
+                }
+            }
+        }
+        StitchedTracks {
+            tracks: slots.into_iter().flatten().collect(),
+            joins,
+        }
+    }
+
+    /// `cast` with the candidates that are the same person joined, ranked again by
+    /// `CandidateRanking` with its default settings, or `None` when no two candidates are the
+    /// same person. The reference dancer becomes the joined track they are part of, the
+    /// proposed candidate when it is no longer a candidate; everything else is kept.
+    #[must_use]
+    pub fn stitch_cast(&self, cast: &Cast) -> Option<Cast> {
+        let stitched = self.stitch(cast.candidates().to_vec());
+        if !stitched.joined_any() {
+            return None;
+        }
+        let reference_dancer = stitched.stitched_id(cast.reference_dancer());
+        let candidates = CandidateRanking::new(self.threshold)
+            .rank(stitched.into_tracks(), cast.sampling_rate());
+        let reference_dancer = if candidates
+            .iter()
+            .any(|track| track.id() == reference_dancer)
+        {
+            reference_dancer
+        } else {
+            candidates.first()?.id()
+        };
+        let restitched = Cast::with_reference_dancer(
+            cast.video(),
+            cast.sampling_rate(),
+            cast.timeline().to_vec(),
+            candidates,
+            reference_dancer,
+        );
+        debug_assert!(restitched.is_ok(), "{restitched:?}");
+        Some(
+            restitched
+                .ok()?
+                .with_reference_mirroring(cast.reference_mirroring())
+                .with_video_title(cast.video_title().cloned())
+                .with_extraction_time(cast.extraction_time()),
+        )
+    }
+
+    /// How far apart `a` and `b` are at their farthest hand-over, in shares of the allowed
+    /// shift (0 without a hand-over), or `None` when they cannot be the same person.
+    fn join_cost(&self, a: &PersonTrack, b: &PersonTrack) -> Option<f32> {
+        let (first, second) = if a.first_seen() <= b.first_seen() {
+            (a, b)
+        } else {
+            (b, a)
+        };
+        let gap = second
+            .first_seen()
+            .offset()
+            .saturating_sub(first.last_seen().offset());
+        if gap > self.limits.max_gap {
+            return None;
+        }
+        let duplicates = DuplicatePoses::new(self.threshold);
+        let mut cost = 0.0_f32;
+        // The last pose seen, and which track it belongs to; `None` for a pose of both.
+        let mut previous: Option<(Timestamp, Option<Side>, &Pose)> = None;
+        for (timestamp, poses) in Merged::new(a.poses(), b.poses()) {
+            let (side, pose) = match poses {
+                Shared::Both(pose_a, pose_b) => {
+                    if !duplicates.are_duplicates(pose_a, pose_b) {
+                        return None;
+                    }
+                    previous = Some((timestamp, None, pose_a));
+                    continue;
+                }
+                Shared::A(pose) => (Side::A, pose),
+                Shared::B(pose) => (Side::B, pose),
+            };
+            if let Some((then, Some(previous_side), previous_pose)) = previous
+                && previous_side != side
+            {
+                cost = cost.max(self.hand_over_cost(then, previous_pose, timestamp, pose)?);
+            }
+            previous = Some((timestamp, Some(side), pose));
+        }
+        Some(cost)
+    }
+
+    /// How far apart the hand-over from `from`, seen at `then`, to `to`, seen at `now`, is, in
+    /// shares of the allowed shift, or `None` when it lies beyond the stitching limits.
+    fn hand_over_cost(
+        &self,
+        then: Timestamp,
+        from: &Pose,
+        now: Timestamp,
+        to: &Pose,
+    ) -> Option<f32> {
+        let gap = now.offset().saturating_sub(then.offset());
+        if gap > self.limits.max_gap {
+            return None;
+        }
+        let from = Located::of(from, self.threshold)?;
+        let to = Located::of(to, self.threshold)?;
+        let (from_size, to_size) = (from.body_box().diagonal(), to.body_box().diagonal());
+        let ratio = from_size.max(to_size) / from_size.min(to_size);
+        if !ratio.is_finite() || ratio > self.limits.max_size_ratio {
+            return None;
+        }
+        let distance = pose_distance(from, (0.0, 0.0), to, self.threshold);
+        let allowed = self.limits.allowed_shift(gap);
+        if distance > allowed {
+            return None;
+        }
+        Some(if allowed > 0.0 {
+            distance / allowed
+        } else {
+            0.0
+        })
+    }
+
+    /// `a` and `b` joined into one track, with the smaller track id; where both have a pose,
+    /// the better one.
+    fn join(&self, a: &PersonTrack, b: &PersonTrack) -> PersonTrack {
+        let id = a.id().min(b.id());
+        let duplicates = DuplicatePoses::new(self.threshold);
+        let poses: Vec<(Timestamp, Pose)> = Merged::new(a.poses(), b.poses())
+            .map(|(timestamp, poses)| {
+                let pose = match poses {
+                    Shared::A(pose) | Shared::B(pose) => pose,
+                    Shared::Both(pose_a, pose_b) => duplicates.better(pose_a, pose_b),
+                };
+                (timestamp, pose.clone())
+            })
+            .collect();
+        PersonTrack::new(id, poses)
+            .unwrap_or_else(|_| unreachable!("two tracks joined have increasing poses"))
+    }
+}
+
+/// One of two tracks taken together.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum Side {
+    A,
+    B,
+}
+
+/// The poses two tracks taken together have at one timestamp.
+#[derive(Debug, Clone, Copy)]
+enum Shared<'t> {
+    A(&'t Pose),
+    B(&'t Pose),
+    Both(&'t Pose, &'t Pose),
+}
+
+/// The poses of two tracks taken together, in timestamp order.
+struct Merged<'t> {
+    a: &'t [(Timestamp, Pose)],
+    b: &'t [(Timestamp, Pose)],
+}
+
+impl<'t> Merged<'t> {
+    const fn new(a: &'t [(Timestamp, Pose)], b: &'t [(Timestamp, Pose)]) -> Self {
+        Self { a, b }
+    }
+}
+
+impl<'t> Iterator for Merged<'t> {
+    type Item = (Timestamp, Shared<'t>);
+
+    fn next(&mut self) -> Option<Self::Item> {
+        let (a, b) = (self.a, self.b);
+        let take_a = || (a[0].0, Shared::A(&a[0].1));
+        let take_b = || (b[0].0, Shared::B(&b[0].1));
+        let next = match (a.first(), b.first()) {
+            (None, None) => return None,
+            (Some(_), None) => take_a(),
+            (None, Some(_)) => take_b(),
+            (Some((at_a, pose_a)), Some((at_b, pose_b))) => match at_a.cmp(at_b) {
+                core::cmp::Ordering::Less => take_a(),
+                core::cmp::Ordering::Greater => take_b(),
+                core::cmp::Ordering::Equal => (*at_a, Shared::Both(pose_a, pose_b)),
+            },
+        };
+        if !matches!(next.1, Shared::B(_)) {
+            self.a = &a[1..];
+        }
+        if !matches!(next.1, Shared::A(_)) {
+            self.b = &b[1..];
+        }
+        Some(next)
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::test_support::{pose_at, rate, threshold, video_of_secs};
+    use crate::{ExtractionTime, ReferenceMirroring, VideoTitle};
+    use body::{BodyBox, Keypoint};
+
+    fn stitching() -> TrackStitching {
+        TrackStitching::new(threshold())
+    }
+
+    fn at(index: u64) -> Timestamp {
+        Timestamp::from_millis(index * 100)
+    }
+
+    /// A track `id` with a pose at each of the samples `indices` of a 100 ms timeline, made by
+    /// `pose_of` from the sample index.
+    fn track(
+        id: u32,
+        indices: impl IntoIterator<Item = u64>,
+        pose_of: impl Fn(u64) -> Pose,
+    ) -> PersonTrack {
+        let poses = indices
+            .into_iter()
+            .map(|index| (at(index), pose_of(index)))
+            .collect();
+        PersonTrack::new(TrackId::new(id), poses).unwrap()
+    }
+
+    /// Someone standing at `x`, 0.8 tall.
+    fn standing(x: f32) -> impl Fn(u64) -> Pose {
+        move |_| pose_at(x, 0.8)
+    }
+
+    /// `pose` turned around: left and right swapped, every keypoint staying where it is.
+    fn turned(pose: &Pose) -> Pose {
+        Pose::from_fn(|landmark| pose.keypoint(landmark.mirrored()))
+    }
+
+    fn ids(stitched: &StitchedTracks) -> Vec<u32> {
+        stitched
+            .tracks()
+            .iter()
+            .map(|track| track.id().value())
+            .collect()
+    }
+
+    fn counts(stitched: &StitchedTracks) -> Vec<usize> {
+        stitched
+            .tracks()
+            .iter()
+            .map(PersonTrack::pose_count)
+            .collect()
+    }
+
+    #[test]
+    fn joins_a_dancer_lost_for_longer_than_the_track_memory() {
+        // Hidden for 2.5 s, found again where they were.
+        let before = track(0, 0..30, standing(0.5));
+        let after = track(1, 55..90, standing(0.52));
+        let stitched = stitching().stitch(vec![before, after]);
+        assert_eq!(ids(&stitched), [0]);
+        assert_eq!(counts(&stitched), [65]);
+        assert!(stitched.joined_any());
+        assert_eq!(
+            stitched.tracks()[0].pose_at(at(40)),
+            None,
+            "the gap stays a gap"
+        );
+    }
+
+    #[test]
+    fn joins_a_dancer_split_by_a_spin() {
+        let facing = track(0, 0..30, standing(0.5));
+        let back = track(1, 30..60, |_| turned(&pose_at(0.5, 0.8)));
+        let stitched = stitching().stitch(vec![facing, back]);
+        assert_eq!(ids(&stitched), [0]);
+        assert_eq!(counts(&stitched), [60]);
+    }
+
+    #[test]
+    fn joins_tracks_seen_together_only_as_duplicate_poses() {
+        // As in a real video: the dancer found twice in a few frames, each copy followed by a
+        // track of its own, and the two tracks taking turns.
+        let first = track(0, (0..40).filter(|i| i % 4 != 1), standing(0.5));
+        let second = track(
+            1,
+            (10..300).filter(|i| i % 4 == 1 || *i % 7 == 0),
+            standing(0.505),
+        );
+        let stitched = stitching().stitch(vec![second, first]);
+        assert_eq!(ids(&stitched), [0]);
+        let joined = &stitched.tracks()[0];
+        assert_eq!(joined.first_seen(), at(0));
+        assert_eq!(joined.last_seen(), at(297));
+    }
+
+    #[test]
+    fn joins_a_fragment_found_in_a_gap_of_a_longer_track() {
+        let long = track(
+            0,
+            (0..300).filter(|i| !(150..170).contains(i)),
+            standing(0.5),
+        );
+        let fragment = track(1, 148..172, standing(0.51));
+        let stitched = stitching().stitch(vec![long, fragment]);
+        assert_eq!(ids(&stitched), [0]);
+        assert_eq!(counts(&stitched), [300]);
+    }
+
+    #[test]
+    fn keeps_the_better_pose_where_both_parts_have_one() {
+        let partial = |_| {
+            let pose = pose_at(0.5, 0.8);
+            Pose::from_fn(|landmark| {
+                let keypoint = pose.keypoint(landmark);
+                if landmark.index() < 9 {
+                    keypoint
+                } else {
+                    Keypoint::new(keypoint.position(), Confidence::ZERO)
+                }
+            })
+        };
+        let rough = track(0, 0..20, partial);
+        let sharp = track(1, 15..40, standing(0.5));
+        let stitched = stitching().stitch(vec![rough, sharp]);
+        let joined = &stitched.tracks()[0];
+        assert_eq!(joined.pose_at(at(16)), Some(&pose_at(0.5, 0.8)));
+        assert_eq!(joined.pose_at(at(10)), Some(&partial(10)));
+    }
+
+    #[test]
+    fn never_joins_two_people_dancing_side_by_side() {
+        let left = track(0, 0..100, standing(0.5));
+        let right = track(1, 0..100, standing(0.7));
+        let stitched = stitching().stitch(vec![left, right]);
+        assert_eq!(ids(&stitched), [0, 1]);
+        assert!(!stitched.joined_any());
+    }
+
+    #[test]
+    fn never_joins_two_people_side_by_side_found_in_turns() {
+        // The detector finds only one of them in each frame.
+        let left = track(0, (0..100).filter(|i| i % 2 == 0), standing(0.5));
+        let right = track(1, (0..100).filter(|i| i % 2 == 1), standing(0.9));
+        assert_eq!(ids(&stitching().stitch(vec![left, right])), [0, 1]);
+    }
+
+    #[test]
+    fn never_joins_two_people_who_cross() {
+        #[expect(clippy::cast_precision_loss, reason = "small test values")]
+        let walking =
+            |from: f32, speed: f32| move |index: u64| pose_at(from + speed * index as f32, 0.8);
+        // They cross at sample 25; the one behind is hidden there.
+        let rightwards = track(0, 0..50, walking(0.3, 0.02));
+        let leftwards = track(1, (0..50).filter(|i| *i != 25), walking(1.3, -0.02));
+        assert_eq!(
+            ids(&stitching().stitch(vec![rightwards, leftwards])),
+            [0, 1]
+        );
+    }
+
+    #[test]
+    fn never_joins_someone_leaving_and_someone_else_coming_after_a_long_gap() {
+        let leaving = track(0, 0..50, standing(0.5));
+        let coming = track(1, 100..150, standing(0.5));
+        assert_eq!(ids(&stitching().stitch(vec![leaving, coming])), [0, 1]);
+    }
+
+    #[test]
+    fn never_joins_a_hand_over_too_far_away_or_of_another_size() {
+        let here = track(0, 0..30, standing(0.5));
+        let there = track(1, 30..60, standing(1.5));
+        assert_eq!(ids(&stitching().stitch(vec![here.clone(), there])), [0, 1]);
+        let child = track(1, 30..60, |_| pose_at(0.5, 0.3));
+        assert_eq!(ids(&stitching().stitch(vec![here, child])), [0, 1]);
+    }
+
+    #[test]
+    fn allows_a_wider_shift_after_a_longer_gap() {
+        // Half a body size away: too far right away, near enough after two seconds.
+        let size = BodyBox::of(&pose_at(0.5, 0.8), threshold())
+            .unwrap()
+            .diagonal();
+        let here = track(0, 0..30, standing(0.5));
+        let soon = track(1, 30..60, standing(0.5 + 0.5 * size));
+        let later = track(1, 50..80, standing(0.5 + 0.5 * size));
+        assert_eq!(ids(&stitching().stitch(vec![here.clone(), soon])), [0, 1]);
+        assert_eq!(ids(&stitching().stitch(vec![here, later])), [0]);
+    }
+
+    #[test]
+    fn joins_several_parts_into_the_one_seen_first() {
+        let parts = vec![
+            track(7, 60..90, standing(0.5)),
+            track(2, 0..30, standing(0.5)),
+            track(5, 30..60, standing(0.5)),
+            track(9, 0..90, standing(1.5)),
+        ];
+        let stitched = stitching().stitch(parts);
+        assert_eq!(ids(&stitched), [2, 9]);
+        assert_eq!(counts(&stitched), [90, 90]);
+        assert_eq!(stitched.stitched_id(TrackId::new(7)), TrackId::new(2));
+        assert_eq!(stitched.stitched_id(TrackId::new(5)), TrackId::new(2));
+        assert_eq!(stitched.stitched_id(TrackId::new(2)), TrackId::new(2));
+        assert_eq!(stitched.stitched_id(TrackId::new(9)), TrackId::new(9));
+        assert_eq!(stitched.stitched_id(TrackId::new(42)), TrackId::new(42));
+    }
+
+    #[test]
+    fn stitching_its_own_result_changes_nothing() {
+        let parts = vec![
+            track(0, 0..30, standing(0.5)),
+            track(1, 32..60, standing(0.51)),
+            track(2, 0..60, standing(1.5)),
+        ];
+        let once = stitching().stitch(parts).into_tracks();
+        let twice = stitching().stitch(once.clone());
+        assert!(!twice.joined_any());
+        assert_eq!(twice.into_tracks(), once);
+    }
+
+    #[test]
+    fn stitches_nothing_without_tracks_or_with_one() {
+        let nothing = stitching().stitch(Vec::new());
+        assert_eq!(nothing.tracks(), &[]);
+        assert!(!nothing.joined_any());
+        let alone = track(3, 0..10, standing(0.5));
+        assert_eq!(
+            stitching().stitch(vec![alone.clone()]).into_tracks(),
+            vec![alone]
+        );
+    }
+
+    #[test]
+    fn joins_single_pose_tracks_of_one_person() {
+        let blips = vec![
+            track(0, [0], standing(0.5)),
+            track(1, [1], standing(0.5)),
+            track(2, [3], standing(0.5)),
+        ];
+        let stitched = stitching().stitch(blips);
+        assert_eq!(ids(&stitched), [0]);
+        assert_eq!(counts(&stitched), [3]);
+    }
+
+    #[test]
+    fn never_joins_tracks_without_a_body_size_at_the_hand_over() {
+        let faint = |_| {
+            Pose::from_fn(|landmark| {
+                Keypoint::new(
+                    pose_at(0.5, 0.8).keypoint(landmark).position(),
+                    Confidence::ZERO,
+                )
+            })
+        };
+        let seen = track(0, 0..10, standing(0.5));
+        let unseen = track(1, 10..20, faint);
+        assert_eq!(ids(&stitching().stitch(vec![seen, unseen])), [0, 1]);
+    }
+
+    #[test]
+    fn validates_the_stitching_limits() {
+        let limits = StitchingLimits::default();
+        assert_eq!(limits.max_gap(), Duration::from_secs(3));
+        assert_eq!(limits.max_shift(), 0.3);
+        assert_eq!(limits.shift_growth(), 0.5);
+        assert_eq!(limits.max_size_ratio(), 2.0);
+        assert_eq!(limits.allowed_shift(Duration::ZERO), 0.3);
+        assert!((limits.allowed_shift(Duration::from_secs(2)) - 1.3).abs() < 1e-6);
+        assert_eq!(
+            StitchingLimits::new(Duration::ZERO, 0.0, 0.0, 1.0)
+                .unwrap()
+                .allowed_shift(Duration::from_secs(1)),
+            0.0
+        );
+        for (shift, growth) in [
+            (-0.1, 0.5),
+            (f32::NAN, 0.5),
+            (0.3, f32::INFINITY),
+            (0.3, -1.0),
+        ] {
+            assert!(matches!(
+                StitchingLimits::new(Duration::from_secs(1), shift, growth, 2.0),
+                Err(StitchingLimitsError::Shift(_))
+            ));
+        }
+        for ratio in [0.9, f32::NAN, f32::INFINITY] {
+            assert!(matches!(
+                StitchingLimits::new(Duration::from_secs(1), 0.3, 0.5, ratio),
+                Err(StitchingLimitsError::SizeRatio(_))
+            ));
+        }
+        assert!(StitchingLimitsError::Shift(-1.0).to_string().contains("-1"));
+        assert!(
+            StitchingLimitsError::SizeRatio(0.5)
+                .to_string()
+                .contains("0.5")
+        );
+    }
+
+    #[test]
+    fn stricter_limits_join_less() {
+        let none = StitchingLimits::new(Duration::ZERO, 0.0, 0.0, 1.0).unwrap();
+        let strict = stitching().with_limits(none);
+        assert_eq!(strict.limits(), none);
+        let before = track(0, 0..30, standing(0.5));
+        let after = track(1, 31..60, standing(0.5));
+        assert_eq!(ids(&strict.stitch(vec![before, after])), [0, 1]);
+    }
+
+    /// A 30 s cast at 10 fps: a dancer split into two candidates, the later part chosen, and
+    /// someone else; with a title, an extraction time and the reference mirroring as is.
+    fn split_cast() -> Cast {
+        let timeline = (0..300).map(at).collect();
+        let dancing = |index: u64| {
+            let pose = pose_at(0.5, 0.8);
+            if index.is_multiple_of(2) {
+                pose
+            } else {
+                turned(&pose)
+            }
+        };
+        Cast::with_reference_dancer(
+            video_of_secs(30),
+            rate(10.0),
+            timeline,
+            vec![
+                track(4, 100..300, dancing),
+                track(1, 0..95, dancing),
+                track(2, 0..300, standing(1.5)),
+            ],
+            TrackId::new(4),
+        )
+        .unwrap()
+        .with_reference_mirroring(ReferenceMirroring::AsIs)
+        .with_video_title(Some(VideoTitle::new("Solo").unwrap()))
+        .with_extraction_time(Some(ExtractionTime::from_unix_secs(1_798_000_000)))
+    }
+
+    #[test]
+    fn stitches_a_cast_and_keeps_the_teachers_choices() {
+        let cast = split_cast();
+        let stitched = stitching().stitch_cast(&cast).unwrap();
+        let ids: Vec<u32> = stitched
+            .candidates()
+            .iter()
+            .map(|track| track.id().value())
+            .collect();
+        assert_eq!(ids, [1, 2], "the joined dancer ranks first");
+        assert_eq!(stitched.candidates()[0].pose_count(), 295);
+        assert_eq!(stitched.reference_dancer(), TrackId::new(1));
+        assert_eq!(stitched.reference_mirroring(), ReferenceMirroring::AsIs);
+        assert_eq!(stitched.video_title(), cast.video_title());
+        assert_eq!(stitched.extraction_time(), cast.extraction_time());
+        assert_eq!(stitched.timeline(), cast.timeline());
+        assert_eq!(stitched.video(), cast.video());
+        assert_eq!(stitched.choreography().pose_count(), 295);
+        assert_eq!(stitching().stitch_cast(&stitched), None, "already stitched");
+    }
+
+    #[test]
+    fn keeps_a_reference_dancer_who_was_not_joined() {
+        let mut cast = split_cast();
+        cast.choose_reference_dancer(TrackId::new(2)).unwrap();
+        let stitched = stitching().stitch_cast(&cast).unwrap();
+        assert_eq!(stitched.reference_dancer(), TrackId::new(2));
+        assert_eq!(stitched.proposed().id(), TrackId::new(1));
+    }
+
+    #[test]
+    fn leaves_a_cast_of_different_people_as_it_is() {
+        let cast = Cast::new(
+            video_of_secs(10),
+            rate(10.0),
+            (0..100).map(at).collect(),
+            vec![
+                track(0, 0..100, standing(0.5)),
+                track(1, 0..100, standing(1.5)),
+            ],
+        )
+        .unwrap();
+        assert_eq!(stitching().stitch_cast(&cast), None);
+    }
+
+    #[test]
+    fn walks_the_merged_poses_of_two_tracks_in_time() {
+        let a = track(0, [0, 2, 3], standing(0.5));
+        let b = track(1, [1, 2, 4], standing(0.6));
+        let sides: Vec<(Timestamp, &str)> = Merged::new(a.poses(), b.poses())
+            .map(|(timestamp, shared)| {
+                let side = match shared {
+                    Shared::A(_) => "a",
+                    Shared::B(_) => "b",
+                    Shared::Both(..) => "both",
+                };
+                (timestamp, side)
+            })
+            .collect();
+        assert_eq!(
+            sides,
+            [
+                (at(0), "a"),
+                (at(1), "b"),
+                (at(2), "both"),
+                (at(3), "a"),
+                (at(4), "b")
+            ]
+        );
+        assert_eq!(Merged::new(&[], &[]).count(), 0);
+        assert_eq!(Merged::new(a.poses(), &[]).count(), 3);
+    }
+}

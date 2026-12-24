@@ -3,13 +3,10 @@
 
 use core::time::Duration;
 
-use body::{BodyBox, Confidence, Landmark, Pose, Position};
+use body::{BodyBox, Confidence, Pose};
 
-use crate::{ChoreographyError, PersonTrack, Timestamp, TrackId, VideoInfo};
-
-/// How many keypoints must be reliable in both poses for their keypoint distance to be
-/// measured; with fewer, the distance between the centres of their body boxes is used.
-const MIN_COMMON_KEYPOINTS: u8 = 3;
+use crate::pose_distance::{Located, has_body_size, pose_distance};
+use crate::{ChoreographyError, DuplicatePoses, PersonTrack, Timestamp, TrackId, VideoInfo};
 
 /// The body size ratio, larger over smaller, beyond which two poses are never the same person:
 /// nobody doubles or triples in size from one frame to the next, a background figure is not the
@@ -26,14 +23,17 @@ const VELOCITY_SMOOTHING: f32 = 0.5;
 /// Follows each person found in the sampled frames of a reference video from one frame to the
 /// next, giving each a person track with a stable track id.
 ///
-/// A person found in a frame is matched to the open track whose last pose, moved on at the
-/// track's velocity, is nearest: the mean distance of the keypoints reliable in both poses, in
-/// body sizes. A match must lie within the **match distance** (0.5 body sizes by default, plus
-/// 1.5 body sizes per second since the track was last seen) and the body sizes must not differ
-/// more than threefold. Matches are made nearest first, each track and person at most once. The
-/// velocity lets two people who cross keep their tracks. A person not matched starts a new
-/// track. A track not seen for longer than the **track memory** (2 s by default) is closed: the
-/// person was lost, and is a new track when found again.
+/// Duplicate poses of a frame, the same person found twice, are suppressed first: only the
+/// better pose is tracked. A person found in a frame is then matched to the open track whose
+/// last pose, moved on at the track's velocity, is nearest by pose distance: the mean distance
+/// of the keypoints reliable in both poses, as they are or with left and right swapped (a
+/// dancer who spins), in body sizes. A match must lie within the **match distance** (0.5 body
+/// sizes by default, plus 1.5 body sizes per second since the track was last seen) and the body
+/// sizes must not differ more than threefold. Matches are made nearest first, each track and
+/// person at most once. The velocity lets two people who cross keep their tracks. A person not
+/// matched starts a new track. A track not seen for longer than the **track memory** (2 s by
+/// default) is closed: the person was lost, and is a new track when found again; track
+/// stitching may join the two tracks later.
 ///
 /// People without at least two reliable keypoints spanning a body size are not tracked.
 #[derive(Debug, Clone)]
@@ -155,12 +155,12 @@ impl PersonTracker {
         self.timestamps.push(timestamp);
         self.close_lost_tracks(timestamp);
 
-        let detections: Vec<Detection> = people
+        let detections: Vec<Detection> = DuplicatePoses::new(self.threshold)
+            .suppress(people)
             .into_iter()
             .filter_map(|pose| {
                 let body_box = BodyBox::of(&pose, self.threshold)?;
-                (body_box.diagonal() > 0.0 && body_box.diagonal().is_finite())
-                    .then_some(Detection { pose, body_box })
+                has_body_size(body_box).then_some(Detection { pose, body_box })
             })
             .collect();
 
@@ -238,28 +238,12 @@ impl PersonTracker {
         let elapsed = now.offset().saturating_sub(track.last_seen().offset());
         let ahead = elapsed.min(MAX_PREDICTION).as_secs_f32();
         let shift = (track.velocity.0 * ahead, track.velocity.1 * ahead);
-
-        let mut total = 0.0_f32;
-        let mut common = 0_u8;
-        for landmark in Landmark::ALL {
-            let (Some(from), Some(to)) = (
-                track
-                    .last_pose()
-                    .reliable_position(landmark, self.threshold),
-                detection.pose.reliable_position(landmark, self.threshold),
-            ) else {
-                continue;
-            };
-            total += distance_moved(from, shift, to);
-            common += 1;
-        }
-        let distance = if common >= MIN_COMMON_KEYPOINTS {
-            total / f32::from(common)
-        } else {
-            distance_moved(track.body_box.centre(), shift, detection.body_box.centre())
-        };
-        let body_size = track_size / 2.0 + detection_size / 2.0;
-        let normalized = distance / body_size;
+        let normalized = pose_distance(
+            Located::new(track.last_pose(), track.body_box),
+            shift,
+            Located::new(&detection.pose, detection.body_box),
+            self.threshold,
+        );
         let limit = self.match_distance + self.match_distance_growth * elapsed.as_secs_f32();
         (normalized <= limit).then_some(normalized)
     }
@@ -284,11 +268,6 @@ fn continue_track(track: &mut OpenTrack, now: Timestamp, detection: Detection) {
     }
     track.body_box = detection.body_box;
     track.poses.push((now, detection.pose));
-}
-
-/// The distance from `from` moved by `shift` to `to`.
-fn distance_moved(from: Position, shift: (f32, f32), to: Position) -> f32 {
-    (to.x() - from.x() - shift.0).hypot(to.y() - from.y() - shift.1)
 }
 
 #[cfg(test)]
@@ -389,6 +368,82 @@ mod tests {
             [90, 84, 78, 72, 66, 54, 48, 42, 36, 30].to_vec()
         );
         assert_eq!(left.pose_at(at(500)), None, "hidden while crossing");
+    }
+
+    /// `pose` turned around: the pose model swaps left and right, every keypoint staying where
+    /// it is.
+    fn turned(pose: &Pose) -> Pose {
+        Pose::from_fn(|landmark| pose.keypoint(landmark.mirrored()))
+    }
+
+    #[test]
+    fn keeps_one_track_for_a_dancer_who_spins_while_moving() {
+        // Every other frame shows the dancer's back while they cross the frame.
+        let frames = (0..20_u8)
+            .map(|step| {
+                let pose = pose_at(0.3 + f32::from(step) * 0.05, 0.8);
+                vec![if step % 2 == 1 { turned(&pose) } else { pose }]
+            })
+            .collect();
+        let tracks = track_frames(frames);
+        assert_eq!(tracks.len(), 1);
+        assert_eq!(tracks[0].pose_count(), 20);
+    }
+
+    #[test]
+    fn a_spin_does_not_hand_the_dancer_to_a_neighbour_hidden_for_a_moment() {
+        // The neighbour, a step to the dancer's left, is hidden when the dancer turns.
+        let frames = (0..10_u8)
+            .map(|step| {
+                let dancer = pose_at(0.5, 0.8);
+                let neighbour = pose_at(0.3, 0.8);
+                if step == 5 {
+                    vec![turned(&dancer)]
+                } else {
+                    vec![neighbour, dancer]
+                }
+            })
+            .collect();
+        let tracks = track_frames(frames);
+        assert_eq!(tracks.len(), 2);
+        assert_eq!(path(&tracks[0]), vec![30; 9]);
+        assert_eq!(path(&tracks[1]), vec![50; 10]);
+    }
+
+    #[test]
+    fn follows_the_better_of_two_duplicate_poses_with_a_single_track() {
+        // The pose estimator finds the dancer twice in some frames, once with fewer keypoints.
+        let ghost = |x: f32| {
+            let pose = pose_at(x + 0.005, 0.8);
+            Pose::from_fn(|landmark| {
+                let keypoint = pose.keypoint(landmark);
+                if landmark.index() < 9 {
+                    keypoint
+                } else {
+                    Keypoint::new(keypoint.position(), Confidence::ZERO)
+                }
+            })
+        };
+        let frames = (0..20_u8)
+            .map(|step| {
+                let x = 0.5 + f32::from(step) * 0.01;
+                if step % 3 == 0 {
+                    vec![ghost(x), pose_at(x, 0.8)]
+                } else {
+                    vec![pose_at(x, 0.8)]
+                }
+            })
+            .collect();
+        let tracks = track_frames(frames);
+        assert_eq!(tracks.len(), 1, "{tracks:?}");
+        assert_eq!(tracks[0].pose_count(), 20);
+        assert!(
+            tracks[0].poses().iter().all(|(_, pose)| pose
+                .keypoint(body::Landmark::LeftAnkle)
+                .confidence()
+                > Confidence::ZERO),
+            "the full pose is kept"
+        );
     }
 
     #[test]
@@ -510,13 +565,5 @@ mod tests {
         assert_eq!(tracks[0].first_seen(), at(0));
         assert_eq!(tracks[1].id(), TrackId::new(1));
         assert_eq!(tracks[1].first_seen(), at(100));
-    }
-
-    #[test]
-    fn measures_the_distance_moved_after_a_shift() {
-        let from = Position::new(0.0, 0.0).unwrap();
-        let to = Position::new(3.0, 4.0).unwrap();
-        assert_eq!(distance_moved(from, (0.0, 0.0), to), 5.0);
-        assert_eq!(distance_moved(from, (3.0, 4.0), to), 0.0);
     }
 }

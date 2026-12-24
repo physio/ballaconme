@@ -17,7 +17,7 @@ for the pose estimation pipeline, [ADR 0003](adr/0003-desktop-shell-and-ipc.md) 
 │  URL ──► yt-dlp ──► local video (temporary cache)                        │
 │                          │                                               │
 │                          ▼  ffmpeg (raw frames)                          │
-│      PoseEstimator (YOLOX + RTMPose) ──► person tracking ──► Cast        │
+│   PoseEstimator (YOLOX + RTMPose) ──► tracking ──► stitching ──► Cast    │
 │        (candidates, ranked; the teacher picks the reference dancer)     │
 │                     │ persisted as JSON     ▼                            │
 │                     └──────────► Choreography (+ dance segments)         │
@@ -202,13 +202,21 @@ picture and sound.
   **cast**: the timeline of sampled frames, the ranked candidates (person tracks) and the reference dancer. The
   choreography is derived from the cast: the reference dancer's pose at each sampled frame, a gap elsewhere.
   See [ADR 0004](adr/0004-track-everyone-select-later.md).
-- **Person tracking** (`PersonTracker`, pure) links each person to their pose in the next frame: greedy
-  nearest-first matching on the mean distance between the keypoints both poses show, in body sizes, against
-  where a constant-velocity prediction expects the person (the body-box centre when fewer than 3 keypoints are
+- **Person tracking** (`PersonTracker`, pure) first suppresses duplicate poses (`DuplicatePoses`: the same
+  person found twice in a frame, keeping the pose with more reliable keypoints), then links each person to their
+  pose in the next frame: greedy nearest-first matching on the mean distance between the keypoints both poses
+  show, as they are or with left and right swapped (a dancer who spins), in body sizes, against where a
+  constant-velocity prediction expects the person (the body-box centre when fewer than 3 keypoints are
   shared). A match must be closer than 0.5 body size plus 1.5 per second since the track was last seen, and
   the two body sizes may differ by at most 3 times. A track survives 2 s without a match (track memory), so a
   dancer hidden for a moment, or crossing another one, keeps their track id; after that, or after a camera cut,
   the person gets a new track.
+- **Track stitching** (`TrackStitching`, pure) then joins the tracks of one person that tracking split: two
+  tracks seen together only as duplicate poses, whose every hand-over (one track's pose followed by the other's)
+  lies within the stitching limits (`StitchingLimits`: at most 3 s apart, a pose distance of at most 0.3 body
+  sizes plus 0.5 per second of the gap, body sizes at most 2 times apart). Pairs are joined nearest first until
+  none is left; the joined track keeps the smaller track id. Two people seen at the same time anywhere else are
+  never joined. See [ADR 0009](adr/0009-track-stitching.md).
 - **Candidate ranking** (`CandidateRanking`, pure) keeps the tracks on screen at least 2 s with a median body
   size of at least 0.08 (keeping the best one when none qualifies), scores each by screen time × median body
   size × activity, where activity grows with the pose variety (how much the keypoints move around the body
@@ -222,7 +230,9 @@ picture and sound.
   rate, and otherwise extracts and stores it. Store failures never prevent playing: they are reported next to the
   cast. The teacher's choices of reference dancer and reference mirroring are part of the cast, so the store key
   stays the video source id and the sampling rate: choosing again saves the cast again, and the next preparation
-  starts with those choices.
+  starts with those choices. A stored cast goes through track stitching again when it is loaded (and when the
+  library summarises it), so casts stored before stitching offer each person once without a new extraction; a
+  stitched cast is saved again with the reference dancer moved to the joined track.
 - The `storage` adapter crate writes one JSON file per video source id. It is separate from `media`, which wraps
   external tools and devices, because it only needs the file system and serde, and keeps serde out of the core
   crates: the JSON shape lives in DTOs in the adapter. The file carries a `format_version` (2: the cast, with
