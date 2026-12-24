@@ -2,7 +2,7 @@
 
 use core::fmt;
 
-use crate::{Cast, FrameRate, VideoSourceId, VideoTitle};
+use crate::{Cast, FrameRate, TrackStitching, VideoSourceId, VideoTitle};
 
 /// Why the choreography store could not load or save a choreography.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -154,6 +154,11 @@ impl ObtainedCast {
 /// title was kept have none) gets it too, and is saved again, so that the choreography library
 /// shows it; without a reported title, the stored one is kept.
 ///
+/// A stored cast goes through `stitching` again, so that a cast stored before track stitching,
+/// or with looser limits, offers each person once: when candidates are joined, the reference
+/// dancer becomes the joined track they are part of, and the cast is saved again. A cast
+/// already stitched is left as it is.
+///
 /// The store only saves time: its failures never prevent getting a cast. A stored
 /// entry with another sampling rate, damaged, written in an unknown format or unreadable is
 /// extracted again and replaced, and failures are listed in
@@ -167,6 +172,7 @@ pub fn obtain_cast<S, E>(
     source: &VideoSourceId,
     sampling_rate: FrameRate,
     video_title: Option<&VideoTitle>,
+    stitching: &TrackStitching,
     extract: impl FnOnce(FrameRate) -> Result<Cast, E>,
 ) -> Result<ObtainedCast, E>
 where
@@ -175,16 +181,19 @@ where
     let mut store_problems = Vec::new();
     match store.load(source) {
         Ok(Some(stored)) if stored.sampling_rate() == sampling_rate => {
-            let cast = match video_title {
-                Some(title) if stored.video_title() != Some(title) => {
-                    let renamed = stored.with_video_title(Some(title.clone()));
-                    if let Err(problem) = store.save(source, &renamed) {
-                        store_problems.push(problem);
-                    }
-                    renamed
-                }
-                _ => stored,
+            let (mut cast, mut changed) = match stitching.stitch_cast(&stored) {
+                Some(stitched) => (stitched, true),
+                None => (stored, false),
             };
+            if let Some(title) = video_title
+                && cast.video_title() != Some(title)
+            {
+                cast = cast.with_video_title(Some(title.clone()));
+                changed = true;
+            }
+            if changed && let Err(problem) = store.save(source, &cast) {
+                store_problems.push(problem);
+            }
             return Ok(ObtainedCast {
                 cast,
                 from_store: true,
@@ -211,8 +220,8 @@ where
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::test_support::{pose_at, rate, video_of_secs};
-    use crate::{PersonTrack, Timestamp, TrackId, VideoUrl};
+    use crate::test_support::{pose_at, rate, threshold, video_of_secs};
+    use crate::{PersonTrack, ReferenceMirroring, Timestamp, TrackId, VideoUrl};
     use std::cell::{Cell, RefCell};
     use std::collections::HashMap;
 
@@ -260,6 +269,10 @@ mod tests {
         }
     }
 
+    fn stitching() -> TrackStitching {
+        TrackStitching::new(threshold())
+    }
+
     fn source(text: &str) -> VideoSourceId {
         VideoSourceId::from_url(&VideoUrl::parse(text).unwrap())
     }
@@ -284,11 +297,18 @@ mod tests {
         result: Result<Cast, &'static str>,
         extractions: &Cell<usize>,
     ) -> Result<ObtainedCast, &'static str> {
-        obtain_cast(store, source, rate(sampling_fps), None, |sampling_rate| {
-            extractions.set(extractions.get() + 1);
-            assert_eq!(sampling_rate, rate(sampling_fps));
-            result
-        })
+        obtain_cast(
+            store,
+            source,
+            rate(sampling_fps),
+            None,
+            &stitching(),
+            |sampling_rate| {
+                extractions.set(extractions.get() + 1);
+                assert_eq!(sampling_rate, rate(sampling_fps));
+                result
+            },
+        )
     }
 
     #[test]
@@ -451,9 +471,14 @@ mod tests {
     fn gives_a_freshly_extracted_cast_the_reported_title() {
         let store = FakeStore::default();
         let id = source("https://youtu.be/cK-nxKOJUY8");
-        let obtained = obtain_cast(&store, &id, rate(10.0), Some(&title("Kids dance")), |_| {
-            Ok::<_, ()>(cast(10.0, 0.5))
-        })
+        let obtained = obtain_cast(
+            &store,
+            &id,
+            rate(10.0),
+            Some(&title("Kids dance")),
+            &stitching(),
+            |_| Ok::<_, ()>(cast(10.0, 0.5)),
+        )
         .unwrap();
         assert_eq!(obtained.cast().video_title(), Some(&title("Kids dance")));
         let saved = store.entries.borrow().get(&id).cloned().unwrap();
@@ -465,9 +490,14 @@ mod tests {
         let store = FakeStore::default();
         let id = source("https://youtu.be/cK-nxKOJUY8");
         store.save(&id, &cast(10.0, 0.3)).unwrap();
-        let obtained = obtain_cast(&store, &id, rate(10.0), Some(&title("Kids dance")), |_| {
-            Err("no extraction expected")
-        })
+        let obtained = obtain_cast(
+            &store,
+            &id,
+            rate(10.0),
+            Some(&title("Kids dance")),
+            &stitching(),
+            |_| Err("no extraction expected"),
+        )
         .unwrap();
         assert!(obtained.from_store());
         assert_eq!(obtained.cast().video_title(), Some(&title("Kids dance")));
@@ -485,9 +515,14 @@ mod tests {
         let titled = cast(10.0, 0.3).with_video_title(Some(title("Kids dance")));
         store.save(&id, &titled).unwrap();
         for reported in [None, Some(title("Kids dance"))] {
-            let obtained = obtain_cast(&store, &id, rate(10.0), reported.as_ref(), |_| {
-                Err("no extraction expected")
-            })
+            let obtained = obtain_cast(
+                &store,
+                &id,
+                rate(10.0),
+                reported.as_ref(),
+                &stitching(),
+                |_| Err("no extraction expected"),
+            )
             .unwrap();
             assert_eq!(obtained.cast(), &titled);
         }
@@ -504,15 +539,90 @@ mod tests {
             entries: store.entries,
             ..FakeStore::default()
         };
-        let obtained = obtain_cast(&store, &id, rate(10.0), Some(&title("Renamed")), |_| {
-            Err("no extraction expected")
-        })
+        let obtained = obtain_cast(
+            &store,
+            &id,
+            rate(10.0),
+            Some(&title("Renamed")),
+            &stitching(),
+            |_| Err("no extraction expected"),
+        )
         .unwrap();
         assert_eq!(obtained.cast().video_title(), Some(&title("Renamed")));
         assert_eq!(
             obtained.store_problems(),
             &[ChoreographyStoreError::Unavailable("read-only".into())]
         );
+    }
+
+    /// A cast stored before track stitching: one dancer split into two tracks, the first 3 s
+    /// and the next 3 s, with the teacher's choices on the later part.
+    fn split_cast() -> Cast {
+        let part = |id: u32, from: u64| {
+            let poses = (from..from + 30)
+                .map(|index| (Timestamp::from_millis(index * 100), pose_at(0.5, 0.8)))
+                .collect();
+            PersonTrack::new(TrackId::new(id), poses).unwrap()
+        };
+        let timeline = (0..100)
+            .map(|index| Timestamp::from_millis(index * 100))
+            .collect();
+        Cast::with_reference_dancer(
+            video_of_secs(10),
+            rate(10.0),
+            timeline,
+            vec![part(0, 0), part(1, 30)],
+            TrackId::new(1),
+        )
+        .unwrap()
+        .with_reference_mirroring(ReferenceMirroring::AsIs)
+        .with_video_title(Some(title("Solo")))
+    }
+
+    #[test]
+    fn stitches_a_stored_cast_again_and_saves_it_with_the_teachers_choices() {
+        let store = FakeStore::default();
+        let id = source("https://youtu.be/4HtI3NYDNXs");
+        store.save(&id, &split_cast()).unwrap();
+        let obtained = obtain_cast(&store, &id, rate(10.0), None, &stitching(), |_| {
+            Err("no extraction expected")
+        })
+        .unwrap();
+        assert!(obtained.from_store());
+        let cast = obtained.cast();
+        assert_eq!(cast.candidates().len(), 1);
+        assert_eq!(cast.candidates()[0].pose_count(), 60);
+        assert_eq!(cast.reference_dancer(), TrackId::new(0), "the part chosen");
+        assert_eq!(cast.reference_mirroring(), ReferenceMirroring::AsIs);
+        assert_eq!(cast.video_title(), Some(&title("Solo")));
+        assert_eq!(store.saves.get(), 2, "saved again once stitched");
+        assert_eq!(store.entries.borrow().get(&id), Some(cast));
+
+        let again = obtain_cast(&store, &id, rate(10.0), None, &stitching(), |_| {
+            Err("no extraction expected")
+        })
+        .unwrap();
+        assert_eq!(again.cast(), cast);
+        assert_eq!(store.saves.get(), 2, "a stitched cast is not saved again");
+    }
+
+    #[test]
+    fn saves_a_stored_cast_stitched_and_retitled_once() {
+        let store = FakeStore::default();
+        let id = source("https://youtu.be/4HtI3NYDNXs");
+        store.save(&id, &split_cast()).unwrap();
+        let obtained = obtain_cast(
+            &store,
+            &id,
+            rate(10.0),
+            Some(&title("Solo dance")),
+            &stitching(),
+            |_| Err("no extraction expected"),
+        )
+        .unwrap();
+        assert_eq!(obtained.cast().candidates().len(), 1);
+        assert_eq!(obtained.cast().video_title(), Some(&title("Solo dance")));
+        assert_eq!(store.saves.get(), 2);
     }
 
     #[test]

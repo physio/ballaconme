@@ -5,7 +5,7 @@ use core::time::Duration;
 
 use crate::{
     Cast, ChoreographyStore, ChoreographyStoreError, DanceSegmentDetector, ExtractionTime,
-    ReferenceMirroring, TrackId, VideoSourceId, VideoTitle, VideoUrl,
+    ReferenceMirroring, TrackId, TrackStitching, VideoSourceId, VideoTitle, VideoUrl,
 };
 
 /// What the teacher needs to recognise a stored cast and pick it again: one entry of the
@@ -136,10 +136,17 @@ impl ChoreographyLibrary {
 /// Use case: the choreography library of `store`, the dance segments of each cast found by
 /// `detector`.
 ///
+/// Each cast is summarised as preparing it would give it: through `stitching`, so that a cast
+/// stored before track stitching counts each person once. Listing never saves.
+///
 /// It never fails: a store that cannot be listed gives an empty library with the failure among
 /// its problems, and an entry that cannot be read is left out, with its failure among the
 /// problems, so that one damaged file never hides the others.
-pub fn choreography_library<S>(store: &S, detector: DanceSegmentDetector) -> ChoreographyLibrary
+pub fn choreography_library<S>(
+    store: &S,
+    detector: DanceSegmentDetector,
+    stitching: &TrackStitching,
+) -> ChoreographyLibrary
 where
     S: ChoreographyStore + ?Sized,
 {
@@ -155,7 +162,10 @@ where
     let mut entries: Vec<LibraryEntry> = stored
         .casts()
         .iter()
-        .map(|(source, cast)| LibraryEntry::of(source.clone(), cast, detector))
+        .map(|(source, cast)| match stitching.stitch_cast(cast) {
+            Some(stitched) => LibraryEntry::of(source.clone(), &stitched, detector),
+            None => LibraryEntry::of(source.clone(), cast, detector),
+        })
         .collect();
     entries.sort_by(|a, b| {
         Reverse(a.extraction_time)
@@ -212,6 +222,10 @@ mod tests {
 
     fn detector() -> DanceSegmentDetector {
         DanceSegmentDetector::new(Confidence::new(0.3).unwrap())
+    }
+
+    fn stitching() -> TrackStitching {
+        TrackStitching::new(Confidence::new(0.3).unwrap())
     }
 
     fn source(text: &str) -> VideoSourceId {
@@ -319,7 +333,11 @@ mod tests {
 
     #[test]
     fn is_empty_for_an_empty_store() {
-        let library = choreography_library(&ListedStore::with(Vec::new(), Vec::new()), detector());
+        let library = choreography_library(
+            &ListedStore::with(Vec::new(), Vec::new()),
+            detector(),
+            &stitching(),
+        );
         assert_eq!(library, ChoreographyLibrary::default());
     }
 
@@ -344,7 +362,7 @@ mod tests {
             ],
             Vec::new(),
         );
-        let library = choreography_library(&store, detector());
+        let library = choreography_library(&store, detector(), &stitching());
         let order: Vec<&str> = library
             .entries()
             .iter()
@@ -370,9 +388,39 @@ mod tests {
             vec![(source("https://example.com/a"), still_cast())],
             vec![damaged.clone()],
         );
-        let library = choreography_library(&store, detector());
+        let library = choreography_library(&store, detector(), &stitching());
         assert_eq!(library.entries().len(), 1);
         assert_eq!(library.problems(), &[damaged]);
+    }
+
+    #[test]
+    fn summarises_a_cast_stored_before_track_stitching_as_preparing_it_would() {
+        // One dancer, split into the first 3 s and the next 3 s, the later part chosen.
+        let timeline: Vec<Timestamp> = (0..100).map(|i| Timestamp::from_millis(i * 100)).collect();
+        let part = |id: u32, from: usize| {
+            let poses = timeline[from..from + 30]
+                .iter()
+                .map(|&at| (at, pose_at(0.5, 0.8)))
+                .collect();
+            PersonTrack::new(TrackId::new(id), poses).unwrap()
+        };
+        let split = Cast::with_reference_dancer(
+            video_of_secs(10),
+            rate(10.0),
+            timeline.clone(),
+            vec![part(0, 0), part(1, 30)],
+            TrackId::new(1),
+        )
+        .unwrap();
+        let store = ListedStore::with(
+            vec![(source("https://youtu.be/4HtI3NYDNXs"), split)],
+            Vec::new(),
+        );
+        let library = choreography_library(&store, detector(), &stitching());
+        let entry = &library.entries()[0];
+        assert_eq!(entry.candidate_count(), 1);
+        assert_eq!(entry.reference_dancer(), TrackId::new(0));
+        assert_eq!(entry.reference_dancer_rank(), 1);
     }
 
     #[test]
@@ -382,7 +430,7 @@ mod tests {
             listed: Err(unavailable.clone()),
             loads: RefCell::new(0),
         };
-        let library = choreography_library(&store, detector());
+        let library = choreography_library(&store, detector(), &stitching());
         assert_eq!(library.entries(), &[]);
         assert_eq!(library.problems(), &[unavailable]);
     }

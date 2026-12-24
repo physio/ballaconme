@@ -9,7 +9,7 @@ use body::{Confidence, PoseEstimator, PoseEstimatorError};
 
 use crate::{
     Cancellation, CandidateRanking, Cast, CastError, ChoreographyError, FrameDecoder,
-    FrameDecoderError, FrameRate, PersonTracker, Timestamp,
+    FrameDecoderError, FrameRate, PersonTracker, Timestamp, TrackStitching,
 };
 
 /// The default sampling rate of choreography extraction, in frames per second.
@@ -117,8 +117,8 @@ impl std::error::Error for ExtractionError {
 /// is derived.
 ///
 /// It decodes the video at the sampling rate, runs the pose estimator on each frame, follows
-/// everyone found with a [`PersonTracker`], and ranks the person tracks with a
-/// [`CandidateRanking`]. Pose estimation, the slow part, runs once: the teacher can then choose
+/// everyone found with a [`PersonTracker`], joins the tracks of one person with
+/// [`TrackStitching`], and ranks the person tracks with a [`CandidateRanking`]. Pose estimation, the slow part, runs once: the teacher can then choose
 /// any candidate as the reference dancer without processing the video again. Frames are
 /// processed one at a time and never kept.
 pub struct ChoreographyExtractor<'p, D: ?Sized, E: ?Sized> {
@@ -224,6 +224,9 @@ where
             return Err(ExtractionError::EmptyVideo);
         }
         let (timeline, tracks) = tracker.finish();
+        let tracks = TrackStitching::new(self.threshold)
+            .stitch(tracks)
+            .into_tracks();
         let candidates = CandidateRanking::new(self.threshold).rank(tracks, self.sampling_rate);
         Cast::new(info, self.sampling_rate, timeline, candidates).map_err(|error| match error {
             CastError::NoCandidate => ExtractionError::NoDancerFound,
@@ -767,5 +770,55 @@ mod tests {
             cast.choreography().samples()[0].pose(),
             Some(&pose_at(0.3, 0.9))
         );
+    }
+
+    /// Finds a single dancer, twice in every fifth frame (once with fewer keypoints), and
+    /// nobody from 2 s to 4.5 s, longer than the track memory.
+    #[derive(Default)]
+    struct SoloWithGlitches {
+        calls: u32,
+    }
+
+    impl PoseEstimator for SoloWithGlitches {
+        fn estimate(&mut self, _frame: &Frame) -> Result<Vec<Pose>, PoseEstimatorError> {
+            let index = self.calls;
+            self.calls += 1;
+            let dancer = pose_at(0.8, 0.9);
+            if (20..45).contains(&index) {
+                return Ok(Vec::new());
+            }
+            if index.is_multiple_of(5) {
+                let ghost = Pose::from_fn(|landmark| {
+                    let keypoint = pose_at(0.805, 0.9).keypoint(landmark);
+                    let confidence = if landmark.index() < 11 { 0.9 } else { 0.0 };
+                    body::Keypoint::from_raw(
+                        keypoint.position().x(),
+                        keypoint.position().y(),
+                        confidence,
+                    )
+                    .unwrap()
+                });
+                return Ok(vec![ghost, dancer]);
+            }
+            Ok(vec![dancer])
+        }
+    }
+
+    #[test]
+    fn offers_a_dancer_found_twice_and_lost_for_a_while_as_one_candidate() {
+        let decoder = FakeDecoder::dancing(80);
+        let cast =
+            ChoreographyExtractor::new(&decoder, &mut SoloWithGlitches::default(), threshold())
+                .extract(&(), &mut |_| {}, &Cancellation::new())
+                .unwrap();
+        assert_eq!(cast.candidates().len(), 1, "{:?}", cast.candidates());
+        let choreography = cast.choreography();
+        assert_eq!(choreography.pose_count(), 55);
+        assert_eq!(
+            choreography.samples()[0].pose(),
+            Some(&pose_at(0.8, 0.9)),
+            "the full pose of the dancer, not the duplicate"
+        );
+        assert!(choreography.samples()[60].pose().is_some());
     }
 }

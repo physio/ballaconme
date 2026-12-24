@@ -28,7 +28,7 @@ use std::time::{Instant, SystemTime};
 use body::{Confidence, MostProminentPerson, PoseEstimator, PoseEstimatorError};
 use choreography::{
     Cancellation, ChoreographyStore, DanceSegmentDetector, DownloadProgress, FrameDecoder,
-    VideoSourceError, VideoUrl, choreography_library,
+    TrackStitching, VideoSourceError, VideoUrl, choreography_library,
 };
 use media::{CaptureFormat, LivePosePipeline, LiveSettings, SharedPlaybackClock};
 use scoring::PoseComparison;
@@ -410,10 +410,11 @@ impl<P: EnginePorts> Engine<P> {
     /// Entries that cannot be read are left out and reported as store problems. It reads the
     /// store only, so it may run at any time, even during a preparation or a round.
     pub fn list_choreographies(&self) -> ChoreographyLibraryDto {
-        let detector = DanceSegmentDetector::new(self.settings.confidence_threshold);
+        let threshold = self.settings.confidence_threshold;
         ChoreographyLibraryDto::from(&choreography_library(
             self.ports.choreography_store(),
-            detector,
+            DanceSegmentDetector::new(threshold),
+            &TrackStitching::new(threshold),
         ))
     }
 

@@ -17,11 +17,14 @@ mod choreography_store;
 mod dance_detection;
 mod dance_move;
 mod dance_segment;
+mod duplicate_pose;
 mod extraction;
 mod extraction_time;
 mod frame_decoder;
 mod library;
+mod pose_distance;
 mod reference_mirroring;
+mod stitching;
 #[cfg(test)]
 mod test_support;
 mod timeline;
@@ -43,6 +46,7 @@ pub use dance_move::{Move, MoveLength, MoveLengthError};
 pub use dance_segment::{
     DanceSegment, DanceSegmentError, DanceSegments, DanceTrim, DanceTrimError,
 };
+pub use duplicate_pose::DuplicatePoses;
 pub use extraction::{
     ChoreographyExtractor, DEFAULT_SAMPLING_FPS, ExtractionError, ExtractionProgress,
 };
@@ -50,6 +54,7 @@ pub use extraction_time::ExtractionTime;
 pub use frame_decoder::{DecodedFrame, FrameDecoder, FrameDecoderError, VideoInfo};
 pub use library::{ChoreographyLibrary, LibraryEntry, choreography_library};
 pub use reference_mirroring::ReferenceMirroring;
+pub use stitching::{StitchedTracks, StitchingLimits, StitchingLimitsError, TrackStitching};
 pub use timeline::{FrameRate, TimelineError, Timestamp};
 pub use tracking::PersonTracker;
 pub use video_source::{DownloadProgress, VideoSource, VideoSourceError};
