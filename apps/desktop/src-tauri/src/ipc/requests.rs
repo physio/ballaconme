@@ -86,6 +86,26 @@ impl DeleteChoreographyRequest {
     }
 }
 
+/// `reanalyse_choreography`: the library entry the teacher wants analysed again.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+pub struct ReanalyseChoreographyRequest {
+    /// The video source id of a library entry.
+    pub video_source_id: String,
+}
+
+impl ReanalyseChoreographyRequest {
+    /// The video source id of the entry to analyse again.
+    ///
+    /// # Errors
+    ///
+    /// Returns [`ErrorCode::InvalidRequest`] when the text is not a video source id.
+    pub fn video_source_id(&self) -> Result<VideoSourceId, IpcError> {
+        VideoSourceId::parse(&self.video_source_id)
+            .map_err(|error| IpcError::new(ErrorCode::InvalidRequest, error.to_string()))
+    }
+}
+
 /// `load_video_thumbnail`: the library entry whose video thumbnail the UI shows.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase", deny_unknown_fields)]
@@ -546,6 +566,37 @@ mod tests {
             serde_json::from_value::<DeleteChoreographyRequest>(json!({ "url": "x" })).is_err()
         );
         assert!(serde_json::from_value::<DeleteChoreographyRequest>(json!({})).is_err());
+    }
+
+    #[test]
+    fn reads_the_video_source_id_of_an_entry_to_analyse_again() {
+        let request: ReanalyseChoreographyRequest =
+            serde_json::from_value(json!({ "videoSourceId": "youtube:abcdefghijk" })).unwrap();
+        assert_eq!(
+            request.video_source_id().unwrap().as_str(),
+            "youtube:abcdefghijk"
+        );
+    }
+
+    #[test]
+    fn rejects_an_entry_to_analyse_again_that_is_no_video_source_id() {
+        for text in ["", "abcdefghijk", "youtube:short", "url:file:///C:/v.mp4"] {
+            let request = ReanalyseChoreographyRequest {
+                video_source_id: text.into(),
+            };
+            assert_eq!(
+                request.video_source_id().unwrap_err().code,
+                ErrorCode::InvalidRequest,
+                "{text}"
+            );
+        }
+        assert!(serde_json::from_value::<ReanalyseChoreographyRequest>(json!({})).is_err());
+        assert!(
+            serde_json::from_value::<ReanalyseChoreographyRequest>(
+                json!({ "videoSourceId": "youtube:abcdefghijk", "url": "x" })
+            )
+            .is_err()
+        );
     }
 
     #[test]

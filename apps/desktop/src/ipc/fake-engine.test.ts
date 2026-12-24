@@ -7,6 +7,7 @@ import {
   FakeEngine,
   sampleCandidateSnapshot,
   samplePreparedChoreography,
+  sampleReanalysedChoreography,
   sampleRoundStarted,
 } from "./fake-engine";
 
@@ -59,6 +60,42 @@ describe("FakeEngine preparation", () => {
     const engine = new FakeEngine();
     expect(() => engine.emitPreparationProgress({ type: "preparingPoseModels" })).toThrow();
     expect(() => engine.finishPreparation()).toThrow();
+  });
+});
+
+describe("FakeEngine re-analysis", () => {
+  it("analyses a library entry again like a preparation", async () => {
+    const engine = new FakeEngine();
+    const progress: PreparationProgress[] = [];
+    const reanalysed = engine.reanalyseChoreography(
+      { videoSourceId: "youtube:abcdefghijk" },
+      (update) => progress.push(update),
+    );
+    expect(engine.isPreparing).toBe(true);
+    engine.emitPreparationProgress({ type: "preparingPoseModels" });
+    engine.finishPreparation(sampleReanalysedChoreography());
+    await expect(reanalysed).resolves.toEqual(sampleReanalysedChoreography());
+    expect(sampleReanalysedChoreography().carriedOver).not.toBeNull();
+    expect(progress).toEqual([{ type: "preparingPoseModels" }]);
+    expect(engine.calls).toEqual([
+      { command: "reanalyse_choreography", request: { videoSourceId: "youtube:abcdefghijk" } },
+    ]);
+  });
+
+  it("refuses an entry that is not in the library, a failure asked for, and a busy engine", async () => {
+    const engine = new FakeEngine();
+    await expect(
+      engine.reanalyseChoreography({ videoSourceId: "youtube:zzzzzzzzzzz" }, () => undefined),
+    ).rejects.toMatchObject({ code: "noChoreography" });
+    engine.failNext("reanalyse_choreography", "downloadRefused");
+    await expect(
+      engine.reanalyseChoreography({ videoSourceId: "youtube:abcdefghijk" }, () => undefined),
+    ).rejects.toMatchObject({ code: "downloadRefused" });
+    expect(engine.isPreparing).toBe(false);
+    void engine.prepareChoreography({ url: "x" }, () => undefined);
+    await expect(
+      engine.reanalyseChoreography({ videoSourceId: "youtube:abcdefghijk" }, () => undefined),
+    ).rejects.toMatchObject({ code: "busy" });
   });
 });
 

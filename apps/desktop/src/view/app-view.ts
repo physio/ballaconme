@@ -115,12 +115,16 @@ export class AppView {
         // and every choice of the teacher may have changed it.
         const library = flow.library;
         library.cancelDelete();
+        library.cancelReanalyse();
         const libraryView = new LibraryView(strings, library.state, {
           pick: (entry) => void flow.prepareFromLibrary(entry),
           setQuery: (query) => library.setQuery(query),
           askToDelete: (id) => library.askToDelete(id),
           confirmDelete: () => void library.confirmDelete(),
           cancelDelete: () => library.cancelDelete(),
+          askToReanalyse: (id) => library.askToReanalyse(id),
+          confirmReanalyse: () => void flow.reanalyseConfirmed(),
+          cancelReanalyse: () => library.cancelReanalyse(),
           copyLink: (id) => void library.copyLink(id),
         });
         view.librarySlot.append(libraryView.root);

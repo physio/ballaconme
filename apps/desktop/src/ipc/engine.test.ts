@@ -84,6 +84,24 @@ describe("TauriEngine", () => {
     expect(progress).toEqual([{ type: "preparingPoseModels" }]);
   });
 
+  it("analyses a library entry again and passes its progress to the listener", async () => {
+    const reanalysed = commandSamples.reanalyse_choreography.results[0];
+    const { bindings, invocations } = fakeBindings(async ({ args }) => {
+      (args.onProgress as FakeChannel).deliver({ type: "preparingPoseModels" });
+      return reanalysed;
+    });
+    const progress: PreparationProgress[] = [];
+    const result = await new TauriEngine(bindings).reanalyseChoreography(
+      { videoSourceId: "youtube:abcdefghijk" },
+      (update) => progress.push(update),
+    );
+    expect(result).toEqual(reanalysed);
+    expect(result.carriedOver).toEqual({ referenceDancer: true, joinsKept: 1, joinsDropped: 0 });
+    expect(invocations[0]?.command).toBe("reanalyse_choreography");
+    expect(invocations[0]?.args.request).toEqual({ videoSourceId: "youtube:abcdefghijk" });
+    expect(progress).toEqual([{ type: "preparingPoseModels" }]);
+  });
+
   it("starts a round and passes its events to the listener", async () => {
     const { bindings, invocations } = fakeBindings(async ({ args }) => {
       const channel = args.onEvent as FakeChannel;

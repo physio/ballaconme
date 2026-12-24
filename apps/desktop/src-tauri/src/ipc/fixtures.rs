@@ -17,14 +17,15 @@ use serde_json::{Map, Value, json};
 
 use super::{
     BibColourDto, COMMAND_NAMES, CameraFormatDto, CameraInfo, CandidateDto, CandidatePoseDto,
-    CandidateSnapshotDto, CandidatesChanged, ChoreographyLibraryDto, DanceSegmentDto,
-    DanceTrimRequest, DeleteChoreographyRequest, ErrorCode, IpcError, JoinCandidatesRequest,
-    JudgementDto, KeypointDto, LibraryEntryDto, LoadCandidateSnapshotRequest,
-    LoadVideoThumbnailRequest, MirroringDto, MoveDto, PersonDto, PlaybackReport,
-    PreparationProgress, PrepareChoreographyRequest, PreparedChoreography, ReferenceDancerSelected,
-    ReferenceMirroringSelected, RoundEventDto, RoundSettingsRequest, RoundStarted, ScorecardDto,
-    SelectReferenceDancerRequest, SelectReferenceMirroringRequest, SeparateCandidateRequest,
-    SnapshotHighlightDto, StartRoundRequest, VideoThumbnailDto,
+    CandidateSnapshotDto, CandidatesChanged, CarriedOverDto, ChoreographyLibraryDto,
+    DanceSegmentDto, DanceTrimRequest, DeleteChoreographyRequest, ErrorCode, IpcError,
+    JoinCandidatesRequest, JudgementDto, KeypointDto, LibraryEntryDto,
+    LoadCandidateSnapshotRequest, LoadVideoThumbnailRequest, MirroringDto, MoveDto, PersonDto,
+    PlaybackReport, PreparationProgress, PrepareChoreographyRequest, PreparedChoreography,
+    ReanalyseChoreographyRequest, ReferenceDancerSelected, ReferenceMirroringSelected,
+    RoundEventDto, RoundSettingsRequest, RoundStarted, ScorecardDto, SelectReferenceDancerRequest,
+    SelectReferenceMirroringRequest, SeparateCandidateRequest, SnapshotHighlightDto,
+    StartRoundRequest, VideoThumbnailDto,
 };
 
 const UPDATE_VARIABLE: &str = "BALLACONME_UPDATE_IPC_FIXTURES";
@@ -346,6 +347,7 @@ fn prepared_choreographies() -> Vec<PreparedChoreography> {
             reference_dancer: 3,
             mirroring: MirroringDto::Mirrored,
             store_problems: vec![],
+            carried_over: None,
         },
         PreparedChoreography {
             video_source_id: "https://example.org/dance.mp4".into(),
@@ -359,8 +361,33 @@ fn prepared_choreographies() -> Vec<PreparedChoreography> {
             store_problems: vec![
                 "the choreography storage is not available: disk full".into(),
             ],
+            carried_over: None,
         },
     ]
+}
+
+/// What `reanalyse_choreography` answers: every choice carried over, or some dropped.
+fn reanalysed_choreographies() -> Vec<PreparedChoreography> {
+    let mut all_kept = prepared_choreographies().remove(0);
+    all_kept.carried_over = Some(CarriedOverDto {
+        reference_dancer: true,
+        joins_kept: 1,
+        joins_dropped: 0,
+    });
+    let mut some_dropped = prepared_choreographies().remove(1);
+    some_dropped.from_store = false;
+    some_dropped.carried_over = Some(CarriedOverDto {
+        reference_dancer: false,
+        joins_kept: 0,
+        joins_dropped: 2,
+    });
+    vec![all_kept, some_dropped]
+}
+
+fn reanalyse_choreography_requests() -> Vec<ReanalyseChoreographyRequest> {
+    vec![ReanalyseChoreographyRequest {
+        video_source_id: "youtube:abcdefghijk".into(),
+    }]
 }
 
 fn choreography_libraries() -> Vec<ChoreographyLibraryDto> {
@@ -686,6 +713,13 @@ fn command_samples() -> Value {
             &results(&prepared_choreographies()),
         ),
     );
+    commands.insert(
+        "reanalyse_choreography".into(),
+        command(
+            &args("request", &reanalyse_choreography_requests()),
+            &results(&reanalysed_choreographies()),
+        ),
+    );
     commands.insert("cancel_preparation".into(), command(&none(), &void()));
     commands.insert(
         "select_reference_dancer".into(),
@@ -888,6 +922,8 @@ fn every_sample_reads_back_on_the_rust_side() {
     assert_round_trips(&start_round_requests());
     assert_round_trips(&playback_reports());
     assert_round_trips(&prepared_choreographies());
+    assert_round_trips(&reanalyse_choreography_requests());
+    assert_round_trips(&reanalysed_choreographies());
     assert_round_trips(&select_reference_dancer_requests());
     assert_round_trips(&references_selected());
     assert_round_trips(&select_reference_mirroring_requests());

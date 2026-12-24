@@ -4,9 +4,9 @@ use std::path::Path;
 
 use body::Pose;
 use choreography::{
-    BriefCandidates, CandidateSnapshot, Cast, ChoreographyLibrary, ChoreographyStoreError,
-    DanceSegment, DanceSegments, LibraryEntry, Move, ObtainedCast, SnapshotHighlight, TrackId,
-    VideoSourceId, VideoThumbnail,
+    BriefCandidates, CandidateSnapshot, CarriedOver, Cast, ChoreographyLibrary,
+    ChoreographyStoreError, DanceSegment, DanceSegments, LibraryEntry, Move, ObtainedCast,
+    SnapshotHighlight, TrackId, VideoSourceId, VideoThumbnail,
 };
 use media::CaptureFormat;
 use serde::{Deserialize, Serialize};
@@ -187,6 +187,34 @@ pub struct PreparedChoreography {
     pub mirroring: MirroringDto,
     /// The choreography store failures that were worked around, in English. Informational.
     pub store_problems: Vec<String>,
+    /// After `reanalyse_choreography`, which of the teacher's choices were carried over to the
+    /// fresh choreography; `null` after `prepare_choreography`.
+    pub carried_over: Option<CarriedOverDto>,
+}
+
+/// `reanalyse_choreography`: which of the teacher's choices were carried over to the fresh
+/// choreography. The reference mirroring always is.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+pub struct CarriedOverDto {
+    /// Whether the reference dancer was found again; if not, the proposed candidate is the
+    /// reference dancer.
+    pub reference_dancer: bool,
+    /// How many of the teacher's candidate joins hold for the fresh candidates.
+    pub joins_kept: u32,
+    /// How many of the teacher's candidate joins were dropped, their parts not found again.
+    pub joins_dropped: u32,
+}
+
+impl From<CarriedOver> for CarriedOverDto {
+    fn from(carried: CarriedOver) -> Self {
+        let count = |count: usize| u32::try_from(count).unwrap_or(u32::MAX);
+        Self {
+            reference_dancer: carried.reference_dancer(),
+            joins_kept: count(carried.joins_kept()),
+            joins_dropped: count(carried.joins_dropped()),
+        }
+    }
 }
 
 impl PreparedChoreography {
@@ -212,7 +240,15 @@ impl PreparedChoreography {
             reference_dancer: cast.reference_dancer().value(),
             mirroring: cast.reference_mirroring().into(),
             store_problems: problems(obtained.store_problems()),
+            carried_over: None,
         }
+    }
+
+    /// The same answer, for a re-analysis that carried over `carried`.
+    #[must_use]
+    pub fn with_carried_over(mut self, carried: CarriedOver) -> Self {
+        self.carried_over = Some(carried.into());
+        self
     }
 }
 
@@ -988,6 +1024,28 @@ mod tests {
         assert_eq!(prepared.candidates.len(), 2);
         assert_eq!(prepared.store_problems.len(), 1);
         assert!(prepared.store_problems[0].contains("disk full"));
+        assert_eq!(prepared.carried_over, None, "nothing was carried over");
+        let reanalysed = prepared.with_carried_over(CarriedOver::new(false, 2, 1));
+        assert_eq!(
+            reanalysed.carried_over,
+            Some(CarriedOverDto {
+                reference_dancer: false,
+                joins_kept: 2,
+                joins_dropped: 1,
+            })
+        );
+    }
+
+    #[test]
+    fn counts_carried_over_joins_up_to_the_largest_number_the_ui_reads() {
+        let carried = CarriedOverDto::from(CarriedOver::new(true, 0, usize::MAX));
+        assert!(carried.reference_dancer);
+        assert_eq!(carried.joins_kept, 0);
+        assert_eq!(carried.joins_dropped, u32::MAX);
+        assert_eq!(
+            serde_json::to_value(carried).unwrap(),
+            json!({ "referenceDancer": true, "joinsKept": 0, "joinsDropped": u32::MAX })
+        );
     }
 
     #[test]

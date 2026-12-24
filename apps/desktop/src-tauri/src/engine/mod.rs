@@ -48,9 +48,9 @@ use crate::ipc::{
     ChoreographyLibraryDto, DanceSegmentDto, DeleteChoreographyRequest, ErrorCode, EventSink,
     IpcError, JoinCandidatesRequest, LoadCandidateSnapshotRequest, LoadVideoThumbnailRequest,
     MoveDto, PlaybackReport, PreparationProgress, PrepareChoreographyRequest, PreparedChoreography,
-    ReferenceDancerSelected, ReferenceMirroringSelected, RoundEventDto, RoundStarted,
-    SelectReferenceDancerRequest, SelectReferenceMirroringRequest, SeparateCandidateRequest,
-    StartRoundRequest, VideoThumbnailDto,
+    ReanalyseChoreographyRequest, ReferenceDancerSelected, ReferenceMirroringSelected,
+    RoundEventDto, RoundStarted, SelectReferenceDancerRequest, SelectReferenceMirroringRequest,
+    SeparateCandidateRequest, StartRoundRequest, VideoThumbnailDto,
 };
 
 /// Port: everything the engine needs from the outside world.
@@ -299,6 +299,46 @@ impl<P: EnginePorts> Engine<P> {
         progress: &dyn EventSink<PreparationProgress>,
     ) -> Result<PreparedChoreography, IpcError> {
         let url = request.video_url()?;
+        self.run_preparation(|ports, threshold, cancellation| {
+            preparation::prepare(ports, &url, threshold, progress, cancellation)
+        })
+    }
+
+    /// `reanalyse_choreography`: discards the prepared choreography, if any, then re-analyses the
+    /// request's library entry: downloads its video again, extracts a fresh cast, carries the
+    /// teacher's choices over to it and replaces the stored cast with it, then prepares it as
+    /// [`prepare`](Self::prepare) does, sending progress to `progress`. It can be cancelled the
+    /// same way.
+    ///
+    /// # Errors
+    ///
+    /// Returns `invalidRequest` first when the id is not a video source id, `busy` while another
+    /// preparation or a round runs, `noChoreography` when the library has no such entry,
+    /// `storeUnavailable` when it cannot be read, `cancelled` after
+    /// [`cancel_preparation`](Self::cancel_preparation), or the error of the step that failed.
+    /// The stored cast is left as it was then.
+    pub fn reanalyse(
+        &self,
+        request: &ReanalyseChoreographyRequest,
+        progress: &dyn EventSink<PreparationProgress>,
+    ) -> Result<PreparedChoreography, IpcError> {
+        let source = request.video_source_id()?;
+        self.run_preparation(|ports, threshold, cancellation| {
+            preparation::reanalyse(ports, &source, threshold, progress, cancellation)
+        })
+    }
+
+    /// Runs `preparation` as the one preparation of the engine, once the prepared choreography,
+    /// if any, is discarded, and keeps what it prepared.
+    fn run_preparation(
+        &self,
+        preparation: impl FnOnce(
+            &P,
+            Confidence,
+            &Cancellation,
+        )
+            -> Result<(Prepared<P::Video>, PreparedChoreography), IpcError>,
+    ) -> Result<PreparedChoreography, IpcError> {
         let cancellation = Cancellation::new();
         let leftovers: Leftovers<P::Video> = {
             let mut state = self.lock_state();
@@ -313,11 +353,9 @@ impl<P: EnginePorts> Engine<P> {
         // Deletes the video prepared before.
         drop(leftovers);
 
-        let result = preparation::prepare(
-            &*self.ports,
-            &url,
+        let result = preparation(
+            &self.ports,
             self.settings.confidence_threshold,
-            progress,
             &cancellation,
         );
         let mut state = self.lock_state();

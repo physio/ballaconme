@@ -22,6 +22,7 @@ import type {
   PreparationProgress,
   PrepareChoreographyRequest,
   PreparedChoreography,
+  ReanalyseChoreographyRequest,
   ReferenceDancerSelected,
   ReferenceMirroringSelected,
   RoundEvent,
@@ -160,6 +161,28 @@ export class DemoEngine implements Engine {
     _request: PrepareChoreographyRequest,
     onProgress: (progress: PreparationProgress) => void,
   ): Promise<PreparedChoreography> {
+    return this.simulatePreparation(onProgress, (prepared) => prepared);
+  }
+
+  /** Prepares the sample choreography again, every choice carried over. */
+  reanalyseChoreography(
+    request: ReanalyseChoreographyRequest,
+    onProgress: (progress: PreparationProgress) => void,
+  ): Promise<PreparedChoreography> {
+    if (!this.library.entries.some((entry) => entry.videoSourceId === request.videoSourceId)) {
+      return Promise.reject(new EngineError("noChoreography", "the demo has no such entry"));
+    }
+    return this.simulatePreparation(onProgress, (prepared) => ({
+      ...prepared,
+      fromStore: false,
+      carriedOver: { referenceDancer: true, joinsKept: 0, joinsDropped: 0 },
+    }));
+  }
+
+  private simulatePreparation(
+    onProgress: (progress: PreparationProgress) => void,
+    answer: (prepared: PreparedChoreography) => PreparedChoreography,
+  ): Promise<PreparedChoreography> {
     if (this.preparation || this.round) {
       return Promise.reject(new EngineError("busy", "the demo is busy"));
     }
@@ -180,7 +203,7 @@ export class DemoEngine implements Engine {
           const prepared = structuredClone(commandSamples.prepare_choreography.results[0]!);
           this.joins.clear();
           this.shown = { candidates: prepared.candidates, referenceDancer: prepared.referenceDancer };
-          resolve({ ...structuredClone(prepared), videoPath: "" });
+          resolve(answer({ ...structuredClone(prepared), videoPath: "" }));
         }
       }, 200);
       this.preparation = { timer, reject };

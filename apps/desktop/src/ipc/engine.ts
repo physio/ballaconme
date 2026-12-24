@@ -23,6 +23,7 @@ import {
   type PreparationProgress,
   type PrepareChoreographyRequest,
   type PreparedChoreography,
+  type ReanalyseChoreographyRequest,
   type RoundEvent,
   type ReferenceDancerSelected,
   type ReferenceMirroringSelected,
@@ -77,6 +78,16 @@ export interface Engine {
    */
   prepareChoreography(
     request: PrepareChoreographyRequest,
+    onProgress: (progress: PreparationProgress) => void,
+  ): Promise<PreparedChoreography>;
+  /**
+   * Downloads the video of a library entry again and extracts its choreography again, which
+   * replaces the stored one, carrying the teacher's choices over where it can. Progress goes to
+   * `onProgress` until the promise settles. On failure the stored choreography stays as it was.
+   * Discards any earlier choreography.
+   */
+  reanalyseChoreography(
+    request: ReanalyseChoreographyRequest,
     onProgress: (progress: PreparationProgress) => void,
   ): Promise<PreparedChoreography>;
   /** Cancels the preparation in progress, which then rejects with `cancelled`. */
@@ -181,6 +192,16 @@ export class TauriEngine implements Engine {
     onProgress: (progress: PreparationProgress) => void,
   ): Promise<PreparedChoreography> {
     return this.call("prepare_choreography", {
+      request,
+      onProgress: this.bindings.channel(onProgress),
+    });
+  }
+
+  reanalyseChoreography(
+    request: ReanalyseChoreographyRequest,
+    onProgress: (progress: PreparationProgress) => void,
+  ): Promise<PreparedChoreography> {
+    return this.call("reanalyse_choreography", {
       request,
       onProgress: this.bindings.channel(onProgress),
     });

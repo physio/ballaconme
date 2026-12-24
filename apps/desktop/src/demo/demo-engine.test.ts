@@ -115,6 +115,43 @@ describe("DemoEngine", () => {
     expect(timers.running).toBe(0);
   });
 
+  it("analyses a library entry again through every stage, every choice carried over", async () => {
+    const timers = new ManualTimers();
+    const engine = new DemoEngine(() => 0, timers);
+    const entry = commandSamples.list_choreographies.results[0]!.entries[0]!;
+    const progress: PreparationProgress["type"][] = [];
+    const reanalysed = engine.reanalyseChoreography(
+      { videoSourceId: entry.videoSourceId },
+      (p) => progress.push(p.type),
+    );
+    timers.run(30);
+    const result = await reanalysed;
+    expect(new Set(progress)).toEqual(new Set(["downloading", "preparingPoseModels", "extracting"]));
+    expect(result.fromStore).toBe(false);
+    expect(result.carriedOver).toEqual({ referenceDancer: true, joinsKept: 0, joinsDropped: 0 });
+    expect(timers.running).toBe(0);
+  });
+
+  it("analyses again only what is in the library, one preparation at a time", async () => {
+    const engine = new DemoEngine(() => 0, new ManualTimers());
+    await expect(
+      engine.reanalyseChoreography({ videoSourceId: "youtube:zzzzzzzzzzz" }, () => undefined),
+    ).rejects.toMatchObject({ code: "noChoreography" });
+    void engine.prepareChoreography({ url: "x" }, () => undefined);
+    const entry = commandSamples.list_choreographies.results[0]!.entries[0]!;
+    await expect(
+      engine.reanalyseChoreography({ videoSourceId: entry.videoSourceId }, () => undefined),
+    ).rejects.toMatchObject({ code: "busy" });
+  });
+
+  it("answers a preparation without carried-over choices", async () => {
+    const timers = new ManualTimers();
+    const engine = new DemoEngine(() => 0, timers);
+    const prepared = engine.prepareChoreography({ url: "x" }, () => undefined);
+    timers.run(30);
+    expect((await prepared).carriedOver).toBeNull();
+  });
+
   it("joins candidates of the sample and separates them again", async () => {
     const engine = new DemoEngine(() => 0, new ManualTimers());
     const before = commandSamples.prepare_choreography.results[0]!.candidates;

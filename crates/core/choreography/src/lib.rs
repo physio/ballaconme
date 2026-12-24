@@ -11,12 +11,14 @@
 //! storing choreographies are reached through ports implemented in
 //! `crates/adapters`.
 
+mod assignment;
 mod brief_candidates;
 mod cancellation;
 mod candidate_join;
 mod candidate_snapshot;
 mod candidates;
 mod cast;
+mod choice_carry_over;
 mod choreography;
 mod choreography_store;
 mod dance_detection;
@@ -34,6 +36,7 @@ mod reference_mirroring;
 mod signature_pose;
 mod snapshot_plan;
 mod stitching;
+mod swap_repair;
 #[cfg(test)]
 mod test_support;
 mod timeline;
@@ -55,9 +58,11 @@ pub use candidate_snapshot::{
 };
 pub use candidates::{CandidateAssessment, CandidateRanking};
 pub use cast::{Cast, CastError, PersonTrack, TrackId};
+pub use choice_carry_over::{CarriedOver, CarryOverLimits, CarryOverLimitsError, ChoiceCarryOver};
 pub use choreography::{Choreography, ChoreographyError, PoseSample};
 pub use choreography_store::{
-    ChoreographyStore, ChoreographyStoreError, ObtainedCast, StoredCasts, obtain_cast,
+    ChoreographyStore, ChoreographyStoreError, ObtainedCast, ReanalysedCast, StoredCasts,
+    obtain_cast, reanalyse_cast,
 };
 pub use dance_detection::{DanceDetectionError, DanceSegmentDetector, MotionEnergy};
 pub use dance_move::{Move, MoveLength, MoveLengthError};
@@ -80,8 +85,9 @@ pub use snapshot_plan::{
     SnapshotCrop, SnapshotCropError, SnapshotHighlight, SnapshotMoment, SnapshotPlan,
 };
 pub use stitching::{StitchedTracks, StitchingLimits, StitchingLimitsError, TrackStitching};
+pub use swap_repair::{RepairedSwap, SwapLimits, SwapLimitsError, SwapRepair};
 pub use timeline::{FrameRate, TimelineError, Timestamp};
-pub use tracking::{ClaimRatio, ClaimRatioError, PersonTracker};
+pub use tracking::{ClaimRatio, ClaimRatioError, HoldLimit, HoldLimitError, PersonTracker};
 pub use video_source::{DownloadProgress, VideoSource, VideoSourceError};
 pub use video_source_id::{VideoSourceId, VideoSourceIdError};
 pub use video_thumbnail::{VideoThumbnail, VideoThumbnailError};

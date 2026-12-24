@@ -7,6 +7,7 @@
     "core:window:allow-set-fullscreen",
     "core:window:allow-is-fullscreen",
     "allow-prepare-choreography",
+    "allow-reanalyse-choreography",
     "allow-cancel-preparation",
     "allow-select-reference-dancer",
     "allow-select-reference-mirroring",

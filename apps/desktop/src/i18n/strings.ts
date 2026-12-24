@@ -58,8 +58,13 @@ export interface Strings {
   readonly libraryCopyLink: string;
   readonly libraryLinkCopied: string;
   readonly libraryCopyLinkByHand: string;
+  readonly libraryReanalyse: string;
+  readonly libraryConfirmReanalyse: (title: string, duration: string) => string;
+  readonly libraryConfirmReanalyseYes: string;
+  readonly libraryConfirmReanalyseNo: string;
 
   readonly preparingTitle: string;
+  readonly reanalysingTitle: string;
   readonly preparationStarting: string;
   readonly downloading: string;
   readonly downloadedOf: (downloaded: string, total: string) => string;
@@ -73,6 +78,9 @@ export interface Strings {
   readonly readyTitle: string;
   readonly videoLength: (duration: string) => string;
   readonly fromStore: string;
+  readonly carriedOverAll: string;
+  readonly carriedOverReferenceLost: string;
+  readonly carriedOverJoinsDropped: (count: number) => string;
   readonly danceSegments: (segments: string) => string;
   readonly noDanceSegments: string;
   readonly candidatesLegend: string;
@@ -198,8 +206,14 @@ const italian: Strings = {
   libraryCopyLink: "Copia link",
   libraryLinkCopied: "Link copiato",
   libraryCopyLinkByHand: "Copia il link da qui:",
+  libraryReanalyse: "Analizza di nuovo",
+  libraryConfirmReanalyse: (title, duration) =>
+    `Analizzare di nuovo «${title}»? Il video viene scaricato di nuovo e lo studio dei passi dura circa quanto il video (${duration}). Le tue scelte (chi seguire, specchio, carte unite) restano dove possibile.`,
+  libraryConfirmReanalyseYes: "Sì, analizza di nuovo",
+  libraryConfirmReanalyseNo: "No, lascia così",
 
   preparingTitle: "Preparo il video…",
+  reanalysingTitle: "Analizzo di nuovo il video…",
   preparationStarting: "Inizio…",
   downloading: "Scarico il video",
   downloadedOf: (downloaded, total) => `${downloaded} di ${total}`,
@@ -213,6 +227,13 @@ const italian: Strings = {
   readyTitle: "Pronti a ballare!",
   videoLength: (duration) => `Durata del video: ${duration}`,
   fromStore: "Passi già studiati in precedenza",
+  carriedOverAll: "Passi studiati di nuovo: le tue scelte sono rimaste",
+  carriedOverReferenceLost:
+    "Passi studiati di nuovo: non ho ritrovato la persona che seguivi, controlla chi seguire",
+  carriedOverJoinsDropped: (count) =>
+    count === 1
+      ? "Un'unione di carte non è stata ritrovata: controlla le carte della stessa persona"
+      : `${count} unioni di carte non sono state ritrovate: controlla le carte della stessa persona`,
   danceSegments: (segments) => `Parti da ballare: ${segments}`,
   noDanceSegments: "Non ho trovato parti da ballare: scrivi tu dove iniziare e finire.",
   candidatesLegend: "Chi seguiamo?",
@@ -385,8 +406,14 @@ const english: Strings = {
   libraryCopyLink: "Copy link",
   libraryLinkCopied: "Link copied",
   libraryCopyLinkByHand: "Copy the link from here:",
+  libraryReanalyse: "Analyse again",
+  libraryConfirmReanalyse: (title, duration) =>
+    `Analyse “${title}” again? The video is downloaded again and learning the moves takes about as long as the video (${duration}). Your choices (whom to follow, mirror, joined cards) are kept where possible.`,
+  libraryConfirmReanalyseYes: "Yes, analyse again",
+  libraryConfirmReanalyseNo: "No, leave it",
 
   preparingTitle: "Getting the video ready…",
+  reanalysingTitle: "Analysing the video again…",
   preparationStarting: "Starting…",
   downloading: "Downloading the video",
   downloadedOf: (downloaded, total) => `${downloaded} of ${total}`,
@@ -400,6 +427,13 @@ const english: Strings = {
   readyTitle: "Ready to dance!",
   videoLength: (duration) => `Video length: ${duration}`,
   fromStore: "Moves already learnt before",
+  carriedOverAll: "Moves learnt again: your choices were kept",
+  carriedOverReferenceLost:
+    "Moves learnt again: the person you followed was not found again, check whom to follow",
+  carriedOverJoinsDropped: (count) =>
+    count === 1
+      ? "A join of cards was not found again: check the cards of the same person"
+      : `${count} joins of cards were not found again: check the cards of the same person`,
   danceSegments: (segments) => `Parts to dance: ${segments}`,
   noDanceSegments: "No parts to dance were found: write where to start and end.",
   candidatesLegend: "Who do we follow?",

@@ -62,6 +62,8 @@ export type Screen =
       readonly url: string;
       /** The video's title, when it was picked from the library and has one, or `null`. */
       readonly title: string | null;
+      /** Whether a library entry is analysed again, instead of prepared. */
+      readonly reanalysis: boolean;
       /** The last progress, or `null` before the first. */
       readonly progress: PreparationProgress | null;
       readonly cancelling: boolean;
@@ -202,11 +204,26 @@ export class AppFlow {
       this.show({ name: "home", url, error: "emptyUrl" });
       return;
     }
+    await this.runPreparation(trimmed, title, false, (onProgress) =>
+      this.engine.prepareChoreography({ url: trimmed }, onProgress),
+    );
+  }
+
+  /**
+   * Shows the preparing screen while `start` prepares the video at `url`, then the ready
+   * screen; back on the home screen, with why, when it fails.
+   */
+  private async runPreparation(
+    url: string,
+    title: string | null,
+    reanalysis: boolean,
+    start: (onProgress: (progress: PreparationProgress) => void) => Promise<PreparedChoreography>,
+  ): Promise<void> {
     const generation = this.nextGeneration();
     this.snapshots.forget();
-    this.show({ name: "preparing", url: trimmed, title, progress: null, cancelling: false });
+    this.show({ name: "preparing", url, title, reanalysis, progress: null, cancelling: false });
     try {
-      const prepared = await this.engine.prepareChoreography({ url: trimmed }, (progress) => {
+      const prepared = await start((progress) => {
         if (generation === this.generation && this.current.name === "preparing") {
           this.show({ ...this.current, progress });
         }
@@ -234,7 +251,7 @@ export class AppFlow {
         return;
       }
       const code = errorCode(reason);
-      this.show({ name: "home", url: trimmed, error: code === "cancelled" ? null : code });
+      this.show({ name: "home", url, error: code === "cancelled" ? null : code });
     }
   }
 
@@ -250,6 +267,26 @@ export class AppFlow {
    */
   async prepareFromLibrary(entry: LibraryEntry): Promise<void> {
     await this.prepare(entry.videoUrl, entry.title);
+  }
+
+  /**
+   * Analyses again the library entry the teacher confirmed (see `LibraryFlow.askToReanalyse`),
+   * from the home screen: its video is downloaded again and its choreography extracted again,
+   * which replaces the stored one; the teacher's choices are carried over where they can be,
+   * and the ready screen tells which were not. When it fails or is cancelled, the stored
+   * choreography stays as it was.
+   */
+  async reanalyseConfirmed(): Promise<void> {
+    if (this.current.name !== "home") {
+      return;
+    }
+    const entry = this.library.takeReanalysis();
+    if (entry === undefined) {
+      return;
+    }
+    await this.runPreparation(entry.videoUrl, entry.title, true, (onProgress) =>
+      this.engine.reanalyseChoreography({ videoSourceId: entry.videoSourceId }, onProgress),
+    );
   }
 
   /** Cancels the preparation in progress. */
