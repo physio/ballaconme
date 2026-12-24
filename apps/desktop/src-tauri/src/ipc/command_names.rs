@@ -4,13 +4,14 @@
 // each command. It must stay free of `use` items and of anything but this constant.
 
 /// The names of the IPC commands, as the UI invokes them. See `docs/ipc.md`.
-pub const COMMAND_NAMES: [&str; 11] = [
+pub const COMMAND_NAMES: [&str; 12] = [
     "prepare_choreography",
     "cancel_preparation",
     "select_reference_dancer",
     "select_reference_mirroring",
     "discard_choreography",
     "list_choreographies",
+    "load_video_thumbnail",
     "delete_choreography",
     "list_cameras",
     "start_round",

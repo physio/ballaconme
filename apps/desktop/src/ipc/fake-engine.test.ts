@@ -200,6 +200,31 @@ describe("FakeEngine choreography library", () => {
     expect(engine.library.entries).toHaveLength(2);
   });
 
+  it("answers the sample thumbnail of the first entry and none for the others", async () => {
+    const engine = new FakeEngine();
+    const [first, second] = engine.library.entries;
+    const shown = await engine.loadVideoThumbnail({ videoSourceId: first!.videoSourceId });
+    expect(shown.dataUrl).toMatch(/^data:image\/jpeg;base64,/);
+    await expect(engine.loadVideoThumbnail({ videoSourceId: second!.videoSourceId })).resolves.toEqual({
+      dataUrl: null,
+    });
+    expect(engine.calls).toEqual([
+      { command: "load_video_thumbnail", request: { videoSourceId: first!.videoSourceId } },
+      { command: "load_video_thumbnail", request: { videoSourceId: second!.videoSourceId } },
+    ]);
+  });
+
+  it("deletes the thumbnail with its entry, and fails a load when told to", async () => {
+    const engine = new FakeEngine();
+    const id = engine.library.entries[0]!.videoSourceId;
+    engine.failNext("load_video_thumbnail", "internal");
+    await expect(engine.loadVideoThumbnail({ videoSourceId: id })).rejects.toMatchObject({
+      code: "internal",
+    });
+    await engine.deleteChoreography({ videoSourceId: id });
+    await expect(engine.loadVideoThumbnail({ videoSourceId: id })).resolves.toEqual({ dataUrl: null });
+  });
+
   it("answers with an empty library when told to", async () => {
     const engine = new FakeEngine();
     engine.library = { entries: [], storeProblems: [] };

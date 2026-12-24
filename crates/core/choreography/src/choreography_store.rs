@@ -2,7 +2,7 @@
 
 use core::fmt;
 
-use crate::{Cast, FrameRate, TrackStitching, VideoSourceId, VideoTitle};
+use crate::{Cast, FrameRate, TrackStitching, VideoSourceId, VideoThumbnail, VideoTitle};
 
 /// Why the choreography store could not load or save a choreography.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -72,7 +72,8 @@ impl StoredCasts {
 /// A cast holds the person tracks of every candidate and the reference dancer the teacher
 /// chose, so choosing another reference dancer later needs no new extraction, and the choice is
 /// remembered: saving the cast again after a choice replaces the entry. Its entries make the
-/// choreography library: they can be listed and deleted.
+/// choreography library: they can be listed and deleted. Each entry may also keep the video
+/// thumbnail of its reference video, deleted with it.
 pub trait ChoreographyStore {
     /// The cast stored for `source`, or `None` when there is none.
     ///
@@ -100,12 +101,36 @@ pub trait ChoreographyStore {
     /// all. An empty store is not an error.
     fn list(&self) -> Result<StoredCasts, ChoreographyStoreError>;
 
-    /// Deletes the cast stored for `source`. Deleting a cast that is not stored does nothing.
+    /// Deletes the cast stored for `source`, and its video thumbnail. Deleting a cast that is
+    /// not stored does nothing.
     ///
     /// # Errors
     ///
     /// Returns [`ChoreographyStoreError::Unavailable`] when the entry cannot be deleted.
     fn delete(&self, source: &VideoSourceId) -> Result<(), ChoreographyStoreError>;
+
+    /// Keeps `thumbnail` as the video thumbnail of the reference video of `source`, replacing
+    /// any earlier one. It is meant for a stored cast, and is deleted with it.
+    ///
+    /// # Errors
+    ///
+    /// Returns [`ChoreographyStoreError::Unavailable`] when the storage cannot be written.
+    fn save_thumbnail(
+        &self,
+        source: &VideoSourceId,
+        thumbnail: &VideoThumbnail,
+    ) -> Result<(), ChoreographyStoreError>;
+
+    /// The video thumbnail kept for `source`, or `None` when there is none.
+    ///
+    /// # Errors
+    ///
+    /// Returns [`ChoreographyStoreError::Unavailable`] when the storage cannot be read, and
+    /// [`ChoreographyStoreError::Corrupted`] when the kept picture is no valid video thumbnail.
+    fn load_thumbnail(
+        &self,
+        source: &VideoSourceId,
+    ) -> Result<Option<VideoThumbnail>, ChoreographyStoreError>;
 }
 
 /// A cast, whether it came from the choreography store, and the store failures that were
@@ -221,6 +246,7 @@ where
 mod tests {
     use super::*;
     use crate::test_support::{pose_at, rate, threshold, video_of_secs};
+    use crate::video_thumbnail::test_support::jpeg_of;
     use crate::{PersonTrack, ReferenceMirroring, Timestamp, TrackId, VideoUrl};
     use std::cell::{Cell, RefCell};
     use std::collections::HashMap;
@@ -229,6 +255,7 @@ mod tests {
     #[derive(Default)]
     struct FakeStore {
         entries: RefCell<HashMap<VideoSourceId, Cast>>,
+        thumbnails: RefCell<HashMap<VideoSourceId, VideoThumbnail>>,
         load_error: Option<ChoreographyStoreError>,
         save_error: Option<ChoreographyStoreError>,
         saves: Cell<usize>,
@@ -265,7 +292,26 @@ mod tests {
 
         fn delete(&self, source: &VideoSourceId) -> Result<(), ChoreographyStoreError> {
             self.entries.borrow_mut().remove(source);
+            self.thumbnails.borrow_mut().remove(source);
             Ok(())
+        }
+
+        fn save_thumbnail(
+            &self,
+            source: &VideoSourceId,
+            thumbnail: &VideoThumbnail,
+        ) -> Result<(), ChoreographyStoreError> {
+            self.thumbnails
+                .borrow_mut()
+                .insert(source.clone(), thumbnail.clone());
+            Ok(())
+        }
+
+        fn load_thumbnail(
+            &self,
+            source: &VideoSourceId,
+        ) -> Result<Option<VideoThumbnail>, ChoreographyStoreError> {
+            Ok(self.thumbnails.borrow().get(source).cloned())
         }
     }
 
@@ -637,6 +683,19 @@ mod tests {
         store.delete(&id).unwrap();
         store.delete(&id).unwrap();
         assert_eq!(store.list().unwrap().casts(), &[]);
+    }
+
+    #[test]
+    fn keeps_a_video_thumbnail_with_the_cast_and_deletes_it_with_it_through_the_port() {
+        let store = FakeStore::default();
+        let id = source("https://youtu.be/cK-nxKOJUY8");
+        assert_eq!(store.load_thumbnail(&id), Ok(None));
+        let thumbnail = VideoThumbnail::from_jpeg(jpeg_of(320, 180)).unwrap();
+        store.save(&id, &cast(10.0, 0.3)).unwrap();
+        store.save_thumbnail(&id, &thumbnail).unwrap();
+        assert_eq!(store.load_thumbnail(&id), Ok(Some(thumbnail)));
+        store.delete(&id).unwrap();
+        assert_eq!(store.load_thumbnail(&id), Ok(None));
     }
 
     #[test]

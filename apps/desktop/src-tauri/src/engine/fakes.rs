@@ -12,9 +12,9 @@ use body::{Frame, Keypoint, Landmark, Pose, PoseEstimator, PoseEstimatorError};
 use choreography::{
     Cancellation, Cast, ChoreographyStore, ChoreographyStoreError, DecodedFrame, DownloadProgress,
     FrameDecoder, FrameDecoderError, FrameRate, StoredCasts, Timestamp, VideoInfo,
-    VideoSourceError, VideoSourceId, VideoTitle, VideoUrl,
+    VideoSourceError, VideoSourceId, VideoThumbnail, VideoTitle, VideoUrl,
 };
-use media::CaptureFormat;
+use media::{CaptureFormat, ThumbnailError};
 use session::{Camera, CameraError};
 
 use super::{EnginePorts, LocalVideo};
@@ -30,6 +30,7 @@ pub const NOW_UNIX_SECS: u64 = 1_798_027_200;
 pub struct FakeVideo {
     path: PathBuf,
     title: Option<VideoTitle>,
+    thumbnail: Option<PathBuf>,
     alive: Arc<AtomicUsize>,
 }
 
@@ -41,6 +42,24 @@ impl LocalVideo for FakeVideo {
     fn title(&self) -> Option<&VideoTitle> {
         self.title.as_ref()
     }
+
+    fn thumbnail_file(&self) -> Option<&Path> {
+        self.thumbnail.as_deref()
+    }
+}
+
+/// A JPEG image of `width` × `height` pixels as far as its headers tell, without picture data.
+pub fn jpeg_of(width: u16, height: u16) -> Vec<u8> {
+    let mut jpeg = vec![0xFF, 0xD8, 0xFF, 0xC0, 0x00, 0x0B, 0x08];
+    jpeg.extend(height.to_be_bytes());
+    jpeg.extend(width.to_be_bytes());
+    jpeg.extend([0x01, 0x01, 0x11, 0x00, 0xFF, 0xD9]);
+    jpeg
+}
+
+/// A video thumbnail of `width` × `height` pixels.
+pub fn thumbnail_of(width: u16, height: u16) -> VideoThumbnail {
+    VideoThumbnail::from_jpeg(jpeg_of(width, height)).unwrap()
 }
 
 impl Drop for FakeVideo {
@@ -120,6 +139,18 @@ pub struct FakePorts {
     pub store_delete_error: Mutex<Option<ChoreographyStoreError>>,
     /// The title the downloads report.
     pub video_title: Mutex<Option<VideoTitle>>,
+    /// Whether the downloads bring the picture the video site publishes.
+    pub publishes_thumbnail: AtomicBool,
+    /// What making a video thumbnail of that picture gives.
+    pub thumbnail_made: Mutex<Result<VideoThumbnail, ThumbnailError>>,
+    /// The pictures made into video thumbnails, in order.
+    pub thumbnails_made_from: Mutex<Vec<PathBuf>>,
+    /// The video thumbnails stored.
+    pub thumbnails: Mutex<HashMap<VideoSourceId, VideoThumbnail>>,
+    /// Why saving a video thumbnail fails, if it does.
+    pub thumbnail_save_error: Mutex<Option<ChoreographyStoreError>>,
+    /// Why loading a video thumbnail fails, if it does.
+    pub thumbnail_load_error: Mutex<Option<ChoreographyStoreError>>,
     /// The wall-clock time.
     pub now: Mutex<SystemTime>,
     /// How long the reference video lasts, in seconds.
@@ -154,6 +185,12 @@ impl FakePorts {
             store_list_error: Mutex::new(None),
             store_delete_error: Mutex::new(None),
             video_title: Mutex::new(Some(VideoTitle::new("Fake dance").unwrap())),
+            publishes_thumbnail: AtomicBool::new(true),
+            thumbnail_made: Mutex::new(Ok(thumbnail_of(320, 180))),
+            thumbnails_made_from: Mutex::new(Vec::new()),
+            thumbnails: Mutex::new(HashMap::new()),
+            thumbnail_save_error: Mutex::new(None),
+            thumbnail_load_error: Mutex::new(None),
             now: Mutex::new(UNIX_EPOCH + Duration::from_secs(NOW_UNIX_SECS)),
             video_secs: 10,
             dancer: Mutex::new(Dancer::Dancing),
@@ -207,15 +244,32 @@ impl EnginePorts for FakePorts {
         }
         let number = self.downloads.fetch_add(1, Ordering::SeqCst);
         self.videos_alive.fetch_add(1, Ordering::SeqCst);
+        let folder = format!("C:/cache/videos/download-{number}");
         Ok(FakeVideo {
-            path: PathBuf::from(format!("C:/cache/videos/download-{number}/video.mp4")),
+            path: PathBuf::from(format!("{folder}/video.mp4")),
             title: self.video_title.lock().unwrap().clone(),
+            thumbnail: self
+                .publishes_thumbnail
+                .load(Ordering::SeqCst)
+                .then(|| PathBuf::from(format!("{folder}/thumbnail.webp"))),
             alive: Arc::clone(&self.videos_alive),
         })
     }
 
     fn choreography_store(&self) -> &dyn ChoreographyStore {
         self
+    }
+
+    fn make_thumbnail(
+        &self,
+        published: &Path,
+        _cancellation: &Cancellation,
+    ) -> Result<VideoThumbnail, ThumbnailError> {
+        self.thumbnails_made_from
+            .lock()
+            .unwrap()
+            .push(published.to_owned());
+        self.thumbnail_made.lock().unwrap().clone()
     }
 
     fn now(&self) -> SystemTime {
@@ -309,7 +363,33 @@ impl ChoreographyStore for FakePorts {
             return Err(error);
         }
         self.store.lock().unwrap().remove(source);
+        self.thumbnails.lock().unwrap().remove(source);
         Ok(())
+    }
+
+    fn save_thumbnail(
+        &self,
+        source: &VideoSourceId,
+        thumbnail: &VideoThumbnail,
+    ) -> Result<(), ChoreographyStoreError> {
+        if let Some(error) = self.thumbnail_save_error.lock().unwrap().clone() {
+            return Err(error);
+        }
+        self.thumbnails
+            .lock()
+            .unwrap()
+            .insert(source.clone(), thumbnail.clone());
+        Ok(())
+    }
+
+    fn load_thumbnail(
+        &self,
+        source: &VideoSourceId,
+    ) -> Result<Option<VideoThumbnail>, ChoreographyStoreError> {
+        if let Some(error) = self.thumbnail_load_error.lock().unwrap().clone() {
+            return Err(error);
+        }
+        Ok(self.thumbnails.lock().unwrap().get(source).cloned())
     }
 }
 

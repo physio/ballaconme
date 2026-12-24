@@ -4,7 +4,7 @@ import { beforeEach, describe, expect, it } from "vitest";
 
 import type { Judgement, RoundEvent } from "../ipc/contract";
 import { roundEventSamples } from "../ipc/contract.fixtures";
-import { FakeEngine, samplePreparedChoreography } from "../ipc/fake-engine";
+import { FakeEngine, samplePreparedChoreography, sampleThumbnailDataUrl } from "../ipc/fake-engine";
 import {
   FUN_TITLE_EMOJI,
   JUDGEMENT_EMOJI,
@@ -62,15 +62,26 @@ let view: AppView;
 let languages: Language[];
 let frames: (() => void)[];
 let ticks: (() => boolean)[];
+/** What the app put on the clipboard, and whether the clipboard refuses. */
+let clipboard: string[];
+let clipboardRefuses: boolean;
 
 function create(language: Language = "it"): void {
   engine = new FakeEngine();
+  clipboard = [];
+  clipboardRefuses = false;
   flow = new AppFlow({
     engine,
     video: new SilentVideo(),
     random: () => 0,
     videoSource: () => "",
     log: () => undefined,
+    copyText: async (text) => {
+      if (clipboardRefuses) {
+        throw new Error("clipboard refused");
+      }
+      clipboard.push(text);
+    },
   });
   root = document.createElement("main");
   document.body.replaceChildren(root);
@@ -247,13 +258,107 @@ describe("the library on the home screen", () => {
       "Kids group dance — Level 2",
       "https://example.org/dance.mp4",
     ]);
-    expect(texts(".library-entry-url")).toEqual(["https://www.youtube.com/watch?v=abcdefghijk"]);
+    expect(root.querySelector(".library-entry-url")).toBeNull();
+    expect(entries()[0]!.textContent).not.toContain("youtube.com");
     expect(texts(".library-entry-details")).toEqual([
       "Durata 3:00 · Segue la Persona 1 di 3 · Specchio acceso · 2 parti da ballare · Preparato il 23 dicembre 2026",
       "Durata 1:05 · 1 persona · Specchio spento · Nessuna parte da ballare trovata",
     ]);
     expect($(".library-search").hidden).toBe(true);
     expect(visibleText(".library-status")).toBe("");
+  });
+
+  function picture(entry: HTMLElement): HTMLElement {
+    const frame = entry.querySelector<HTMLElement>(".library-entry-picture");
+    if (!frame) {
+      throw new Error("the entry has no picture");
+    }
+    return frame;
+  }
+
+  it("shows the video thumbnail of an entry once loaded, and an empty frame meanwhile", async () => {
+    create();
+    const held: (() => void)[] = [];
+    const load = engine.loadVideoThumbnail.bind(engine);
+    engine.loadVideoThumbnail = (request) =>
+      new Promise((resolve) => held.push(() => void load(request).then(resolve)));
+    await settle();
+    await settle();
+    expect(entries().map((entry) => picture(entry).dataset.picture)).toEqual(["loading", "loading"]);
+    for (const release of held) {
+      release();
+    }
+    await settle();
+    await settle();
+    const [withThumbnail, without] = entries();
+    expect(picture(withThumbnail!).dataset.picture).toBe("thumbnail");
+    const image = withThumbnail!.querySelector<HTMLImageElement>("img.library-entry-thumbnail")!;
+    expect(image.getAttribute("src")).toBe(sampleThumbnailDataUrl());
+    expect(image.alt).toBe("");
+    expect(picture(without!).dataset.picture).toBe("none");
+    expect(without!.querySelector("img, svg")).toBeNull();
+  });
+
+  it("draws the signature pose of an entry without a video thumbnail", async () => {
+    create();
+    const pose = engine.library.entries[0]!.signaturePose;
+    expect(pose).not.toBeNull();
+    engine.thumbnails.clear();
+    engine.library.entries[1]!.signaturePose = pose;
+    view.setLanguage("it");
+    await settle();
+    for (const entry of entries()) {
+      expect(picture(entry).dataset.picture).toBe("skeleton");
+      const svg = entry.querySelector("svg.library-entry-skeleton")!;
+      expect(svg.getAttribute("aria-hidden")).toBe("true");
+      expect(svg.querySelectorAll("line").length).toBeGreaterThan(0);
+      expect(entry.querySelector("img")).toBeNull();
+    }
+  });
+
+  it("shows an empty frame for an entry with neither a thumbnail nor a pose to draw", async () => {
+    create();
+    engine.thumbnails.clear();
+    engine.library.entries[0]!.signaturePose = null;
+    view.setLanguage("it");
+    await settle();
+    expect(entries().map((entry) => picture(entry).dataset.picture)).toEqual(["none", "none"]);
+  });
+
+  it("names an entry without a title by its address, and never shows the address otherwise", async () => {
+    await settle();
+    const [titled, untitled] = entries();
+    expect(titled!.querySelector(".library-entry-title")!.textContent).toBe("Kids group dance — Level 2");
+    expect(untitled!.querySelector(".library-entry-title")!.textContent).toBe(
+      "https://example.org/dance.mp4",
+    );
+    expect(titled!.textContent).not.toContain("https://");
+  });
+
+  it("copies the link of a video and says so", async () => {
+    await settle();
+    expect(texts(".library-copy-link")).toEqual([it_.libraryCopyLink, it_.libraryCopyLink]);
+    expect($(".library-copy-link").getAttribute("aria-label")).toBe(
+      `${it_.libraryCopyLink}: Kids group dance — Level 2`,
+    );
+    click(".library-copy-link");
+    await settle();
+    expect(clipboard).toEqual(["https://www.youtube.com/watch?v=abcdefghijk"]);
+    expect(texts(".library-copy-link")).toEqual([it_.libraryLinkCopied, it_.libraryCopyLink]);
+    expect(root.querySelector(".library-entry-url")).toBeNull();
+  });
+
+  it("shows the link, ready to copy by hand, when the clipboard refuses it", async () => {
+    await settle();
+    clipboardRefuses = true;
+    click(".library-copy-link");
+    await settle();
+    const url = $(".library-entry-url") as HTMLInputElement;
+    expect(url.value).toBe("https://www.youtube.com/watch?v=abcdefghijk");
+    expect(url.readOnly).toBe(true);
+    expect(document.activeElement).toBe(url);
+    expect(visibleText(".library-entry-url-label")).toBe(it_.libraryCopyLinkByHand);
+    expect(texts(".library-copy-link")).toEqual([it_.libraryCopyLink, it_.libraryCopyLink]);
   });
 
   it("says what the library is for while it is empty", async () => {

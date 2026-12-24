@@ -15,6 +15,16 @@ pub fn source_of(text: &str) -> VideoSourceId {
     VideoSourceId::from_url(&VideoUrl::parse(text).unwrap())
 }
 
+/// A JPEG image of `width` × `height` pixels as far as its headers tell, without picture data:
+/// enough to pass the checks of a video thumbnail.
+pub fn jpeg_of(width: u16, height: u16) -> Vec<u8> {
+    let mut jpeg = vec![0xFF, 0xD8, 0xFF, 0xC0, 0x00, 0x0B, 0x08];
+    jpeg.extend(height.to_be_bytes());
+    jpeg.extend(width.to_be_bytes());
+    jpeg.extend([0x01, 0x01, 0x11, 0x00, 0xFF, 0xD9]);
+    jpeg
+}
+
 /// The video source id used by most tests.
 pub fn source() -> VideoSourceId {
     source_of("https://www.youtube.com/watch?v=cK-nxKOJUY8")

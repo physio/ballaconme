@@ -86,6 +86,12 @@ export interface DeleteChoreographyRequest {
   videoSourceId: string;
 }
 
+/** `load_video_thumbnail`: the library entry whose video thumbnail the UI shows. */
+export interface LoadVideoThumbnailRequest {
+  /** The `videoSourceId` of a `LibraryEntry`. */
+  videoSourceId: string;
+}
+
 /** The start and end of dancing as the teacher sets them, in seconds. Both optional. */
 export interface DanceTrim {
   startSecs?: number;
@@ -209,7 +215,8 @@ export interface ReferenceMirroringSelected {
 
 /**
  * An entry of the choreography library: what the teacher needs to recognise a choreography
- * prepared before and pick it again. The poses stay in the engine.
+ * prepared before and pick it again. The poses stay in the engine, but for the signature pose;
+ * the video thumbnail comes on its own, from `load_video_thumbnail`.
  */
 export interface LibraryEntry {
   /** What `delete_choreography` takes. */
@@ -218,6 +225,11 @@ export interface LibraryEntry {
   videoUrl: string;
   /** The video's title, or `null` for choreographies stored before titles were kept. */
   title: string | null;
+  /**
+   * A characteristic pose of the reference dancer (arms open, inside a dance segment), drawn as a
+   * skeleton when the video has no thumbnail, or `null` when the dancer is never seen clearly.
+   */
+  signaturePose: CandidatePose | null;
   durationSecs: number;
   /** How many people could be the reference dancer. At least 1. */
   candidateCount: number;
@@ -241,6 +253,15 @@ export interface ChoreographyLibrary {
   entries: LibraryEntry[];
   /** Entries that could not be read and are left out, in English. Informational. */
   storeProblems: string[];
+}
+
+/** `load_video_thumbnail`: the picture the video site published for a library entry's video. */
+export interface VideoThumbnail {
+  /**
+   * A small JPEG as a `data:image/jpeg;base64,…` URL for an `<img>`, or `null` when the entry has
+   * none (or it cannot be read): draw `LibraryEntry.signaturePose` instead.
+   */
+  dataUrl: string | null;
 }
 
 /** A camera the players can be filmed with. */
@@ -396,6 +417,7 @@ export interface Commands {
   };
   discard_choreography: { args: Record<string, never>; result: null };
   list_choreographies: { args: Record<string, never>; result: ChoreographyLibrary };
+  load_video_thumbnail: { args: { request: LoadVideoThumbnailRequest }; result: VideoThumbnail };
   delete_choreography: { args: { request: DeleteChoreographyRequest }; result: null };
   list_cameras: { args: Record<string, never>; result: CameraInfo[] };
   start_round: { args: { request: StartRoundRequest }; result: RoundStarted };
@@ -420,6 +442,7 @@ export const COMMAND_NAMES = [
   "select_reference_mirroring",
   "discard_choreography",
   "list_choreographies",
+  "load_video_thumbnail",
   "delete_choreography",
   "list_cameras",
   "start_round",

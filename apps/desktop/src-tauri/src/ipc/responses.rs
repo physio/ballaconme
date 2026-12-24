@@ -2,9 +2,10 @@
 
 use std::path::Path;
 
+use body::Pose;
 use choreography::{
     Cast, ChoreographyLibrary, ChoreographyStoreError, DanceSegment, DanceSegments, LibraryEntry,
-    Move, ObtainedCast, VideoSourceId,
+    Move, ObtainedCast, VideoSourceId, VideoThumbnail,
 };
 use media::CaptureFormat;
 use serde::{Deserialize, Serialize};
@@ -91,6 +92,17 @@ pub struct CandidatePoseDto {
     pub keypoints: Vec<KeypointDto>,
 }
 
+impl From<&Pose> for CandidatePoseDto {
+    fn from(pose: &Pose) -> Self {
+        Self {
+            keypoints: pose
+                .keypoints()
+                .map(|(_, keypoint)| keypoint.into())
+                .collect(),
+        }
+    }
+}
+
 /// A candidate for the reference dancer: a person tracked in the reference video.
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase", deny_unknown_fields)]
@@ -122,12 +134,7 @@ impl CandidateDto {
                 poses: track
                     .representative_poses(Self::THUMBNAIL_POSES)
                     .into_iter()
-                    .map(|pose| CandidatePoseDto {
-                        keypoints: pose
-                            .keypoints()
-                            .map(|(_, keypoint)| keypoint.into())
-                            .collect(),
-                    })
+                    .map(CandidatePoseDto::from)
                     .collect(),
             })
             .collect()
@@ -248,7 +255,8 @@ impl ReferenceMirroringSelected {
 }
 
 /// An entry of the choreography library: what the teacher needs to recognise a stored
-/// choreography and pick it again. Pose data stays in the engine.
+/// choreography and pick it again. Pose data stays in the engine, but for the signature pose;
+/// the video thumbnail comes on its own, from `load_video_thumbnail`.
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase", deny_unknown_fields)]
 pub struct LibraryEntryDto {
@@ -258,6 +266,9 @@ pub struct LibraryEntryDto {
     pub video_url: String,
     /// The title of the video, or `None` for choreographies stored before titles were kept.
     pub title: Option<String>,
+    /// The signature pose of the reference dancer, to draw as a skeleton when the video has
+    /// no video thumbnail, or `None` when no pose is eligible.
+    pub signature_pose: Option<CandidatePoseDto>,
     /// How long the video lasts, in seconds.
     pub duration_secs: f64,
     /// How many people could be the reference dancer. At least one.
@@ -283,6 +294,7 @@ impl From<&LibraryEntry> for LibraryEntryDto {
             video_source_id: entry.source().as_str().to_owned(),
             video_url: entry.video_url().as_str().to_owned(),
             title: entry.video_title().map(|title| title.as_str().to_owned()),
+            signature_pose: entry.signature_pose().map(CandidatePoseDto::from),
             duration_secs: entry.duration().as_secs_f64(),
             candidate_count: count(entry.candidate_count()),
             reference_dancer: entry.reference_dancer().value(),
@@ -318,6 +330,45 @@ impl From<&ChoreographyLibrary> for ChoreographyLibraryDto {
             store_problems: problems(library.problems()),
         }
     }
+}
+
+/// `load_video_thumbnail`: the video thumbnail of a library entry, as the `<img>` element shows
+/// it.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+pub struct VideoThumbnailDto {
+    /// The JPEG picture as a `data:image/jpeg;base64,…` URL, or `None` when the entry has no
+    /// video thumbnail (or it cannot be read): the UI then draws the signature pose.
+    pub data_url: Option<String>,
+}
+
+impl From<Option<&VideoThumbnail>> for VideoThumbnailDto {
+    fn from(thumbnail: Option<&VideoThumbnail>) -> Self {
+        Self {
+            data_url: thumbnail
+                .map(|thumbnail| format!("data:image/jpeg;base64,{}", base64(thumbnail.as_jpeg()))),
+        }
+    }
+}
+
+/// `bytes` in standard Base64 (RFC 4648, section 4), with padding.
+fn base64(bytes: &[u8]) -> String {
+    const ALPHABET: &[u8; 64] = b"ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789+/";
+    let mut text = String::with_capacity(bytes.len().div_ceil(3) * 4);
+    for group in bytes.chunks(3) {
+        let at = |index: usize| u32::from(group.get(index).copied().unwrap_or(0));
+        let bits = (at(0) << 16) | (at(1) << 8) | at(2);
+        let symbols = group.len() + 1;
+        for position in 0..4 {
+            if position < symbols {
+                let index = usize::try_from((bits >> (18 - 6 * position)) & 0x3F).unwrap_or(0);
+                text.push(char::from(ALPHABET[index]));
+            } else {
+                text.push('=');
+            }
+        }
+    }
+    text
 }
 
 /// A camera the players can be filmed with.
@@ -460,6 +511,21 @@ mod tests {
         fn delete(&self, _: &VideoSourceId) -> Result<(), ChoreographyStoreError> {
             Err(ChoreographyStoreError::Unavailable("read-only".into()))
         }
+
+        fn save_thumbnail(
+            &self,
+            _: &VideoSourceId,
+            _: &VideoThumbnail,
+        ) -> Result<(), ChoreographyStoreError> {
+            Err(ChoreographyStoreError::Unavailable("disk full".into()))
+        }
+
+        fn load_thumbnail(
+            &self,
+            _: &VideoSourceId,
+        ) -> Result<Option<VideoThumbnail>, ChoreographyStoreError> {
+            Err(ChoreographyStoreError::Unavailable("disk unplugged".into()))
+        }
     }
 
     /// A store listing `casts`.
@@ -480,6 +546,21 @@ mod tests {
 
         fn delete(&self, _: &VideoSourceId) -> Result<(), ChoreographyStoreError> {
             Ok(())
+        }
+
+        fn save_thumbnail(
+            &self,
+            _: &VideoSourceId,
+            _: &VideoThumbnail,
+        ) -> Result<(), ChoreographyStoreError> {
+            Ok(())
+        }
+
+        fn load_thumbnail(
+            &self,
+            _: &VideoSourceId,
+        ) -> Result<Option<VideoThumbnail>, ChoreographyStoreError> {
+            Ok(None)
         }
     }
 
@@ -510,6 +591,7 @@ mod tests {
                 "videoSourceId": "youtube:abcdefghijk",
                 "videoUrl": "https://www.youtube.com/watch?v=abcdefghijk",
                 "title": "Kids group dance",
+                "signaturePose": null,
                 "durationSecs": 30.0,
                 "candidateCount": 2,
                 "referenceDancer": 1,
@@ -536,6 +618,87 @@ mod tests {
         assert_eq!(value["videoUrl"], json!("https://example.com/dance.mp4"));
         assert_eq!(value["referenceDancerRank"], json!(1));
         assert_eq!(value["mirroring"], json!("mirrored"));
+    }
+
+    /// A pose with distinct keypoints, its shoulders above its hips: eligible as a signature
+    /// pose.
+    fn standing(x: f32) -> Pose {
+        Pose::from_fn(|landmark| {
+            let step = f32::from(u8::try_from(landmark.index()).unwrap()) * 0.05;
+            Keypoint::from_raw(x + step * 0.2, 0.1 + step, 0.9).unwrap()
+        })
+    }
+
+    #[test]
+    fn describes_the_signature_pose_of_a_library_entry_as_keypoints() {
+        let source =
+            VideoSourceId::from_url(&VideoUrl::parse("https://example.com/dance.mp4").unwrap());
+        let track = PersonTrack::new(TrackId::new(0), vec![(secs(1.0), standing(0.5))]).unwrap();
+        let cast = Cast::new(
+            video(),
+            FrameRate::new(10.0).unwrap(),
+            vec![secs(1.0)],
+            vec![track],
+        )
+        .unwrap();
+        let library =
+            choreography_library(&ListedStore(vec![(source, cast)]), detector(), &stitching());
+        let dto = LibraryEntryDto::from(&library.entries()[0]);
+        assert_eq!(
+            dto.signature_pose,
+            Some(CandidatePoseDto::from(&standing(0.5)))
+        );
+        let value = serde_json::to_value(&dto).unwrap();
+        let keypoints = value["signaturePose"]["keypoints"].as_array().unwrap();
+        assert_eq!(keypoints.len(), 17);
+        assert_eq!(
+            keypoints[0],
+            json!({ "x": 0.5_f32, "y": 0.1_f32, "confidence": 0.9_f32 })
+        );
+    }
+
+    #[test]
+    fn encodes_bytes_in_standard_base64_with_padding() {
+        for (bytes, text) in [
+            (&b""[..], ""),
+            (b"f", "Zg=="),
+            (b"fo", "Zm8="),
+            (b"foo", "Zm9v"),
+            (b"foob", "Zm9vYg=="),
+            (b"fooba", "Zm9vYmE="),
+            (b"foobar", "Zm9vYmFy"),
+            (&[0xFB, 0xFF], "+/8="),
+            (&[0x00, 0x00, 0x00], "AAAA"),
+        ] {
+            assert_eq!(base64(bytes), text, "{bytes:?}");
+        }
+    }
+
+    #[test]
+    fn gives_a_video_thumbnail_as_a_jpeg_data_url() {
+        let mut jpeg = vec![
+            0xFF, 0xD8, 0xFF, 0xC0, 0x00, 0x0B, 0x08, 0x00, 0xB4, 0x01, 0x40,
+        ];
+        jpeg.extend([0x01, 0x01, 0x11, 0x00, 0xFF, 0xD9]);
+        let thumbnail = VideoThumbnail::from_jpeg(jpeg.clone()).unwrap();
+        let dto = VideoThumbnailDto::from(Some(&thumbnail));
+        assert_eq!(
+            dto.data_url,
+            Some(format!("data:image/jpeg;base64,{}", base64(&jpeg)))
+        );
+        assert!(
+            dto.data_url
+                .unwrap()
+                .starts_with("data:image/jpeg;base64,/9j/")
+        );
+    }
+
+    #[test]
+    fn gives_null_for_an_entry_without_a_video_thumbnail() {
+        assert_eq!(
+            serde_json::to_value(VideoThumbnailDto::from(None)).unwrap(),
+            json!({ "dataUrl": null })
+        );
     }
 
     #[test]

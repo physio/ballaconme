@@ -14,6 +14,7 @@ import {
   type Commands,
   type DeleteChoreographyRequest,
   type ErrorCode,
+  type LoadVideoThumbnailRequest,
   type PlaybackReport,
   type PreparationProgress,
   type PrepareChoreographyRequest,
@@ -25,6 +26,7 @@ import {
   type SelectReferenceDancerRequest,
   type SelectReferenceMirroringRequest,
   type StartRoundRequest,
+  type VideoThumbnail,
 } from "./contract";
 
 /** A command failed. `code` says why; `message` is an English explanation for logs. */
@@ -93,6 +95,11 @@ export interface Engine {
    * one by preparing its `videoUrl`: only the video is downloaded again.
    */
   listChoreographies(): Promise<ChoreographyLibrary>;
+  /**
+   * The video thumbnail of an entry of the choreography library, as a data URL, or `null` when
+   * it has none.
+   */
+  loadVideoThumbnail(request: LoadVideoThumbnailRequest): Promise<VideoThumbnail>;
   /** Deletes an entry of the choreography library. */
   deleteChoreography(request: DeleteChoreographyRequest): Promise<void>;
   /** The cameras the players can be filmed with. */
@@ -179,6 +186,10 @@ export class TauriEngine implements Engine {
 
   listChoreographies(): Promise<ChoreographyLibrary> {
     return this.call("list_choreographies", {});
+  }
+
+  loadVideoThumbnail(request: LoadVideoThumbnailRequest): Promise<VideoThumbnail> {
+    return this.call("load_video_thumbnail", { request });
   }
 
   async deleteChoreography(request: DeleteChoreographyRequest): Promise<void> {

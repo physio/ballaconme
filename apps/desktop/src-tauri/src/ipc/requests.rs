@@ -86,6 +86,26 @@ impl DeleteChoreographyRequest {
     }
 }
 
+/// `load_video_thumbnail`: the library entry whose video thumbnail the UI shows.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+pub struct LoadVideoThumbnailRequest {
+    /// The video source id of a library entry.
+    pub video_source_id: String,
+}
+
+impl LoadVideoThumbnailRequest {
+    /// The video source id of the entry.
+    ///
+    /// # Errors
+    ///
+    /// Returns [`ErrorCode::InvalidRequest`] when the text is not a video source id.
+    pub fn video_source_id(&self) -> Result<VideoSourceId, IpcError> {
+        VideoSourceId::parse(&self.video_source_id)
+            .map_err(|error| IpcError::new(ErrorCode::InvalidRequest, error.to_string()))
+    }
+}
+
 /// The dance trim the teacher set, in seconds from the start of the video. Both ends are
 /// optional.
 #[derive(Debug, Clone, Copy, PartialEq, Default, Serialize, Deserialize)]
@@ -436,6 +456,37 @@ mod tests {
             serde_json::from_value::<DeleteChoreographyRequest>(json!({ "url": "x" })).is_err()
         );
         assert!(serde_json::from_value::<DeleteChoreographyRequest>(json!({})).is_err());
+    }
+
+    #[test]
+    fn reads_the_video_source_id_of_an_entry_whose_thumbnail_is_shown() {
+        let request: LoadVideoThumbnailRequest =
+            serde_json::from_value(json!({ "videoSourceId": "url:https://example.org/a.mp4" }))
+                .unwrap();
+        assert_eq!(
+            request.video_source_id().unwrap().as_str(),
+            "url:https://example.org/a.mp4"
+        );
+    }
+
+    #[test]
+    fn rejects_a_thumbnail_request_that_is_no_video_source_id() {
+        for text in ["", "youtube:short", "url:file:///C:/v.mp4"] {
+            let request = LoadVideoThumbnailRequest {
+                video_source_id: text.into(),
+            };
+            assert_eq!(
+                request.video_source_id().unwrap_err().code,
+                ErrorCode::InvalidRequest,
+                "{text}"
+            );
+        }
+        assert!(
+            serde_json::from_value::<LoadVideoThumbnailRequest>(
+                json!({ "videoSourceId": "youtube:abcdefghijk", "size": 2 })
+            )
+            .is_err()
+        );
     }
 
     fn base_settings() -> RoundSettings {

@@ -1,7 +1,7 @@
 import { beforeEach, describe, expect, it } from "vitest";
 
 import type { ChoreographyLibrary, LibraryEntry } from "../ipc/contract";
-import { FakeEngine, sampleChoreographyLibrary } from "../ipc/fake-engine";
+import { FakeEngine, sampleChoreographyLibrary, sampleThumbnailDataUrl } from "../ipc/fake-engine";
 import {
   INITIAL_LIBRARY_STATE,
   LIBRARY_SEARCH_MIN_ENTRIES,
@@ -92,7 +92,107 @@ describe("LibraryFlow", () => {
     await loading;
     expect(library.state.loading).toBe(false);
     expect(library.state.entries).toEqual(sampleChoreographyLibrary().entries);
-    expect(engine.calls).toEqual([{ command: "list_choreographies" }]);
+    expect(engine.calls).toEqual([
+      { command: "list_choreographies" },
+      { command: "load_video_thumbnail", request: { videoSourceId: "youtube:abcdefghijk" } },
+      {
+        command: "load_video_thumbnail",
+        request: { videoSourceId: "url:https://example.org/dance.mp4" },
+      },
+    ]);
+  });
+
+  it("shows the entries first, then the thumbnails of all of them at once", async () => {
+    await library.refresh();
+    const shown = states.find((state) => state.entries !== null && !state.loading);
+    expect(shown?.thumbnails).toEqual({});
+    expect(library.state.thumbnails).toEqual({
+      "youtube:abcdefghijk": sampleThumbnailDataUrl(),
+      "url:https://example.org/dance.mp4": null,
+    });
+  });
+
+  it("counts a thumbnail that cannot be loaded as none, and logs it", async () => {
+    engine.failNext("load_video_thumbnail", "internal");
+    await library.refresh();
+    expect(library.state.thumbnails["youtube:abcdefghijk"]).toBeNull();
+    expect(logs).toHaveLength(1);
+    expect(logs[0]).toEqual(["video thumbnail not loaded", expect.objectContaining({ code: "internal" })]);
+    expect(library.state.error).toBeNull();
+  });
+
+  it("keeps the thumbnails on show while loading again, and forgets those of deleted entries", async () => {
+    await library.refresh();
+    const loading = library.refresh();
+    expect(library.state.thumbnails["youtube:abcdefghijk"]).toBe(sampleThumbnailDataUrl());
+    await loading;
+    engine.library = { ...engine.library, entries: engine.library.entries.slice(1) };
+    await library.refresh();
+    expect(library.state.thumbnails).toEqual({ "url:https://example.org/dance.mp4": null });
+  });
+
+  it("loads no thumbnail for an empty library or one that cannot be listed", async () => {
+    engine.library = { entries: [], storeProblems: [] };
+    await library.refresh();
+    expect(library.state.thumbnails).toEqual({});
+    engine.failNext("list_choreographies", "internal");
+    await library.refresh();
+    expect(engine.calls.some((call) => call.command === "load_video_thumbnail")).toBe(false);
+  });
+
+  it("ignores thumbnails loaded for an older listing", async () => {
+    const answers: ((thumbnail: { dataUrl: string | null }) => void)[] = [];
+    engine.loadVideoThumbnail = () => new Promise((resolve) => answers.push(resolve));
+    const first = library.refresh();
+    await settle();
+    engine.library = { entries: [], storeProblems: [] };
+    await library.refresh();
+    for (const answer of answers) {
+      answer({ dataUrl: "data:image/jpeg;base64,AAAA" });
+    }
+    await first;
+    expect(library.state.thumbnails).toEqual({});
+  });
+
+  it("copies the link of an entry and says so", async () => {
+    const copied: string[] = [];
+    library = new LibraryFlow(engine, () => undefined, async (text) => {
+      copied.push(text);
+    });
+    await library.refresh();
+    await library.copyLink("youtube:abcdefghijk");
+    expect(copied).toEqual(["https://www.youtube.com/watch?v=abcdefghijk"]);
+    expect(library.state.link).toEqual({ videoSourceId: "youtube:abcdefghijk", copied: true });
+  });
+
+  it("shows the link to copy by hand when the clipboard refuses it", async () => {
+    library = new LibraryFlow(
+      engine,
+      (message, detail) => logs.push([message, detail]),
+      () => Promise.reject(new Error("not allowed")),
+    );
+    await library.refresh();
+    await library.copyLink("url:https://example.org/dance.mp4");
+    expect(library.state.link).toEqual({
+      videoSourceId: "url:https://example.org/dance.mp4",
+      copied: false,
+    });
+    expect(logs.at(-1)).toEqual(["link not copied", new Error("not allowed")]);
+  });
+
+  it("copies nothing for an entry it does not list, and forgets the link of a deleted entry", async () => {
+    const copied: string[] = [];
+    library = new LibraryFlow(engine, () => undefined, async (text) => {
+      copied.push(text);
+    });
+    await library.copyLink("youtube:abcdefghijk");
+    expect(copied).toEqual([]);
+    expect(library.state.link).toBeNull();
+    await library.refresh();
+    await library.copyLink("youtube:abcdefghijk");
+    engine.library = { ...engine.library, entries: engine.library.entries.slice(1) };
+    await library.refresh();
+    expect(library.state.link).toBeNull();
   });
 
   it("loads an empty library", async () => {
@@ -155,7 +255,9 @@ describe("LibraryFlow", () => {
     expect(library.state.confirming).toBeNull();
     expect(library.state.deleting).toBeNull();
     expect(library.state.entries!.map((shown) => shown.videoSourceId)).not.toContain(id);
-    expect(engine.calls.slice(-2)).toEqual([
+    expect(
+      engine.calls.filter((call) => call.command !== "load_video_thumbnail").slice(-2),
+    ).toEqual([
       { command: "delete_choreography", request: { videoSourceId: id } },
       { command: "list_choreographies" },
     ]);

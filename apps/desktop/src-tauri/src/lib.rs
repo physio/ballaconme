@@ -66,6 +66,7 @@ pub fn run() {
             commands::select_reference_mirroring,
             commands::discard_choreography,
             commands::list_choreographies,
+            commands::load_video_thumbnail,
             commands::delete_choreography,
             commands::list_cameras,
             commands::start_round,

@@ -125,6 +125,18 @@ describe("TauriEngine", () => {
     expect(invocations).toEqual([{ command: "list_choreographies", args: {} }]);
   });
 
+  it("loads the video thumbnail of a library entry", async () => {
+    const answer = commandSamples.load_video_thumbnail.results[0];
+    const { bindings, invocations } = fakeBindings(async () => answer);
+    const thumbnail = await new TauriEngine(bindings).loadVideoThumbnail({
+      videoSourceId: "youtube:abcdefghijk",
+    });
+    expect(thumbnail).toEqual(answer);
+    expect(invocations).toEqual([
+      { command: "load_video_thumbnail", args: { request: { videoSourceId: "youtube:abcdefghijk" } } },
+    ]);
+  });
+
   it("deletes a library entry with the request and resolves to nothing", async () => {
     const { bindings, invocations } = fakeBindings(async () => null);
     const deleted = await new TauriEngine(bindings).deleteChoreography({

@@ -13,6 +13,7 @@ import type {
   CommandName,
   DeleteChoreographyRequest,
   ErrorCode,
+  LoadVideoThumbnailRequest,
   PlaybackReport,
   PreparationProgress,
   PrepareChoreographyRequest,
@@ -25,6 +26,7 @@ import type {
   SelectReferenceDancerRequest,
   SelectReferenceMirroringRequest,
   StartRoundRequest,
+  VideoThumbnail,
 } from "./contract";
 import { EngineError, type Engine } from "./engine";
 
@@ -36,6 +38,7 @@ export type EngineCall =
   | { command: "select_reference_mirroring"; request: SelectReferenceMirroringRequest }
   | { command: "discard_choreography" }
   | { command: "list_choreographies" }
+  | { command: "load_video_thumbnail"; request: LoadVideoThumbnailRequest }
   | { command: "delete_choreography"; request: DeleteChoreographyRequest }
   | { command: "list_cameras" }
   | { command: "start_round"; request: StartRoundRequest }
@@ -70,6 +73,11 @@ export function sampleChoreographyLibrary(): ChoreographyLibrary {
   return sample(commandSamples.list_choreographies.results[0]);
 }
 
+/** A sample video thumbnail as a data URL, from the contract fixtures. */
+export function sampleThumbnailDataUrl(): string {
+  return sample(commandSamples.load_video_thumbnail.results[0]?.dataUrl ?? undefined);
+}
+
 /** A sample started round, from the contract fixtures. */
 export function sampleRoundStarted(): RoundStarted {
   return sample(commandSamples.start_round.results[0]);
@@ -84,6 +92,12 @@ export class FakeEngine implements Engine {
    * entry it is asked to delete.
    */
   library: ChoreographyLibrary = sampleChoreographyLibrary();
+  /**
+   * The video thumbnails `loadVideoThumbnail` answers, as data URLs by `videoSourceId`: the
+   * sample one for the first sample entry; any other entry has none. `deleteChoreography`
+   * removes the thumbnail of the entry it deletes.
+   */
+  thumbnails = new Map<string, string>([["youtube:abcdefghijk", sampleThumbnailDataUrl()]]);
   /** What `listCameras` answers. */
   cameras: CameraInfo[] = sample(commandSamples.list_cameras.results[0]);
   /**
@@ -246,9 +260,17 @@ export class FakeEngine implements Engine {
     return this.settle("list_choreographies").then(() => structuredClone(this.library));
   }
 
+  loadVideoThumbnail(request: LoadVideoThumbnailRequest): Promise<VideoThumbnail> {
+    this.calls.push({ command: "load_video_thumbnail", request });
+    return this.settle("load_video_thumbnail").then(() => ({
+      dataUrl: this.thumbnails.get(request.videoSourceId) ?? null,
+    }));
+  }
+
   deleteChoreography(request: DeleteChoreographyRequest): Promise<void> {
     this.calls.push({ command: "delete_choreography", request });
     return this.settle("delete_choreography").then(() => {
+      this.thumbnails.delete(request.videoSourceId);
       this.library = {
         ...this.library,
         entries: this.library.entries.filter(

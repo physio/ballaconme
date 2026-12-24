@@ -55,6 +55,9 @@ export interface Strings {
   readonly libraryConfirmYes: string;
   readonly libraryConfirmNo: string;
   readonly libraryDeleting: string;
+  readonly libraryCopyLink: string;
+  readonly libraryLinkCopied: string;
+  readonly libraryCopyLinkByHand: string;
 
   readonly preparingTitle: string;
   readonly preparationStarting: string;
@@ -180,6 +183,9 @@ const italian: Strings = {
   libraryConfirmYes: "Sì, elimina",
   libraryConfirmNo: "No, tienilo",
   libraryDeleting: "Elimino…",
+  libraryCopyLink: "Copia link",
+  libraryLinkCopied: "Link copiato",
+  libraryCopyLinkByHand: "Copia il link da qui:",
 
   preparingTitle: "Preparo il video…",
   preparationStarting: "Inizio…",
@@ -352,6 +358,9 @@ const english: Strings = {
   libraryConfirmYes: "Yes, delete",
   libraryConfirmNo: "No, keep it",
   libraryDeleting: "Deleting…",
+  libraryCopyLink: "Copy link",
+  libraryLinkCopied: "Link copied",
+  libraryCopyLinkByHand: "Copy the link from here:",
 
   preparingTitle: "Getting the video ready…",
   preparationStarting: "Starting…",

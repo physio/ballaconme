@@ -28,9 +28,9 @@ use std::time::{Instant, SystemTime};
 use body::{Confidence, MostProminentPerson, PoseEstimator, PoseEstimatorError};
 use choreography::{
     Cancellation, ChoreographyStore, DanceSegmentDetector, DownloadProgress, FrameDecoder,
-    TrackStitching, VideoSourceError, VideoUrl, choreography_library,
+    TrackStitching, VideoSourceError, VideoThumbnail, VideoUrl, choreography_library,
 };
-use media::{CaptureFormat, LivePosePipeline, LiveSettings, SharedPlaybackClock};
+use media::{CaptureFormat, LivePosePipeline, LiveSettings, SharedPlaybackClock, ThumbnailError};
 use scoring::PoseComparison;
 use session::{
     Camera, CameraError, FrameAspect, MonotonicClock, PlayerIdentification, PlayerSlots, Round,
@@ -43,10 +43,11 @@ use round_session::RoundSession;
 
 use crate::ipc::{
     BibColourDto, CameraFormatDto, CameraInfo, ChoreographyLibraryDto, DanceSegmentDto,
-    DeleteChoreographyRequest, EventSink, IpcError, MoveDto, PlaybackReport, PreparationProgress,
-    PrepareChoreographyRequest, PreparedChoreography, ReferenceDancerSelected,
-    ReferenceMirroringSelected, RoundEventDto, RoundStarted, SelectReferenceDancerRequest,
-    SelectReferenceMirroringRequest, StartRoundRequest,
+    DeleteChoreographyRequest, EventSink, IpcError, LoadVideoThumbnailRequest, MoveDto,
+    PlaybackReport, PreparationProgress, PrepareChoreographyRequest, PreparedChoreography,
+    ReferenceDancerSelected, ReferenceMirroringSelected, RoundEventDto, RoundStarted,
+    SelectReferenceDancerRequest, SelectReferenceMirroringRequest, StartRoundRequest,
+    VideoThumbnailDto,
 };
 
 /// Port: everything the engine needs from the outside world.
@@ -72,6 +73,18 @@ pub trait EnginePorts: Send + Sync + 'static {
 
     /// The choreography store.
     fn choreography_store(&self) -> &dyn ChoreographyStore;
+
+    /// Makes the picture a video site published for a video, the file `published`, into a
+    /// video thumbnail.
+    ///
+    /// # Errors
+    ///
+    /// Returns a [`ThumbnailError`] when the picture cannot be made into one.
+    fn make_thumbnail(
+        &self,
+        published: &Path,
+        cancellation: &Cancellation,
+    ) -> Result<VideoThumbnail, ThumbnailError>;
 
     /// The wall-clock time now, to date the casts extracted.
     fn now(&self) -> SystemTime;
@@ -416,6 +429,28 @@ impl<P: EnginePorts> Engine<P> {
             DanceSegmentDetector::new(threshold),
             &TrackStitching::new(threshold),
         ))
+    }
+
+    /// `load_video_thumbnail`: the video thumbnail of the request's library entry, as a data
+    /// URL, or none when it has none, or it cannot be read (the UI then draws the signature
+    /// pose). It reads the store only, so it may run at any time, even during a preparation or
+    /// a round.
+    ///
+    /// # Errors
+    ///
+    /// Returns `invalidRequest` when the id is not a video source id.
+    pub fn load_video_thumbnail(
+        &self,
+        request: &LoadVideoThumbnailRequest,
+    ) -> Result<VideoThumbnailDto, IpcError> {
+        let source = request.video_source_id()?;
+        let thumbnail = self
+            .ports
+            .choreography_store()
+            .load_thumbnail(&source)
+            .ok()
+            .flatten();
+        Ok(VideoThumbnailDto::from(thumbnail.as_ref()))
     }
 
     /// `delete_choreography`: deletes the request's entry from the choreography library. When

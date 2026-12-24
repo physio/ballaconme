@@ -34,7 +34,9 @@ The decision behind it is [ADR 0003](adr/0003-desktop-shell-and-ipc.md); the ter
 - **Errors**: every command rejects with `{ "code": ErrorCode, "message": string }`. The UI
   chooses what to show from the code; the message is an English explanation for logs.
 - **Privacy:** only keypoints, judgements and scores cross the boundary. No command or event
-  carries a camera image, and none ever will. Player names do not cross it either: the engine
+  carries a camera image, and none ever will. The one picture that crosses it is the video
+  thumbnail the video site published for a library entry (`load_video_thumbnail`), never a frame
+  of the video. Player names do not cross it either: the engine
   knows players by number, and only the UI, in memory, knows their names.
 
 ## Lifecycle
@@ -67,6 +69,7 @@ same video, until it is discarded or another video is prepared.
 | `select_reference_mirroring` | `request: { mirroring }` | `ReferenceMirroringSelected` | `noChoreography`, `busy` |
 | `discard_choreography` | — | `null` | `busy` |
 | `list_choreographies` | — | `ChoreographyLibrary` | — |
+| `load_video_thumbnail` | `request: { videoSourceId }` | `VideoThumbnail` | `invalidRequest` |
 | `delete_choreography` | `request: { videoSourceId }` | `null` | `invalidRequest`, `busy`, `storeUnavailable` |
 | `list_cameras` | — | `CameraInfo[]` | `cameraFailed` |
 | `start_round` | `request: StartRoundRequest`, `onEvent: Channel<RoundEvent>` | `RoundStarted` | `noChoreography`, `busy`, `invalidTrim`, `invalidSettings`, `noDanceSegment`, `cameraNotFound`, `cameraUnavailable`, `cameraFailed`, `poseModelUnavailable` |
@@ -122,6 +125,11 @@ and detects its dance segments.
   stays in the library: the teacher tries again later.
 - When the download reports the video's title, it is kept with the cast for the library, also
   when the cast comes from the store and had no title (or another one) before.
+- When the download brings the thumbnail the video site publishes, it is made into a small JPEG
+  (fitted into 320×320 pixels) and kept with the cast as its video thumbnail, replacing any
+  earlier one: preparing a library entry again fills in a missing thumbnail. A thumbnail that
+  cannot be made is skipped, and one that cannot be kept is reported in `storeProblems`; neither
+  fails the preparation.
 
 ### `select_reference_dancer`
 
@@ -180,6 +188,10 @@ a problem.
       page of a YouTube video, or the stored address);
     - `title`: the video's title as the video site reported it, or `null` for choreographies
       stored before titles were kept (the UI then shows `videoUrl`);
+    - `signaturePose`: the signature pose of the reference dancer (`{ keypoints }`, 17 keypoints
+      in normalized image coordinates of the video, as the candidates' poses), drawn as a skeleton
+      when the entry has no video thumbnail, or `null` when the dancer is never seen clearly. See
+      *Signature pose* in `domain.md` for how it is chosen;
     - `durationSecs`: the video's length, from its sampled timeline;
     - `candidateCount`, `referenceDancer` (its `trackId`) and `referenceDancerRank` (its place
       among the candidates, from 1);
@@ -191,11 +203,26 @@ a problem.
   - `storeProblems: string[]`: stored choreographies that could not be read (damaged, another
     format version) and are left out, or why the store could not be listed. Informational.
 
+### `load_video_thumbnail`
+
+The video thumbnail of a library entry, for its card on the home screen. It is sent one entry at
+a time, apart from `list_choreographies`, so that the list stays small with many entries; the UI
+loads the thumbnails of all the entries listed, together. Never waits for a preparation or a
+round.
+
+- `request.videoSourceId`: an entry's `videoSourceId`. Anything that is not a video source id is
+  `invalidRequest`.
+- Result `VideoThumbnail`: `dataUrl`, the picture as a `data:image/jpeg;base64,…` URL (a JPEG of at
+  most 640 pixels a side and 64 KiB; 320×180 for a 16:9 video), or `null` when the entry has none:
+  none was published, it could not be made, the choreography was stored before thumbnails were
+  kept, or the stored picture is damaged. The UI then draws `signaturePose`. The CSP allows
+  `data:` images, so the picture never comes from the network at display time.
+
 ### `delete_choreography`
 
-Deletes a choreography from the store, after the teacher confirmed it in the UI. Deleting one that
-is not stored does nothing, successfully. When it is the prepared choreography, it is discarded
-too (with its video), as by `discard_choreography`.
+Deletes a choreography from the store, with its video thumbnail, after the teacher confirmed it
+in the UI. Deleting one that is not stored does nothing, successfully. When it is the prepared
+choreography, it is discarded too (with its video), as by `discard_choreography`.
 
 - `request.videoSourceId`: an entry's `videoSourceId`. Anything that is not a video source id is
   `invalidRequest`.

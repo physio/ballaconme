@@ -1,7 +1,7 @@
 //! Infrastructure adapters.
 //!
 //! Implements the ports of the core crates: video download (yt-dlp), frame
-//! decoding (ffmpeg), camera capture and pose estimation (ONNX Runtime).
+//! decoding and video thumbnails (ffmpeg), camera capture and pose estimation (ONNX Runtime).
 //!
 //! Webcam frames handled here must never be written to disk or sent over the
 //! network.
@@ -13,6 +13,7 @@ mod model_store;
 mod pose;
 mod ppm;
 mod process;
+mod thumbnail;
 mod webcam;
 mod yt_dlp;
 
@@ -32,6 +33,7 @@ pub use pose::{
 pub use process::{
     CommandSpec, ProcessExit, ProcessOutput, ProcessRunner, RunError, SystemProcessRunner,
 };
+pub use thumbnail::{FfmpegThumbnailMaker, THUMBNAIL_BOX, ThumbnailError};
 #[cfg(windows)]
 pub use webcam::Webcam;
 pub use webcam::{CaptureFormat, InvalidCaptureFormat, camera_name};

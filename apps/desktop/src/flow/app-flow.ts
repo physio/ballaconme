@@ -25,7 +25,7 @@ import {
   type RoundState,
 } from "../round/round-state";
 import { playerNames, type PlayerName } from "../round/player-name";
-import { LibraryFlow } from "./library";
+import { LibraryFlow, type CopyText } from "./library";
 import { DEFAULT_ROUND_CHOICE, startRoundRequest, type RoundChoice } from "./round-choice";
 
 /** What the flow needs from the `<video>` element. */
@@ -110,6 +110,8 @@ export interface AppFlowOptions {
   readonly videoSource?: (prepared: PreparedChoreography) => string;
   /** Where problems that the screens do not show are written. */
   readonly log?: (message: string, detail?: unknown) => void;
+  /** Puts a text on the clipboard: the link of a library entry. The system clipboard by default. */
+  readonly copyText?: CopyText;
 }
 
 function errorCode(reason: unknown): UiErrorCode {
@@ -149,7 +151,7 @@ export class AppFlow {
     this.random = options.random ?? Math.random;
     this.videoSource = options.videoSource ?? ((prepared) => videoSource(prepared));
     this.log = options.log ?? ((message, detail) => console.warn(message, detail));
-    this.library = new LibraryFlow(this.engine, this.log);
+    this.library = new LibraryFlow(this.engine, this.log, options.copyText);
   }
 
   /** The screen on show. */

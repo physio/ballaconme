@@ -18,11 +18,12 @@ use serde_json::{Map, Value, json};
 use super::{
     BibColourDto, COMMAND_NAMES, CameraFormatDto, CameraInfo, CandidateDto, CandidatePoseDto,
     ChoreographyLibraryDto, DanceSegmentDto, DanceTrimRequest, DeleteChoreographyRequest,
-    ErrorCode, IpcError, JudgementDto, KeypointDto, LibraryEntryDto, MirroringDto, MoveDto,
-    PersonDto, PlaybackReport, PreparationProgress, PrepareChoreographyRequest,
-    PreparedChoreography, ReferenceDancerSelected, ReferenceMirroringSelected, RoundEventDto,
-    RoundSettingsRequest, RoundStarted, ScorecardDto, SelectReferenceDancerRequest,
-    SelectReferenceMirroringRequest, StartRoundRequest,
+    ErrorCode, IpcError, JudgementDto, KeypointDto, LibraryEntryDto, LoadVideoThumbnailRequest,
+    MirroringDto, MoveDto, PersonDto, PlaybackReport, PreparationProgress,
+    PrepareChoreographyRequest, PreparedChoreography, ReferenceDancerSelected,
+    ReferenceMirroringSelected, RoundEventDto, RoundSettingsRequest, RoundStarted, ScorecardDto,
+    SelectReferenceDancerRequest, SelectReferenceMirroringRequest, StartRoundRequest,
+    VideoThumbnailDto,
 };
 
 const UPDATE_VARIABLE: &str = "BALLACONME_UPDATE_IPC_FIXTURES";
@@ -313,6 +314,9 @@ fn choreography_libraries() -> Vec<ChoreographyLibraryDto> {
                     video_source_id: "youtube:abcdefghijk".into(),
                     video_url: "https://www.youtube.com/watch?v=abcdefghijk".into(),
                     title: Some("Kids group dance — Level 2".into()),
+                    signature_pose: Some(CandidatePoseDto {
+                        keypoints: person(None, 0.25).keypoints,
+                    }),
                     duration_secs: 180.0,
                     candidate_count: 3,
                     reference_dancer: 3,
@@ -325,6 +329,7 @@ fn choreography_libraries() -> Vec<ChoreographyLibraryDto> {
                     video_source_id: "url:https://example.org/dance.mp4".into(),
                     video_url: "https://example.org/dance.mp4".into(),
                     title: None,
+                    signature_pose: None,
                     duration_secs: 65.5,
                     candidate_count: 1,
                     reference_dancer: 0,
@@ -342,6 +347,27 @@ fn choreography_libraries() -> Vec<ChoreographyLibraryDto> {
                 "the stored choreography is damaged: unexpected end of file".into(),
             ],
         },
+    ]
+}
+
+fn load_video_thumbnail_requests() -> Vec<LoadVideoThumbnailRequest> {
+    vec![
+        LoadVideoThumbnailRequest {
+            video_source_id: "youtube:abcdefghijk".into(),
+        },
+        LoadVideoThumbnailRequest {
+            video_source_id: "url:https://example.org/dance.mp4".into(),
+        },
+    ]
+}
+
+fn video_thumbnails() -> Vec<VideoThumbnailDto> {
+    vec![
+        // A 1×1 JPEG header, not a picture of any video.
+        VideoThumbnailDto {
+            data_url: Some("data:image/jpeg;base64,/9j/wAALCAABAAEBAREA/9k=".into()),
+        },
+        VideoThumbnailDto { data_url: None },
     ]
 }
 
@@ -607,6 +633,13 @@ fn command_samples() -> Value {
         ),
     );
     commands.insert(
+        "load_video_thumbnail".into(),
+        command(
+            &args("request", &load_video_thumbnail_requests()),
+            &video_thumbnails().iter().map(to_json).collect::<Vec<_>>(),
+        ),
+    );
+    commands.insert(
         "delete_choreography".into(),
         command(&args("request", &delete_choreography_requests()), &void()),
     );
@@ -768,6 +801,8 @@ fn every_sample_reads_back_on_the_rust_side() {
     assert_round_trips(&select_reference_mirroring_requests());
     assert_round_trips(&reference_mirrorings_selected());
     assert_round_trips(&choreography_libraries());
+    assert_round_trips(&load_video_thumbnail_requests());
+    assert_round_trips(&video_thumbnails());
     assert_round_trips(&delete_choreography_requests());
     for cameras in camera_lists() {
         assert_round_trips(&cameras);

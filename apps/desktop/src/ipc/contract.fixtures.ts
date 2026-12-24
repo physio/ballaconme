@@ -78,6 +78,95 @@ export const commandSamples = {
             "mirroring": "mirrored",
             "referenceDancer": 3,
             "referenceDancerRank": 1,
+            "signaturePose": {
+              "keypoints": [
+                {
+                  "confidence": 0.875,
+                  "x": 1.125,
+                  "y": 0.1875
+                },
+                {
+                  "confidence": 0.875,
+                  "x": 1.140625,
+                  "y": 0.171875
+                },
+                {
+                  "confidence": 0.875,
+                  "x": 1.109375,
+                  "y": 0.171875
+                },
+                {
+                  "confidence": 0.25,
+                  "x": 1.15625,
+                  "y": 0.1875
+                },
+                {
+                  "confidence": 0.0,
+                  "x": 1.09375,
+                  "y": 0.1875
+                },
+                {
+                  "confidence": 0.875,
+                  "x": 1.1875,
+                  "y": 0.28125
+                },
+                {
+                  "confidence": 0.875,
+                  "x": 1.0625,
+                  "y": 0.28125
+                },
+                {
+                  "confidence": 0.875,
+                  "x": 1.21875,
+                  "y": 0.375
+                },
+                {
+                  "confidence": 0.875,
+                  "x": 1.03125,
+                  "y": 0.375
+                },
+                {
+                  "confidence": 0.875,
+                  "x": 1.234375,
+                  "y": 0.46875
+                },
+                {
+                  "confidence": 0.875,
+                  "x": 1.015625,
+                  "y": 0.46875
+                },
+                {
+                  "confidence": 0.875,
+                  "x": 1.171875,
+                  "y": 0.5
+                },
+                {
+                  "confidence": 0.875,
+                  "x": 1.078125,
+                  "y": 0.5
+                },
+                {
+                  "confidence": 0.875,
+                  "x": 1.171875,
+                  "y": 0.65625
+                },
+                {
+                  "confidence": 0.875,
+                  "x": 1.078125,
+                  "y": 0.65625
+                },
+                {
+                  "confidence": 0.875,
+                  "x": 1.171875,
+                  "y": 0.8125
+                },
+                {
+                  "confidence": 0.875,
+                  "x": 1.078125,
+                  "y": 0.8125
+                }
+              ]
+            },
             "title": "Kids group dance — Level 2",
             "videoSourceId": "youtube:abcdefghijk",
             "videoUrl": "https://www.youtube.com/watch?v=abcdefghijk"
@@ -90,6 +179,7 @@ export const commandSamples = {
             "mirroring": "asIs",
             "referenceDancer": 0,
             "referenceDancerRank": 1,
+            "signaturePose": null,
             "title": null,
             "videoSourceId": "url:https://example.org/dance.mp4",
             "videoUrl": "https://example.org/dance.mp4"
@@ -102,6 +192,28 @@ export const commandSamples = {
         "storeProblems": [
           "the stored choreography is damaged: unexpected end of file"
         ]
+      }
+    ]
+  },
+  "load_video_thumbnail": {
+    "args": [
+      {
+        "request": {
+          "videoSourceId": "youtube:abcdefghijk"
+        }
+      },
+      {
+        "request": {
+          "videoSourceId": "url:https://example.org/dance.mp4"
+        }
+      }
+    ],
+    "results": [
+      {
+        "dataUrl": "data:image/jpeg;base64,/9j/wAALCAABAAEBAREA/9k="
+      },
+      {
+        "dataUrl": null
       }
     ]
   },

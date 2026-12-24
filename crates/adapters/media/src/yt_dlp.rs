@@ -16,6 +16,10 @@ pub const MAX_HEIGHT: u32 = 720;
 
 /// The name of the video file inside its download folder, without the extension.
 const FILE_STEM: &str = "video";
+/// The name of the published thumbnail inside the download folder, without the extension.
+const THUMBNAIL_STEM: &str = "thumbnail";
+/// The extensions of the pictures video sites publish as thumbnails, in lower case.
+const THUMBNAIL_EXTENSIONS: &[&str] = &["jpg", "jpeg", "png", "webp"];
 /// Marks the progress lines printed by yt-dlp for this adapter.
 const PROGRESS_MARKER: &str = "ballaconme-progress";
 /// Marks the line that gives the extension of the final file.
@@ -23,7 +27,9 @@ const FILE_MARKER: &str = "ballaconme-file";
 /// Marks the line that gives the title of the video.
 const TITLE_MARKER: &str = "ballaconme-title";
 
-/// Downloads reference videos with the yt-dlp executable, at most [`MAX_HEIGHT`] pixels high.
+/// Downloads reference videos with the yt-dlp executable, at most [`MAX_HEIGHT`] pixels high,
+/// with their title and the picture the video site publishes for them (their thumbnail), as it
+/// is published. A thumbnail that cannot be downloaded is left out: yt-dlp only warns.
 ///
 /// Every download goes into its own folder of the [`VideoCache`], which is deleted when the
 /// download fails or is cancelled, or when the returned [`CachedVideo`] is dropped.
@@ -90,6 +96,7 @@ impl<R> YtDlpVideoSource<R> {
             &format,
             "--merge-output-format",
             "mp4",
+            "--write-thumbnail",
         ]
         .into_iter()
         .map(OsString::from)
@@ -102,6 +109,8 @@ impl<R> YtDlpVideoSource<R> {
         args.push(folder.into());
         args.push("--output".into());
         args.push(format!("{FILE_STEM}.%(ext)s").into());
+        args.push("--output".into());
+        args.push(format!("thumbnail:{THUMBNAIL_STEM}.%(ext)s").into());
         // Everything after `--` is a URL, never an option.
         args.push("--".into());
         args.push(url.as_str().into());
@@ -158,7 +167,10 @@ impl<R: ProcessRunner> VideoSource for YtDlpVideoSource<R> {
         let extension = extension.ok_or_else(|| {
             VideoSourceError::Failed("yt-dlp did not report the downloaded file".into())
         })?;
-        let video = CachedVideo::new(folder, &format!("{FILE_STEM}.{extension}")).with_title(title);
+        let thumbnail = find_thumbnail(folder.path());
+        let video = CachedVideo::new(folder, &format!("{FILE_STEM}.{extension}"))
+            .with_title(title)
+            .with_thumbnail_file(thumbnail.as_deref());
         if !video.path().is_file() {
             return Err(VideoSourceError::Failed(format!(
                 "yt-dlp reported a file that does not exist: {}",
@@ -167,6 +179,15 @@ impl<R: ProcessRunner> VideoSource for YtDlpVideoSource<R> {
         }
         Ok(video)
     }
+}
+
+/// The name of the thumbnail yt-dlp wrote into `folder`, when there is one: a file named
+/// [`THUMBNAIL_STEM`] with the extension of a picture.
+fn find_thumbnail(folder: &std::path::Path) -> Option<String> {
+    THUMBNAIL_EXTENSIONS.iter().find_map(|extension| {
+        let name = format!("{THUMBNAIL_STEM}.{extension}");
+        folder.join(&name).is_file().then_some(name)
+    })
 }
 
 /// A line of yt-dlp output meant for this adapter.
@@ -466,6 +487,82 @@ mod tests {
                 .any(|arg| arg == "after_move:ballaconme-title %(title)s"),
             "{args:?}"
         );
+    }
+
+    #[test]
+    fn keeps_the_published_thumbnail_with_the_video() {
+        let test = TestCache::new();
+        let fake = FakeYtDlp::new(
+            &["video.mp4", "thumbnail.webp"],
+            &["ballaconme-file mp4"],
+            Ending::Exits {
+                succeeded: true,
+                stderr: "",
+            },
+        );
+        let (result, _, source) = fetch(&test, fake);
+        let video = result.unwrap();
+        let thumbnail = video.thumbnail_file().unwrap().to_owned();
+        assert_eq!(thumbnail, video.folder().join("thumbnail.webp"));
+        let args = source.runner.last_args();
+        assert!(
+            args.iter().any(|arg| arg == "--write-thumbnail"),
+            "{args:?}"
+        );
+        let outputs: Vec<&String> = args
+            .iter()
+            .enumerate()
+            .filter(|(index, _)| *index > 0 && args[index - 1] == "--output")
+            .map(|(_, arg)| arg)
+            .collect();
+        assert_eq!(outputs, ["video.%(ext)s", "thumbnail:thumbnail.%(ext)s"]);
+        drop(video);
+        assert!(!thumbnail.exists(), "deleted with the video");
+    }
+
+    #[test]
+    fn keeps_a_thumbnail_in_any_picture_format() {
+        for name in ["thumbnail.jpg", "thumbnail.jpeg", "thumbnail.png"] {
+            let test = TestCache::new();
+            let fake = FakeYtDlp::new(
+                &["video.mp4", name],
+                &["ballaconme-file mp4"],
+                Ending::Exits {
+                    succeeded: true,
+                    stderr: "",
+                },
+            );
+            let (result, _, _) = fetch(&test, fake);
+            let video = result.unwrap();
+            assert_eq!(
+                video.thumbnail_file().and_then(Path::file_name),
+                Some(std::ffi::OsStr::new(name))
+            );
+        }
+    }
+
+    #[test]
+    fn downloads_a_video_without_a_thumbnail() {
+        // None published, or the download of the picture failed (yt-dlp only warns), or what
+        // is left is not a picture.
+        for files in [
+            &["video.mp4"][..],
+            &["video.mp4", "thumbnail.webp.part"],
+            &["video.mp4", "thumbnail.html"],
+            &["video.mp4", "other.jpg"],
+        ] {
+            let test = TestCache::new();
+            let fake = FakeYtDlp::new(
+                files,
+                &["ballaconme-file mp4"],
+                Ending::Exits {
+                    succeeded: true,
+                    stderr: "",
+                },
+            );
+            let (result, _, _) = fetch(&test, fake);
+            assert_eq!(result.unwrap().thumbnail_file(), None, "{files:?}");
+        }
     }
 
     #[test]
