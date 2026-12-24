@@ -287,6 +287,8 @@ export class FakeEngine implements Engine {
       score: 0,
       streak: 0,
       bestStreak: 0,
+      judgedMoves: 0,
+      unseenMoves: 0,
     }));
     return Promise.resolve(started);
   }
@@ -297,7 +299,7 @@ export class FakeEngine implements Engine {
     if (!listener) {
       throw new Error("no round is running");
     }
-    if (event.type === "moveJudged") {
+    if (event.type === "moveJudged" || event.type === "moveUnseen") {
       this.scorecards = this.scorecards.map((card) =>
         card.player === event.scorecard.player ? event.scorecard : card,
       );

@@ -183,6 +183,18 @@ describe("player names and results", () => {
     expect(stringsFor("en").tie(["Anna", "Luca", "Sara"])).toBe("A tie: Anna, Luca and Sara!");
   });
 
+  it("waits kindly for a player who is not there, and says who did not play", () => {
+    expect(stringsFor("it").waitingForPlayer).toBe("Ti aspetto!");
+    expect(stringsFor("en").waitingForPlayer).toBe("Waiting for you!");
+    expect(stringsFor("it").didNotPlay).toBe("Non ha giocato");
+    expect(stringsFor("en").didNotPlay).toBe("Did not play");
+  });
+
+  it("says how many moves the camera saw a player in", () => {
+    expect(stringsFor("it").seenMoves(18, 24)).toBe("In pista per 18 mosse su 24");
+    expect(stringsFor("en").seenMoves(18, 24)).toBe("On the floor for 18 of 24 moves");
+  });
+
   it("names every judgement level and fun title in every language", () => {
     for (const language of LANGUAGES) {
       const strings = stringsFor(language);

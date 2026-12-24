@@ -176,7 +176,27 @@ function judged(judgement: Judgement, score: number, streak = 0, player = 0): Ro
     move: { index, startSecs: index, endSecs: index + 1 },
     judgement,
     points: 0,
-    scorecard: { player, score, streak, bestStreak: streak },
+    scorecard: { player, score, streak, bestStreak: streak, judgedMoves: index + 1, unseenMoves: 0 },
+  };
+}
+
+function unseen(player = 0, unseenMoves = 1): RoundEvent {
+  const index = move++;
+  return {
+    type: "moveUnseen",
+    move: { index, startSecs: index, endSecs: index + 1 },
+    scorecard: { player, score: 0, streak: 0, bestStreak: 0, judgedMoves: 0, unseenMoves },
+  };
+}
+
+/** A camera frame that sees the players of `players`. */
+function seeing(...players: number[]): Extract<RoundEvent, { type: "livePoses" }> {
+  const keypoints = roundEventSamples.livePoses[0]!.people[0]!.keypoints;
+  return {
+    type: "livePoses",
+    timestampSecs: null,
+    latencySecs: 0.03,
+    people: players.map((player) => ({ player, keypoints })),
   };
 }
 
@@ -703,16 +723,29 @@ describe("the round screen", () => {
     expect($(".countdown-number").textContent).toBe(it_.go);
   });
 
-  it("shows judgements as emoji, the score and the streak", async () => {
+  it("shows a PERFECT as an emoji, the score and the streak", async () => {
     await toRound();
     engine.emitRoundEvents([{ type: "countdownFinished" }, judged("perfect", 100, 1)]);
     expect(JUDGEMENT_EMOJI.perfect).toContain($(".judgement").textContent);
+    expect($(".judgement").dataset.moment).toBe("perfect");
     expect($(".score").textContent).toBe("100");
     expect(visibleText(".streak")).toBe("");
     engine.emitRoundEvent(judged("good", 170, 2));
-    expect(JUDGEMENT_EMOJI.good).toContain($(".judgement").textContent);
     expect(root.querySelectorAll(".judgement")).toHaveLength(1);
     expect(visibleText(".streak")).toBe("🔥 2");
+  });
+
+  it("shows an ordinary judgement with a flash of the HUD, not an emoji", async () => {
+    await toRound();
+    engine.emitRoundEvents([{ type: "countdownFinished" }, judged("good", 70, 1)]);
+    expect(root.querySelector(".judgement")).toBeNull();
+    const cue = $(".hud-cue");
+    expect(cue.dataset.judgement).toBe("good");
+    expect(cue.classList.contains("flash")).toBe(true);
+    expect(cue.getAttribute("aria-hidden")).toBe("true");
+    engine.emitRoundEvent(judged("ok", 110, 0));
+    expect(cue.dataset.judgement).toBe("ok");
+    expect(root.querySelector(".judgement")).toBeNull();
   });
 
   it("gives each player a lane with their name, score and emoji", async () => {
@@ -727,7 +760,49 @@ describe("the round screen", () => {
     expect(texts(".player-lane .score")).toEqual(["100", "0"]);
     const lanes = [...root.querySelectorAll(".player-lane")];
     expect(JUDGEMENT_EMOJI.perfect).toContain(lanes[0]!.querySelector(".judgement")?.textContent);
-    expect(JUDGEMENT_EMOJI.miss).toContain(lanes[1]!.querySelector(".judgement")?.textContent);
+    expect(lanes[1]!.querySelector(".judgement")).toBeNull();
+    expect(lanes[1]!.querySelector<HTMLElement>(".hud-cue")?.dataset.judgement).toBe("miss");
+  });
+
+  it("waits quietly for the players the camera does not see yet", async () => {
+    await toRound(2);
+    const lanes = [...root.querySelectorAll<HTMLElement>(".player-lane")];
+    expect(lanes.map((lane) => lane.classList.contains("waiting"))).toEqual([true, true]);
+    expect(texts(".waiting-sign")).toEqual([`👀${it_.waitingForPlayer}`, `👀${it_.waitingForPlayer}`]);
+    engine.emitRoundEvent(seeing(0));
+    expect(lanes.map((lane) => lane.classList.contains("waiting"))).toEqual([false, true]);
+    expect(lanes[0]!.querySelector(".waiting-sign")).toBeNull();
+  });
+
+  it("never shows an emoji or the miss run emoji for a slot nobody plays in", async () => {
+    await toRound(4);
+    engine.emitRoundEvents([{ type: "countdownFinished" }, seeing(0)]);
+    for (let index = 0; index < 8; index += 1) {
+      engine.emitRoundEvents([judged("perfect", 100 * (index + 1), index + 1, 0), unseen(1), unseen(2), unseen(3)]);
+    }
+    const lanes = [...root.querySelectorAll<HTMLElement>(".player-lane")];
+    for (const lane of lanes.slice(1)) {
+      expect(lane.classList.contains("waiting")).toBe(true);
+      expect(lane.querySelector(".judgement")).toBeNull();
+      expect(lane.querySelector(".hud-cue")?.classList.contains("flash")).toBe(false);
+      expect(lane.querySelector(".score")?.textContent).toBe("0");
+    }
+    expect(lanes[0]!.classList.contains("waiting")).toBe(false);
+    expect(root.textContent).not.toContain(MISS_RUN_EMOJI);
+  });
+
+  it("waits again for a player who leaves, and welcomes them back as soon as they are seen", async () => {
+    await toRound();
+    engine.emitRoundEvents([{ type: "countdownFinished" }, judged("perfect", 100, 1)]);
+    const lane = $(".player-lane");
+    expect(lane.classList.contains("waiting")).toBe(false);
+    engine.emitRoundEvents([seeing(), unseen(0)]);
+    expect(lane.classList.contains("waiting")).toBe(true);
+    expect(lane.querySelector(".judgement")).toBeNull();
+    expect(visibleText(".waiting-sign")).toContain(it_.waitingForPlayer);
+    engine.emitRoundEvent(seeing(0));
+    expect(lane.classList.contains("waiting")).toBe(false);
+    expect(lane.querySelector(".waiting-sign")).toBeNull();
   });
 
   it("marks the players' zones during the countdown only", async () => {
@@ -774,7 +849,7 @@ describe("the round screen", () => {
   it("shows the miss run emoji after three misses in a row", async () => {
     await toRound();
     engine.emitRoundEvents([judged("miss", 0), judged("miss", 0)]);
-    expect($(".judgement").textContent).not.toBe(MISS_RUN_EMOJI);
+    expect(root.querySelector(".judgement")).toBeNull();
     engine.emitRoundEvent(judged("miss", 0));
     expect($(".judgement").textContent).toBe(MISS_RUN_EMOJI);
     expect($(".judgement").classList.contains("miss-run")).toBe(true);
@@ -959,10 +1034,17 @@ describe("the results screen", () => {
   });
 });
 
-function finishedWith(scores: readonly number[], bestStreak = 0): RoundEvent {
+function finishedWith(scores: readonly number[], bestStreak = 0, absent: readonly number[] = []): RoundEvent {
   return {
     type: "finished",
-    scorecards: scores.map((score, player) => ({ player, score, streak: 0, bestStreak })),
+    scorecards: scores.map((score, player) => ({
+      player,
+      score,
+      streak: 0,
+      bestStreak,
+      judgedMoves: absent.includes(player) ? 0 : 1,
+      unseenMoves: absent.includes(player) ? 24 : 0,
+    })),
   };
 }
 
@@ -1196,6 +1278,39 @@ describe("the winner and fun titles", () => {
       finishedWith([200], 2),
     ]);
     expect(visibleText(".fun-title")).toBe(`${FUN_TITLE_EMOJI.rhythmStar} ${it_.funTitles.rhythmStar}`);
+  });
+
+  it("shows a player the camera never saw as not played, after the ranking and without a place", async () => {
+    await toRound(4);
+    engine.emitRoundEvent(finishedWith([0, 300, 0, 100], 0, [0, 2]));
+    const cards = [...root.querySelectorAll<HTMLElement>(".result-card")];
+    expect(cards.map((card) => card.classList.contains("absent"))).toEqual([false, false, true, true]);
+    expect(texts(".place")).toEqual(["🥇", "🥈"]);
+    expect(texts(".final-score")).toEqual(["300", "100"]);
+    expect(texts(".did-not-play")).toEqual([`👀 ${it_.didNotPlay}`, `👀 ${it_.didNotPlay}`]);
+    expect(cards[2]!.querySelector(".fun-title")).toBeNull();
+    expect(texts(".player-label").slice(2)).toEqual([it_.player(1), it_.player(3)]);
+    expect(visibleText(".winner")).toBe(`${WINNER_EMOJI} ${it_.winner(it_.player(2))}`);
+  });
+
+  it("announces no winner when only one player of several played", async () => {
+    await toRound(4);
+    engine.emitRoundEvent(finishedWith([400, 0, 0, 0], 0, [1, 2, 3]));
+    expect(root.querySelector(".winner")).toBeNull();
+    expect(root.querySelector(".first-place")).toBeNull();
+  });
+
+  it("says how many moves the camera saw a player in when it lost them for a while", async () => {
+    await toRound();
+    engine.emitRoundEvent({
+      type: "finished",
+      scorecards: [{ player: 0, score: 900, streak: 0, bestStreak: 4, judgedMoves: 18, unseenMoves: 6 }],
+    });
+    expect(visibleText(".seen-moves")).toBe(it_.seenMoves(18, 24));
+    create();
+    await toRound();
+    engine.emitRoundEvent(finishedWith([300]));
+    expect(root.querySelector(".seen-moves")).toBeNull();
   });
 
   it("praises a player who was never judged for warming up", async () => {

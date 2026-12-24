@@ -4,7 +4,7 @@ use core::fmt;
 use core::time::Duration;
 
 use choreography::{Choreography, DanceSegments, Move, Timestamp};
-use scoring::{PlayerPose, Scorecard};
+use scoring::{MoveOutcome, PlayerPose, Scorecard};
 
 use crate::{Player, PlayerCount, RoundEvent, RoundSettings, Scorecards};
 
@@ -139,10 +139,11 @@ impl std::error::Error for RoundError {}
 /// seek, end of playback, stop) are checked instead, and rejected with an
 /// [`InvalidTransition`] in a phase that does not accept them.
 ///
-/// Each move is judged once per player, after the playback passes the end of its lag-tolerance
-/// window (or reaches the end of the video), from the poses buffered for that player: every
-/// player has their own pose buffer and scorecard, and the players of a move are judged in
-/// order, from player 1. Poses still in the live pose pipeline must count, so a move waits for
+/// Each move gets one move outcome per player, after the playback passes the end of its
+/// lag-tolerance window (or reaches the end of the video), from the poses buffered for that
+/// player: every player has their own pose buffer and scorecard, and the players of a move are
+/// judged in order, from player 1. A player with no pose in the move window is not judged:
+/// the move is unseen for them. Poses still in the live pose pipeline must count, so a move waits for
 /// the judging delay: until the pose watermark passes the end of its window too, or until the
 /// playback has passed it by [`Round::MAX_JUDGING_DELAY`], so that a stalled camera never
 /// holds judging back. Poses that can no longer match any move left are dropped, so each
@@ -553,8 +554,9 @@ impl Plan {
         }
     }
 
-    /// Judges `dance_move` for every player, each from their own `poses`, and records it on
-    /// their scorecard. A move without any reference pose is judged for nobody.
+    /// Judges `dance_move` for every player, each from their own `poses`, and records its
+    /// outcome on their scorecard: judged when the player was seen in its move window, unseen
+    /// otherwise. A move without any reference pose has no outcome for anybody.
     fn judge(
         &self,
         dance_move: Move,
@@ -566,7 +568,7 @@ impl Plan {
         let mirroring = self.settings.mirroring();
         let before = *scorecards;
         for (player, scorecard) in before.iter() {
-            let Some(judgement) = self.settings.judge().judge(
+            let Some(outcome) = self.settings.judge().outcome(
                 &self.choreography,
                 dance_move,
                 &poses[usize::from(player.index())],
@@ -577,13 +579,20 @@ impl Plan {
             };
             // Moves are judged once per player, in timeline order, so the scorecard always
             // accepts them.
-            if let Ok(recorded) = scorecard.record(dance_move, judgement) {
+            if let Ok(recorded) = scorecard.record_outcome(dance_move, outcome) {
                 scorecards.set(player, recorded);
-                events.push(RoundEvent::MoveJudged {
-                    dance_move,
-                    player,
-                    judgement,
-                    scorecard: recorded,
+                events.push(match outcome {
+                    MoveOutcome::Judged(judgement) => RoundEvent::MoveJudged {
+                        dance_move,
+                        player,
+                        judgement,
+                        scorecard: recorded,
+                    },
+                    MoveOutcome::Unseen => RoundEvent::MoveUnseen {
+                        dance_move,
+                        player,
+                        scorecard: recorded,
+                    },
                 });
             }
         }

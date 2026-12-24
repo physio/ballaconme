@@ -1,7 +1,7 @@
 import { describe, expect, it } from "vitest";
 
 import { initialRoundState, type PlayerView } from "./round-state";
-import { rankPlayers, winners } from "./ranking";
+import { isAbsent, rankPlayers, winners } from "./ranking";
 
 function withScores(scores: readonly number[]): PlayerView[] {
   const fresh = initialRoundState(scores.length).players;
@@ -11,9 +11,34 @@ function withScores(scores: readonly number[]): PlayerView[] {
   }));
 }
 
-function summary(scores: readonly number[]): [number, number][] {
+/** Players with `scores`, of whom those at `absent` indices were never seen. */
+function withAbsent(scores: readonly number[], absent: readonly number[]): PlayerView[] {
+  return withScores(scores).map((player, index) => ({
+    ...player,
+    scorecard: absent.includes(index)
+      ? { ...player.scorecard, judgedMoves: 0, unseenMoves: 24 }
+      : { ...player.scorecard, judgedMoves: 20, unseenMoves: 4 },
+  }));
+}
+
+function summary(scores: readonly number[]): [number | null, number][] {
   return rankPlayers(withScores(scores)).map((ranked) => [ranked.place, ranked.index + 1]);
 }
+
+describe("isAbsent", () => {
+  it("is a player with unseen moves only", () => {
+    expect(isAbsent({ judgedMoves: 0, unseenMoves: 3 })).toBe(true);
+  });
+
+  it("is not a player seen for one move or more", () => {
+    expect(isAbsent({ judgedMoves: 1, unseenMoves: 23 })).toBe(false);
+    expect(isAbsent({ judgedMoves: 24, unseenMoves: 0 })).toBe(false);
+  });
+
+  it("is not a player without any move at all", () => {
+    expect(isAbsent({ judgedMoves: 0, unseenMoves: 0 })).toBe(false);
+  });
+});
 
 describe("rankPlayers", () => {
   it("orders the players by score, best first", () => {
@@ -47,6 +72,21 @@ describe("rankPlayers", () => {
     expect(rankPlayers([])).toEqual([]);
   });
 
+  it("leaves absent players out of the ranking, after it and without a place", () => {
+    const ranked = rankPlayers(withAbsent([0, 300, 0, 100], [0, 2]));
+    expect(ranked.map((entry) => [entry.place, entry.index + 1])).toEqual([
+      [1, 2],
+      [2, 4],
+      [null, 1],
+      [null, 3],
+    ]);
+  });
+
+  it("never ranks an absent player last with 0 behind a player who scored 0", () => {
+    const ranked = rankPlayers(withAbsent([0, 0], [1]));
+    expect(ranked.map((entry) => entry.place)).toEqual([1, null]);
+  });
+
   it("keeps each player's own view", () => {
     const players = withScores([10, 20]);
     const ranked = rankPlayers(players);
@@ -66,6 +106,15 @@ describe("winners", () => {
 
   it("is everybody when nobody scored", () => {
     expect(winners(withScores([0, 0]))).toEqual([0, 1]);
+  });
+
+  it("is nobody when only one player played", () => {
+    expect(winners(withAbsent([200, 0, 0, 0], [1, 2, 3]))).toEqual([]);
+    expect(winners(withAbsent([0, 0, 0], [0, 1, 2]))).toEqual([]);
+  });
+
+  it("is among the players who played only", () => {
+    expect(winners(withAbsent([0, 100, 300], [2]))).toEqual([1]);
   });
 
   it("is nobody with a single player or none", () => {

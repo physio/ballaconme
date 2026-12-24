@@ -946,11 +946,17 @@ fn starts_a_round_of_several_players_and_judges_each_of_them() {
         .last()
         .is_some_and(RoundEventDto::ends_the_round)));
     let all = events.events();
-    let judged = all
+    // The video ends at once: each move is judged or unseen for each player.
+    let settled = all
         .iter()
-        .filter(|event| matches!(event, RoundEventDto::MoveJudged { .. }))
+        .filter(|event| {
+            matches!(
+                event,
+                RoundEventDto::MoveJudged { .. } | RoundEventDto::MoveUnseen { .. }
+            )
+        })
         .count();
-    assert_eq!(judged, 2 * started.moves.len());
+    assert_eq!(settled, 2 * started.moves.len());
     let Some(RoundEventDto::Finished { scorecards }) = all.last() else {
         panic!("{all:?}");
     };
@@ -1120,11 +1126,11 @@ fn runs_a_round_from_the_countdown_to_the_results() {
         Some("countdownFinished")
     );
     assert_eq!(round_events.last().map(String::as_str), Some("finished"));
-    let judged = round_events
+    let settled = round_events
         .iter()
-        .filter(|kind| *kind == "moveJudged")
+        .filter(|kind| *kind == "moveJudged" || *kind == "moveUnseen")
         .count();
-    assert_eq!(judged, started.moves.len());
+    assert_eq!(settled, started.moves.len());
     assert!(all.last().unwrap().ends_the_round());
 
     // The camera is released once the round is over, and nothing follows its results.

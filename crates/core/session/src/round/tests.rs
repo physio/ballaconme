@@ -196,12 +196,25 @@ fn judgements(events: &[RoundEvent]) -> Vec<Judgement> {
         .collect()
 }
 
-/// The moves judged among `events`, in order.
+/// The move outcomes among `events`, in order.
+fn outcomes(events: &[RoundEvent]) -> Vec<MoveOutcome> {
+    events
+        .iter()
+        .filter_map(|event| match event {
+            RoundEvent::MoveJudged { judgement, .. } => Some(MoveOutcome::Judged(*judgement)),
+            RoundEvent::MoveUnseen { .. } => Some(MoveOutcome::Unseen),
+            _ => None,
+        })
+        .collect()
+}
+
+/// The moves with an outcome among `events`, judged or unseen, in order.
 fn judged_moves(events: &[RoundEvent]) -> Vec<Move> {
     events
         .iter()
         .filter_map(|event| match event {
-            RoundEvent::MoveJudged { dance_move, .. } => Some(*dance_move),
+            RoundEvent::MoveJudged { dance_move, .. }
+            | RoundEvent::MoveUnseen { dance_move, .. } => Some(*dance_move),
             _ => None,
         })
         .collect()
@@ -594,7 +607,10 @@ fn never_judges_on_the_watermark_before_the_playback_passes_the_window() {
     // A frame stamped past the window, while the video is still reported at 3 s: the video
     // may have stalled behind the playback clock.
     assert_eq!(round.advance_pose_watermark(at(3_600)), []);
-    assert_eq!(judgements(&round.playback_at(at(3_501))), [Judgement::Miss]);
+    assert_eq!(
+        outcomes(&round.playback_at(at(3_501))),
+        [MoveOutcome::Unseen]
+    );
 }
 
 #[test]
@@ -605,10 +621,7 @@ fn never_moves_the_watermark_back() {
     // An earlier watermark changes nothing; a later one judges.
     assert_eq!(round.advance_pose_watermark(at(3_000)), []);
     assert_eq!(round.advance_pose_watermark(at(3_400)), []);
-    assert_eq!(
-        judgements(&round.advance_pose_watermark(at(3_501))).len(),
-        1
-    );
+    assert_eq!(outcomes(&round.advance_pose_watermark(at(3_501))).len(), 1);
 }
 
 #[test]
@@ -659,11 +672,53 @@ fn judges_a_miss_when_the_player_does_the_opposite() {
 }
 
 #[test]
-fn judges_a_miss_when_no_pose_arrives() {
+fn reports_every_move_unseen_when_no_pose_arrives() {
     let mut round = three_move_round();
     let events = play(&mut round, 0, 6_000);
-    assert_eq!(judgements(&events), [Judgement::Miss; 3]);
+    assert_eq!(judgements(&events), []);
+    assert_eq!(outcomes(&events), [MoveOutcome::Unseen; 3]);
     assert_eq!(finished_count(&events), 1);
+    let card = card_of(&round);
+    assert_eq!(card.score(), Score::ZERO);
+    assert_eq!((card.judged_moves(), card.unseen_moves()), (0, 3));
+    assert!(card.is_absent());
+}
+
+#[test]
+fn reports_the_unseen_move_with_the_scorecard_that_records_it() {
+    let mut round = three_move_round();
+    let events = play(&mut round, 0, 3_600);
+    let [
+        RoundEvent::MoveUnseen {
+            dance_move,
+            player,
+            scorecard,
+        },
+    ] = events[..]
+    else {
+        panic!("{events:?}");
+    };
+    assert_eq!(dance_move, round.moves()[0]);
+    assert_eq!(player, Player::FIRST);
+    assert_eq!(scorecard, card_of(&round));
+    assert_eq!(scorecard.unseen_moves(), 1);
+}
+
+#[test]
+fn judges_a_player_who_is_lost_for_a_moment_inside_the_move_window() {
+    let mut round = three_move_round();
+    // Seen every 100 ms, except for 600 ms in the middle of each move: a short detector miss.
+    let mut events = Vec::new();
+    for millis in (0..=6_000).step_by(100) {
+        if !(200..800).contains(&(millis % 1_000)) {
+            round.add_player_pose(Player::FIRST, PlayerPose::new(at(millis), arms_up()));
+        }
+        events.extend(frame_then_playback(&mut round, millis));
+    }
+    assert_eq!(
+        outcomes(&events),
+        [MoveOutcome::Judged(Judgement::Perfect); 3]
+    );
 }
 
 #[test]
@@ -687,13 +742,17 @@ fn finishes_when_the_playback_ends_judging_every_move_left() {
 }
 
 #[test]
-fn judges_the_moves_never_danced_as_misses_when_the_playback_ends_early() {
+fn reports_the_moves_never_played_as_unseen_when_the_playback_ends_early() {
     let mut round = three_move_round();
     dance(&mut round, 0, 2_900, &arms_up());
     let events = round.end_playback().unwrap();
     assert_eq!(
-        judgements(&events),
-        [Judgement::Perfect, Judgement::Miss, Judgement::Miss]
+        outcomes(&events),
+        [
+            MoveOutcome::Judged(Judgement::Perfect),
+            MoveOutcome::Unseen,
+            MoveOutcome::Unseen
+        ]
     );
     assert_eq!(finished_count(&events), 1);
 }
@@ -776,7 +835,7 @@ fn counts_poses_that_arrive_out_of_order() {
 #[test]
 fn drops_poses_that_arrive_after_their_move_was_judged() {
     let mut round = three_move_round();
-    assert_eq!(judgements(&play(&mut round, 0, 3_600)), [Judgement::Miss]);
+    assert_eq!(outcomes(&play(&mut round, 0, 3_600)), [MoveOutcome::Unseen]);
     round.add_player_pose(Player::FIRST, PlayerPose::new(at(2_500), arms_up()));
     assert_eq!(round.buffered_pose_count(), 0);
     round.add_player_pose(Player::FIRST, PlayerPose::new(at(3_000), arms_up()));
@@ -1261,15 +1320,33 @@ fn reports_each_players_own_scorecard_with_their_judgement() {
         .filter_map(|event| match event {
             RoundEvent::MoveJudged {
                 player, scorecard, ..
+            }
+            | RoundEvent::MoveUnseen {
+                player, scorecard, ..
             } => Some((player.number(), scorecard.score().points())),
             _ => None,
         })
         .collect();
     assert_eq!(cards, [(1, 0), (2, 100)]);
+    assert_eq!(outcomes(&events)[0], MoveOutcome::Unseen);
+}
+
+/// The players a move was unseen for among `events`, with the move's start in seconds, in
+/// order.
+fn unseen(events: &[RoundEvent]) -> Vec<(u64, u8)> {
+    events
+        .iter()
+        .filter_map(|event| match event {
+            RoundEvent::MoveUnseen {
+                dance_move, player, ..
+            } => Some((dance_move.start().offset().as_secs(), player.number())),
+            _ => None,
+        })
+        .collect()
 }
 
 #[test]
-fn judges_every_move_of_a_player_out_of_view_as_a_miss() {
+fn never_judges_a_player_out_of_view_and_reports_their_moves_unseen() {
     let mut round = round_of(3);
     let copying = always(arms_up);
     let events = dance_together(
@@ -1278,21 +1355,43 @@ fn judges_every_move_of_a_player_out_of_view_as_a_miss() {
         6_000,
         &[(player(0), &copying), (player(2), &copying)],
     );
-    let second: Vec<_> = judged(&events)
-        .into_iter()
-        .filter(|(_, number, _)| *number == 2)
-        .map(|(_, _, judgement)| judgement)
+    assert!(judged(&events).iter().all(|(_, number, _)| *number != 2));
+    assert_eq!(judged(&events).len(), 6);
+    assert_eq!(unseen(&events), [(2, 2), (3, 2), (4, 2)]);
+    let card = round.scorecard(player(1)).unwrap();
+    assert!(card.is_absent());
+    assert_eq!(card.unseen_moves(), 3);
+}
+
+#[test]
+fn reports_the_outcomes_of_a_move_together_in_player_order() {
+    let mut round = round_of(4);
+    let copying = always(arms_up);
+    let events = dance_together(
+        &mut round,
+        0,
+        3_600,
+        &[(player(1), &copying), (player(3), &copying)],
+    );
+    let players: Vec<u8> = events
+        .iter()
+        .filter_map(|event| match event {
+            RoundEvent::MoveJudged { player, .. } | RoundEvent::MoveUnseen { player, .. } => {
+                Some(player.number())
+            }
+            _ => None,
+        })
         .collect();
-    assert_eq!(second, [Judgement::Miss; 3]);
-    assert_eq!(judged(&events).len(), 9);
+    assert_eq!(players, [1, 2, 3, 4]);
+    assert_eq!(unseen(&events), [(2, 1), (2, 3)]);
 }
 
 #[test]
 fn judges_a_player_who_comes_back_from_the_moves_they_dance_again() {
     let mut round = round_of(2);
     let copying = always(arms_up);
-    // Player 2 leaves the frame during the first move and is back for the others.
-    let back = |millis: u64| (millis >= 3_500).then(arms_up);
+    // Player 2 is out of the frame during the first move window, and back for the others.
+    let back = |millis: u64| (millis >= 3_600).then(arms_up);
     let events = dance_together(
         &mut round,
         0,
@@ -1304,10 +1403,30 @@ fn judges_a_player_who_comes_back_from_the_moves_they_dance_again() {
         .filter(|(_, number, _)| *number == 2)
         .map(|(_, _, judgement)| judgement)
         .collect();
+    assert_eq!(second, [Judgement::Perfect, Judgement::Perfect]);
+    assert_eq!(unseen(&events), [(2, 2)]);
+    let card = round.scorecard(player(1)).unwrap();
+    assert_eq!((card.judged_moves(), card.unseen_moves()), (2, 1));
+    assert_eq!(card.score().points(), 200);
+}
+
+#[test]
+fn keeps_the_streak_of_a_player_who_leaves_and_comes_back() {
+    let mut round = round_of(1);
+    // Seen for the first move, away for the second move window, back for the third.
+    let away = |millis: u64| (!(3_000..4_600).contains(&millis)).then(arms_up);
+    let events = dance_together(&mut round, 0, 6_000, &[(player(0), &away)]);
     assert_eq!(
-        second,
-        [Judgement::Miss, Judgement::Perfect, Judgement::Perfect]
+        outcomes(&events),
+        [
+            MoveOutcome::Judged(Judgement::Perfect),
+            MoveOutcome::Unseen,
+            MoveOutcome::Judged(Judgement::Perfect)
+        ]
     );
+    let card = round.scorecard(player(0)).unwrap();
+    assert_eq!(card.streak().moves(), 2);
+    assert_eq!(card.score().points(), 200);
 }
 
 #[test]
@@ -1368,10 +1487,8 @@ fn judges_every_player_after_the_maximum_delay_when_the_camera_stalls() {
     dance_together(&mut round, 0, 3_000, &[(player(0), &copying)]);
     assert_eq!(play_without_frames(&mut round, 3_100, 4_500), []);
     let events = play_without_frames(&mut round, 4_600, 4_600);
-    assert_eq!(
-        judged(&events),
-        [(2, 1, Judgement::Perfect), (2, 2, Judgement::Miss)]
-    );
+    assert_eq!(judged(&events), [(2, 1, Judgement::Perfect)]);
+    assert_eq!(unseen(&events), [(2, 2)]);
 }
 
 #[test]

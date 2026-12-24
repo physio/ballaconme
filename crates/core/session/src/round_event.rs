@@ -20,8 +20,9 @@ pub enum RoundEvent {
     /// The countdown is over and the round is playing: the UI starts the reference video
     /// from its beginning.
     CountdownFinished,
-    /// A move was judged for one player. Every player of the round is judged on the same move,
-    /// one event each, from player 1 on.
+    /// A move was judged for one player. Every player of the round gets a move outcome on the
+    /// same move, one event each ([`RoundEvent::MoveJudged`] or [`RoundEvent::MoveUnseen`]),
+    /// from player 1 on.
     MoveJudged {
         /// The judged move.
         dance_move: Move,
@@ -30,6 +31,18 @@ pub enum RoundEvent {
         /// The judgement of the player on it.
         judgement: Judgement,
         /// The player's scorecard with the move recorded: score, streak and best streak.
+        scorecard: Scorecard,
+    },
+    /// The camera saw no pose of one player during the whole move window of a move: the move
+    /// is not judged for them. It comes in player order with the [`RoundEvent::MoveJudged`] of
+    /// the other players on the same move.
+    MoveUnseen {
+        /// The unseen move.
+        dance_move: Move,
+        /// The player nobody danced for.
+        player: Player,
+        /// The player's scorecard with the unseen move recorded: no points, the streak as it
+        /// was.
         scorecard: Scorecard,
     },
     /// A seek jumped over or into a move before it was fully played: the move is not judged,

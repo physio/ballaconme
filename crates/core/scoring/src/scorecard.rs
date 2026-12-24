@@ -4,7 +4,7 @@ use core::fmt;
 
 use choreography::{Move, Timestamp};
 
-use crate::Judgement;
+use crate::{Judgement, MoveOutcome};
 
 /// The points a player has accumulated in a round.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash, Default)]
@@ -54,16 +54,19 @@ impl Streak {
     }
 }
 
-/// A player's score, current streak and best streak in a round.
+/// A player's score, current streak and best streak in a round, and how many of its moves were
+/// judged and how many unseen.
 ///
 /// Moves are recorded in timeline order, each at most once: a move must start at or after the
-/// end of the last recorded one. A move that is not judged is simply not recorded, and leaves
-/// the streak as it is.
+/// end of the last recorded one. An unseen move is recorded without points, and leaves the
+/// streak as it is; a skipped move is simply not recorded.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Default)]
 pub struct Scorecard {
     score: Score,
     streak: Streak,
     best_streak: Streak,
+    judged_moves: u32,
+    unseen_moves: u32,
     judged_until: Option<Timestamp>,
 }
 
@@ -75,6 +78,8 @@ impl Scorecard {
             score: Score::ZERO,
             streak: Streak::ZERO,
             best_streak: Streak::ZERO,
+            judged_moves: 0,
+            unseen_moves: 0,
             judged_until: None,
         }
     }
@@ -97,6 +102,24 @@ impl Scorecard {
         self.best_streak
     }
 
+    /// How many moves were judged: the moves the camera saw the player in.
+    #[must_use]
+    pub const fn judged_moves(&self) -> u32 {
+        self.judged_moves
+    }
+
+    /// How many moves were unseen: the moves the camera did not see the player in at all.
+    #[must_use]
+    pub const fn unseen_moves(&self) -> u32 {
+        self.unseen_moves
+    }
+
+    /// Whether the player is absent: no move was judged, and at least one was unseen.
+    #[must_use]
+    pub const fn is_absent(&self) -> bool {
+        self.judged_moves == 0 && self.unseen_moves > 0
+    }
+
     /// The end of the last recorded move, if any.
     #[must_use]
     pub const fn judged_until(&self) -> Option<Timestamp> {
@@ -110,6 +133,52 @@ impl Scorecard {
     /// Returns [`MoveAlreadyJudged`] when `dance_move` starts before the end of the last
     /// recorded move: it was already judged, or comes before one that was.
     pub fn record(self, dance_move: Move, judgement: Judgement) -> Result<Self, MoveAlreadyJudged> {
+        self.check_order(dance_move)?;
+        let streak = self.streak.after(judgement);
+        Ok(Self {
+            score: self.score.plus(judgement),
+            streak,
+            best_streak: self.best_streak.max(streak),
+            judged_moves: self.judged_moves.saturating_add(1),
+            unseen_moves: self.unseen_moves,
+            judged_until: Some(dance_move.end()),
+        })
+    }
+
+    /// The scorecard once `dance_move`, unseen, is recorded: no points, the streak as it is.
+    ///
+    /// # Errors
+    ///
+    /// Returns [`MoveAlreadyJudged`] when `dance_move` starts before the end of the last
+    /// recorded move.
+    pub fn record_unseen(self, dance_move: Move) -> Result<Self, MoveAlreadyJudged> {
+        self.check_order(dance_move)?;
+        Ok(Self {
+            unseen_moves: self.unseen_moves.saturating_add(1),
+            judged_until: Some(dance_move.end()),
+            ..self
+        })
+    }
+
+    /// The scorecard once `dance_move`, which ended as `outcome`, is recorded.
+    ///
+    /// # Errors
+    ///
+    /// Returns [`MoveAlreadyJudged`] when `dance_move` starts before the end of the last
+    /// recorded move.
+    pub fn record_outcome(
+        self,
+        dance_move: Move,
+        outcome: MoveOutcome,
+    ) -> Result<Self, MoveAlreadyJudged> {
+        match outcome {
+            MoveOutcome::Judged(judgement) => self.record(dance_move, judgement),
+            MoveOutcome::Unseen => self.record_unseen(dance_move),
+        }
+    }
+
+    /// Rejects `dance_move` when it starts before the end of the last recorded move.
+    fn check_order(&self, dance_move: Move) -> Result<(), MoveAlreadyJudged> {
         if let Some(judged_until) = self.judged_until
             && dance_move.start() < judged_until
         {
@@ -118,13 +187,7 @@ impl Scorecard {
                 judged_until,
             });
         }
-        let streak = self.streak.after(judgement);
-        Ok(Self {
-            score: self.score.plus(judgement),
-            streak,
-            best_streak: self.best_streak.max(streak),
-            judged_until: Some(dance_move.end()),
-        })
+        Ok(())
     }
 }
 
@@ -215,6 +278,80 @@ mod tests {
         assert_eq!(card.streak(), Streak::ZERO);
         assert_eq!(card.best_streak(), Streak::ZERO);
         assert_eq!(card.judged_until(), None);
+        assert_eq!(card.judged_moves(), 0);
+        assert_eq!(card.unseen_moves(), 0);
+        assert!(!card.is_absent());
+    }
+
+    #[test]
+    fn counts_judged_and_unseen_moves() {
+        let split = moves(0, 3_000, 1_000);
+        let card = Scorecard::new()
+            .record(split[0], Judgement::Miss)
+            .and_then(|card| card.record_unseen(split[1]))
+            .and_then(|card| card.record(split[2], Judgement::Good))
+            .unwrap();
+        assert_eq!(card.judged_moves(), 2);
+        assert_eq!(card.unseen_moves(), 1);
+        assert!(!card.is_absent());
+    }
+
+    #[test]
+    fn records_an_unseen_move_without_points_and_keeping_the_streak() {
+        let split = moves(0, 3_000, 1_000);
+        let card = Scorecard::new()
+            .record(split[0], Judgement::Perfect)
+            .and_then(|card| card.record_unseen(split[1]))
+            .unwrap();
+        assert_eq!(card.score().points(), 100);
+        assert_eq!(card.streak().moves(), 1);
+        assert_eq!(card.judged_until(), Some(at(2_000)));
+        // The player comes back: the streak goes on.
+        let back = card.record(split[2], Judgement::Good).unwrap();
+        assert_eq!(back.streak().moves(), 2);
+        assert_eq!(back.best_streak().moves(), 2);
+    }
+
+    #[test]
+    fn is_absent_with_unseen_moves_only() {
+        let split = moves(0, 2_000, 1_000);
+        let card = Scorecard::new()
+            .record_unseen(split[0])
+            .and_then(|card| card.record_unseen(split[1]))
+            .unwrap();
+        assert!(card.is_absent());
+        assert_eq!(card.score(), Score::ZERO);
+        assert!(
+            !card
+                .record(moves(2_000, 3_000, 1_000)[0], Judgement::Miss)
+                .unwrap()
+                .is_absent()
+        );
+    }
+
+    #[test]
+    fn rejects_an_unseen_move_already_recorded() {
+        let dance_move = moves(0, 1_000, 1_000)[0];
+        let card = Scorecard::new().record_unseen(dance_move).unwrap();
+        assert_eq!(
+            card.record_unseen(dance_move),
+            Err(MoveAlreadyJudged {
+                dance_move,
+                judged_until: at(1_000),
+            })
+        );
+        assert!(card.record(dance_move, Judgement::Good).is_err());
+    }
+
+    #[test]
+    fn records_either_outcome() {
+        let split = moves(0, 2_000, 1_000);
+        let card = Scorecard::new()
+            .record_outcome(split[0], MoveOutcome::Judged(Judgement::Ok))
+            .and_then(|card| card.record_outcome(split[1], MoveOutcome::Unseen))
+            .unwrap();
+        assert_eq!(card.score().points(), 40);
+        assert_eq!((card.judged_moves(), card.unseen_moves()), (1, 1));
     }
 
     #[test]

@@ -109,7 +109,7 @@ function judged(judgement: Judgement, score = 0): RoundEvent {
     move: { index, startSecs: index, endSecs: index + 1 },
     judgement,
     points: 0,
-    scorecard: { player: 0, score, streak: 0, bestStreak: 0 },
+    scorecard: { player: 0, score, streak: 0, bestStreak: 0, judgedMoves: index + 1, unseenMoves: 0 },
   };
 }
 
@@ -712,12 +712,16 @@ describe("a round", () => {
     expect(engine.isRoundRunning).toBe(true);
   });
 
-  it("notifies on live poses without touching the players", async () => {
+  it("notifies on live poses, touching the players only when one of them shows up", async () => {
     await inRound();
     const before = screen("round").round.players;
+    expect(before[0]!.present).toBe(false);
     engine.emitRoundEvent(roundEventSamples.livePoses[0]!);
     expect(screen("round").round.people).toHaveLength(2);
-    expect(screen("round").round.players).toBe(before);
+    const seen = screen("round").round.players;
+    expect(seen[0]!.present).toBe(true);
+    engine.emitRoundEvent(roundEventSamples.livePoses[0]!);
+    expect(screen("round").round.players).toBe(seen);
   });
 
   it("reports that a round runs only on the round screen", async () => {

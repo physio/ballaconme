@@ -6,7 +6,9 @@ import {
   DEMO_MOVES,
   DemoEngine,
   demoJudgement,
+  demoSeen,
   nextScorecard,
+  unseenScorecard,
   wavingPeople,
   type DemoTimers,
 } from "./demo-engine";
@@ -47,17 +49,32 @@ describe("demoJudgement", () => {
 });
 
 describe("nextScorecard", () => {
-  const start = { player: 0, score: 0, streak: 0, bestStreak: 0 };
+  const start = { player: 0, score: 0, streak: 0, bestStreak: 0, judgedMoves: 0, unseenMoves: 0 };
 
   it("adds points and grows the streak on good moves", () => {
     const card = nextScorecard(nextScorecard(start, "perfect"), "good");
-    expect(card).toEqual({ player: 0, score: 170, streak: 2, bestStreak: 2 });
+    expect(card).toEqual({ ...start, score: 170, streak: 2, bestStreak: 2, judgedMoves: 2 });
   });
 
   it("breaks the streak on an ok or a miss, keeping the best", () => {
     const card = nextScorecard(nextScorecard(start, "perfect"), "ok");
-    expect(card).toEqual({ player: 0, score: 140, streak: 0, bestStreak: 1 });
+    expect(card).toEqual({ ...start, score: 140, streak: 0, bestStreak: 1, judgedMoves: 2 });
     expect(nextScorecard(card, "miss").score).toBe(140);
+  });
+
+  it("counts an unseen move without points and keeps the streak", () => {
+    const card = unseenScorecard(nextScorecard(start, "good"));
+    expect(card).toEqual({ ...start, score: 70, streak: 1, bestStreak: 1, judgedMoves: 1, unseenMoves: 1 });
+  });
+});
+
+describe("demoSeen", () => {
+  it("always sees player 1, sees player 2 except while away, and never players 3 and 4", () => {
+    const moves = Array.from({ length: DEMO_MOVES }, (_, move) => move);
+    expect(moves.every((move) => demoSeen(0, move))).toBe(true);
+    expect(moves.filter((move) => !demoSeen(1, move))).toEqual([13, 14, 15, 16]);
+    expect(demoSeen(1, -1)).toBe(true);
+    expect([2, 3].some((player) => moves.some((move) => demoSeen(player, move)))).toBe(false);
   });
 });
 
@@ -75,6 +92,12 @@ describe("wavingPeople", () => {
     expect(players.filter((player) => player !== null).sort()).toEqual([0, 1]);
     expect(players).toContain(null);
     expect(wavingPeople(0, 1).map((person) => person.player)).toEqual([0, null]);
+  });
+
+  it("leaves out player 2 while they are away", () => {
+    const players = wavingPeople(0, 2, 14).map((person) => person.player);
+    expect(players).not.toContain(1);
+    expect(players).toContain(0);
   });
 });
 
@@ -123,11 +146,17 @@ describe("DemoEngine", () => {
     const started = await engine.startRound({ players: 3 }, (event) => events.push(event));
     expect(started.players).toBe(3);
     timers.run((4 + DEMO_MOVES) * 10 + 10);
-    const judged = events.flatMap((event) => (event.type === "moveJudged" ? [event.scorecard.player] : []));
-    expect(judged).toHaveLength(3 * DEMO_MOVES);
-    expect(judged.slice(0, 3)).toEqual([0, 1, 2]);
+    const outcomes = events.flatMap((event) =>
+      event.type === "moveJudged" || event.type === "moveUnseen" ? [event.scorecard.player] : [],
+    );
+    expect(outcomes).toHaveLength(3 * DEMO_MOVES);
+    expect(outcomes.slice(0, 3)).toEqual([0, 1, 2]);
+    const unseen = events.flatMap((event) => (event.type === "moveUnseen" ? [event.scorecard.player] : []));
+    expect(unseen.filter((player) => player === 2)).toHaveLength(DEMO_MOVES);
+    expect(unseen.filter((player) => player === 1)).toHaveLength(4);
     const last = events.at(-1);
     expect(last?.type === "finished" && last.scorecards.map((card) => card.player)).toEqual([0, 1, 2]);
+    expect(last?.type === "finished" && last.scorecards[2]?.judgedMoves).toBe(0);
   });
 
   it("stops a round with the scorecard so far", async () => {
@@ -140,7 +169,9 @@ describe("DemoEngine", () => {
     await engine.stopRound();
     expect(events.at(-1)).toEqual({
       type: "stopped",
-      scorecards: [{ player: 0, score: 200, streak: 2, bestStreak: 2 }],
+      scorecards: [
+        { player: 0, score: 200, streak: 2, bestStreak: 2, judgedMoves: 2, unseenMoves: 0 },
+      ],
     });
     await engine.stopRound();
     expect(events.filter((event) => event.type === "stopped")).toHaveLength(1);

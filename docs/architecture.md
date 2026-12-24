@@ -396,8 +396,9 @@ tests read the events directly.
   Player poses are buffered while their move may still be judged; each move is judged once the playback passes
   the end of its lag-tolerance window, or reaches the end of the video, and so does the pose watermark (or the
   playback passed the window by the maximum judging delay), for every player in turn, from player 1,
-  each from their own poses, and each judgement is recorded on that player's scorecard (one `MoveJudged` event
-  per player). A player with no pose for a move, because they left their zone, gets a MISS. A move without any
+  each from their own poses, and each outcome is recorded on that player's scorecard (one `MoveJudged` or
+  `MoveUnseen` event per player). A player with no pose in the whole move window, because nobody is in their
+  zone, is not judged: the move is unseen for them (ADR 0010). A move without any
   reference pose is judged for nobody. Poses that can no longer match a move left are dropped, so each buffer
   holds at most a move and its lag window. The 1-player round is the same round with one buffer.
 - **Seeking.** A seek, explicit or a playback time that goes backwards, judges at once the moves fully played
@@ -435,8 +436,8 @@ on the players' left. `PlayerZones` (in `session`) assigns each camera frame's p
 - **Two people in one zone:** the most prominent (largest body box: the one nearest the camera) is the player;
   the other is a bystander, drawn faintly and never scored. The zones are not tracking: a passer-by bigger than
   the player in their zone takes their slot for as long as they are there.
-- **A player leaving the frame** has no pose while away: their moves become MISS, and they are assigned again as
-  soon as they are back in their zone.
+- **A player leaving the frame** has no pose while away: their moves are unseen (no points, no MISS, the streak
+  kept), and they are assigned again as soon as they are back in their zone.
 - **One player:** the whole frame is the zone, so the player is the most prominent person in view, exactly as
   before zones existed. This keeps a single player free to move anywhere.
 

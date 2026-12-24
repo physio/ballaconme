@@ -47,7 +47,7 @@ The decision behind it is [ADR 0003](adr/0003-desktop-shell-and-ipc.md); the ter
                                  │   livePoses (from the start)        │
                                  │                                     ▼ report_playback
                                  ▼                                       playing / timeUpdate /
-                     moveJudged / moveSkipped / paused / resumed ◄───── paused / seeked / ended
+         moveJudged / moveUnseen / moveSkipped / paused / resumed ◄─ paused / seeked / ended
                                  │
                                  ▼
                        finished (results)  or  stopped (stop_round)
@@ -279,7 +279,8 @@ Sent through the `onEvent` channel of `start_round`, in the order they happen.
 |---|---|---|
 | `countdownTick` | `secondsLeft` | each new whole second of the countdown (3, 2, 1); never 0 |
 | `countdownFinished` | — | the countdown is over: **the UI plays the video from 0** |
-| `moveJudged` | `move: Move`, `judgement`, `points`, `scorecard` | a move was judged for one player (`scorecard.player`): one event per player, from player 1 |
+| `moveJudged` | `move: Move`, `judgement`, `points`, `scorecard` | a move was judged for one player (`scorecard.player`): one `moveJudged` or `moveUnseen` per player, from player 1 |
+| `moveUnseen` | `move: Move`, `scorecard` | the camera saw no pose of one player (`scorecard.player`) in the whole move window: not judged for them, no points, streak kept |
 | `moveSkipped` | `move: Move` | a seek jumped over or into a move: not judged, for any player |
 | `paused` | — | the round paused, after a `paused` report |
 | `resumed` | — | the round resumed, after a `playing` report |
@@ -291,9 +292,16 @@ Sent through the `onEvent` channel of `start_round`, in the order they happen.
 | `cameraFailed` | `error: { code, message }` | the camera or the pose estimator failed for good |
 
 - `judgement`: `"perfect"`, `"good"`, `"ok"` or `"miss"`. `points`: what it added (100, 70, 40, 0).
-- `Scorecard`: `{ player, score, streak, bestStreak }`. `player` is the player's index in the
-  round, from 0 (player 1) to `players - 1`. The lists of `finished` and `stopped` hold one
-  scorecard per player, in player order.
+- `Scorecard`: `{ player, score, streak, bestStreak, judgedMoves, unseenMoves }`. `player` is the
+  player's index in the round, from 0 (player 1) to `players - 1`. `judgedMoves` counts the moves
+  the player was judged on, `unseenMoves` those the camera did not see them in at all; a player
+  with no judged move and some unseen ones never played (an absent player). The lists of
+  `finished` and `stopped` hold one scorecard per player, in player order.
+- **Unseen moves.** The move window runs from the start of the move to the end of the
+  lag-tolerance window of its end (1.5 s with the default settings). A player with no pose at
+  all in it gets `moveUnseen` instead of a MISS: an empty player slot, a player who walked away
+  or a failed camera never scores misses. One pose in the window is enough to be judged, so a
+  short detector miss changes nothing.
 - `Move`: `{ index, startSecs, endSecs }`, as in `RoundStarted.moves`.
 - `Person`: `{ player, keypoints }`. `player` is the index of the player the person was assigned
   to (the person standing in that player's zone, or wearing their bib), or `null` for anyone else in
@@ -319,16 +327,17 @@ Sent through the `onEvent` channel of `start_round`, in the order they happen.
 
 ### Ordering guarantees
 
-1. `countdownTick`s come first, then `countdownFinished`, before any `moveJudged`, `moveSkipped`,
+1. `countdownTick`s come first, then `countdownFinished`, before any `moveJudged`, `moveUnseen`, `moveSkipped`,
    `paused` or `resumed`. With a countdown of 0, `countdownFinished` is the first round event.
 2. `livePoses` start as soon as the camera delivers poses, during the countdown, and interleave
    with the other events. They are best effort: frames may be dropped, never queued.
-3. `moveJudged` and `moveSkipped` come in increasing `move.index` order. A move is skipped at most
-   once, or judged at most once per player: the `moveJudged` of one move come together, in player
-   order. A move without any reference pose is judged for nobody and sends nothing.
+3. `moveJudged`, `moveUnseen` and `moveSkipped` come in increasing `move.index` order. A move is
+   skipped at most once, or has at most one `moveJudged` or `moveUnseen` per player: those of one
+   move come together, in player order. A move without any reference pose is judged for nobody and
+   sends nothing.
 4. Exactly one of `finished` and `stopped` ends every round that started, and **nothing follows
    it** on the channel, not even `livePoses`.
-5. The `moveJudged` or `moveSkipped` of every move comes before `finished`.
+5. The `moveJudged`, `moveUnseen` or `moveSkipped` of every move comes before `finished`.
 
 ## Errors
 

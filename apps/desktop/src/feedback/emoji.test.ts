@@ -1,40 +1,20 @@
 import { describe, expect, it } from "vitest";
 
-import type { Judgement } from "../ipc/contract";
 import { FUN_TITLES } from "../round/fun-title";
 import {
-  DEFAULT_FEEDBACK_OPTIONS,
+  COMEBACK_EMOJI,
   FUN_TITLE_EMOJI,
   PLACE_MEDALS,
+  WAITING_EMOJI,
   WINNER_EMOJI,
   judgementSize,
   placeMedal,
-  FRESH_FEEDBACK_MEMORY,
   JUDGEMENT_EMOJI,
   JUDGEMENT_LEVELS,
   LEVEL_EMOJI,
   MISS_RUN_EMOJI,
-  MISS_RUN_LENGTH,
-  judgementFeedback,
   pickEmoji,
-  type FeedbackMemory,
 } from "./emoji";
-
-/** A random source that returns `values` in turn, then repeats the last one. */
-function sequence(...values: number[]): () => number {
-  let next = 0;
-  return () => values[Math.min(next++, values.length - 1)] ?? 0;
-}
-
-/** Feeds `judgements` one after the other and returns the emoji shown. */
-function show(judgements: Judgement[], random = sequence(0)): string[] {
-  let memory: FeedbackMemory = FRESH_FEEDBACK_MEMORY;
-  return judgements.map((judgement) => {
-    const result = judgementFeedback(memory, judgement, random);
-    memory = result.memory;
-    return result.feedback.emoji;
-  });
-}
 
 describe("the emoji table", () => {
   it("has kid-friendly emoji for every level, and the level emoji is one of them", () => {
@@ -50,8 +30,14 @@ describe("the emoji table", () => {
     }
   });
 
-  it("completes a miss run after three misses by default", () => {
-    expect(MISS_RUN_LENGTH).toBe(3);
+  it("has several comeback emoji, none of them the miss run emoji", () => {
+    expect(COMEBACK_EMOJI.length).toBeGreaterThan(1);
+    expect(COMEBACK_EMOJI).not.toContain(MISS_RUN_EMOJI);
+  });
+
+  it("waits for an absent player with an emoji of its own", () => {
+    expect(WAITING_EMOJI).toMatch(/\S/);
+    expect(Object.values(JUDGEMENT_EMOJI).flat()).not.toContain(WAITING_EMOJI);
   });
 });
 
@@ -82,75 +68,6 @@ describe("pickEmoji", () => {
 
   it("fails on an empty list", () => {
     expect(() => pickEmoji([], undefined, () => 0)).toThrow(/no emoji/);
-  });
-});
-
-describe("judgementFeedback", () => {
-  it("shows an emoji of the judgement's level", () => {
-    for (const level of JUDGEMENT_LEVELS) {
-      const { feedback } = judgementFeedback(FRESH_FEEDBACK_MEMORY, level, Math.random);
-      expect(JUDGEMENT_EMOJI[level]).toContain(feedback.emoji);
-      expect(feedback.judgement).toBe(level);
-      expect(feedback.missRunCompleted).toBe(false);
-    }
-  });
-
-  it("does not show the same emoji twice in a row when the level repeats", () => {
-    const shown = show(["perfect", "perfect", "perfect", "perfect"], sequence(0));
-    for (let i = 1; i < shown.length; i += 1) {
-      expect(shown[i]).not.toBe(shown[i - 1]);
-    }
-  });
-
-  it("shows the miss run emoji on the third miss in a row", () => {
-    const shown = show(["miss", "miss", "miss"]);
-    expect(shown.slice(0, 2)).not.toContain(MISS_RUN_EMOJI);
-    expect(shown[2]).toBe(MISS_RUN_EMOJI);
-  });
-
-  it("starts the miss run again after it completes", () => {
-    const shown = show(["miss", "miss", "miss", "miss", "miss", "miss"]);
-    expect(shown.map((emoji) => emoji === MISS_RUN_EMOJI)).toEqual([
-      false,
-      false,
-      true,
-      false,
-      false,
-      true,
-    ]);
-  });
-
-  it("ends the miss run on any other judgement", () => {
-    for (const other of ["perfect", "good", "ok"] as const) {
-      const shown = show(["miss", "miss", other, "miss", "miss"]);
-      expect(shown).not.toContain(MISS_RUN_EMOJI);
-    }
-  });
-
-  it("remembers the miss run and the emoji shown", () => {
-    const first = judgementFeedback(FRESH_FEEDBACK_MEMORY, "miss", () => 0);
-    expect(first.memory).toEqual({ lastEmoji: JUDGEMENT_EMOJI.miss[0], missRun: 1 });
-    const third = judgementFeedback({ lastEmoji: "🐢", missRun: 2 }, "miss", () => 0);
-    expect(third.feedback.missRunCompleted).toBe(true);
-    expect(third.memory).toEqual({ lastEmoji: MISS_RUN_EMOJI, missRun: 0 });
-  });
-
-  it("follows a configured miss run length", () => {
-    const options = { ...DEFAULT_FEEDBACK_OPTIONS, missRunLength: 1 };
-    const { feedback } = judgementFeedback(FRESH_FEEDBACK_MEMORY, "miss", () => 0, options);
-    expect(feedback.emoji).toBe(MISS_RUN_EMOJI);
-  });
-
-  it("never completes a miss run with a length that is not a whole number from 1", () => {
-    for (const missRunLength of [0, -3, 2.5, Number.NaN]) {
-      const options = { ...DEFAULT_FEEDBACK_OPTIONS, missRunLength };
-      let memory = FRESH_FEEDBACK_MEMORY;
-      for (let i = 0; i < 6; i += 1) {
-        const result = judgementFeedback(memory, "miss", () => 0, options);
-        expect(result.feedback.missRunCompleted).toBe(false);
-        memory = result.memory;
-      }
-    }
   });
 });
 

@@ -33,6 +33,27 @@ impl PlayerPose {
     }
 }
 
+/// What a move ended as for one player.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
+pub enum MoveOutcome {
+    /// The camera saw the player during the move, and judged them.
+    Judged(Judgement),
+    /// The camera saw no pose of the player during the whole move window: nobody was dancing
+    /// in their player slot. The move is not judged for them.
+    Unseen,
+}
+
+impl MoveOutcome {
+    /// The judgement, or `None` for an unseen move.
+    #[must_use]
+    pub const fn judgement(self) -> Option<Judgement> {
+        match self {
+            Self::Judged(judgement) => Some(judgement),
+            Self::Unseen => None,
+        }
+    }
+}
+
 /// Judges moves for a player: it compares the player's poses with the reference poses of a
 /// move within the lag tolerance, and maps the move similarity to a judgement.
 ///
@@ -73,6 +94,44 @@ impl MoveJudge {
     #[must_use]
     pub fn judgeable_from(&self, dance_move: Move) -> Timestamp {
         self.lag_tolerance.window_end(dance_move.end())
+    }
+
+    /// Whether any of `player_poses` lies in the move window of `dance_move`: from its start to
+    /// the end of the lag-tolerance window of its end, both included.
+    #[must_use]
+    pub fn saw_player(&self, dance_move: Move, player_poses: &[PlayerPose]) -> bool {
+        let window_end = self.judgeable_from(dance_move);
+        player_poses
+            .iter()
+            .any(|pose| dance_move.start() <= pose.timestamp() && pose.timestamp() <= window_end)
+    }
+
+    /// What `dance_move` of `choreography` ended as for the player, from `player_poses`:
+    /// [`MoveOutcome::Unseen`] when none of them lies in its move window (see
+    /// [`MoveJudge::saw_player`]), and its judgement otherwise (see [`MoveJudge::judge`]).
+    ///
+    /// Returns `None` when the move holds no reference pose, only gaps: it has no outcome,
+    /// whether the player was seen or not.
+    #[must_use]
+    pub fn outcome<F>(
+        &self,
+        choreography: &Choreography,
+        dance_move: Move,
+        player_poses: &[PlayerPose],
+        similarity: F,
+    ) -> Option<MoveOutcome>
+    where
+        F: Fn(&Pose, &Pose) -> Option<PoseSimilarity>,
+    {
+        if self.saw_player(dance_move, player_poses) {
+            self.judge(choreography, dance_move, player_poses, similarity)
+                .map(MoveOutcome::Judged)
+        } else {
+            // Without player poses nothing is compared: this only tells whether the move has
+            // a reference pose.
+            self.move_similarity(choreography, dance_move, &[], similarity)
+                .map(|_| MoveOutcome::Unseen)
+        }
     }
 
     /// How well the player performed `dance_move` of `choreography`, judging from
@@ -506,6 +565,110 @@ mod tests {
             ),
             None
         );
+    }
+
+    #[test]
+    fn judges_a_player_seen_in_the_move_window() {
+        let reference = choreography(|millis| Some(dancing_tag(millis)));
+        let player = late_player(dancing_tag, 0, 2_000, 3_000, 33);
+        assert_eq!(
+            MoveJudge::default().outcome(
+                &reference,
+                one_second_move(2_000),
+                &player,
+                similarity_by_tag
+            ),
+            Some(MoveOutcome::Judged(Judgement::Perfect))
+        );
+    }
+
+    #[test]
+    fn reports_an_unseen_move_when_no_player_pose_is_in_the_move_window() {
+        let reference = choreography(|millis| Some(dancing_tag(millis)));
+        let judge = MoveJudge::default();
+        let dance_move = one_second_move(2_000);
+        assert_eq!(
+            judge.outcome(&reference, dance_move, &[], similarity_by_tag),
+            Some(MoveOutcome::Unseen)
+        );
+        // Poses before the move and after its move window do not count.
+        let around = [
+            PlayerPose::new(at(1_999), tagged_pose(0.0)),
+            PlayerPose::new(at(3_501), tagged_pose(0.0)),
+        ];
+        assert!(!judge.saw_player(dance_move, &around));
+        assert_eq!(
+            judge.outcome(&reference, dance_move, &around, similarity_by_tag),
+            Some(MoveOutcome::Unseen)
+        );
+    }
+
+    #[test]
+    fn sees_a_player_at_either_bound_of_the_move_window() {
+        let judge = judge_with_lag(500);
+        let dance_move = one_second_move(2_000);
+        for millis in [2_000, 3_500] {
+            let player = [PlayerPose::new(at(millis), tagged_pose(0.0))];
+            assert!(judge.saw_player(dance_move, &player), "{millis} ms");
+        }
+        let zero_lag = judge_with_lag(0);
+        let just_after = [PlayerPose::new(at(3_001), tagged_pose(0.0))];
+        assert!(!zero_lag.saw_player(dance_move, &just_after));
+    }
+
+    #[test]
+    fn judges_a_miss_rather_than_unseen_when_a_seen_pose_has_nothing_comparable() {
+        let reference = choreography(|millis| Some(dancing_tag(millis)));
+        let player = [PlayerPose::new(at(2_500), tagged_pose(0.0))];
+        let no_comparable_joints = |_: &Pose, _: &Pose| None;
+        assert_eq!(
+            MoveJudge::default().outcome(
+                &reference,
+                one_second_move(2_000),
+                &player,
+                no_comparable_joints
+            ),
+            Some(MoveOutcome::Judged(Judgement::Miss))
+        );
+    }
+
+    #[test]
+    fn a_short_detector_miss_inside_the_move_window_still_judges_the_move() {
+        let reference = choreography(|millis| Some(dancing_tag(millis)));
+        // Seen at the start of the move only, then lost by the detector for the rest of it.
+        let player = late_player(dancing_tag, 0, 2_000, 2_300, 100);
+        let outcome = MoveJudge::default().outcome(
+            &reference,
+            one_second_move(2_000),
+            &player,
+            similarity_by_tag,
+        );
+        assert!(
+            matches!(outcome, Some(MoveOutcome::Judged(_))),
+            "{outcome:?}"
+        );
+    }
+
+    #[test]
+    fn gives_no_outcome_to_a_move_without_reference_poses_seen_or_not() {
+        let reference = single_pose_at(0);
+        let judge = MoveJudge::default();
+        let player = [PlayerPose::new(at(2_000), tagged_pose(0.0))];
+        for poses in [&player[..], &[]] {
+            assert_eq!(
+                judge.outcome(&reference, one_second_move(2_000), poses, similarity_by_tag),
+                None
+            );
+        }
+    }
+
+    #[test]
+    fn gives_the_judgement_of_an_outcome() {
+        assert_eq!(
+            MoveOutcome::Judged(Judgement::Good).judgement(),
+            Some(Judgement::Good)
+        );
+        assert_eq!(MoveOutcome::Unseen.judgement(), None);
     }
 
     #[test]

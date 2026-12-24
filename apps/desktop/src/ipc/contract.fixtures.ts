@@ -1025,9 +1025,11 @@ export const roundEventSamples = {
       "scorecards": [
         {
           "bestStreak": 2,
+          "judgedMoves": 4,
           "player": 0,
           "score": 210,
-          "streak": 0
+          "streak": 0,
+          "unseenMoves": 0
         }
       ],
       "type": "finished"
@@ -1036,15 +1038,19 @@ export const roundEventSamples = {
       "scorecards": [
         {
           "bestStreak": 2,
+          "judgedMoves": 4,
           "player": 0,
           "score": 210,
-          "streak": 0
+          "streak": 0,
+          "unseenMoves": 0
         },
         {
           "bestStreak": 3,
+          "judgedMoves": 4,
           "player": 1,
           "score": 340,
-          "streak": 3
+          "streak": 3,
+          "unseenMoves": 0
         }
       ],
       "type": "finished"
@@ -1533,9 +1539,11 @@ export const roundEventSamples = {
       "points": 100,
       "scorecard": {
         "bestStreak": 1,
+        "judgedMoves": 1,
         "player": 0,
         "score": 100,
-        "streak": 1
+        "streak": 1,
+        "unseenMoves": 0
       },
       "type": "moveJudged"
     },
@@ -1549,9 +1557,11 @@ export const roundEventSamples = {
       "points": 70,
       "scorecard": {
         "bestStreak": 2,
+        "judgedMoves": 2,
         "player": 0,
         "score": 170,
-        "streak": 2
+        "streak": 2,
+        "unseenMoves": 0
       },
       "type": "moveJudged"
     },
@@ -1565,9 +1575,11 @@ export const roundEventSamples = {
       "points": 40,
       "scorecard": {
         "bestStreak": 2,
+        "judgedMoves": 3,
         "player": 0,
         "score": 210,
-        "streak": 0
+        "streak": 0,
+        "unseenMoves": 0
       },
       "type": "moveJudged"
     },
@@ -1581,9 +1593,11 @@ export const roundEventSamples = {
       "points": 0,
       "scorecard": {
         "bestStreak": 2,
+        "judgedMoves": 4,
         "player": 0,
         "score": 210,
-        "streak": 0
+        "streak": 0,
+        "unseenMoves": 0
       },
       "type": "moveJudged"
     },
@@ -1597,9 +1611,11 @@ export const roundEventSamples = {
       "points": 100,
       "scorecard": {
         "bestStreak": 3,
+        "judgedMoves": 4,
         "player": 1,
         "score": 340,
-        "streak": 3
+        "streak": 3,
+        "unseenMoves": 0
       },
       "type": "moveJudged"
     }
@@ -1612,6 +1628,24 @@ export const roundEventSamples = {
         "startSecs": 8.5
       },
       "type": "moveSkipped"
+    }
+  ],
+  "moveUnseen": [
+    {
+      "move": {
+        "endSecs": 8.5,
+        "index": 3,
+        "startSecs": 7.5
+      },
+      "scorecard": {
+        "bestStreak": 0,
+        "judgedMoves": 0,
+        "player": 2,
+        "score": 0,
+        "streak": 0,
+        "unseenMoves": 4
+      },
+      "type": "moveUnseen"
     }
   ],
   "paused": [
@@ -1629,9 +1663,11 @@ export const roundEventSamples = {
       "scorecards": [
         {
           "bestStreak": 0,
+          "judgedMoves": 0,
           "player": 0,
           "score": 0,
-          "streak": 0
+          "streak": 0,
+          "unseenMoves": 0
         }
       ],
       "type": "stopped"

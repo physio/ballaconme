@@ -95,6 +95,10 @@ pub struct ScorecardDto {
     pub streak: u32,
     /// The longest streak so far.
     pub best_streak: u32,
+    /// How many moves were judged: the moves the camera saw the player in.
+    pub judged_moves: u32,
+    /// How many moves were unseen: the camera did not see the player at all in them.
+    pub unseen_moves: u32,
 }
 
 impl ScorecardDto {
@@ -106,6 +110,8 @@ impl ScorecardDto {
             score: scorecard.score().points(),
             streak: scorecard.streak().moves(),
             best_streak: scorecard.best_streak().moves(),
+            judged_moves: scorecard.judged_moves(),
+            unseen_moves: scorecard.unseen_moves(),
         }
     }
 
@@ -186,8 +192,8 @@ pub enum RoundEventDto {
     },
     /// The countdown is over: the UI plays the reference video from its start.
     CountdownFinished,
-    /// A move was judged for one player. Every player is judged on the same move, one event
-    /// each, from player 1 on.
+    /// A move was judged for one player. Every player gets a `moveJudged` or a `moveUnseen` on
+    /// the same move, one event each, from player 1 on.
     MoveJudged {
         /// The judged move.
         #[serde(rename = "move")]
@@ -197,6 +203,15 @@ pub enum RoundEventDto {
         /// The points the judgement added to the score.
         points: u32,
         /// The player's scorecard with the move recorded.
+        scorecard: ScorecardDto,
+    },
+    /// The camera did not see one player at all during a move: it is not judged for them,
+    /// adds no points and leaves their streak as it was.
+    MoveUnseen {
+        /// The unseen move.
+        #[serde(rename = "move")]
+        dance_move: MoveDto,
+        /// The player's scorecard with the unseen move recorded.
         scorecard: ScorecardDto,
     },
     /// A seek jumped over or into a move: it is not judged.
@@ -259,6 +274,14 @@ impl RoundEventDto {
                 dance_move: MoveDto::in_round(dance_move, moves),
                 judgement: judgement.into(),
                 points: judgement.points(),
+                scorecard: ScorecardDto::of_player(player, &scorecard),
+            },
+            RoundEvent::MoveUnseen {
+                dance_move,
+                player,
+                scorecard,
+            } => Self::MoveUnseen {
+                dance_move: MoveDto::in_round(dance_move, moves),
                 scorecard: ScorecardDto::of_player(player, &scorecard),
             },
             RoundEvent::MoveSkipped { dance_move } => Self::MoveSkipped {
@@ -400,8 +423,40 @@ mod tests {
                 player: 2,
                 score: 100,
                 streak: 0,
-                best_streak: 1
+                best_streak: 1,
+                judged_moves: 2,
+                unseen_moves: 0,
             }
+        );
+    }
+
+    #[test]
+    fn maps_an_unseen_move_with_its_scorecard_and_no_judgement() {
+        let all = moves();
+        let scorecard = Scorecard::new()
+            .record(all[0], Judgement::Good)
+            .unwrap()
+            .record_unseen(all[1])
+            .unwrap();
+        let event = RoundEvent::MoveUnseen {
+            dance_move: all[1],
+            player: player(1),
+            scorecard,
+        };
+        assert_eq!(
+            serde_json::to_value(RoundEventDto::from_round_event(event, &all)).unwrap(),
+            json!({
+                "type": "moveUnseen",
+                "move": { "index": 1, "startSecs": 2.0, "endSecs": 3.0 },
+                "scorecard": {
+                    "player": 1,
+                    "score": 70,
+                    "streak": 1,
+                    "bestStreak": 1,
+                    "judgedMoves": 1,
+                    "unseenMoves": 1
+                }
+            })
         );
     }
 
@@ -422,7 +477,14 @@ mod tests {
                 "move": { "index": 1, "startSecs": 2.0, "endSecs": 3.0 },
                 "judgement": "good",
                 "points": 70,
-                "scorecard": { "player": 3, "score": 70, "streak": 1, "bestStreak": 1 }
+                "scorecard": {
+                    "player": 3,
+                    "score": 70,
+                    "streak": 1,
+                    "bestStreak": 1,
+                    "judgedMoves": 1,
+                    "unseenMoves": 0
+                }
             })
         );
     }

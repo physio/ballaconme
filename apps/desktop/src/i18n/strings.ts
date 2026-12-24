@@ -117,6 +117,8 @@ export interface Strings {
   readonly tapToPlay: string;
   readonly cameraStalled: string;
   readonly cameraFailedHint: string;
+  /** In the lane of a player the camera does not see, after the waiting emoji. */
+  readonly waitingForPlayer: string;
   /** The developer overlay: the capture-to-pose latency, in milliseconds. */
   readonly developerLatency: (latestMs: number, meanMs: number, worstMs: number) => string;
   readonly developerNoLatency: string;
@@ -126,6 +128,10 @@ export interface Strings {
   readonly place: (place: number) => string;
   readonly points: string;
   readonly bestStreak: string;
+  /** On the results card of a player the camera never saw. */
+  readonly didNotPlay: string;
+  /** How many of the round's moves the camera saw the player in, when it missed some. */
+  readonly seenMoves: (seen: number, total: number) => string;
   readonly playAgain: string;
   readonly changePlayers: string;
   /** The winner of a round of several players. */
@@ -247,6 +253,7 @@ const italian: Strings = {
   tapToPlay: "▶ Fai partire il video",
   cameraStalled: "La webcam non risponde…",
   cameraFailedHint: "Premi Stop e riprova.",
+  waitingForPlayer: "Ti aspetto!",
   developerLatency: (latestMs, meanMs, worstMs) =>
     `Latenza posa ${latestMs} ms · media ${meanMs} · max ${worstMs}`,
   developerNoLatency: "Latenza posa: nessuna posa",
@@ -256,6 +263,8 @@ const italian: Strings = {
   place: (place) => `${place}°`,
   points: "punti",
   bestStreak: "Serie migliore",
+  didNotPlay: "Non ha giocato",
+  seenMoves: (seen, total) => `In pista per ${seen} mosse su ${total}`,
   playAgain: "Balla ancora",
   changePlayers: "Cambia giocatori",
   winner: (name) => `Vince ${name}!`,
@@ -416,6 +425,7 @@ const english: Strings = {
   tapToPlay: "▶ Start the video",
   cameraStalled: "The webcam is not responding…",
   cameraFailedHint: "Press Stop and try again.",
+  waitingForPlayer: "Waiting for you!",
   developerLatency: (latestMs, meanMs, worstMs) =>
     `Pose latency ${latestMs} ms · mean ${meanMs} · worst ${worstMs}`,
   developerNoLatency: "Pose latency: no poses yet",
@@ -425,6 +435,8 @@ const english: Strings = {
   place: (place) => `${place}${englishOrdinal(place)}`,
   points: "points",
   bestStreak: "Best streak",
+  didNotPlay: "Did not play",
+  seenMoves: (seen, total) => `On the floor for ${seen} of ${total} moves`,
   playAgain: "Dance again",
   changePlayers: "Change players",
   winner: (name) => `${name} wins!`,

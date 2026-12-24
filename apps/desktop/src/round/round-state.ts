@@ -16,15 +16,17 @@ import {
   type RoundStarted,
   type Scorecard,
 } from "../ipc/contract";
+import type { Random } from "../feedback/emoji";
 import {
   DEFAULT_FEEDBACK_OPTIONS,
   FRESH_FEEDBACK_MEMORY,
+  afterUnseenMove,
   judgementFeedback,
+  maxEmojiPerMove,
   type Feedback,
   type FeedbackMemory,
   type FeedbackOptions,
-  type Random,
-} from "../feedback/emoji";
+} from "../feedback/emoji-policy";
 import { NO_LATENCY, withLatency, type LatencyWindow } from "./latency";
 
 /**
@@ -42,8 +44,14 @@ export type CameraStatus =
 /** How many moves a player got at each level. */
 export type JudgementCounts = Readonly<Record<Judgement, number>>;
 
-/** The feedback on screen, with an id that changes each time, so that the view animates it. */
+/** The emoji on screen, with an id that changes each time, so that the view animates it. */
 export interface ShownFeedback extends Feedback {
+  readonly id: number;
+}
+
+/** The judgement cue of a judged move, with an id that changes each time. */
+export interface JudgementCue {
+  readonly judgement: Judgement;
   readonly id: number;
 }
 
@@ -52,8 +60,23 @@ export interface PlayerView {
   readonly scorecard: Scorecard;
   readonly counts: JudgementCounts;
   readonly memory: FeedbackMemory;
-  /** The last judgement, or `null` before the first. */
+  /** The last emoji shown, or `null` before the first: only notable moments get one. */
   readonly feedback: ShownFeedback | null;
+  /** The last judgement's cue, or `null` before the first judged move. */
+  readonly cue: JudgementCue | null;
+  /**
+   * The player presence: whether the camera sees the player. `false` from the start of the
+   * round until a camera frame assigns them a person, and again after an unseen move until they
+   * are seen again.
+   */
+  readonly present: boolean;
+}
+
+/** How many emoji were shown on a move, for the emoji pace. */
+export interface MoveEmojiTally {
+  /** The move's index, or `null` before the first judged move. */
+  readonly move: number | null;
+  readonly shown: number;
 }
 
 /** What the round screen shows. */
@@ -78,8 +101,10 @@ export interface RoundState {
   readonly movesDone: number;
   /** The index of the last move judged or skipped, or `null` before the first. */
   readonly lastMove: number | null;
-  /** The id of the next feedback. */
+  /** The id of the next feedback or judgement cue. */
   readonly nextFeedbackId: number;
+  /** The emoji shown on the last judged move, so that the lanes never burst all at once. */
+  readonly emojiTally: MoveEmojiTally;
 }
 
 /** No moves at any level. */
@@ -87,10 +112,12 @@ export const NO_JUDGEMENTS: JudgementCounts = { perfect: 0, good: 0, ok: 0, miss
 
 function freshPlayer(player: number): PlayerView {
   return {
-    scorecard: { player, score: 0, streak: 0, bestStreak: 0 },
+    scorecard: { player, score: 0, streak: 0, bestStreak: 0, judgedMoves: 0, unseenMoves: 0 },
     counts: NO_JUDGEMENTS,
     memory: FRESH_FEEDBACK_MEMORY,
     feedback: null,
+    cue: null,
+    present: false,
   };
 }
 
@@ -118,6 +145,7 @@ export function initialRoundState(players = 1, bibs: readonly BibColour[] | null
     movesDone: 0,
     lastMove: null,
     nextFeedbackId: 1,
+    emojiTally: { move: null, shown: 0 },
   };
 }
 
@@ -179,6 +207,85 @@ function withScorecards(
   );
 }
 
+/** The players with those the camera sees in `people` marked present. */
+function withPeopleSeen(
+  players: readonly PlayerView[],
+  people: readonly Person[],
+): readonly PlayerView[] {
+  const seen = new Set(people.map((person) => person.player));
+  if (players.every((view, index) => view.present || !seen.has(index))) {
+    return players;
+  }
+  return players.map((view, index) =>
+    !view.present && seen.has(index) ? { ...view, present: true } : view,
+  );
+}
+
+/** The state after a move was judged for one player: their scorecard, emoji and cue. */
+function withMoveJudged(
+  state: RoundState,
+  event: Extract<RoundEvent, { type: "moveJudged" }>,
+  random: Random,
+  options: FeedbackOptions,
+): RoundState {
+  const tally =
+    state.emojiTally.move === event.move.index
+      ? state.emojiTally
+      : { move: event.move.index, shown: 0 };
+  const laneFree = tally.shown < maxEmojiPerMove(state.players.length);
+  const id = state.nextFeedbackId;
+  let shown = false;
+  const players = withPlayer(state.players, event.scorecard.player, (view) => {
+    const { feedback, memory } = judgementFeedback(
+      view.memory,
+      {
+        judgement: event.judgement,
+        endSecs: event.move.endSecs,
+        previousStreak: view.scorecard.streak,
+        streak: event.scorecard.streak,
+      },
+      laneFree,
+      random,
+      options,
+    );
+    shown = feedback !== null;
+    return {
+      scorecard: event.scorecard,
+      counts: { ...view.counts, [event.judgement]: view.counts[event.judgement] + 1 },
+      memory,
+      feedback: feedback === null ? view.feedback : { ...feedback, id },
+      cue: { judgement: event.judgement, id },
+      present: true,
+    };
+  });
+  return {
+    ...state,
+    ...withMoveDone(state, event.move),
+    players,
+    nextFeedbackId: id + 1,
+    emojiTally: shown ? { move: tally.move, shown: tally.shown + 1 } : tally,
+  };
+}
+
+/**
+ * The state after a move was unseen for one player: their scorecard, and their miss run ends.
+ * They are waiting from now on, unless the last camera frame shows them already back.
+ */
+function withMoveUnseen(
+  state: RoundState,
+  event: Extract<RoundEvent, { type: "moveUnseen" }>,
+): RoundState {
+  const player = event.scorecard.player;
+  const back = state.people.some((person) => person.player === player);
+  const players = withPlayer(state.players, player, (view) => ({
+    ...view,
+    scorecard: event.scorecard,
+    memory: afterUnseenMove(view.memory),
+    present: back,
+  }));
+  return { ...state, ...withMoveDone(state, event.move), players };
+}
+
 /** The state after `event`. Once the round is over, events change nothing. */
 export function reduceRound(
   state: RoundState,
@@ -194,24 +301,10 @@ export function reduceRound(
       return { ...state, phase: "countdown", secondsLeft: event.secondsLeft };
     case "countdownFinished":
       return { ...state, phase: "playing", secondsLeft: null, goCount: state.goCount + 1 };
-    case "moveJudged": {
-      const id = state.nextFeedbackId;
-      const players = withPlayer(state.players, event.scorecard.player, (view) => {
-        const { feedback, memory } = judgementFeedback(
-          view.memory,
-          event.judgement,
-          random,
-          options,
-        );
-        return {
-          scorecard: event.scorecard,
-          counts: { ...view.counts, [event.judgement]: view.counts[event.judgement] + 1 },
-          memory,
-          feedback: { ...feedback, id },
-        };
-      });
-      return { ...state, ...withMoveDone(state, event.move), players, nextFeedbackId: id + 1 };
-    }
+    case "moveJudged":
+      return withMoveJudged(state, event, random, options);
+    case "moveUnseen":
+      return withMoveUnseen(state, event);
     case "moveSkipped":
       return { ...state, ...withMoveDone(state, event.move) };
     case "paused":
@@ -237,6 +330,7 @@ export function reduceRound(
         ...state,
         people: event.people,
         latency: withLatency(state.latency, event.latencySecs),
+        players: withPeopleSeen(state.players, event.people),
       };
     case "cameraStalled":
       return state.camera.kind === "failed" ? state : { ...state, camera: { kind: "stalled" } };
