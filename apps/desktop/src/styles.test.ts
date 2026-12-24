@@ -104,4 +104,18 @@ describe("the stylesheet", () => {
     expect(css).toMatch(/\.judgement \{[^}]*font-size: var\(--judgement-size\)/);
     expect(css).toMatch(/\.judgement\.miss-run \{[^}]*font-size: calc\(var\(--judgement-size\)/);
   });
+
+  it("keeps the top of a teacher screen reachable when its content is taller than the window", () => {
+    const at = css.indexOf(".results-screen {");
+    expect(at).toBeGreaterThan(-1);
+    const rule = block(css, css.indexOf("{", at));
+    expect(rule).toMatch(/overflow-y:\s*auto/);
+    expect(rule).toMatch(/justify-content:\s*safe center/);
+    expect(rule).toMatch(/align-items:\s*safe center/);
+    expect(rule).not.toMatch(/(justify-content|align-items):\s*center/);
+  });
+
+  it("styles every teacher screen with the same scrolling rule", () => {
+    expect(css).toMatch(/\.home-screen,\s*\.preparing-screen,\s*\.ready-screen,\s*\.results-screen \{/);
+  });
 });
