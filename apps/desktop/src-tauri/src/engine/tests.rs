@@ -928,6 +928,8 @@ fn reanalyses_a_library_entry_and_keeps_the_teachers_choices() {
         .track_id;
     select(&engine, other).unwrap();
     mirror(&engine, MirroringDto::AsIs).unwrap();
+    let lineup = vec![other, first.reference_dancer];
+    start_and_stop(&engine, Some(lineup.clone())).unwrap();
     engine.discard().unwrap();
     *engine.ports().now.lock().unwrap() += Duration::from_secs(3600);
 
@@ -940,11 +942,17 @@ fn reanalyses_a_library_entry_and_keeps_the_teachers_choices() {
     );
     assert_eq!(again.mirroring, MirroringDto::AsIs);
     assert_eq!(
+        again.dancer_lineup,
+        Some(lineup),
+        "each player's dancer, found again"
+    );
+    assert_eq!(
         again.carried_over,
         Some(crate::ipc::CarriedOverDto {
             reference_dancer: true,
             joins_kept: 0,
             joins_dropped: 0,
+            player_dancers_dropped: 0,
         })
     );
     let events = progress.events();
@@ -992,6 +1000,24 @@ fn drops_a_join_that_cannot_be_made_again_and_says_so() {
             .iter()
             .all(|candidate| candidate.parts.is_empty())
     );
+}
+
+#[test]
+fn a_player_whose_dancer_is_not_found_again_follows_the_reference_dancer_and_says_so() {
+    let engine = engine_with_poster();
+    let first = prepare(&engine).unwrap();
+    // The dancer (1) and the poster (0).
+    start_and_stop(&engine, Some(vec![1, 0])).unwrap();
+    engine.discard().unwrap();
+    // The video analysed again shows the dancer only.
+    *engine.ports().dancer.lock().unwrap() = Dancer::Dancing;
+    let again = reanalyse(&engine, SOURCE, &RecordingSink::new()).unwrap();
+    let carried = again.carried_over.unwrap();
+    assert!(carried.reference_dancer);
+    assert_eq!(carried.player_dancers_dropped, 1);
+    let dancer = again.reference_dancer;
+    assert_eq!(again.dancer_lineup, Some(vec![dancer, dancer]));
+    assert_eq!(first.reference_dancer, 1);
 }
 
 #[test]
@@ -1731,6 +1757,186 @@ fn starts_a_round_of_several_players_and_judges_each_of_them() {
     };
     let players: Vec<_> = scorecards.iter().map(|card| card.player).collect();
     assert_eq!(players, [0, 1]);
+}
+
+// Dancer line-up.
+
+/// Starts a round of as many players as `dancers`, each following their dancer, or of two
+/// players following the reference dancer without `dancers`, then stops it.
+fn start_and_stop(
+    engine: &Engine<FakePorts>,
+    dancers: Option<Vec<u32>>,
+) -> Result<RoundStarted, IpcError> {
+    let players = dancers
+        .as_ref()
+        .map_or(2, |dancers| u8::try_from(dancers.len()).unwrap());
+    let (started, _events) = start(
+        engine,
+        StartRoundRequest {
+            players: Some(players),
+            dancers,
+            ..no_countdown()
+        },
+    );
+    engine.stop_round();
+    started
+}
+
+#[test]
+fn places_each_candidate_where_they_stand_in_the_video() {
+    let engine = engine_with_poster();
+    let prepared = prepare(&engine).unwrap();
+    let positions: Vec<(u32, f32)> = prepared
+        .candidates
+        .iter()
+        .map(|candidate| (candidate.track_id, candidate.stage_position.unwrap()))
+        .collect();
+    assert_eq!(positions.len(), 2);
+    assert!(
+        (positions[0].1 - 0.6).abs() < 1e-4,
+        "the dancer: {positions:?}"
+    );
+    assert!(
+        (positions[1].1 - 0.25).abs() < 1e-4,
+        "the poster: {positions:?}"
+    );
+    assert_eq!(
+        prepared.dancer_lineup, None,
+        "everyone follows the reference dancer"
+    );
+}
+
+#[test]
+fn starts_a_round_where_each_player_follows_their_own_dancer() {
+    let engine = engine_with_poster();
+    let prepared = prepare(&engine).unwrap();
+    // Player 1 follows the dancer, player 2 the poster, who never dances.
+    let (started, events) = start(
+        &engine,
+        StartRoundRequest {
+            players: Some(2),
+            dancers: Some(vec![1, 0]),
+            ..no_countdown()
+        },
+    );
+    let started = started.unwrap();
+    assert_eq!(started.players, 2);
+    assert_eq!(started.dance_segments, prepared.dance_segments);
+    assert_eq!(started.store_problems, Vec::<String>::new());
+    assert!(eventually(PATIENCE, || events
+        .events()
+        .contains(&RoundEventDto::CountdownFinished)));
+    engine
+        .report_playback(PlaybackReport::Playing { position_secs: 0.0 })
+        .unwrap();
+    engine
+        .report_playback(PlaybackReport::Ended {
+            position_secs: 10.0,
+        })
+        .unwrap();
+    assert!(eventually(PATIENCE, || events
+        .events()
+        .last()
+        .is_some_and(RoundEventDto::ends_the_round)));
+    let all = events.events();
+    let outcomes_of = |player: u8| {
+        all.iter()
+            .filter(|event| match event {
+                RoundEventDto::MoveJudged { scorecard, .. }
+                | RoundEventDto::MoveUnseen { scorecard, .. } => scorecard.player == player,
+                _ => false,
+            })
+            .count()
+    };
+    assert_eq!(outcomes_of(0), started.moves.len());
+    assert_eq!(outcomes_of(1), 0, "the poster's moves rest player 2");
+    let Some(RoundEventDto::Finished { scorecards }) = all.last() else {
+        panic!("{all:?}");
+    };
+    assert_eq!(scorecards.len(), 2);
+    engine.stop_round();
+}
+
+#[test]
+fn remembers_the_dancer_lineup_of_the_last_round_for_the_next_preparation() {
+    let engine = engine_with_poster();
+    prepare(&engine).unwrap();
+    start_and_stop(&engine, Some(vec![1, 0, 1])).unwrap();
+    let again = prepare(&engine).unwrap();
+    assert!(again.from_store);
+    assert_eq!(again.dancer_lineup, Some(vec![1, 0, 1]));
+    assert_eq!(again.reference_dancer, 1, "the reference dancer stays");
+
+    start_and_stop(&engine, None).unwrap();
+    let cleared = prepare(&engine).unwrap();
+    assert_eq!(
+        cleared.dancer_lineup, None,
+        "a round where everyone follows the reference dancer clears it"
+    );
+
+    start_and_stop(&engine, Some(vec![0, 1])).unwrap();
+    start_and_stop(&engine, Some(vec![1, 1])).unwrap();
+    assert_eq!(
+        prepare(&engine).unwrap().dancer_lineup,
+        None,
+        "everyone following the reference dancer by the line-up clears it too"
+    );
+}
+
+#[test]
+fn keeps_the_dancer_lineup_when_the_store_cannot_remember_it() {
+    let engine = engine_with_poster();
+    prepare(&engine).unwrap();
+    *engine.ports().store_save_error.lock().unwrap() =
+        Some(ChoreographyStoreError::Unavailable("disk full".into()));
+    let started = start_and_stop(&engine, Some(vec![1, 0])).unwrap();
+    assert_eq!(started.store_problems.len(), 1);
+    assert!(started.store_problems[0].contains("disk full"));
+    // The same line-up again changes nothing, so nothing is saved.
+    let again = start_and_stop(&engine, Some(vec![1, 0])).unwrap();
+    assert_eq!(again.store_problems, Vec::<String>::new());
+}
+
+#[test]
+fn refuses_dancers_that_do_not_fit_without_opening_the_camera_or_saving() {
+    let engine = engine_with_poster();
+    prepare(&engine).unwrap();
+    for (dancers, expected) in [
+        (vec![1, 7], ErrorCode::InvalidRequest),
+        (vec![1], ErrorCode::InvalidSettings),
+    ] {
+        let (started, _events) = start(
+            &engine,
+            StartRoundRequest {
+                players: Some(2),
+                dancers: Some(dancers.clone()),
+                ..no_countdown()
+            },
+        );
+        assert_eq!(code(started), expected, "{dancers:?}");
+    }
+    assert_eq!(engine.ports().open_cameras(), 0);
+    assert_eq!(
+        prepare(&engine).unwrap().dancer_lineup,
+        None,
+        "nothing saved"
+    );
+}
+
+#[test]
+fn refuses_a_round_where_no_players_dancer_dances() {
+    let engine = engine_with_poster();
+    prepare(&engine).unwrap();
+    let (started, _events) = start(
+        &engine,
+        StartRoundRequest {
+            players: Some(2),
+            dancers: Some(vec![0, 0]),
+            ..no_countdown()
+        },
+    );
+    assert_eq!(code(started), ErrorCode::NoDanceSegment);
+    assert_eq!(engine.ports().open_cameras(), 0);
 }
 
 #[test]

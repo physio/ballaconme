@@ -28,6 +28,7 @@ import {
 import { playerNames, type PlayerName } from "../round/player-name";
 import { CandidateSnapshots } from "./candidate-snapshots";
 import { LibraryFlow, type CopyText } from "./library";
+import { keptLineup } from "./dancer-lineup";
 import { DEFAULT_ROUND_CHOICE, startRoundRequest, type RoundChoice } from "./round-choice";
 
 /** What the flow needs from the `<video>` element. */
@@ -90,6 +91,8 @@ export type Screen =
       readonly round: RoundState;
       /** Each player's name, by player index, or `null` for a player without one. */
       readonly names: readonly (PlayerName | null)[];
+      /** The `trackId` each player follows, by player index, or `null` when all follow the reference dancer. */
+      readonly dancers: readonly number[] | null;
       /** Whether the video could not start by itself and waits for a click. */
       readonly needsTap: boolean;
       readonly stopping: boolean;
@@ -102,6 +105,11 @@ export type Screen =
       readonly bibs: readonly BibColour[] | null;
       /** Each player's name, by player index, or `null` for a player without one. */
       readonly names: readonly (PlayerName | null)[];
+      /**
+       * The `trackId` each player followed, by player index, when they danced different parts,
+       * or `null` when all followed the reference dancer.
+       */
+      readonly dancers: readonly number[] | null;
     };
 
 /** The name of a screen. */
@@ -237,7 +245,7 @@ export class AppFlow {
       this.video.load(this.videoSource(prepared));
       this.show({
         name: "ready",
-        setup: { prepared, cameras: null, choice: this.choiceForNewVideo() },
+        setup: { prepared, cameras: null, choice: this.choiceForNewVideo(prepared) },
         camerasLoading: true,
         selecting: null,
         savingMirroring: null,
@@ -255,9 +263,17 @@ export class AppFlow {
     }
   }
 
-  /** The choices a newly prepared video starts with: the last round's, without its dance trim. */
-  private choiceForNewVideo(): RoundChoice {
-    return { ...this.lastChoice, trimStart: "", trimEnd: "" };
+  /**
+   * The choices a newly prepared video starts with: the last round's, without its dance trim,
+   * and with the dancer line-up the engine kept for this video, if any.
+   */
+  private choiceForNewVideo(prepared: PreparedChoreography): RoundChoice {
+    return {
+      ...this.lastChoice,
+      dancers: keptLineup(prepared.dancerLineup, prepared.candidates),
+      trimStart: "",
+      trimEnd: "",
+    };
   }
 
   /**
@@ -509,7 +525,7 @@ export class AppFlow {
       return;
     }
     const setup: Setup = { ...from.setup, choice };
-    const request = startRoundRequest(choice);
+    const request = startRoundRequest(choice, from.setup.prepared.referenceDancer);
     const names = request && playerNames(choice.names, request.players ?? 1);
     if (request === undefined || names === undefined) {
       this.show({
@@ -533,6 +549,7 @@ export class AppFlow {
       started: null,
       round: initialRoundState(request.players, request.bibs ?? null),
       names,
+      dancers: request.dancers ?? null,
       needsTap: false,
       stopping: false,
     });
@@ -541,6 +558,9 @@ export class AppFlow {
         this.onRoundEvent(generation, event),
       );
       if (generation === this.generation && this.current.name === "round") {
+        if (started.storeProblems.length > 0) {
+          this.log("choreography store problems", started.storeProblems);
+        }
         this.show({ ...this.current, started, round: withRoundStarted(this.current.round, started) });
       }
     } catch (reason) {
@@ -582,6 +602,7 @@ export class AppFlow {
           players: round.players,
           bibs: round.bibs,
           names: screen.names,
+          dancers: screen.dancers,
         });
         return;
       case "stopped":

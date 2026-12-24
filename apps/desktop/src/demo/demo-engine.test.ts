@@ -128,7 +128,7 @@ describe("DemoEngine", () => {
     const result = await reanalysed;
     expect(new Set(progress)).toEqual(new Set(["downloading", "preparingPoseModels", "extracting"]));
     expect(result.fromStore).toBe(false);
-    expect(result.carriedOver).toEqual({ referenceDancer: true, joinsKept: 0, joinsDropped: 0 });
+    expect(result.carriedOver).toEqual({ referenceDancer: true, joinsKept: 0, joinsDropped: 0, playerDancersDropped: 0 });
     expect(timers.running).toBe(0);
   });
 

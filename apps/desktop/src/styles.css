@@ -640,6 +640,35 @@ button:disabled {
   display: flex;
 }
 
+/* Whom the player follows, when each player follows their own dancer: a small snapshot of the
+   dancer, once it is cut, and the choice by the candidates' numbers. */
+.dancer-choice {
+  flex: none;
+  display: flex;
+  align-items: center;
+  gap: 0.4rem;
+}
+
+.dancer-thumb {
+  flex: none;
+  width: 2.4rem;
+}
+
+.dancer-thumb:empty {
+  display: none;
+}
+
+.own-dancers {
+  margin-top: 1.2vh;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+}
+
+.own-dancers .switch-state {
+  font-size: clamp(1rem, 2.4vh, 1.4rem);
+}
+
 .lineup .hint {
   margin: 1vh 0 0;
   color: var(--muted);
@@ -1785,6 +1814,18 @@ button:disabled {
 .seen-moves {
   margin-top: 1vh;
   font-size: 2.6vh;
+  color: var(--muted);
+}
+
+.different-parts {
+  margin: 0;
+  font-size: clamp(1.1rem, 3vh, 2rem);
+  color: var(--muted);
+}
+
+.followed-dancer {
+  margin: 0.5vh 0 0;
+  font-size: 2.4vh;
   color: var(--muted);
 }
 

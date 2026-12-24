@@ -272,8 +272,11 @@ impl From<RoundError> for IpcError {
     fn from(error: RoundError) -> Self {
         let code = match error {
             RoundError::NoDanceSegment => ErrorCode::NoDanceSegment,
-            // The engine pairs a choreography with its own dance segments: this is a bug.
-            RoundError::SegmentsOfAnotherVideo { .. } => ErrorCode::Internal,
+            // The engine pairs a choreography with its own dance segments, and takes every
+            // player's part from one cast: this is a bug.
+            RoundError::SegmentsOfAnotherVideo { .. } | RoundError::PartsOfAnotherVideo { .. } => {
+                ErrorCode::Internal
+            }
         };
         Self::new(code, error.to_string())
     }
@@ -506,6 +509,11 @@ mod tests {
             choreography: Duration::from_secs(2),
         };
         assert_eq!(code_of(mismatch), ErrorCode::Internal);
+        let parts = RoundError::PartsOfAnotherVideo {
+            first: Duration::from_secs(1),
+            other: Duration::from_secs(2),
+        };
+        assert_eq!(code_of(parts), ErrorCode::Internal);
     }
 
     #[test]

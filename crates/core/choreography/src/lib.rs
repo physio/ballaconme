@@ -3,8 +3,9 @@
 //! Turns a reference video into a choreography: reference videos, person tracking, the cast
 //! with its reference dancer and reference mirroring, choreographies, dance segments and moves,
 //! and the choreography library of stored casts, with their video thumbnails and signature poses,
-//! the candidate snapshots the teacher recognises the candidates by, and the candidate joins the
-//! teacher makes of candidates that are one person.
+//! the candidate snapshots the teacher recognises the candidates by, the candidate joins the
+//! teacher makes of candidates that are one person, and the dancer line-up that gives each player
+//! their own dancer.
 //! See `docs/domain.md`.
 //!
 //! This crate is pure. Downloading and decoding videos, estimating poses and
@@ -24,6 +25,7 @@ mod choreography_store;
 mod dance_detection;
 mod dance_move;
 mod dance_segment;
+mod dancer_lineup;
 mod duplicate_pose;
 mod extraction;
 mod extraction_time;
@@ -35,6 +37,7 @@ mod pose_distance;
 mod reference_mirroring;
 mod signature_pose;
 mod snapshot_plan;
+mod stage_position;
 mod stitching;
 mod swap_repair;
 #[cfg(test)]
@@ -69,6 +72,7 @@ pub use dance_move::{Move, MoveLength, MoveLengthError};
 pub use dance_segment::{
     DanceSegment, DanceSegmentError, DanceSegments, DanceTrim, DanceTrimError,
 };
+pub use dancer_lineup::{DancerLineup, DancerLineupError};
 pub use duplicate_pose::{DuplicatePoses, WeakDuplicateLimits, WeakDuplicateLimitsError};
 pub use extraction::{
     ChoreographyExtractor, DEFAULT_SAMPLING_FPS, ExtractionError, ExtractionProgress,
@@ -84,6 +88,7 @@ pub use snapshot_plan::{
     SNAPSHOT_MARGIN, SNAPSHOT_MAX_COVER, SNAPSHOT_MIN_HEIGHT, SNAPSHOT_MIN_RELIABLE_KEYPOINTS,
     SnapshotCrop, SnapshotCropError, SnapshotHighlight, SnapshotMoment, SnapshotPlan,
 };
+pub use stage_position::StagePosition;
 pub use stitching::{StitchedTracks, StitchingLimits, StitchingLimitsError, TrackStitching};
 pub use swap_repair::{RepairedSwap, SwapLimits, SwapLimitsError, SwapRepair};
 pub use timeline::{FrameRate, TimelineError, Timestamp};

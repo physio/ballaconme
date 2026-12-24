@@ -5,7 +5,7 @@ import { SimulatedJoins } from "./simulated-joins";
 
 /** A candidate `trackId` on screen for `screenTimeSecs`, brief when `hidden`. */
 function candidate(trackId: number, screenTimeSecs: number, hidden = false): Candidate {
-  return { trackId, screenTimeSecs, proposed: false, hidden, poses: [], parts: [] };
+  return { trackId, screenTimeSecs, proposed: false, hidden, poses: [], parts: [], stagePosition: null };
 }
 
 /** Candidates 3 (60 s), 0 (40 s), 5 (4 s, brief) and 7 (2 s, brief), ranked. */

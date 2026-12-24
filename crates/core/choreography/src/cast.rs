@@ -8,8 +8,8 @@ use body::Pose;
 
 use crate::choreography::ChoreographyBuilder;
 use crate::{
-    CandidateJoin, Choreography, ChoreographyError, ExtractionTime, FrameRate, PoseSample,
-    ReferenceMirroring, Timestamp, VideoInfo, VideoTitle,
+    CandidateJoin, Choreography, ChoreographyError, DancerLineup, ExtractionTime, FrameRate,
+    PoseSample, ReferenceMirroring, Timestamp, VideoInfo, VideoTitle,
 };
 
 /// Identifies a person track within the cast of one reference video.
@@ -202,7 +202,8 @@ impl PersonTrack {
 /// - timestamps strictly increase and lie within the video duration;
 /// - every pose of every track lies on the timeline;
 /// - there is at least one candidate, and track ids are distinct;
-/// - the reference dancer is one of the candidates;
+/// - the reference dancer is one of the candidates, and so is every player's dancer of the
+///   dancer line-up, if there is one;
 /// - each candidate join names a candidate, which is its parts taken together; no other
 ///   candidate, nor any part of another join, has the track id of one of its parts.
 #[derive(Debug, Clone, PartialEq)]
@@ -216,6 +217,7 @@ pub struct Cast {
     video_title: Option<VideoTitle>,
     extraction_time: Option<ExtractionTime>,
     joins: Vec<CandidateJoin>,
+    dancer_lineup: Option<DancerLineup>,
 }
 
 impl Cast {
@@ -290,6 +292,7 @@ impl Cast {
             video_title: None,
             extraction_time: None,
             joins: Vec::new(),
+            dancer_lineup: None,
         };
         cast.choose_reference_dancer(reference_dancer)?;
         Ok(cast)
@@ -370,6 +373,80 @@ impl Cast {
     /// chosen; the reference dancer and the choreography stay as they are.
     pub const fn choose_reference_mirroring(&mut self, reference_mirroring: ReferenceMirroring) {
         self.reference_mirroring = reference_mirroring;
+    }
+
+    /// The same cast with the dancer line-up `dancer_lineup`, or without one, every player
+    /// following the reference dancer, when it is `None`.
+    ///
+    /// # Errors
+    ///
+    /// Returns [`CastError::UnknownCandidate`], and changes nothing, when a player's dancer is
+    /// no candidate.
+    pub fn with_dancer_lineup(
+        mut self,
+        dancer_lineup: Option<DancerLineup>,
+    ) -> Result<Self, CastError> {
+        self.choose_dancer_lineup(dancer_lineup)?;
+        Ok(self)
+    }
+
+    /// The teacher's dancer line-up: the candidate each player follows, from player 1, or
+    /// `None` when every player follows the reference dancer.
+    #[must_use]
+    pub const fn dancer_lineup(&self) -> Option<&DancerLineup> {
+        self.dancer_lineup.as_ref()
+    }
+
+    /// Chooses the dancer line-up, or none (`None`): every player then follows the reference
+    /// dancer. The reference dancer and the choreography stay as they are.
+    ///
+    /// # Errors
+    ///
+    /// Returns [`CastError::UnknownCandidate`], and leaves the line-up as it was, when a
+    /// player's dancer is no candidate.
+    pub fn choose_dancer_lineup(
+        &mut self,
+        dancer_lineup: Option<DancerLineup>,
+    ) -> Result<(), CastError> {
+        if let Some(&unknown) = dancer_lineup
+            .iter()
+            .flat_map(DancerLineup::dancers)
+            .find(|&&id| self.candidate(id).is_none())
+        {
+            return Err(CastError::UnknownCandidate(unknown));
+        }
+        self.dancer_lineup = dancer_lineup;
+        Ok(())
+    }
+
+    /// The player's dancer of the player at `index`, from 0 for player 1: their dancer in the
+    /// dancer line-up, or the reference dancer without a line-up or past it.
+    #[must_use]
+    pub fn player_dancer(&self, index: usize) -> TrackId {
+        self.dancer_lineup
+            .as_ref()
+            .and_then(|lineup| lineup.dancer_of(index))
+            .unwrap_or(self.reference_dancer)
+    }
+
+    /// The same cast with `lineup`, a dancer line-up of an earlier version of it, followed to
+    /// its candidates: each player's dancer goes to the candidate the track `follow` gives for
+    /// it is now (itself, or the joined candidate it is a part of), and to the reference dancer
+    /// when there is none. Without `lineup`, the cast has no line-up.
+    #[must_use]
+    pub(crate) fn with_lineup_followed(
+        mut self,
+        lineup: Option<&DancerLineup>,
+        follow: impl Fn(TrackId) -> Option<TrackId>,
+    ) -> Self {
+        self.dancer_lineup = lineup.map(|lineup| {
+            lineup.followed(|id| {
+                follow(id)
+                    .and_then(|id| self.candidate_with(id))
+                    .unwrap_or(self.reference_dancer)
+            })
+        });
+        self
     }
 
     /// The same cast with `video_title`, or without a title when it is `None`.
@@ -682,6 +759,98 @@ mod tests {
             Err(CastError::UnknownCandidate(TrackId::new(9)))
         );
         assert_eq!(cast.reference_mirroring(), ReferenceMirroring::AsIs);
+    }
+
+    fn lineup(ids: &[u32]) -> DancerLineup {
+        DancerLineup::new(ids.iter().copied().map(TrackId::new).collect()).unwrap()
+    }
+
+    #[test]
+    fn every_player_follows_the_reference_dancer_without_a_line_up() {
+        let mut cast = cast(vec![track(0, &[0], 0.5), track(1, &[1], 1.0)]).unwrap();
+        assert_eq!(cast.dancer_lineup(), None);
+        assert_eq!(cast.player_dancer(0), TrackId::new(0));
+        assert_eq!(cast.player_dancer(3), TrackId::new(0));
+        cast.choose_reference_dancer(TrackId::new(1)).unwrap();
+        assert_eq!(
+            cast.player_dancer(2),
+            TrackId::new(1),
+            "the new reference dancer"
+        );
+    }
+
+    #[test]
+    fn gives_each_player_their_own_dancer_from_the_line_up() {
+        let cast = cast(vec![track(0, &[0], 0.5), track(1, &[1], 1.0)])
+            .unwrap()
+            .with_dancer_lineup(Some(lineup(&[1, 0, 1])))
+            .unwrap();
+        assert_eq!(cast.dancer_lineup(), Some(&lineup(&[1, 0, 1])));
+        assert_eq!(cast.player_dancer(0), TrackId::new(1));
+        assert_eq!(cast.player_dancer(1), TrackId::new(0));
+        assert_eq!(cast.player_dancer(2), TrackId::new(1));
+        assert_eq!(
+            cast.player_dancer(3),
+            TrackId::new(0),
+            "past the line-up, the reference dancer"
+        );
+        assert_eq!(cast.reference_dancer(), TrackId::new(0), "unchanged");
+        assert_eq!(
+            cast.choreography(),
+            cast.choreography_of(TrackId::new(0)).unwrap()
+        );
+    }
+
+    #[test]
+    fn refuses_a_line_up_with_somebody_who_is_not_a_candidate() {
+        let mut cast = cast(vec![track(0, &[0], 0.5), track(1, &[1], 1.0)])
+            .unwrap()
+            .with_dancer_lineup(Some(lineup(&[0, 1])))
+            .unwrap();
+        assert_eq!(
+            cast.choose_dancer_lineup(Some(lineup(&[1, 9]))),
+            Err(CastError::UnknownCandidate(TrackId::new(9)))
+        );
+        assert_eq!(
+            cast.dancer_lineup(),
+            Some(&lineup(&[0, 1])),
+            "left as it was"
+        );
+        assert_eq!(
+            cast.clone().with_dancer_lineup(Some(lineup(&[5]))),
+            Err(CastError::UnknownCandidate(TrackId::new(5)))
+        );
+    }
+
+    #[test]
+    fn clears_the_line_up_and_keeps_it_through_other_choices() {
+        let mut cast = cast(vec![track(0, &[0], 0.5), track(1, &[1], 1.0)])
+            .unwrap()
+            .with_dancer_lineup(Some(lineup(&[1, 0])))
+            .unwrap();
+        cast.choose_reference_dancer(TrackId::new(1)).unwrap();
+        cast.choose_reference_mirroring(ReferenceMirroring::AsIs);
+        let described = cast.with_video_title(None).with_extraction_time(None);
+        assert_eq!(described.dancer_lineup(), Some(&lineup(&[1, 0])));
+        let cleared = described.with_dancer_lineup(None).unwrap();
+        assert_eq!(cleared.dancer_lineup(), None);
+    }
+
+    #[test]
+    fn follows_a_line_up_to_the_candidates_its_dancers_are_now() {
+        let cast = joined_cast(joined_parts()).unwrap();
+        let earlier = lineup(&[3, 0, 7]);
+        let followed = cast.clone().with_lineup_followed(Some(&earlier), Some);
+        assert_eq!(
+            followed.dancer_lineup(),
+            Some(&lineup(&[1, 0, 0])),
+            "a part goes to its joined candidate, a stranger to the reference dancer"
+        );
+        let renamed = cast
+            .clone()
+            .with_lineup_followed(Some(&earlier), |id| (id != TrackId::new(7)).then_some(id));
+        assert_eq!(renamed.dancer_lineup(), Some(&lineup(&[1, 0, 0])));
+        assert_eq!(cast.with_lineup_followed(None, Some).dancer_lineup(), None);
     }
 
     #[test]

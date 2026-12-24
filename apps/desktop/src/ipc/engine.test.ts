@@ -96,7 +96,7 @@ describe("TauriEngine", () => {
       (update) => progress.push(update),
     );
     expect(result).toEqual(reanalysed);
-    expect(result.carriedOver).toEqual({ referenceDancer: true, joinsKept: 1, joinsDropped: 0 });
+    expect(result.carriedOver).toEqual({ referenceDancer: true, joinsKept: 1, joinsDropped: 0, playerDancersDropped: 0 });
     expect(invocations[0]?.command).toBe("reanalyse_choreography");
     expect(invocations[0]?.args.request).toEqual({ videoSourceId: "youtube:abcdefghijk" });
     expect(progress).toEqual([{ type: "preparingPoseModels" }]);

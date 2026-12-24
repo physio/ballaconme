@@ -81,6 +81,8 @@ export interface Strings {
   readonly carriedOverAll: string;
   readonly carriedOverReferenceLost: string;
   readonly carriedOverJoinsDropped: (count: number) => string;
+  /** How many players' dancers were not found again after a re-analysis. */
+  readonly carriedOverPlayerDancersDropped: (count: number) => string;
   readonly danceSegments: (segments: string) => string;
   readonly noDanceSegments: string;
   readonly candidatesLegend: string;
@@ -126,6 +128,11 @@ export interface Strings {
   readonly playerNamesHint: string;
   readonly playerNameLabel: (number: number) => string;
   readonly bibLabel: (number: number) => string;
+  /** The switch that gives each player their own dancer to follow. */
+  readonly ownDancers: string;
+  readonly ownDancersHint: string;
+  /** The label of the choice of the dancer the player follows. */
+  readonly dancerLabel: (number: number) => string;
   readonly start: string;
   readonly startingRound: string;
   readonly roundStopped: string;
@@ -161,6 +168,10 @@ export interface Strings {
   readonly winner: (name: string) => string;
   /** The players who share the win. */
   readonly tie: (names: readonly string[]) => string;
+  /** Said with the results when the players followed different dancers. */
+  readonly differentParts: string;
+  /** The dancer a player followed, by the ready screen's numbering. */
+  readonly followedDancer: (dancer: string) => string;
   readonly levels: Readonly<Record<Judgement, string>>;
   readonly funTitles: Readonly<Record<FunTitle, string>>;
 
@@ -234,6 +245,10 @@ const italian: Strings = {
     count === 1
       ? "Un'unione di carte non è stata ritrovata: controlla le carte della stessa persona"
       : `${count} unioni di carte non sono state ritrovate: controlla le carte della stessa persona`,
+  carriedOverPlayerDancersDropped: (count) =>
+    count === 1
+      ? "Un giocatore seguiva una persona che non ho ritrovato: ora segue quella scelta sopra"
+      : `${count} giocatori seguivano persone che non ho ritrovato: ora seguono quella scelta sopra`,
   danceSegments: (segments) => `Parti da ballare: ${segments}`,
   noDanceSegments: "Non ho trovato parti da ballare: scrivi tu dove iniziare e finire.",
   candidatesLegend: "Chi seguiamo?",
@@ -290,6 +305,10 @@ const italian: Strings = {
     "Un nome o un soprannome, se volete. Resta solo su questo computer e si cancella quando chiudete il gioco.",
   playerNameLabel: (number) => `Nome del giocatore ${number}`,
   bibLabel: (number) => `Pettorina del giocatore ${number}`,
+  ownDancers: "Ognuno segue una persona diversa",
+  ownDancersHint:
+    "Per i video in cui più persone ballano parti diverse. Propongo chi segue ogni giocatore in base a dove stanno nel video: puoi cambiarlo.",
+  dancerLabel: (number) => `Chi segue il giocatore ${number}`,
   start: "Si balla!",
   startingRound: "Accendo la webcam…",
   roundStopped: "Partita interrotta.",
@@ -320,6 +339,8 @@ const italian: Strings = {
   changePlayers: "Cambia giocatori",
   winner: (name) => `Vince ${name}!`,
   tie: (names) => `Pari merito: ${listOf(names, "it-IT")}!`,
+  differentParts: "Avete ballato parti diverse",
+  followedDancer: (dancer) => `Ha seguito: ${dancer}`,
   levels: { perfect: "Perfetto", good: "Bene", ok: "Ok", miss: "Mancato" },
   funTitles: {
     flawless: "Nessuna mossa persa",
@@ -434,6 +455,10 @@ const english: Strings = {
     count === 1
       ? "A join of cards was not found again: check the cards of the same person"
       : `${count} joins of cards were not found again: check the cards of the same person`,
+  carriedOverPlayerDancersDropped: (count) =>
+    count === 1
+      ? "A player followed a person who was not found again: they now follow the one chosen above"
+      : `${count} players followed people who were not found again: they now follow the one chosen above`,
   danceSegments: (segments) => `Parts to dance: ${segments}`,
   noDanceSegments: "No parts to dance were found: write where to start and end.",
   candidatesLegend: "Who do we follow?",
@@ -490,6 +515,10 @@ const english: Strings = {
     "A name or a nickname, if you like. It stays on this computer only and is forgotten when the game closes.",
   playerNameLabel: (number) => `Name of player ${number}`,
   bibLabel: (number) => `Bib of player ${number}`,
+  ownDancers: "Each player follows a different person",
+  ownDancersHint:
+    "For videos where several people dance different parts. Whom each player follows is proposed from where they stand in the video: you can change it.",
+  dancerLabel: (number) => `Whom player ${number} follows`,
   start: "Let's dance!",
   startingRound: "Turning the webcam on…",
   roundStopped: "Round stopped.",
@@ -520,6 +549,8 @@ const english: Strings = {
   changePlayers: "Change players",
   winner: (name) => `${name} wins!`,
   tie: (names) => `A tie: ${listOf(names, "en-GB")}!`,
+  differentParts: "You danced different parts",
+  followedDancer: (dancer) => `Followed: ${dancer}`,
   levels: { perfect: "Perfect", good: "Good", ok: "OK", miss: "Miss" },
   funTitles: {
     flawless: "Not a move missed",

@@ -334,7 +334,9 @@ impl TrackStitching {
     /// `cast` with the candidates that are the same person joined, ranked again by
     /// `CandidateRanking` with its default settings, or `None` when no two candidates are the
     /// same person. The reference dancer becomes the joined track they are part of, the
-    /// proposed candidate when it is no longer a candidate; everything else is kept.
+    /// proposed candidate when it is no longer a candidate; each player's dancer of the dancer
+    /// line-up becomes the joined track they are part of too, the reference dancer when it is no
+    /// longer a candidate; everything else is kept.
     ///
     /// The teacher's candidate joins are taken apart first, so that stitching sees the tracks
     /// as they were, and made again afterwards, on the tracks their parts are now part of.
@@ -350,6 +352,9 @@ impl TrackStitching {
             .map(|join| join.part_ids().map(|id| stitched.stitched_id(id)).collect())
             .collect();
         let reference_dancer = stitched.stitched_id(cast.reference_dancer());
+        let lineup = cast
+            .dancer_lineup()
+            .map(|lineup| lineup.followed(|id| stitched.stitched_id(id)));
         let candidates = CandidateRanking::new(self.threshold)
             .rank(stitched.into_tracks(), cast.sampling_rate());
         let reference_dancer = if candidates
@@ -373,6 +378,8 @@ impl TrackStitching {
             .with_reference_mirroring(cast.reference_mirroring())
             .with_video_title(cast.video_title().cloned())
             .with_extraction_time(cast.extraction_time());
+        // The joins carry the line-up over to the joined candidates.
+        let restitched = restitched.with_lineup_followed(lineup.as_ref(), Some);
         Some(CandidateJoining::new(self.threshold).join_groups(restitched, &groups))
     }
 
@@ -1185,6 +1192,22 @@ mod tests {
         assert_eq!(stitched.video(), cast.video());
         assert_eq!(stitched.choreography().pose_count(), 295);
         assert_eq!(stitching().stitch_cast(&stitched), None, "already stitched");
+    }
+
+    #[test]
+    fn players_follow_their_dancers_into_the_stitched_tracks() {
+        let ids = |values: &[u32]| values.iter().copied().map(TrackId::new).collect();
+        let cast = split_cast()
+            .with_dancer_lineup(Some(crate::DancerLineup::new(ids(&[4, 2, 1])).unwrap()))
+            .unwrap();
+        let stitched = stitching().stitch_cast(&cast).unwrap();
+        assert_eq!(
+            stitched.dancer_lineup().map(crate::DancerLineup::dancers),
+            Some(ids(&[1, 2, 1]).as_slice()),
+            "the parts 4 and 1 are one track, 1"
+        );
+        let plain = stitching().stitch_cast(&split_cast()).unwrap();
+        assert_eq!(plain.dancer_lineup(), None);
     }
 
     #[test]

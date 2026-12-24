@@ -23,7 +23,14 @@ import {
 import { formatClock, formatSegments, progressView } from "../i18n/format";
 import type { Strings } from "../i18n/strings";
 import type { Screen } from "../flow/app-flow";
-import type { SnapshotsState } from "../flow/candidate-snapshots";
+import type { ShownSnapshot, SnapshotsState } from "../flow/candidate-snapshots";
+import {
+  fitLineup,
+  followCandidates,
+  offersSeveralDancers,
+  proposeLineup,
+  sameLineup,
+} from "../flow/dancer-lineup";
 import {
   PLAYER_COUNTS,
   bibColours,
@@ -36,7 +43,7 @@ import { BIB_COLORS, personColor } from "../overlay/skeleton";
 import { funTitle } from "../round/fun-title";
 import { clipPlayerName, playerLabel } from "../round/player-name";
 import { rankPlayers, winners } from "../round/ranking";
-import { CandidatePicker, type Repeat } from "./candidate-picker";
+import { CandidatePicker, pickerOrder, snapshotPicture, type Repeat } from "./candidate-picker";
 import { button, el, setMessage } from "./dom";
 
 type ScreenOf<N extends Screen["name"]> = Extract<Screen, { name: N }>;
@@ -158,7 +165,29 @@ export function carriedOverNotes(strings: Strings, prepared: PreparedChoreograph
   if (carried.joinsDropped > 0) {
     notes.push(el("li", "warning carried-over", strings.carriedOverJoinsDropped(carried.joinsDropped)));
   }
+  if (carried.playerDancersDropped > 0) {
+    notes.push(
+      el(
+        "li",
+        "warning carried-over",
+        strings.carriedOverPlayerDancersDropped(carried.playerDancersDropped),
+      ),
+    );
+  }
   return notes.length > 0 ? notes : [el("li", "carried-over", strings.carriedOverAll)];
+}
+
+/**
+ * The name of the candidate `trackId` as the ready screen numbers them (`Person 2`), or `""` when
+ * it is no candidate.
+ */
+export function dancerName(
+  strings: Strings,
+  prepared: PreparedChoreography,
+  trackId: number,
+): string {
+  const index = pickerOrder(prepared.candidates).findIndex((c) => c.trackId === trackId);
+  return index < 0 ? "" : strings.candidate(index + 1);
 }
 
 /** What the ready screen asks of the flow. */
@@ -175,7 +204,11 @@ export interface ReadyActions {
 /**
  * The ready screen: what was prepared, whom to follow when the video shows several people,
  * whether to copy them like a mirror, how many players dance and how they are told apart (by
- * column, or by the colour of their bib), each player's name, the camera and the dance trim.
+ * column, or by the colour of their bib), each player's name and, when the video shows several
+ * people dancing different parts, whom each player follows, the camera and the dance trim.
+ *
+ * The dancer line-up starts as the line-up proposal and follows it, as the number of players,
+ * the reference dancer or the mirroring change, until the teacher changes a player's dancer.
  */
 export class ReadyView {
   readonly root = el("section", "screen ready-screen");
@@ -189,6 +222,25 @@ export class ReadyView {
   private readonly bibRows: HTMLElement[] = [];
   private readonly bibSelects: HTMLSelectElement[] = [];
   private readonly bibsHint = el("p", "hint bibs-hint");
+  private readonly ownDancersField = el("div", "own-dancers");
+  private readonly ownDancers = el("input", "switch-input");
+  private readonly ownDancersHint = el("p", "hint own-dancers-hint");
+  private readonly dancerRows: HTMLElement[] = [];
+  private readonly dancerSelects: HTMLSelectElement[] = [];
+  private readonly dancerThumbs: HTMLElement[] = [];
+  /**
+   * The dancer line-up, at least one per player who dances (those of players who no longer dance
+   * kept for when they dance again), or `null` when all follow the reference dancer.
+   */
+  private dancers: number[] | null;
+  /** Whether the teacher changed a player's dancer, so that the line-up proposal no longer applies. */
+  private dancersEdited: boolean;
+  /** The prepared choreography the dancer line-up was made for. */
+  private lineupPrepared: PreparedChoreography;
+  /** The candidates the dancer choices list. */
+  private listedCandidates: PreparedChoreography["candidates"] | undefined;
+  private shownSnapshots: ReadonlyMap<number, ShownSnapshot | null> = new Map();
+  private readonly strings: Strings;
   /** The bib colour of each possible player, all different. */
   private bibs: BibColour[];
   private readonly cameraSelect = el("select", "camera-select");
@@ -210,6 +262,10 @@ export class ReadyView {
     repeat?: Repeat,
   ) {
     const { choice } = screen.setup;
+    this.strings = strings;
+    this.lineupPrepared = screen.setup.prepared;
+    this.dancers = choice.dancers === null ? null : [...choice.dancers];
+    this.dancersEdited = false;
     this.candidates = new CandidatePicker(
       strings,
       {
@@ -299,14 +355,36 @@ export class ReadyView {
         this.showPlayers();
       });
       bibChoice.append(select);
-      row.append(el("span", "player-swatch"), name, bibChoice);
+      const dancerChoice = el("label", "dancer-choice");
+      const thumb = el("span", "dancer-thumb");
+      const dancer = el("select", "dancer-select");
+      dancer.name = `dancer-${index + 1}`;
+      dancer.setAttribute("aria-label", strings.dancerLabel(index + 1));
+      dancer.addEventListener("change", () => this.chooseDancer(index, Number(dancer.value)));
+      dancerChoice.append(thumb, dancer);
+      row.append(el("span", "player-swatch"), name, bibChoice, dancerChoice);
+      this.dancerRows.push(dancerChoice);
+      this.dancerSelects.push(dancer);
+      this.dancerThumbs.push(thumb);
       this.playerRows.push(row);
       this.nameInputs.push(name);
       this.bibRows.push(bibChoice);
       this.bibSelects.push(select);
       playerRows.append(row);
     }
-    lineup.append(playerRows, el("p", "hint", strings.playerNamesHint));
+    const ownDancersToggle = el("label", "switch");
+    this.ownDancers.type = "checkbox";
+    this.ownDancers.id = "own-dancers";
+    this.ownDancers.setAttribute("role", "switch");
+    this.ownDancers.addEventListener("change", () => this.switchOwnDancers(this.ownDancers.checked));
+    ownDancersToggle.append(
+      this.ownDancers,
+      el("span", "switch-track"),
+      el("span", "switch-state", strings.ownDancers),
+    );
+    this.ownDancersHint.textContent = strings.ownDancersHint;
+    this.ownDancersField.append(ownDancersToggle, this.ownDancersHint);
+    lineup.append(playerRows, el("p", "hint", strings.playerNamesHint), this.ownDancersField);
 
     const cameraField = el("div", "field");
     const cameraLabel = el("label", "field-label", strings.cameraLabel);
@@ -363,8 +441,103 @@ export class ReadyView {
       this.error,
       buttons,
     );
+    if (this.dancers !== null) {
+      // A line-up other than the proposal for as many players is the teacher's.
+      const { prepared } = screen.setup;
+      const dancers = followCandidates(this.dancers, prepared.candidates, prepared.referenceDancer);
+      this.dancers = fitLineup(dancers, this.proposal(prepared));
+      this.dancersEdited = !sameLineup(
+        dancers,
+        proposeLineup(prepared.candidates, prepared.referenceDancer, dancers.length, prepared.mirroring),
+      );
+    }
     this.showPlayers();
     this.update(strings, screen);
+  }
+
+  /** The line-up proposal for `prepared` and the players checked. */
+  private proposal(prepared: PreparedChoreography): number[] {
+    return proposeLineup(
+      prepared.candidates,
+      prepared.referenceDancer,
+      this.checkedPlayers(),
+      prepared.mirroring,
+    );
+  }
+
+  /** Gives each player their own dancer, as proposed, or lets them all follow the reference dancer. */
+  private switchOwnDancers(on: boolean): void {
+    this.dancers = on ? this.proposal(this.lineupPrepared) : null;
+    this.dancersEdited = false;
+    this.showDancers();
+  }
+
+  /** The teacher chose `trackId` for the player at `index`. */
+  private chooseDancer(index: number, trackId: number): void {
+    if (this.dancers === null || !Number.isInteger(trackId)) {
+      return;
+    }
+    this.dancers = this.dancers.map((dancer, at) => (at === index ? trackId : dancer));
+    this.dancersEdited = true;
+    this.showDancers();
+  }
+
+  /**
+   * Makes the dancer line-up fit `prepared` and the players checked: the line-up proposal until
+   * the teacher changed a dancer, else the teacher's dancers, following the candidates.
+   */
+  private fitDancers(prepared: PreparedChoreography): void {
+    this.lineupPrepared = prepared;
+    if (this.dancers === null) {
+      return;
+    }
+    const proposal = this.proposal(prepared);
+    this.dancers = this.dancersEdited
+      ? fitLineup(followCandidates(this.dancers, prepared.candidates, prepared.referenceDancer), proposal)
+      : proposal;
+  }
+
+  /** Whether the players may each follow their own dancer: two of them or more, and several people. */
+  private offersOwnDancers(): boolean {
+    return this.checkedPlayers() >= 2 && offersSeveralDancers(this.lineupPrepared.candidates);
+  }
+
+  /** Shows the switch of the dancer line-up and, when on, whom each player follows. */
+  private showDancers(): void {
+    const prepared = this.lineupPrepared;
+    const offered = this.offersOwnDancers();
+    const dancers = offered ? this.dancers : null;
+    this.ownDancersField.hidden = !offered;
+    this.ownDancers.checked = dancers !== null;
+    this.ownDancersHint.hidden = dancers === null;
+    if (this.listedCandidates !== prepared.candidates) {
+      this.listedCandidates = prepared.candidates;
+      const listed = pickerOrder(prepared.candidates);
+      for (const select of this.dancerSelects) {
+        select.replaceChildren(
+          ...listed.map((candidate, at) => {
+            const option = el("option", "", this.strings.candidate(at + 1));
+            option.value = String(candidate.trackId);
+            return option;
+          }),
+        );
+      }
+    }
+    const players = this.checkedPlayers();
+    this.dancerRows.forEach((row, index) => {
+      const dancer = dancers?.[index];
+      row.hidden = dancer === undefined || index >= players;
+      const thumb = this.dancerThumbs[index] as HTMLElement;
+      if (dancer === undefined) {
+        thumb.replaceChildren();
+        return;
+      }
+      (this.dancerSelects[index] as HTMLSelectElement).value = String(dancer);
+      const snapshot = this.shownSnapshots.get(dancer);
+      thumb.replaceChildren(
+        ...(snapshot ? [snapshotPicture(snapshot, () => thumb.replaceChildren())] : []),
+      );
+    });
   }
 
   /** The number of players checked. */
@@ -392,6 +565,8 @@ export class ReadyView {
       select.parentElement?.style.setProperty("--bib-color", BIB_COLORS[colour]);
     });
     this.bibsHint.hidden = !byBib;
+    this.fitDancers(this.lineupPrepared);
+    this.showDancers();
   }
 
   /** The choices as they stand in the form. */
@@ -403,6 +578,10 @@ export class ReadyView {
       identification: this.identificationInputs.bibs.checked ? "bibs" : "zones",
       bibs: this.bibs,
       names: this.nameInputs.map((input) => input.value),
+      dancers:
+        this.offersOwnDancers() && this.dancers !== null
+          ? this.dancers.slice(0, this.checkedPlayers())
+          : null,
       trimStart: this.trimStart.value,
       trimEnd: this.trimEnd.value,
     };
@@ -425,6 +604,8 @@ export class ReadyView {
   /** Shows the candidate snapshots loaded so far, instead of the candidates' skeletons. */
   showSnapshots(state: SnapshotsState): void {
     this.candidates.showSnapshots(state.snapshots);
+    this.shownSnapshots = state.snapshots;
+    this.showDancers();
   }
 
   update(strings: Strings, screen: ScreenOf<"ready">): void {
@@ -432,6 +613,8 @@ export class ReadyView {
     if (prepared !== this.shownPrepared) {
       this.shownPrepared = prepared;
       this.showInfo(strings, prepared);
+      this.fitDancers(prepared);
+      this.showDancers();
     }
     this.candidates.update(prepared, screen.selecting, screen.regrouping);
     this.showMirroring(strings, screen.savingMirroring ?? prepared.mirroring);
@@ -484,7 +667,9 @@ export class ReadyView {
  * players who share the win), then a card for each player, ranked by score, with their name,
  * fun title, score, best streak, moves per level and, when the camera lost them for a while,
  * how many moves it saw them in. A player the camera never saw is not ranked: their card comes
- * last, dimmed, and only says they did not play.
+ * last, dimmed, and only says they did not play. When the players followed different dancers,
+ * the results say that they danced different parts, and each card whom the player followed: the
+ * ranking stays one.
  */
 export class ResultsView {
   readonly root = el("section", "screen results-screen");
@@ -498,6 +683,8 @@ export class ResultsView {
       playerLabel(screen.names[index], strings.player(index + 1));
     const cards = el("div", "result-cards");
     const several = screen.players.length > 1;
+    const { dancers } = screen;
+    const differentParts = dancers !== null && dancers.some((dancer) => dancer !== dancers[0]);
     const ranking = rankPlayers(screen.players);
     // Places and medals only mean something between two players who played, or more.
     const contest = ranking.filter((ranked) => ranked.place !== null).length > 1;
@@ -520,6 +707,13 @@ export class ResultsView {
       heading.append(el("span", "player-label", label(index)));
       if (several || screen.names[index]) {
         card.append(heading);
+      }
+      const dancer = differentParts ? dancers[index] : undefined;
+      if (dancer !== undefined) {
+        const name = dancerName(strings, screen.setup.prepared, dancer);
+        if (name !== "") {
+          card.append(el("p", "followed-dancer", strings.followedDancer(name)));
+        }
       }
       if (place === null) {
         card.classList.add("absent");
@@ -557,6 +751,9 @@ export class ResultsView {
     if (winning.length > 0) {
       const text = winning.length === 1 ? strings.winner(winning[0] as string) : strings.tie(winning);
       headline.append(el("p", "winner", `${WINNER_EMOJI} ${text}`));
+    }
+    if (differentParts) {
+      headline.append(el("p", "different-parts", strings.differentParts));
     }
     const buttons = el("div", "button-row");
     buttons.append(

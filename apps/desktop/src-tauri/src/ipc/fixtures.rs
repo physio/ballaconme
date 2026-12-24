@@ -162,6 +162,7 @@ fn start_round_requests() -> Vec<StartRoundRequest> {
             camera_index: Some(1),
             players: Some(2),
             bibs: None,
+            dancers: Some(vec![3, 0]),
             trim: Some(DanceTrimRequest {
                 start_secs: Some(5.0),
                 end_secs: Some(120.0),
@@ -176,6 +177,7 @@ fn start_round_requests() -> Vec<StartRoundRequest> {
             camera_index: None,
             players: None,
             bibs: None,
+            dancers: None,
             trim: Some(DanceTrimRequest {
                 start_secs: None,
                 end_secs: Some(90.0),
@@ -192,6 +194,7 @@ fn start_round_requests() -> Vec<StartRoundRequest> {
                 BibColourDto::Blue,
                 BibColourDto::Yellow,
             ]),
+            dancers: Some(vec![3, 3, 0]),
             ..StartRoundRequest::default()
         },
         StartRoundRequest {
@@ -219,6 +222,8 @@ fn playback_reports() -> Vec<PlaybackReport> {
     ]
 }
 
+/// A candidate standing at their first pose's place: the candidate fixtures' poses are
+/// `person(None, shift)`, whose body box is centred at 0.875 plus the shift.
 fn candidate(
     track_id: u32,
     screen_time_secs: f64,
@@ -238,6 +243,7 @@ fn candidate(
             })
             .collect(),
         parts: vec![],
+        stage_position: shifts.first().map(|shift| 0.875 + shift),
     }
 }
 
@@ -332,54 +338,69 @@ fn reference_mirrorings_selected() -> Vec<ReferenceMirroringSelected> {
 }
 
 fn prepared_choreographies() -> Vec<PreparedChoreography> {
-    vec![
-        PreparedChoreography {
-            video_source_id: "youtube:abcdefghijk".into(),
-            video_path: "C:\\Users\\teacher\\AppData\\Local\\io.github.physio.ballaconme\\videos\\download-1-0\\video.mp4".into(),
-            duration_secs: 180.0,
-            from_store: false,
-            dance_segments: dance_segments(),
-            candidates: vec![
-                candidate(3, 171.5, true, false, &[0.0, 0.125, 0.25]),
-                candidate(0, 180.0, false, false, &[-0.5, -0.5]),
-                candidate(5, 4.0, false, true, &[0.5]),
-            ],
-            reference_dancer: 3,
-            mirroring: MirroringDto::Mirrored,
-            store_problems: vec![],
-            carried_over: None,
-        },
-        PreparedChoreography {
-            video_source_id: "https://example.org/dance.mp4".into(),
-            video_path: "C:\\videos\\download-1-1\\dance.mp4".into(),
-            duration_secs: 65.5,
-            from_store: true,
-            dance_segments: vec![],
-            candidates: vec![candidate(0, 60.5, true, false, &[0.0])],
-            reference_dancer: 0,
-            mirroring: MirroringDto::AsIs,
-            store_problems: vec![
-                "the choreography storage is not available: disk full".into(),
-            ],
-            carried_over: None,
-        },
-    ]
+    let first = first_prepared_choreography();
+    let followed_by_line_up = PreparedChoreography {
+        from_store: true,
+        dancer_lineup: Some(vec![3, 0]),
+        ..first.clone()
+    };
+    vec![first, second_prepared_choreography(), followed_by_line_up]
+}
+
+fn first_prepared_choreography() -> PreparedChoreography {
+    PreparedChoreography {
+        video_source_id: "youtube:abcdefghijk".into(),
+        video_path: "C:\\Users\\teacher\\AppData\\Local\\io.github.physio.ballaconme\\videos\\download-1-0\\video.mp4".into(),
+        duration_secs: 180.0,
+        from_store: false,
+        dance_segments: dance_segments(),
+        candidates: vec![
+            candidate(3, 171.5, true, false, &[0.0, 0.125, 0.25]),
+            candidate(0, 180.0, false, false, &[-0.5, -0.5]),
+            candidate(5, 4.0, false, true, &[0.5]),
+        ],
+        reference_dancer: 3,
+        mirroring: MirroringDto::Mirrored,
+        dancer_lineup: None,
+        store_problems: vec![],
+        carried_over: None,
+    }
+}
+
+fn second_prepared_choreography() -> PreparedChoreography {
+    PreparedChoreography {
+        video_source_id: "https://example.org/dance.mp4".into(),
+        video_path: "C:\\videos\\download-1-1\\dance.mp4".into(),
+        duration_secs: 65.5,
+        from_store: true,
+        dance_segments: vec![],
+        candidates: vec![candidate(0, 60.5, true, false, &[0.0])],
+        reference_dancer: 0,
+        mirroring: MirroringDto::AsIs,
+        dancer_lineup: None,
+        store_problems: vec!["the choreography storage is not available: disk full".into()],
+        carried_over: None,
+    }
 }
 
 /// What `reanalyse_choreography` answers: every choice carried over, or some dropped.
 fn reanalysed_choreographies() -> Vec<PreparedChoreography> {
-    let mut all_kept = prepared_choreographies().remove(0);
+    let mut all_kept = prepared_choreographies().remove(2);
+    all_kept.from_store = false;
     all_kept.carried_over = Some(CarriedOverDto {
         reference_dancer: true,
         joins_kept: 1,
         joins_dropped: 0,
+        player_dancers_dropped: 0,
     });
     let mut some_dropped = prepared_choreographies().remove(1);
+    some_dropped.dancer_lineup = Some(vec![0, 0]);
     some_dropped.from_store = false;
     some_dropped.carried_over = Some(CarriedOverDto {
         reference_dancer: false,
         joins_kept: 0,
         joins_dropped: 2,
+        player_dancers_dropped: 1,
     });
     vec![all_kept, some_dropped]
 }
@@ -523,6 +544,7 @@ fn rounds_started() -> Vec<RoundStarted> {
             height: 720,
             frames_per_second: 30,
         },
+        store_problems: vec![],
     };
     let two_players = RoundStarted {
         players: 2,
@@ -531,6 +553,7 @@ fn rounds_started() -> Vec<RoundStarted> {
     let two_bibs = RoundStarted {
         players: 2,
         bibs: Some(vec![BibColourDto::Red, BibColourDto::Blue]),
+        store_problems: vec!["the choreography storage is not available: disk full".into()],
         ..one_player.clone()
     };
     vec![one_player, two_players, two_bibs]
