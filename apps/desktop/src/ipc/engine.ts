@@ -9,11 +9,13 @@ import { Channel, convertFileSrc, invoke } from "@tauri-apps/api/core";
 import {
   ERROR_CODES,
   type CameraInfo,
+  type CandidateSnapshot,
   type ChoreographyLibrary,
   type CommandName,
   type Commands,
   type DeleteChoreographyRequest,
   type ErrorCode,
+  type LoadCandidateSnapshotRequest,
   type LoadVideoThumbnailRequest,
   type PlaybackReport,
   type PreparationProgress,
@@ -100,6 +102,11 @@ export interface Engine {
    * it has none.
    */
   loadVideoThumbnail(request: LoadVideoThumbnailRequest): Promise<VideoThumbnail>;
+  /**
+   * The candidate snapshot of a candidate of the prepared choreography, cut from its video now,
+   * or `null` pictures when there is none: draw the skeleton. Hold it in memory only.
+   */
+  loadCandidateSnapshot(request: LoadCandidateSnapshotRequest): Promise<CandidateSnapshot>;
   /** Deletes an entry of the choreography library. */
   deleteChoreography(request: DeleteChoreographyRequest): Promise<void>;
   /** The cameras the players can be filmed with. */
@@ -190,6 +197,10 @@ export class TauriEngine implements Engine {
 
   loadVideoThumbnail(request: LoadVideoThumbnailRequest): Promise<VideoThumbnail> {
     return this.call("load_video_thumbnail", { request });
+  }
+
+  loadCandidateSnapshot(request: LoadCandidateSnapshotRequest): Promise<CandidateSnapshot> {
+    return this.call("load_candidate_snapshot", { request });
   }
 
   async deleteChoreography(request: DeleteChoreographyRequest): Promise<void> {

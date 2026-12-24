@@ -245,8 +245,8 @@ where
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::jpeg::test_support::jpeg_of;
     use crate::test_support::{pose_at, rate, threshold, video_of_secs};
-    use crate::video_thumbnail::test_support::jpeg_of;
     use crate::{PersonTrack, ReferenceMirroring, Timestamp, TrackId, VideoUrl};
     use std::cell::{Cell, RefCell};
     use std::collections::HashMap;

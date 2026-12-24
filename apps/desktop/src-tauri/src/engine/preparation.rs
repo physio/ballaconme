@@ -1,6 +1,7 @@
 //! Preparation: getting a reference video ready to dance.
 
 use std::path::Path;
+use std::sync::Arc;
 use std::time::{SystemTime, UNIX_EPOCH};
 
 use body::Confidence;
@@ -55,8 +56,9 @@ pub fn extraction_time(now: SystemTime) -> ExtractionTime {
 /// choreography and detected dance segments of its reference dancer.
 #[derive(Debug)]
 pub struct Prepared<V> {
-    /// The local copy, deleted when the preparation is dropped.
-    pub video: V,
+    /// The local copy, deleted when the preparation is dropped and no candidate snapshot is
+    /// being taken from it any more.
+    pub video: Arc<V>,
     /// The video source id, under which the cast is stored.
     pub source: VideoSourceId,
     /// The cast of the video, with the reference dancer chosen.
@@ -160,7 +162,7 @@ pub fn prepare<P: EnginePorts + ?Sized>(
         answer.store_problems.push(problem.to_string());
     }
     let prepared = Prepared {
-        video,
+        video: Arc::new(video),
         source,
         cast: obtained.into_cast(),
         choreography,

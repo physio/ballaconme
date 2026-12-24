@@ -3,7 +3,12 @@ import { describe, expect, it } from "vitest";
 import { roundEventSamples } from "./contract.fixtures";
 import type { PreparationProgress, RoundEvent } from "./contract";
 import { EngineError } from "./engine";
-import { FakeEngine, samplePreparedChoreography, sampleRoundStarted } from "./fake-engine";
+import {
+  FakeEngine,
+  sampleCandidateSnapshot,
+  samplePreparedChoreography,
+  sampleRoundStarted,
+} from "./fake-engine";
 
 describe("FakeEngine preparation", () => {
   it("streams progress, then resolves with the sample choreography", async () => {
@@ -223,6 +228,49 @@ describe("FakeEngine choreography library", () => {
     });
     await engine.deleteChoreography({ videoSourceId: id });
     await expect(engine.loadVideoThumbnail({ videoSourceId: id })).resolves.toEqual({ dataUrl: null });
+  });
+
+  it("answers the candidate snapshots it was given, and none for the other candidates", async () => {
+    const engine = new FakeEngine();
+    engine.snapshots.set(3, sampleCandidateSnapshot());
+    const videoSourceId = "youtube:abcdefghijk";
+    await expect(engine.loadCandidateSnapshot({ videoSourceId, trackId: 3 })).resolves.toEqual(
+      sampleCandidateSnapshot(),
+    );
+    await expect(engine.loadCandidateSnapshot({ videoSourceId, trackId: 0 })).resolves.toEqual({
+      dataUrl: null,
+      highlight: null,
+    });
+    expect(engine.calls).toEqual([
+      { command: "load_candidate_snapshot", request: { videoSourceId, trackId: 3 } },
+      { command: "load_candidate_snapshot", request: { videoSourceId, trackId: 0 } },
+    ]);
+  });
+
+  it("holds candidate snapshots back until told, oldest first, and fails one when told to", async () => {
+    const engine = new FakeEngine();
+    engine.snapshots.set(3, sampleCandidateSnapshot());
+    engine.holdSnapshots = true;
+    const videoSourceId = "youtube:abcdefghijk";
+    const answers: (string | null)[] = [];
+    void engine.loadCandidateSnapshot({ videoSourceId, trackId: 3 }).then((s) => answers.push(s.dataUrl));
+    void engine.loadCandidateSnapshot({ videoSourceId, trackId: 0 }).then((s) => answers.push(s.dataUrl));
+    await Promise.resolve();
+    expect(engine.heldSnapshotCount).toBe(2);
+    expect(answers).toEqual([]);
+    engine.finishSnapshot();
+    await Promise.resolve();
+    await Promise.resolve();
+    expect(answers).toEqual([sampleCandidateSnapshot().dataUrl]);
+    engine.finishSnapshot();
+    engine.finishSnapshot();
+    await Promise.resolve();
+    await Promise.resolve();
+    expect(answers).toEqual([sampleCandidateSnapshot().dataUrl, null]);
+    engine.failNext("load_candidate_snapshot", "internal");
+    await expect(engine.loadCandidateSnapshot({ videoSourceId, trackId: 3 })).rejects.toMatchObject({
+      code: "internal",
+    });
   });
 
   it("answers with an empty library when told to", async () => {

@@ -397,18 +397,27 @@ impl Cast {
         let track = self
             .candidate(self.reference_dancer)
             .unwrap_or_else(|| self.proposed());
-        self.choreography_of(track)
+        self.choreography_of_track(track)
     }
 
     /// The choreography the proposed candidate would give as the reference dancer, whoever
     /// the reference dancer is.
     #[must_use]
     pub fn proposed_choreography(&self) -> Choreography {
-        self.choreography_of(self.proposed())
+        self.choreography_of_track(self.proposed())
+    }
+
+    /// The choreography the candidate `id` would have as the reference dancer: a pose sample
+    /// at every sampled timestamp, with their pose, or a gap where they were not found. `None`
+    /// when no candidate is `id`.
+    #[must_use]
+    pub fn choreography_of(&self, id: TrackId) -> Option<Choreography> {
+        self.candidate(id)
+            .map(|track| self.choreography_of_track(track))
     }
 
     /// The choreography of `track`, one of the candidates.
-    fn choreography_of(&self, track: &PersonTrack) -> Choreography {
+    fn choreography_of_track(&self, track: &PersonTrack) -> Choreography {
         let samples = self
             .timeline
             .iter()
@@ -494,6 +503,25 @@ mod tests {
         assert_eq!(proposed.pose_count(), 2);
         assert_eq!(proposed.samples()[0].pose(), Some(&pose_at(0.5, 0.8)));
         assert!(proposed.samples()[5].is_gap());
+    }
+
+    #[test]
+    fn derives_the_choreography_any_candidate_would_have_without_choosing_them() {
+        let cast = cast(vec![track(0, &[0, 1], 0.5), track(7, &[5, 6, 7], 1.2)]).unwrap();
+        let other = cast.choreography_of(TrackId::new(7)).unwrap();
+        assert_eq!(other.samples().len(), 10);
+        assert_eq!(other.pose_count(), 3);
+        assert_eq!(other.samples()[6].pose(), Some(&pose_at(1.2, 0.8)));
+        assert_eq!(
+            cast.reference_dancer(),
+            TrackId::new(0),
+            "nothing is chosen"
+        );
+        assert_eq!(
+            cast.choreography_of(TrackId::new(0)),
+            Some(cast.choreography())
+        );
+        assert_eq!(cast.choreography_of(TrackId::new(9)), None);
     }
 
     #[test]

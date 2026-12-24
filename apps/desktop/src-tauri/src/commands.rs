@@ -7,8 +7,9 @@
 //!
 //! The commands that wait (`prepare_choreography`, `select_reference_dancer`,
 //! `select_reference_mirroring`, `discard_choreography`, `list_choreographies`,
-//! `load_video_thumbnail`, `delete_choreography`, `list_cameras`, `start_round`, `stop_round`)
-//! are `async` and run their work on Tauri's blocking thread pool, never on the main thread. The quick ones (`cancel_preparation`, `report_playback`) run on the main
+//! `load_video_thumbnail`, `load_candidate_snapshot`, `delete_choreography`, `list_cameras`,
+//! `start_round`, `stop_round`) are `async` and run their work on Tauri's blocking thread pool,
+//! never on the main thread. The quick ones (`cancel_preparation`, `report_playback`) run on the main
 //! thread. Separate invokes may be handled out of order, so the UI client sends playback
 //! reports one at a time, and waits for a choice of the ready screen to be answered before
 //! starting a round.
@@ -20,11 +21,11 @@ use tauri::ipc::Channel;
 
 use crate::engine::Engine;
 use crate::ipc::{
-    CameraInfo, ChoreographyLibraryDto, DeleteChoreographyRequest, IpcError,
-    LoadVideoThumbnailRequest, PlaybackReport, PreparationProgress, PrepareChoreographyRequest,
-    PreparedChoreography, ReferenceDancerSelected, ReferenceMirroringSelected, RoundEventDto,
-    RoundStarted, SelectReferenceDancerRequest, SelectReferenceMirroringRequest, StartRoundRequest,
-    VideoThumbnailDto,
+    CameraInfo, CandidateSnapshotDto, ChoreographyLibraryDto, DeleteChoreographyRequest, IpcError,
+    LoadCandidateSnapshotRequest, LoadVideoThumbnailRequest, PlaybackReport, PreparationProgress,
+    PrepareChoreographyRequest, PreparedChoreography, ReferenceDancerSelected,
+    ReferenceMirroringSelected, RoundEventDto, RoundStarted, SelectReferenceDancerRequest,
+    SelectReferenceMirroringRequest, StartRoundRequest, VideoThumbnailDto,
 };
 use crate::system::SystemPorts;
 
@@ -143,6 +144,21 @@ pub async fn load_video_thumbnail(
     blocking(move || engine.load_video_thumbnail(&request)).await
 }
 
+/// The candidate snapshot of a candidate of the prepared choreography, as a data URL, or none.
+/// It is cut from the prepared video for this answer and not kept.
+///
+/// # Errors
+///
+/// Rejects with the error codes listed for it in `docs/ipc.md`.
+#[tauri::command]
+pub async fn load_candidate_snapshot(
+    request: LoadCandidateSnapshotRequest,
+    engine: State<'_, AppEngine>,
+) -> Result<CandidateSnapshotDto, IpcError> {
+    let engine = Arc::clone(&engine);
+    blocking(move || engine.load_candidate_snapshot(&request)).await
+}
+
 /// Deletes an entry of the choreography library.
 ///
 /// # Errors
@@ -254,6 +270,7 @@ mod tests {
                 discard_choreography,
                 list_choreographies,
                 load_video_thumbnail,
+                load_candidate_snapshot,
                 delete_choreography,
                 list_cameras,
                 start_round,
@@ -332,6 +349,20 @@ mod tests {
         );
         let bad = json!({ "request": { "videoSourceId": "C:/Windows" } });
         let error = invoke(&window, "load_video_thumbnail", bad).unwrap_err();
+        assert_eq!(error["code"], "invalidRequest");
+    }
+
+    #[test]
+    fn answers_no_snapshot_while_no_video_is_prepared() {
+        let root = TempFolder::new();
+        let (_app, window) = app(&root);
+        let body = json!({ "request": { "videoSourceId": "youtube:abcdefghijk", "trackId": 1 } });
+        assert_eq!(
+            invoke(&window, "load_candidate_snapshot", body),
+            Ok(json!({ "dataUrl": null, "highlight": null }))
+        );
+        let bad = json!({ "request": { "videoSourceId": "C:/Windows", "trackId": 1 } });
+        let error = invoke(&window, "load_candidate_snapshot", bad).unwrap_err();
         assert_eq!(error["code"], "invalidRequest");
     }
 

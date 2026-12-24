@@ -17,13 +17,13 @@ use serde_json::{Map, Value, json};
 
 use super::{
     BibColourDto, COMMAND_NAMES, CameraFormatDto, CameraInfo, CandidateDto, CandidatePoseDto,
-    ChoreographyLibraryDto, DanceSegmentDto, DanceTrimRequest, DeleteChoreographyRequest,
-    ErrorCode, IpcError, JudgementDto, KeypointDto, LibraryEntryDto, LoadVideoThumbnailRequest,
-    MirroringDto, MoveDto, PersonDto, PlaybackReport, PreparationProgress,
-    PrepareChoreographyRequest, PreparedChoreography, ReferenceDancerSelected,
-    ReferenceMirroringSelected, RoundEventDto, RoundSettingsRequest, RoundStarted, ScorecardDto,
-    SelectReferenceDancerRequest, SelectReferenceMirroringRequest, StartRoundRequest,
-    VideoThumbnailDto,
+    CandidateSnapshotDto, ChoreographyLibraryDto, DanceSegmentDto, DanceTrimRequest,
+    DeleteChoreographyRequest, ErrorCode, IpcError, JudgementDto, KeypointDto, LibraryEntryDto,
+    LoadCandidateSnapshotRequest, LoadVideoThumbnailRequest, MirroringDto, MoveDto, PersonDto,
+    PlaybackReport, PreparationProgress, PrepareChoreographyRequest, PreparedChoreography,
+    ReferenceDancerSelected, ReferenceMirroringSelected, RoundEventDto, RoundSettingsRequest,
+    RoundStarted, ScorecardDto, SelectReferenceDancerRequest, SelectReferenceMirroringRequest,
+    SnapshotHighlightDto, StartRoundRequest, VideoThumbnailDto,
 };
 
 const UPDATE_VARIABLE: &str = "BALLACONME_UPDATE_IPC_FIXTURES";
@@ -379,6 +379,33 @@ fn video_thumbnails() -> Vec<VideoThumbnailDto> {
     ]
 }
 
+fn load_candidate_snapshot_requests() -> Vec<LoadCandidateSnapshotRequest> {
+    vec![LoadCandidateSnapshotRequest {
+        video_source_id: "youtube:abcdefghijk".into(),
+        track_id: 4,
+    }]
+}
+
+fn candidate_snapshots() -> Vec<CandidateSnapshotDto> {
+    vec![
+        // A 1×1 JPEG header, not a picture of any video.
+        CandidateSnapshotDto {
+            data_url: Some("data:image/jpeg;base64,/9j/wAALCAABAAEBAREA/9k=".into()),
+            highlight: Some(SnapshotHighlightDto {
+                left: 0.25,
+                top: 0.125,
+                width: 0.5,
+                height: 0.75,
+            }),
+        },
+        CandidateSnapshotDto {
+            data_url: Some("data:image/jpeg;base64,/9j/wAALCAABAAEBAREA/9k=".into()),
+            highlight: None,
+        },
+        CandidateSnapshotDto::none(),
+    ]
+}
+
 fn delete_choreography_requests() -> Vec<DeleteChoreographyRequest> {
     vec![DeleteChoreographyRequest {
         video_source_id: "youtube:abcdefghijk".into(),
@@ -645,6 +672,16 @@ fn command_samples() -> Value {
         command(
             &args("request", &load_video_thumbnail_requests()),
             &video_thumbnails().iter().map(to_json).collect::<Vec<_>>(),
+        ),
+    );
+    commands.insert(
+        "load_candidate_snapshot".into(),
+        command(
+            &args("request", &load_candidate_snapshot_requests()),
+            &candidate_snapshots()
+                .iter()
+                .map(to_json)
+                .collect::<Vec<_>>(),
         ),
     );
     commands.insert(

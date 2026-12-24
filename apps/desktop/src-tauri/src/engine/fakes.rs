@@ -11,8 +11,9 @@ use std::time::{SystemTime, UNIX_EPOCH};
 use body::{Frame, Keypoint, Landmark, Pose, PoseEstimator, PoseEstimatorError};
 use choreography::{
     Cancellation, Cast, ChoreographyStore, ChoreographyStoreError, DecodedFrame, DownloadProgress,
-    FrameDecoder, FrameDecoderError, FrameRate, StoredCasts, Timestamp, VideoInfo,
-    VideoSourceError, VideoSourceId, VideoThumbnail, VideoTitle, VideoUrl,
+    FrameDecoder, FrameDecoderError, FrameRate, FrameSize, SnapshotCrop, SnapshotError,
+    SnapshotPicture, SnapshotTaker, StoredCasts, Timestamp, VideoInfo, VideoSourceError,
+    VideoSourceId, VideoThumbnail, VideoTitle, VideoUrl,
 };
 use media::{CaptureFormat, ThumbnailError};
 use session::{Camera, CameraError};
@@ -169,6 +170,16 @@ pub struct FakePorts {
     pub cameras_open: Arc<AtomicUsize>,
     /// The pose of the player the camera films.
     pub player_pose: Mutex<Pose>,
+    /// The frame size the snapshot taker reads, or why it cannot read it.
+    pub snapshot_frame: Mutex<Result<FrameSize, SnapshotError>>,
+    /// What taking the picture of a candidate snapshot gives.
+    pub snapshot_picture: Mutex<Result<SnapshotPicture, SnapshotError>>,
+    /// Whether taking a picture waits until it is cancelled.
+    pub snapshot_until_cancelled: AtomicBool,
+    /// Set while a picture waits to be cancelled.
+    pub snapshot_waiting: AtomicBool,
+    /// The pictures taken: the video, the timestamp and the crop.
+    pub snapshots_taken: Mutex<Vec<(PathBuf, Timestamp, SnapshotCrop)>>,
 }
 
 impl FakePorts {
@@ -200,6 +211,13 @@ impl FakePorts {
             camera: Mutex::new(CameraScript::default()),
             cameras_open: Arc::new(AtomicUsize::new(0)),
             player_pose: Mutex::new(person(false)),
+            snapshot_frame: Mutex::new(Ok(FrameSize::new(1280, 720).unwrap())),
+            snapshot_picture: Mutex::new(
+                Ok(SnapshotPicture::from_jpeg(jpeg_of(180, 240)).unwrap()),
+            ),
+            snapshot_until_cancelled: AtomicBool::new(false),
+            snapshot_waiting: AtomicBool::new(false),
+            snapshots_taken: Mutex::new(Vec::new()),
         }
     }
 
@@ -280,6 +298,10 @@ impl EnginePorts for FakePorts {
         Box::new(FakeDecoder {
             duration: Duration::from_secs(self.video_secs),
         })
+    }
+
+    fn snapshot_taker(&self) -> Box<dyn SnapshotTaker<Video = Path> + '_> {
+        Box::new(FakeSnapshotTaker { ports: self })
     }
 
     fn reference_pose_estimator(&self) -> Result<FakeEstimator, PoseEstimatorError> {
@@ -428,6 +450,46 @@ impl FrameDecoder for FakeDecoder {
             }
             index += 1;
         }
+    }
+}
+
+/// Takes the candidate snapshots the fake ports script.
+struct FakeSnapshotTaker<'p> {
+    ports: &'p FakePorts,
+}
+
+impl SnapshotTaker for FakeSnapshotTaker<'_> {
+    type Video = Path;
+
+    fn frame_size(
+        &self,
+        _video: &Path,
+        _cancellation: &Cancellation,
+    ) -> Result<FrameSize, SnapshotError> {
+        self.ports.snapshot_frame.lock().unwrap().clone()
+    }
+
+    fn take(
+        &self,
+        video: &Path,
+        at: Timestamp,
+        crop: SnapshotCrop,
+        cancellation: &Cancellation,
+    ) -> Result<SnapshotPicture, SnapshotError> {
+        if self.ports.snapshot_until_cancelled.load(Ordering::SeqCst) {
+            self.ports.snapshot_waiting.store(true, Ordering::SeqCst);
+            while !cancellation.is_cancelled() {
+                std::thread::sleep(Duration::from_millis(2));
+            }
+            self.ports.snapshot_waiting.store(false, Ordering::SeqCst);
+            return Err(SnapshotError::Cancelled);
+        }
+        self.ports
+            .snapshots_taken
+            .lock()
+            .unwrap()
+            .push((video.to_owned(), at, crop));
+        self.ports.snapshot_picture.lock().unwrap().clone()
     }
 }
 

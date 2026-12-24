@@ -92,6 +92,14 @@ export interface LoadVideoThumbnailRequest {
   videoSourceId: string;
 }
 
+/** `load_candidate_snapshot`: the candidate whose candidate snapshot the ready screen shows. */
+export interface LoadCandidateSnapshotRequest {
+  /** The `videoSourceId` of the prepared choreography: another video gets no snapshot. */
+  videoSourceId: string;
+  /** The `trackId` of one of its candidates. */
+  trackId: number;
+}
+
 /** The start and end of dancing as the teacher sets them, in seconds. Both optional. */
 export interface DanceTrim {
   startSecs?: number;
@@ -269,6 +277,29 @@ export interface VideoThumbnail {
   dataUrl: string | null;
 }
 
+/** Where the candidate is in their candidate snapshot, as shares of its width and height, in [0, 1]. */
+export interface SnapshotHighlight {
+  left: number;
+  top: number;
+  width: number;
+  height: number;
+}
+
+/**
+ * `load_candidate_snapshot`: a small picture of a candidate, cut from the prepared video when it
+ * is asked for and kept by the engine no longer. The UI holds it in memory only, while it shows it.
+ */
+export interface CandidateSnapshot {
+  /**
+   * A small portrait JPEG as a `data:image/jpeg;base64,…` URL for an `<img>`, or `null` when there
+   * is none (the video is gone, the candidate is never seen clearly, or taking it failed): draw the
+   * candidate's skeleton instead.
+   */
+  dataUrl: string | null;
+  /** Where the candidate is in the picture when another candidate is close by, or `null`. */
+  highlight: SnapshotHighlight | null;
+}
+
 /** A camera the players can be filmed with. */
 export interface CameraInfo {
   index: number;
@@ -423,6 +454,10 @@ export interface Commands {
   discard_choreography: { args: Record<string, never>; result: null };
   list_choreographies: { args: Record<string, never>; result: ChoreographyLibrary };
   load_video_thumbnail: { args: { request: LoadVideoThumbnailRequest }; result: VideoThumbnail };
+  load_candidate_snapshot: {
+    args: { request: LoadCandidateSnapshotRequest };
+    result: CandidateSnapshot;
+  };
   delete_choreography: { args: { request: DeleteChoreographyRequest }; result: null };
   list_cameras: { args: Record<string, never>; result: CameraInfo[] };
   start_round: { args: { request: StartRoundRequest }; result: RoundStarted };
@@ -448,6 +483,7 @@ export const COMMAND_NAMES = [
   "discard_choreography",
   "list_choreographies",
   "load_video_thumbnail",
+  "load_candidate_snapshot",
   "delete_choreography",
   "list_cameras",
   "start_round",

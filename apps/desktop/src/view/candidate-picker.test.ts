@@ -3,9 +3,10 @@
 import { afterEach, describe, expect, it, vi } from "vitest";
 
 import { stringsFor } from "../i18n/strings";
-import { samplePreparedChoreography } from "../ipc/fake-engine";
+import type { ShownSnapshot } from "../flow/candidate-snapshots";
+import { samplePreparedChoreography, sampleThumbnailDataUrl } from "../ipc/fake-engine";
 import type { Candidate, PreparedChoreography } from "../ipc/contract";
-import { CandidatePicker, browserRepeat, pickerOrder } from "./candidate-picker";
+import { CandidatePicker, browserRepeat, pickerOrder, snapshotPicture } from "./candidate-picker";
 
 const strings = stringsFor("it");
 
@@ -184,5 +185,107 @@ describe("CandidatePicker", () => {
     expect(tick()).toBe(true);
     shown.root.remove();
     expect(tick()).toBe(false);
+  });
+
+  describe("candidate snapshots", () => {
+    const picture: ShownSnapshot = { dataUrl: sampleThumbnailDataUrl(), highlight: null };
+    const framed: ShownSnapshot = {
+      dataUrl: sampleThumbnailDataUrl(),
+      highlight: { left: 0.25, top: 0.125, width: 0.5, height: 0.75 },
+    };
+
+    function cards(shown: CandidatePicker): HTMLButtonElement[] {
+      return [...shown.root.querySelectorAll<HTMLButtonElement>("button.candidate")];
+    }
+
+    it("shows skeletons while the snapshots load", () => {
+      const { picker: shown } = picker();
+      shown.update(samplePreparedChoreography(), null);
+      for (const card of cards(shown)) {
+        expect(card.dataset.picture).toBe("loading");
+        expect(card.querySelector("canvas")).not.toBeNull();
+        expect(card.querySelector("img")).toBeNull();
+      }
+    });
+
+    it("shows each candidate's snapshot instead of their skeleton once it comes", () => {
+      const { picker: shown, chosen } = picker();
+      shown.update(samplePreparedChoreography(), null);
+      shown.showSnapshots(new Map([[3, picture]]));
+      const [first, second] = cards(shown);
+      expect(first!.dataset.picture).toBe("snapshot");
+      expect(first!.querySelector("canvas")).toBeNull();
+      const image = first!.querySelector<HTMLImageElement>("img.candidate-snapshot-image")!;
+      expect(image.src).toBe(picture.dataUrl);
+      expect(image.alt).toBe("");
+      expect(first!.querySelector(".candidate-highlight")).toBeNull();
+      expect(second!.dataset.picture).toBe("loading");
+      expect(second!.querySelector("canvas")).not.toBeNull();
+      first!.click();
+      expect(chosen, "the card stays a button").toEqual([3]);
+    });
+
+    it("keeps the skeleton of a candidate without a snapshot", () => {
+      const { picker: shown } = picker();
+      shown.update(samplePreparedChoreography(), null);
+      shown.showSnapshots(new Map([[3, null]]));
+      const [first] = cards(shown);
+      expect(first!.dataset.picture).toBe("skeleton");
+      expect(first!.querySelector("canvas")).not.toBeNull();
+      expect(first!.querySelector("img")).toBeNull();
+    });
+
+    it("frames the candidate when others are close by", () => {
+      const frame = snapshotPicture(framed, () => undefined);
+      const mark = frame.querySelector<HTMLElement>(".candidate-highlight")!;
+      expect(mark.style.left).toBe("25%");
+      expect(mark.style.top).toBe("12.5%");
+      expect(mark.style.width).toBe("50%");
+      expect(mark.style.height).toBe("75%");
+    });
+
+    it("keeps the frame inside the picture", () => {
+      const frame = snapshotPicture(
+        { dataUrl: picture.dataUrl, highlight: { left: -0.1, top: 0, width: 1.5, height: 1 } },
+        () => undefined,
+      );
+      const mark = frame.querySelector<HTMLElement>(".candidate-highlight")!;
+      expect(mark.style.left).toBe("0%");
+      expect(mark.style.width).toBe("100%");
+    });
+
+    it("falls back to the skeleton when the picture cannot be shown, for good", () => {
+      const { picker: shown } = picker();
+      const prepared = samplePreparedChoreography();
+      shown.update(prepared, null);
+      const snapshots = new Map([[3, picture]]);
+      shown.showSnapshots(snapshots);
+      const [first] = cards(shown);
+      first!.querySelector("img")!.dispatchEvent(new Event("error"));
+      expect(first!.dataset.picture).toBe("skeleton");
+      expect(first!.querySelector("canvas")).not.toBeNull();
+      shown.update({ ...prepared, referenceDancer: 0 }, null);
+      shown.showSnapshots(snapshots);
+      expect(first!.querySelector("img")).toBeNull();
+    });
+
+    it("gives the snapshots loaded before to cards made later", () => {
+      const { picker: shown } = picker();
+      shown.showSnapshots(new Map([[0, picture]]));
+      shown.update(samplePreparedChoreography(), null);
+      const [, second] = cards(shown);
+      expect(second!.dataset.picture).toBe("snapshot");
+    });
+
+    it("goes back to the skeletons when the snapshots are forgotten", () => {
+      const { picker: shown } = picker();
+      shown.update(samplePreparedChoreography(), null);
+      shown.showSnapshots(new Map([[3, picture]]));
+      shown.showSnapshots(new Map());
+      const [first] = cards(shown);
+      expect(first!.dataset.picture).toBe("loading");
+      expect(first!.querySelector("canvas")).not.toBeNull();
+      expect(first!.querySelector("img")).toBeNull();
+    });
   });
 });

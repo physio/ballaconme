@@ -25,6 +25,7 @@ import {
   type RoundState,
 } from "../round/round-state";
 import { playerNames, type PlayerName } from "../round/player-name";
+import { CandidateSnapshots } from "./candidate-snapshots";
 import { LibraryFlow, type CopyText } from "./library";
 import { DEFAULT_ROUND_CHOICE, startRoundRequest, type RoundChoice } from "./round-choice";
 
@@ -130,6 +131,8 @@ function isAutoplayRefusal(reason: unknown): boolean {
 export class AppFlow {
   /** The choreography library the home screen shows. */
   readonly library: LibraryFlow;
+  /** The candidate snapshots the ready screen shows, for the prepared video. */
+  readonly snapshots: CandidateSnapshots;
   private readonly engine: Engine;
   private readonly video: VideoPort;
   private readonly random: Random;
@@ -152,6 +155,7 @@ export class AppFlow {
     this.videoSource = options.videoSource ?? ((prepared) => videoSource(prepared));
     this.log = options.log ?? ((message, detail) => console.warn(message, detail));
     this.library = new LibraryFlow(this.engine, this.log, options.copyText);
+    this.snapshots = new CandidateSnapshots(this.engine, this.log);
   }
 
   /** The screen on show. */
@@ -196,6 +200,7 @@ export class AppFlow {
       return;
     }
     const generation = this.nextGeneration();
+    this.snapshots.forget();
     this.show({ name: "preparing", url: trimmed, title, progress: null, cancelling: false });
     try {
       const prepared = await this.engine.prepareChoreography({ url: trimmed }, (progress) => {
@@ -573,6 +578,7 @@ export class AppFlow {
       return;
     }
     this.nextGeneration();
+    this.snapshots.forget();
     this.video.unload();
     this.show({ name: "home", url: "", error: null });
     try {

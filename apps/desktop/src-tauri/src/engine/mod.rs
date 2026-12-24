@@ -28,8 +28,8 @@ use std::time::{Instant, SystemTime};
 use body::{Confidence, MostProminentPerson, PoseEstimator, PoseEstimatorError};
 use choreography::{
     Cancellation, ChoreographyStore, DanceSegmentDetector, DownloadProgress, FrameDecoder,
-    ScreenTimeThreshold, TrackStitching, VideoSourceError, VideoThumbnail, VideoUrl,
-    choreography_library,
+    ScreenTimeThreshold, SnapshotError, SnapshotTaker, TrackStitching, VideoSourceError,
+    VideoThumbnail, VideoUrl, choreography_library, take_candidate_snapshot,
 };
 use media::{CaptureFormat, LivePosePipeline, LiveSettings, SharedPlaybackClock, ThumbnailError};
 use scoring::PoseComparison;
@@ -43,18 +43,19 @@ use round_runner::{RoundRunner, SharedSession, lock};
 use round_session::RoundSession;
 
 use crate::ipc::{
-    BibColourDto, CameraFormatDto, CameraInfo, ChoreographyLibraryDto, DanceSegmentDto,
-    DeleteChoreographyRequest, EventSink, IpcError, LoadVideoThumbnailRequest, MoveDto,
-    PlaybackReport, PreparationProgress, PrepareChoreographyRequest, PreparedChoreography,
-    ReferenceDancerSelected, ReferenceMirroringSelected, RoundEventDto, RoundStarted,
-    SelectReferenceDancerRequest, SelectReferenceMirroringRequest, StartRoundRequest,
-    VideoThumbnailDto,
+    BibColourDto, CameraFormatDto, CameraInfo, CandidateSnapshotDto, ChoreographyLibraryDto,
+    DanceSegmentDto, DeleteChoreographyRequest, ErrorCode, EventSink, IpcError,
+    LoadCandidateSnapshotRequest, LoadVideoThumbnailRequest, MoveDto, PlaybackReport,
+    PreparationProgress, PrepareChoreographyRequest, PreparedChoreography, ReferenceDancerSelected,
+    ReferenceMirroringSelected, RoundEventDto, RoundStarted, SelectReferenceDancerRequest,
+    SelectReferenceMirroringRequest, StartRoundRequest, VideoThumbnailDto,
 };
 
 /// Port: everything the engine needs from the outside world.
 pub trait EnginePorts: Send + Sync + 'static {
-    /// A local copy of a reference video. Dropping it deletes the copy.
-    type Video: LocalVideo + Send + 'static;
+    /// A local copy of a reference video. Dropping it deletes the copy. It is shared with the
+    /// candidate snapshots being taken from it, so that it is deleted once they are done.
+    type Video: LocalVideo + Send + Sync + 'static;
     /// The pose estimator, for reference videos and the live camera.
     type Estimator: PoseEstimator + Send + 'static;
     /// The camera that films the players. It is opened and read on the capture thread.
@@ -92,6 +93,9 @@ pub trait EnginePorts: Send + Sync + 'static {
 
     /// The frame decoder of local reference videos.
     fn frame_decoder(&self) -> Box<dyn FrameDecoder<Video = Path> + '_>;
+
+    /// The snapshot taker of local reference videos.
+    fn snapshot_taker(&self) -> Box<dyn SnapshotTaker<Video = Path> + '_>;
 
     /// The pose estimator for reference videos, its models downloaded first when missing.
     ///
@@ -199,6 +203,9 @@ enum Activity {
 struct State<V> {
     activity: Activity,
     prepared: Option<Prepared<V>>,
+    /// Cancels the candidate snapshots being taken from the prepared video: replaced, after
+    /// cancelling it, whenever the video is discarded or a round or a preparation starts.
+    snapshots: Cancellation,
     shut_down: bool,
 }
 
@@ -220,6 +227,13 @@ impl<V> State<V> {
             }
             _ => Err(IpcError::busy()),
         }
+    }
+
+    /// Cancels the candidate snapshots being taken: their answers would come too late to be
+    /// shown, or would slow down what starts.
+    fn cancel_snapshots(&mut self) {
+        self.snapshots.cancel();
+        self.snapshots = Cancellation::new();
     }
 
     /// Whether a round is set up or running.
@@ -257,6 +271,7 @@ impl<P: EnginePorts> Engine<P> {
             state: Mutex::new(State {
                 activity: Activity::Idle,
                 prepared: None,
+                snapshots: Cancellation::new(),
                 shut_down: false,
             }),
             round_setup: Mutex::new(()),
@@ -290,6 +305,7 @@ impl<P: EnginePorts> Engine<P> {
             }
             let ended_round = state.ensure_idle()?;
             state.activity = Activity::Preparing(cancellation.clone());
+            state.cancel_snapshots();
             (ended_round, state.prepared.take())
         };
         // Deletes the video prepared before.
@@ -414,6 +430,7 @@ impl<P: EnginePorts> Engine<P> {
             if state.round_runs() {
                 return Err(IpcError::busy());
             }
+            state.cancel_snapshots();
             state.prepared.take()
         };
         drop(discarded);
@@ -455,6 +472,64 @@ impl<P: EnginePorts> Engine<P> {
         Ok(VideoThumbnailDto::from(thumbnail.as_ref()))
     }
 
+    /// `load_candidate_snapshot`: the candidate snapshot of the request's candidate, cut from
+    /// the prepared video now and not kept, or none when the video is not there any more (it
+    /// is not the prepared one, it was discarded, or a preparation or a round runs), the
+    /// candidate is never seen clearly, or taking it failed or was cancelled: the UI then draws
+    /// the skeleton. The prepared video is deleted once the snapshot is taken, if it was
+    /// discarded meanwhile, which cancels taking it.
+    ///
+    /// # Errors
+    ///
+    /// Returns `invalidRequest` when the id is not a video source id, or the track id is no
+    /// candidate's of the prepared video.
+    pub fn load_candidate_snapshot(
+        &self,
+        request: &LoadCandidateSnapshotRequest,
+    ) -> Result<CandidateSnapshotDto, IpcError> {
+        let source = request.video_source_id()?;
+        let id = request.track_id();
+        let (video, cast, cancellation) = {
+            let state = self.lock_state();
+            if state.shut_down
+                || state.round_runs()
+                || matches!(state.activity, Activity::Preparing(_))
+            {
+                return Ok(CandidateSnapshotDto::none());
+            }
+            let Some(prepared) = state
+                .prepared
+                .as_ref()
+                .filter(|prepared| prepared.source == source)
+            else {
+                return Ok(CandidateSnapshotDto::none());
+            };
+            (
+                Arc::clone(&prepared.video),
+                prepared.cast.clone(),
+                state.snapshots.clone(),
+            )
+        };
+        let snapshot_taker = self.ports.snapshot_taker();
+        let taken = take_candidate_snapshot(
+            &*snapshot_taker,
+            video.path(),
+            &cast,
+            id,
+            self.settings.confidence_threshold,
+            &cancellation,
+        );
+        match taken {
+            Ok(snapshot) if !cancellation.is_cancelled() => {
+                Ok(CandidateSnapshotDto::from(snapshot.as_ref()))
+            }
+            Err(error @ SnapshotError::UnknownCandidate(_)) => {
+                Err(IpcError::new(ErrorCode::InvalidRequest, error.to_string()))
+            }
+            Ok(_) | Err(_) => Ok(CandidateSnapshotDto::none()),
+        }
+    }
+
     /// `delete_choreography`: deletes the request's entry from the choreography library. When
     /// it is the prepared choreography, that is discarded too, so that a later choice of the
     /// teacher does not store it again. Deleting an entry that is not there does nothing.
@@ -478,6 +553,7 @@ impl<P: EnginePorts> Engine<P> {
                 .as_ref()
                 .is_some_and(|prepared| prepared.source == source)
             {
+                state.cancel_snapshots();
                 state.prepared.take()
             } else {
                 None
@@ -536,6 +612,7 @@ impl<P: EnginePorts> Engine<P> {
             let settings = settings.with_mirroring(prepared.cast.reference_mirroring());
             let round = Round::new(prepared.choreography.clone(), &segments, settings, players)?;
             state.activity = Activity::StartingRound;
+            state.cancel_snapshots();
             (round, segments, ended_round)
         };
         drop(ended_round);
@@ -666,6 +743,7 @@ impl<P: EnginePorts> Engine<P> {
         {
             let mut state = self.lock_state();
             state.shut_down = true;
+            state.cancel_snapshots();
             if let Activity::Preparing(cancellation) = &state.activity {
                 cancellation.cancel();
             }
