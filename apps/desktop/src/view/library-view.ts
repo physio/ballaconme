@@ -1,8 +1,9 @@
 /**
  * The choreography library on the home screen: the videos prepared before, the most recent
  * first, each as a card with what the teacher needs to recognise it (its video thumbnail, or the
- * skeleton of its signature pose, its title and its key facts), a button to dance it again and
- * one to delete it, confirmed in place (never with a browser dialog). The address is not shown:
+ * skeleton of its signature pose, its title and its key facts), a button to dance it again, one
+ * to analyse it again and one to delete it, the last two confirmed in place (never with a
+ * browser dialog). The address is not shown:
  * a small button copies it. A search field shows when the list is long.
  */
 
@@ -20,6 +21,9 @@ export interface LibraryActions {
   askToDelete(videoSourceId: string): void;
   confirmDelete(): void;
   cancelDelete(): void;
+  askToReanalyse(videoSourceId: string): void;
+  confirmReanalyse(): void;
+  cancelReanalyse(): void;
   copyLink(videoSourceId: string): void;
 }
 
@@ -112,8 +116,9 @@ export class LibraryView {
     this.list.hidden = entries.length === 0;
     this.root.setAttribute("aria-busy", String(state.loading));
 
-    if (state.confirming !== this.shownConfirming) {
-      this.shownConfirming = state.confirming;
+    const confirming = state.confirming ?? state.confirmingReanalysis;
+    if (confirming !== this.shownConfirming) {
+      this.shownConfirming = confirming;
       this.list.querySelector<HTMLButtonElement>(".library-keep")?.focus();
     }
     const byHand = state.link?.copied === false ? state.link.videoSourceId : null;
@@ -152,6 +157,11 @@ export class LibraryView {
       item.append(this.confirmation(strings, state, entry));
       return item;
     }
+    if (state.confirmingReanalysis === entry.videoSourceId) {
+      item.classList.add("confirming");
+      item.append(this.reanalysisConfirmation(strings, entry));
+      return item;
+    }
     const pick = button("primary library-dance", strings.libraryDance, () =>
       this.actions.pick(entry),
     );
@@ -162,8 +172,13 @@ export class LibraryView {
     );
     remove.disabled = busy;
     remove.setAttribute("aria-label", `${strings.libraryDelete}: ${entryName(entry)}`);
+    const reanalyse = button("secondary small library-reanalyse", strings.libraryReanalyse, () =>
+      this.actions.askToReanalyse(entry.videoSourceId),
+    );
+    reanalyse.disabled = busy;
+    reanalyse.setAttribute("aria-label", `${strings.libraryReanalyse}: ${entryName(entry)}`);
     const row = el("div", "library-entry-actions");
-    row.append(pick, remove);
+    row.append(pick, reanalyse, remove);
     item.append(row);
     return item;
   }
@@ -194,6 +209,38 @@ export class LibraryView {
       row.append(label);
     }
     return row;
+  }
+
+  /**
+   * Asks to confirm analysing `entry` again, saying that it takes about as long as the video
+   * and that the teacher's choices are kept where possible.
+   */
+  private reanalysisConfirmation(strings: Strings, entry: LibraryEntry): HTMLElement {
+    const box = el("div", "library-confirm");
+    box.setAttribute("role", "alertdialog");
+    const question = el(
+      "p",
+      "library-confirm-text",
+      strings.libraryConfirmReanalyse(entryName(entry), formatClock(entry.durationSecs)),
+    );
+    question.id = `library-reanalyse-${entry.videoSourceId.replace(/[^A-Za-z0-9_-]/g, "_")}`;
+    box.setAttribute("aria-labelledby", question.id);
+    const yes = button("primary library-confirm-reanalyse", strings.libraryConfirmReanalyseYes, () =>
+      this.actions.confirmReanalyse(),
+    );
+    const no = button("secondary library-keep", strings.libraryConfirmReanalyseNo, () =>
+      this.actions.cancelReanalyse(),
+    );
+    box.addEventListener("keydown", (event) => {
+      if (event.key === "Escape") {
+        event.preventDefault();
+        this.actions.cancelReanalyse();
+      }
+    });
+    const row = el("div", "button-row");
+    row.append(yes, no);
+    box.append(question, row);
+    return box;
   }
 
   private confirmation(strings: Strings, state: LibraryState, entry: LibraryEntry): HTMLElement {

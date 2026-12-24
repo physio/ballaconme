@@ -6,10 +6,10 @@ use std::time::{SystemTime, UNIX_EPOCH};
 
 use body::Confidence;
 use choreography::{
-    BriefCandidates, Cancellation, Cast, CastError, Choreography, ChoreographyExtractor,
-    ChoreographyStoreError, DEFAULT_SAMPLING_FPS, DanceSegmentDetector, DanceSegments,
-    ExtractionTime, FrameRate, ScreenTimeThreshold, TrackId, TrackStitching, VideoSourceId,
-    VideoTitle, VideoUrl, obtain_cast,
+    BriefCandidates, Cancellation, Cast, CastError, ChoiceCarryOver, Choreography,
+    ChoreographyExtractor, ChoreographyStoreError, DEFAULT_SAMPLING_FPS, DanceSegmentDetector,
+    DanceSegments, ExtractionTime, FrameRate, ObtainedCast, ScreenTimeThreshold, TrackId,
+    TrackStitching, VideoSourceId, VideoTitle, VideoUrl, obtain_cast, reanalyse_cast,
 };
 
 use super::EnginePorts;
@@ -126,41 +126,135 @@ pub fn prepare<P: EnginePorts + ?Sized>(
     progress: &dyn EventSink<PreparationProgress>,
     cancellation: &Cancellation,
 ) -> Result<(Prepared<P::Video>, PreparedChoreography), IpcError> {
-    let send = |event: PreparationProgress| {
-        if progress.send(event).is_err() {
-            cancellation.cancel();
-        }
-    };
+    let send = sender(progress, cancellation);
     let source = VideoSourceId::from_url(url);
     let video = ports.fetch_video(url, &mut |downloaded| send(downloaded.into()), cancellation)?;
     if cancellation.is_cancelled() {
         return Err(IpcError::cancelled());
     }
-    let sampling_rate = FrameRate::new(DEFAULT_SAMPLING_FPS)
-        .map_err(|error| IpcError::internal(error.to_string()))?;
     let obtained = obtain_cast(
         ports.choreography_store(),
         &source,
-        sampling_rate,
+        sampling_rate()?,
         video.title(),
         &TrackStitching::new(threshold),
-        |sampling_rate| -> Result<Cast, IpcError> {
-            send(PreparationProgress::PreparingPoseModels);
-            let mut estimator = ports.reference_pose_estimator()?;
+        |sampling_rate| extract(ports, &video, threshold, sampling_rate, &send, cancellation),
+    )?;
+    finish(ports, source, video, obtained, threshold, cancellation)
+}
+
+/// Re-analyses the library entry of `source`: downloads its video again, extracts a fresh
+/// cast, carries the teacher's choices over to it from the stored cast and replaces that, then
+/// gets it ready to dance as [`prepare`] does. Progress goes to `progress`: the download, the
+/// pose models, the extraction.
+///
+/// # Errors
+///
+/// Returns `noChoreography` when nothing is stored for `source`, `storeUnavailable` when the
+/// stored cast cannot be read, the error of the step that failed, or `cancelled` once
+/// `cancellation` is cancelled. The stored cast is left as it was then, and the local copy is
+/// deleted.
+pub fn reanalyse<P: EnginePorts + ?Sized>(
+    ports: &P,
+    source: &VideoSourceId,
+    threshold: Confidence,
+    progress: &dyn EventSink<PreparationProgress>,
+    cancellation: &Cancellation,
+) -> Result<(Prepared<P::Video>, PreparedChoreography), IpcError> {
+    let send = sender(progress, cancellation);
+    let previous = ports
+        .choreography_store()
+        .load(source)?
+        .ok_or_else(IpcError::no_choreography)?;
+    let url = source.video_url();
+    let video = ports.fetch_video(
+        &url,
+        &mut |downloaded| send(downloaded.into()),
+        cancellation,
+    )?;
+    if cancellation.is_cancelled() {
+        return Err(IpcError::cancelled());
+    }
+    let reanalysed = reanalyse_cast(
+        ports.choreography_store(),
+        source,
+        &previous,
+        sampling_rate()?,
+        &TrackStitching::new(threshold),
+        &ChoiceCarryOver::new(threshold),
+        |sampling_rate| {
+            let cast = extract(ports, &video, threshold, sampling_rate, &send, cancellation)?;
             if cancellation.is_cancelled() {
+                // Not saved: the stored cast stays as it was.
                 return Err(IpcError::cancelled());
             }
-            let decoder = ports.frame_decoder();
-            let mut extractor = ChoreographyExtractor::new(&*decoder, &mut estimator, threshold)
-                .with_sampling_rate(sampling_rate);
-            let cast = extractor.extract(
-                video.path(),
-                &mut |extracted| send(extracted.into()),
-                cancellation,
-            )?;
-            Ok(cast.with_extraction_time(Some(extraction_time(ports.now()))))
+            Ok(cast.with_video_title(video.title().cloned()))
         },
     )?;
+    let carried_over = reanalysed.carried_over();
+    let (prepared, answer) = finish(
+        ports,
+        source.clone(),
+        video,
+        reanalysed.into_obtained(),
+        threshold,
+        cancellation,
+    )?;
+    Ok((prepared, answer.with_carried_over(carried_over)))
+}
+
+/// Sends progress to `progress`, cancelling `cancellation` once nobody listens any more.
+fn sender<'a>(
+    progress: &'a dyn EventSink<PreparationProgress>,
+    cancellation: &'a Cancellation,
+) -> impl Fn(PreparationProgress) + 'a {
+    move |event: PreparationProgress| {
+        if progress.send(event).is_err() {
+            cancellation.cancel();
+        }
+    }
+}
+
+/// The sampling rate of every extraction.
+fn sampling_rate() -> Result<FrameRate, IpcError> {
+    FrameRate::new(DEFAULT_SAMPLING_FPS).map_err(|error| IpcError::internal(error.to_string()))
+}
+
+/// Extracts the cast of `video` at `sampling_rate`, dated now, sending progress to `send`.
+fn extract<P: EnginePorts + ?Sized>(
+    ports: &P,
+    video: &P::Video,
+    threshold: Confidence,
+    sampling_rate: FrameRate,
+    send: &dyn Fn(PreparationProgress),
+    cancellation: &Cancellation,
+) -> Result<Cast, IpcError> {
+    send(PreparationProgress::PreparingPoseModels);
+    let mut estimator = ports.reference_pose_estimator()?;
+    if cancellation.is_cancelled() {
+        return Err(IpcError::cancelled());
+    }
+    let decoder = ports.frame_decoder();
+    let mut extractor = ChoreographyExtractor::new(&*decoder, &mut estimator, threshold)
+        .with_sampling_rate(sampling_rate);
+    let cast = extractor.extract(
+        video.path(),
+        &mut |extracted| send(extracted.into()),
+        cancellation,
+    )?;
+    Ok(cast.with_extraction_time(Some(extraction_time(ports.now()))))
+}
+
+/// Gets the cast `obtained` of `video` ready to dance: detects the dance segments of its
+/// reference dancer and its brief candidates, and keeps the video thumbnail.
+fn finish<P: EnginePorts + ?Sized>(
+    ports: &P,
+    source: VideoSourceId,
+    video: P::Video,
+    obtained: ObtainedCast,
+    threshold: Confidence,
+    cancellation: &Cancellation,
+) -> Result<(Prepared<P::Video>, PreparedChoreography), IpcError> {
     if cancellation.is_cancelled() {
         return Err(IpcError::cancelled());
     }

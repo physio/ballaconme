@@ -20,8 +20,8 @@ use crate::ipc::{
     DanceTrimRequest, DeleteChoreographyRequest, ErrorCode, IpcError, JoinCandidatesRequest,
     JudgementDto, LibraryEntryDto, LoadCandidateSnapshotRequest, LoadVideoThumbnailRequest,
     MirroringDto, PlaybackReport, PreparationProgress, PrepareChoreographyRequest,
-    PreparedChoreography, RecordingSink, ReferenceMirroringSelected, RoundEventDto,
-    RoundSettingsRequest, RoundStarted, SelectReferenceDancerRequest,
+    PreparedChoreography, ReanalyseChoreographyRequest, RecordingSink, ReferenceMirroringSelected,
+    RoundEventDto, RoundSettingsRequest, RoundStarted, SelectReferenceDancerRequest,
     SelectReferenceMirroringRequest, SeparateCandidateRequest, StartRoundRequest,
 };
 use crate::test_support::eventually;
@@ -899,6 +899,180 @@ fn keeps_the_stored_choreography_when_the_video_site_refuses_the_download() {
     // Once the site lets the video through again, the stored choreography is used.
     *engine.ports().download.lock().unwrap() = Download::Succeeds;
     assert!(prepare(&engine).unwrap().from_store);
+}
+
+// Re-analysis.
+
+fn reanalyse(
+    engine: &Engine<FakePorts>,
+    video_source_id: &str,
+    progress: &RecordingSink<PreparationProgress>,
+) -> Result<PreparedChoreography, IpcError> {
+    engine.reanalyse(
+        &ReanalyseChoreographyRequest {
+            video_source_id: video_source_id.into(),
+        },
+        progress,
+    )
+}
+
+#[test]
+fn reanalyses_a_library_entry_and_keeps_the_teachers_choices() {
+    let engine = engine_with_poster();
+    let first = prepare(&engine).unwrap();
+    let other = first
+        .candidates
+        .iter()
+        .find(|candidate| !candidate.proposed)
+        .unwrap()
+        .track_id;
+    select(&engine, other).unwrap();
+    mirror(&engine, MirroringDto::AsIs).unwrap();
+    engine.discard().unwrap();
+    *engine.ports().now.lock().unwrap() += Duration::from_secs(3600);
+
+    let progress = RecordingSink::new();
+    let again = reanalyse(&engine, SOURCE, &progress).unwrap();
+    assert!(!again.from_store, "extracted again");
+    assert_eq!(
+        again.reference_dancer, other,
+        "the same person, found again"
+    );
+    assert_eq!(again.mirroring, MirroringDto::AsIs);
+    assert_eq!(
+        again.carried_over,
+        Some(crate::ipc::CarriedOverDto {
+            reference_dancer: true,
+            joins_kept: 0,
+            joins_dropped: 0,
+        })
+    );
+    let events = progress.events();
+    assert!(matches!(events[0], PreparationProgress::Downloading { .. }));
+    assert!(events.contains(&PreparationProgress::PreparingPoseModels));
+    assert!(
+        events
+            .iter()
+            .any(|event| matches!(event, PreparationProgress::Extracting { .. }))
+    );
+    assert_eq!(engine.ports().videos(), 1, "the video is prepared to dance");
+    let entry = library_entries(&engine).remove(0);
+    assert_eq!(entry.reference_dancer, other);
+    assert_eq!(entry.mirroring, MirroringDto::AsIs);
+    assert_eq!(
+        entry.extracted_at,
+        Some((NOW_UNIX_SECS + 3600) * 1000),
+        "the stored choreography is replaced"
+    );
+    // The fresh choreography is the prepared one.
+    select(&engine, first.reference_dancer).unwrap();
+}
+
+#[test]
+fn prepare_answers_without_carried_over_choices() {
+    let engine = engine();
+    assert_eq!(prepare(&engine).unwrap().carried_over, None);
+}
+
+#[test]
+fn drops_a_join_that_cannot_be_made_again_and_says_so() {
+    let engine = engine_with_cut();
+    prepare(&engine).unwrap();
+    join(&engine, &[0, 1]).unwrap();
+    engine.discard().unwrap();
+    // The video analysed again shows the dancer at the centre only.
+    *engine.ports().dancer.lock().unwrap() = Dancer::Dancing;
+    let again = reanalyse(&engine, SOURCE, &RecordingSink::new()).unwrap();
+    let carried = again.carried_over.unwrap();
+    assert_eq!(carried.joins_kept, 0);
+    assert_eq!(carried.joins_dropped, 1);
+    assert!(
+        again
+            .candidates
+            .iter()
+            .all(|candidate| candidate.parts.is_empty())
+    );
+}
+
+#[test]
+fn keeps_the_stored_choreography_when_the_video_site_refuses_a_reanalysis() {
+    let engine = engine();
+    prepare(&engine).unwrap();
+    engine.discard().unwrap();
+    let before = library_entries(&engine);
+    *engine.ports().download.lock().unwrap() = Download::Fails(VideoSourceError::Refused(
+        "HTTP Error 429: Too Many Requests".into(),
+    ));
+    let refused = reanalyse(&engine, SOURCE, &RecordingSink::new());
+    assert_eq!(code(refused), ErrorCode::DownloadRefused);
+    assert_eq!(library_entries(&engine), before);
+    assert_eq!(engine.ports().videos(), 0);
+}
+
+#[test]
+fn keeps_the_stored_choreography_when_a_reanalysis_fails() {
+    let engine = engine();
+    prepare(&engine).unwrap();
+    engine.discard().unwrap();
+    let before = library_entries(&engine);
+    *engine.ports().reference_models_error.lock().unwrap() =
+        Some(PoseEstimatorError::ModelUnavailable("offline".into()));
+    let failed = reanalyse(&engine, SOURCE, &RecordingSink::new());
+    assert_eq!(code(failed), ErrorCode::PoseModelUnavailable);
+    assert_eq!(library_entries(&engine), before);
+    assert_eq!(engine.ports().videos(), 0, "the video is deleted");
+}
+
+#[test]
+fn cancels_a_reanalysis_and_keeps_the_stored_choreography() {
+    let engine = engine();
+    prepare(&engine).unwrap();
+    engine.discard().unwrap();
+    let before = library_entries(&engine);
+    *engine.ports().download.lock().unwrap() = Download::UntilCancelled;
+    let reanalysing = Arc::clone(&engine);
+    let handle = thread::spawn(move || reanalyse(&reanalysing, SOURCE, &RecordingSink::new()));
+    let ports = engine.ports();
+    assert!(eventually(PATIENCE, || ports
+        .downloading
+        .load(std::sync::atomic::Ordering::SeqCst)));
+    assert_eq!(
+        code(prepare(&engine)),
+        ErrorCode::Busy,
+        "one preparation at a time"
+    );
+    engine.cancel_preparation();
+    assert_eq!(code(handle.join().unwrap()), ErrorCode::Cancelled);
+    assert_eq!(library_entries(&engine), before);
+    assert_eq!(engine.ports().videos(), 0);
+}
+
+#[test]
+fn refuses_to_reanalyse_what_is_not_in_the_library() {
+    let engine = engine();
+    assert_eq!(
+        code(reanalyse(&engine, "not a source", &RecordingSink::new())),
+        ErrorCode::InvalidRequest
+    );
+    assert_eq!(
+        code(reanalyse(&engine, SOURCE, &RecordingSink::new())),
+        ErrorCode::NoChoreography
+    );
+    assert_eq!(engine.ports().videos(), 0, "nothing downloaded");
+}
+
+#[test]
+fn refuses_to_reanalyse_while_preparing() {
+    let engine = engine();
+    prepare(&engine).unwrap();
+    engine.discard().unwrap();
+    let preparing = prepare_until_cancelled(&engine);
+    assert_eq!(
+        code(reanalyse(&engine, SOURCE, &RecordingSink::new())),
+        ErrorCode::Busy
+    );
+    engine.cancel_preparation();
+    assert_eq!(code(preparing.join().unwrap()), ErrorCode::Cancelled);
 }
 
 #[test]

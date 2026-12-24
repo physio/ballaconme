@@ -45,7 +45,7 @@ The decision behind it is [ADR 0003](adr/0003-desktop-shell-and-ipc.md); the ter
 
 ```
             prepare_choreography ──(onProgress)──► PreparedChoreography ◄── select_reference_dancer,
-                       │                                  │ videoPath → <video src>   select_reference_mirroring,
+       (or reanalyse_choreography)                        │ videoPath → <video src>   select_reference_mirroring,
                        │                                  │                           join_candidates, separate_candidate
                        ▼                                  ▼                         (any number of times, between rounds)
    start_round ──(onEvent)──► countdownTick… countdownFinished ──► UI plays the video
@@ -67,6 +67,7 @@ same video, until it is discarded or another video is prepared.
 | Command | Arguments | Result | Errors |
 |---|---|---|---|
 | `prepare_choreography` | `request: { url }`, `onProgress: Channel<PreparationProgress>` | `PreparedChoreography` | `invalidUrl`, `busy`, `cancelled`, `videoUnsupported`, `videoUnavailable`, `network`, `downloadRefused`, `toolMissing`, `downloadFailed`, `videoUnreadable`, `poseModelUnavailable`, `poseEstimationFailed`, `noDancerFound`, `extractionFailed` |
+| `reanalyse_choreography` | `request: { videoSourceId }`, `onProgress: Channel<PreparationProgress>` | `PreparedChoreography` | `invalidRequest`, `noChoreography`, `storeUnavailable`, then as `prepare_choreography` |
 | `cancel_preparation` | — | `null` | — |
 | `select_reference_dancer` | `request: { trackId }` | `ReferenceDancerSelected` | `noChoreography`, `busy`, `invalidRequest` |
 | `select_reference_mirroring` | `request: { mirroring }` | `ReferenceMirroringSelected` | `noChoreography`, `busy` |
@@ -127,7 +128,8 @@ and detects its dance segments.
     move the arm they see on their side of the screen) or `"asIs"` (with the same arm as the
     dancer). `"mirrored"` unless the teacher chose otherwise for this video before (remembered
     in the choreography store). Every round of the video uses it;
-  - `storeProblems: string[]`: choreography store failures that were worked around. Informational.
+  - `storeProblems: string[]`: choreography store failures that were worked around. Informational;
+  - `carriedOver`: `null`; see `reanalyse_choreography`.
 - Rejects with `busy` while another preparation or a round runs, and with `cancelled` after
   `cancel_preparation`. Nothing is kept when it fails.
 - **From the library:** the UI prepares an entry of `list_choreographies` by sending its
@@ -216,9 +218,41 @@ were before the join. The change is saved in the choreography store.
 - Rejects as `join_candidates` does, with `invalidRequest` for a `trackId` that is no joined
   candidate.
 
+### `reanalyse_choreography`
+
+Analyses a library entry again: like `prepare_choreography`, but its choreography is always
+extracted again, with the current person tracking and track stitching, and the fresh cast replaces
+the stored one, with the teacher's choices carried over where they can be (choice carry-over, see
+`domain.md`). The UI asks the teacher to confirm first, in the app: it takes about as long as the
+video.
+
+- `request.videoSourceId`: the `videoSourceId` of a `LibraryEntry`.
+- Progress, through `onProgress`: `downloading`, `preparingPoseModels`, then `extracting`, as for
+  `prepare_choreography`; none is skipped for the store.
+- Result `PreparedChoreography`, as for `prepare_choreography`, with `fromStore: false` and
+  `carriedOver: { referenceDancer, joinsKept, joinsDropped }`:
+  - `referenceDancer`: whether the reference dancer was found again among the fresh candidates;
+    if not, `referenceDancer` of the result is the proposed candidate, and the UI tells the teacher
+    to check whom to follow;
+  - `joinsKept`: how many of the teacher's candidate joins hold for the fresh candidates, made
+    again or no longer needed because track stitching joined their parts by itself;
+  - `joinsDropped`: how many were dropped, fewer than two of their parts being found again. The UI
+    tells the teacher.
+  The reference mirroring is always kept. The video title and thumbnail are refreshed as for
+  `prepare_choreography`; without a title reported, the stored one is kept.
+- Rejects with `invalidRequest` when `videoSourceId` is not a video source id, `noChoreography`
+  when the library has no entry for it, `storeUnavailable` when the stored entry cannot be read,
+  `busy` while another preparation or a round runs, `cancelled` after `cancel_preparation`, and
+  with the errors of `prepare_choreography` when the download or the extraction fails
+  (`downloadRefused` included). **The stored cast stays as it was** when the download or the
+  extraction fails or is cancelled: the fresh cast is saved only once fully extracted (a
+  cancellation in the moment after that keeps the fresh cast). A failure to save it is reported
+  in `storeProblems`.
+
 ### `cancel_preparation`
 
-Cancels the preparation in progress, whose `prepare_choreography` then rejects with `cancelled`.
+Cancels the preparation in progress, whose `prepare_choreography` or `reanalyse_choreography` then
+rejects with `cancelled`.
 Does nothing, successfully, when nothing is being prepared.
 
 ### `discard_choreography`
@@ -468,7 +502,7 @@ Sent through the `onEvent` channel of `start_round`, in the order they happen.
 | `poseEstimationFailed` | pose estimation failed while running |
 | `noDancerFound` | nobody was found dancing in the video |
 | `extractionFailed` | choreography extraction failed for another reason |
-| `noChoreography` | no choreography is prepared |
+| `noChoreography` | no choreography is prepared, or (`reanalyse_choreography`) the library has no entry for the video |
 | `storeUnavailable` | the choreography store cannot be changed (a stored file cannot be deleted) |
 | `noDanceSegment` | nothing is danced: set a dance trim |
 | `cameraNotFound` | no camera, or none at that index |

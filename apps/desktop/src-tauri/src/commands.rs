@@ -5,8 +5,8 @@
 //! must not change without updating `docs/ipc.md`, the TypeScript types in
 //! `apps/desktop/src/ipc/contract.ts` and the fixtures.
 //!
-//! The commands that wait (`prepare_choreography`, `select_reference_dancer`,
-//! `select_reference_mirroring`, `join_candidates`, `separate_candidate`, `discard_choreography`, `list_choreographies`,
+//! The commands that wait (`prepare_choreography`, `reanalyse_choreography`,
+//! `select_reference_dancer`, `select_reference_mirroring`, `join_candidates`, `separate_candidate`, `discard_choreography`, `list_choreographies`,
 //! `load_video_thumbnail`, `load_candidate_snapshot`, `delete_choreography`, `list_cameras`,
 //! `start_round`, `stop_round`) are `async` and run their work on Tauri's blocking thread pool,
 //! never on the main thread. The quick ones (`cancel_preparation`, `report_playback`) run on the main
@@ -24,9 +24,10 @@ use crate::ipc::{
     CameraInfo, CandidateSnapshotDto, CandidatesChanged, ChoreographyLibraryDto,
     DeleteChoreographyRequest, IpcError, JoinCandidatesRequest, LoadCandidateSnapshotRequest,
     LoadVideoThumbnailRequest, PlaybackReport, PreparationProgress, PrepareChoreographyRequest,
-    PreparedChoreography, ReferenceDancerSelected, ReferenceMirroringSelected, RoundEventDto,
-    RoundStarted, SelectReferenceDancerRequest, SelectReferenceMirroringRequest,
-    SeparateCandidateRequest, StartRoundRequest, VideoThumbnailDto,
+    PreparedChoreography, ReanalyseChoreographyRequest, ReferenceDancerSelected,
+    ReferenceMirroringSelected, RoundEventDto, RoundStarted, SelectReferenceDancerRequest,
+    SelectReferenceMirroringRequest, SeparateCandidateRequest, StartRoundRequest,
+    VideoThumbnailDto,
 };
 use crate::system::SystemPorts;
 
@@ -60,8 +61,25 @@ pub async fn prepare_choreography(
     blocking(move || engine.prepare(&request, &on_progress)).await
 }
 
-/// Cancels the preparation in progress, if any. Its `prepare_choreography` rejects with
-/// `cancelled`.
+/// Analyses the request's library entry again: downloads its video, extracts a fresh
+/// choreography, carries the teacher's choices over to it and replaces the stored one. Progress
+/// goes to `on_progress`. Any choreography prepared before is discarded first.
+///
+/// # Errors
+///
+/// Rejects with the error codes listed for it in `docs/ipc.md`.
+#[tauri::command]
+pub async fn reanalyse_choreography(
+    request: ReanalyseChoreographyRequest,
+    on_progress: Channel<PreparationProgress>,
+    engine: State<'_, AppEngine>,
+) -> Result<PreparedChoreography, IpcError> {
+    let engine = Arc::clone(&engine);
+    blocking(move || engine.reanalyse(&request, &on_progress)).await
+}
+
+/// Cancels the preparation in progress, if any. Its `prepare_choreography` or
+/// `reanalyse_choreography` rejects with `cancelled`.
 ///
 /// # Errors
 ///
@@ -295,6 +313,7 @@ mod tests {
             .manage(engine)
             .invoke_handler(tauri::generate_handler![
                 prepare_choreography,
+                reanalyse_choreography,
                 cancel_preparation,
                 select_reference_dancer,
                 select_reference_mirroring,

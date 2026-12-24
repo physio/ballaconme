@@ -8,6 +8,7 @@ import {
   FakeEngine,
   sampleCandidateSnapshot,
   samplePreparedChoreography,
+  sampleReanalysedChoreography,
   sampleThumbnailDataUrl,
 } from "../ipc/fake-engine";
 import {
@@ -433,6 +434,65 @@ describe("the library on the home screen", () => {
     expect(root.querySelector(".library-confirm")).toBeNull();
   });
 
+  it("asks in the app before analysing a video again, saying how long it takes", async () => {
+    await settle();
+    click(".library-reanalyse");
+    expect($(".library-confirm").getAttribute("role")).toBe("alertdialog");
+    expect($(".library-confirm-text").textContent).toBe(
+      it_.libraryConfirmReanalyse("Kids group dance — Level 2", "3:00"),
+    );
+    expect(document.activeElement).toBe($(".library-keep"));
+    click(".library-keep");
+    expect(root.querySelector(".library-confirm")).toBeNull();
+    click(".library-reanalyse");
+    $(".library-confirm").dispatchEvent(new KeyboardEvent("keydown", { key: "Escape", bubbles: true }));
+    expect(root.querySelector(".library-confirm")).toBeNull();
+    expect(engine.calls.some((call) => call.command === "reanalyse_choreography")).toBe(false);
+  });
+
+  it("analyses a video again once the teacher confirms, then tells what was carried over", async () => {
+    await settle();
+    click(".library-reanalyse");
+    click(".library-confirm-reanalyse");
+    expect(root.dataset.screen).toBe("preparing");
+    expect($(".screen-title").textContent).toBe(it_.reanalysingTitle);
+    expect($(".url-echo").textContent).toBe("Kids group dance — Level 2");
+    expect(engine.calls.at(-1)).toEqual({
+      command: "reanalyse_choreography",
+      request: { videoSourceId: "youtube:abcdefghijk" },
+    });
+    engine.finishPreparation(sampleReanalysedChoreography());
+    await settle();
+    expect(root.dataset.screen).toBe("ready");
+    expect(texts(".carried-over")).toEqual([it_.carriedOverAll]);
+  });
+
+  it("warns about the choices that could not be carried over", async () => {
+    await settle();
+    click(".library-reanalyse");
+    click(".library-confirm-reanalyse");
+    engine.finishPreparation({
+      ...sampleReanalysedChoreography(),
+      carriedOver: { referenceDancer: false, joinsKept: 0, joinsDropped: 2 },
+    });
+    await settle();
+    expect(texts(".warning.carried-over")).toEqual([
+      it_.carriedOverReferenceLost,
+      it_.carriedOverJoinsDropped(2),
+    ]);
+  });
+
+  it("keeps the video in the library when analysing it again is refused", async () => {
+    await settle();
+    click(".library-reanalyse");
+    click(".library-confirm-reanalyse");
+    engine.failPreparation("downloadRefused");
+    await settle();
+    expect(root.dataset.screen).toBe("home");
+    expect(visibleText(".error")).toBe(it_.errors.downloadRefused);
+    expect(entries()).toHaveLength(2);
+  });
+
   it("explains a video that cannot be deleted and keeps it", async () => {
     await settle();
     click(".library-delete");
@@ -491,6 +551,7 @@ describe("the preparation screen", () => {
     ($("#video-url") as HTMLInputElement).value = "https://example.org/x";
     $("form").dispatchEvent(new Event("submit", { cancelable: true }));
     expect(root.dataset.screen).toBe("preparing");
+    expect($(".screen-title").textContent).toBe(it_.preparingTitle);
     expect($(".progress-track").classList.contains("indeterminate")).toBe(true);
     engine.emitPreparationProgress({ type: "extracting", reachedSecs: 90, durationSecs: 180 });
     expect($(".progress-label").textContent).toBe(it_.extracting);
@@ -513,6 +574,11 @@ describe("the ready screen", () => {
     expect(info).toContain("0:04–1:32, 1:36–2:51");
     const options = [...root.querySelectorAll("#camera option")].map((option) => option.textContent);
     expect(options).toEqual(["Integrated Camera", "USB Camera"]);
+  });
+
+  it("says nothing about carried-over choices after a plain preparation", async () => {
+    await toReady();
+    expect(root.querySelector(".carried-over")).toBeNull();
   });
 
   it("warns when no dance segment was found", async () => {

@@ -7,6 +7,7 @@ import {
   sampleCandidateSnapshot,
   sampleChoreographyLibrary,
   samplePreparedChoreography,
+  sampleReanalysedChoreography,
 } from "../ipc/fake-engine";
 import { NO_SNAPSHOTS } from "./candidate-snapshots";
 import { JUDGEMENT_EMOJI, MISS_RUN_EMOJI } from "../feedback/emoji";
@@ -123,6 +124,7 @@ describe("preparing a video of the library", () => {
     const preparing = flow.prepareFromLibrary(entry!);
     expect(screen("preparing").title).toBe(entry!.title);
     expect(screen("preparing").url).toBe(entry!.videoUrl);
+    expect(screen("preparing").reanalysis).toBe(false);
     expect(engine.calls).toEqual([
       { command: "prepare_choreography", request: { url: entry!.videoUrl } },
     ]);
@@ -165,6 +167,64 @@ describe("preparing a video of the library", () => {
   it("shares the engine with its library", async () => {
     await flow.library.refresh();
     expect(flow.library.state.entries).toEqual(sampleChoreographyLibrary().entries);
+  });
+});
+
+describe("analysing a video of the library again", () => {
+  /** Loads the library and asks to analyse its first entry again. */
+  async function confirmedReanalysis() {
+    await flow.library.refresh();
+    const entry = flow.library.state.entries![0]!;
+    flow.library.askToReanalyse(entry.videoSourceId);
+    engine.calls.length = 0;
+    return entry;
+  }
+
+  it("analyses the confirmed entry again, then shows what was carried over", async () => {
+    const entry = await confirmedReanalysis();
+    const reanalysing = flow.reanalyseConfirmed();
+    expect(flow.library.state.confirmingReanalysis).toBeNull();
+    const preparing = screen("preparing");
+    expect(preparing.reanalysis).toBe(true);
+    expect(preparing.title).toBe(entry.title);
+    expect(preparing.url).toBe(entry.videoUrl);
+    expect(engine.calls).toEqual([
+      { command: "reanalyse_choreography", request: { videoSourceId: entry.videoSourceId } },
+    ]);
+    engine.emitPreparationProgress(preparationProgressSamples.extracting[0]!);
+    expect(screen("preparing").progress).toEqual(preparationProgressSamples.extracting[0]);
+    engine.finishPreparation(sampleReanalysedChoreography());
+    await reanalysing;
+    const ready = screen("ready");
+    expect(ready.setup.prepared.carriedOver).toEqual(sampleReanalysedChoreography().carriedOver);
+    expect(video.calls).toEqual([`load asset://${sampleReanalysedChoreography().videoPath}`]);
+  });
+
+  it("goes back home with why when analysing again fails, and nothing when cancelled", async () => {
+    for (const code of ["downloadRefused", "cancelled"] as const) {
+      create();
+      const entry = await confirmedReanalysis();
+      const reanalysing = flow.reanalyseConfirmed();
+      engine.failPreparation(code);
+      await reanalysing;
+      expect(screen("home")).toEqual({
+        name: "home",
+        url: entry.videoUrl,
+        error: code === "cancelled" ? null : code,
+      });
+    }
+  });
+
+  it("analyses nothing again without a confirmed entry or away from the home screen", async () => {
+    await flow.reanalyseConfirmed();
+    expect(engine.calls).toEqual([]);
+    await prepared();
+    await flow.library.refresh();
+    flow.library.askToReanalyse(flow.library.state.entries![0]!.videoSourceId);
+    const calls = engine.calls.length;
+    await flow.reanalyseConfirmed();
+    expect(engine.calls).toHaveLength(calls);
+    expect(flow.screen.name).toBe("ready");
   });
 });
 

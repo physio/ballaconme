@@ -1,8 +1,8 @@
 /**
  * The choreography library on the home screen: the videos prepared before, so that the teacher
  * picks one instead of pasting its address again, recognises them by their video thumbnail and
- * title, searches them by title, copies the link of one, and deletes the ones no longer wanted
- * (after confirming). It knows nothing about the DOM.
+ * title, searches them by title, copies the link of one, asks to analyse one again and deletes
+ * the ones no longer wanted (both after confirming). It knows nothing about the DOM.
  */
 
 import type { LibraryEntry } from "../ipc/contract";
@@ -50,6 +50,11 @@ export interface LibraryState {
   readonly confirming: string | null;
   /** The `videoSourceId` of the entry being deleted, or `null`. */
   readonly deleting: string | null;
+  /**
+   * The `videoSourceId` of the entry the teacher is asked to confirm analysing again, or `null`.
+   * Never at the same time as `confirming`.
+   */
+  readonly confirmingReanalysis: string | null;
   /** Why loading or deleting failed, or `null`. */
   readonly error: UiErrorCode | null;
 }
@@ -63,6 +68,7 @@ export const INITIAL_LIBRARY_STATE: LibraryState = {
   query: "",
   confirming: null,
   deleting: null,
+  confirmingReanalysis: null,
   error: null,
 };
 
@@ -146,13 +152,22 @@ export class LibraryFlow {
       if (library.storeProblems.length > 0) {
         this.log("choreography library problems", library.storeProblems);
       }
-      const confirming = library.entries.some((entry) => entry.videoSourceId === this.current.confirming)
-        ? this.current.confirming
-        : null;
+      const listed = (videoSourceId: string | null) =>
+        library.entries.some((entry) => entry.videoSourceId === videoSourceId) ? videoSourceId : null;
+      const confirming = listed(this.current.confirming);
+      const confirmingReanalysis = listed(this.current.confirmingReanalysis);
       const link = library.entries.some((entry) => entry.videoSourceId === this.current.link?.videoSourceId)
         ? this.current.link
         : null;
-      this.show({ ...this.current, entries: library.entries, loading: false, confirming, link, error: null });
+      this.show({
+        ...this.current,
+        entries: library.entries,
+        loading: false,
+        confirming,
+        confirmingReanalysis,
+        link,
+        error: null,
+      });
     } catch (reason) {
       if (load !== this.loads) {
         return;
@@ -217,7 +232,7 @@ export class LibraryFlow {
     ) {
       return;
     }
-    this.show({ ...this.current, confirming: videoSourceId, error: null });
+    this.show({ ...this.current, confirming: videoSourceId, confirmingReanalysis: null, error: null });
   }
 
   /** Keeps the entry the teacher was asked about. */
@@ -225,6 +240,39 @@ export class LibraryFlow {
     if (this.current.confirming !== null && this.current.deleting === null) {
       this.show({ ...this.current, confirming: null });
     }
+  }
+
+  /**
+   * Asks the teacher to confirm analysing the entry `videoSourceId` again: its video is
+   * downloaded again and its choreography extracted again, which takes about as long as the
+   * video.
+   */
+  askToReanalyse(videoSourceId: string): void {
+    if (
+      this.current.deleting !== null ||
+      !(this.current.entries ?? []).some((entry) => entry.videoSourceId === videoSourceId)
+    ) {
+      return;
+    }
+    this.show({ ...this.current, confirmingReanalysis: videoSourceId, confirming: null, error: null });
+  }
+
+  /** Leaves the entry the teacher was asked to analyse again as it is. */
+  cancelReanalyse(): void {
+    if (this.current.confirmingReanalysis !== null) {
+      this.show({ ...this.current, confirmingReanalysis: null });
+    }
+  }
+
+  /**
+   * The entry the teacher confirmed analysing again, no longer waiting for confirmation, or
+   * `undefined` when none waits.
+   */
+  takeReanalysis(): LibraryEntry | undefined {
+    const videoSourceId = this.current.confirmingReanalysis;
+    const entry = (this.current.entries ?? []).find((shown) => shown.videoSourceId === videoSourceId);
+    this.cancelReanalyse();
+    return entry;
   }
 
   /** Deletes the entry the teacher confirmed, then loads the library again. */

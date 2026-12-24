@@ -78,6 +78,23 @@ describe("stringsFor", () => {
     expect(en.libraryConfirmDelete("Waka")).toContain("“Waka”");
   });
 
+  it("tells how long analysing again takes and which choices were carried over", () => {
+    const it_ = stringsFor("it");
+    const en = stringsFor("en");
+    expect(it_.libraryConfirmReanalyse("Waka", "3:20")).toContain("«Waka»");
+    expect(it_.libraryConfirmReanalyse("Waka", "3:20")).toContain("(3:20)");
+    expect(en.libraryConfirmReanalyse("Waka", "3:20")).toContain("“Waka”");
+    expect(en.libraryConfirmReanalyse("Waka", "3:20")).toContain("(3:20)");
+    expect(it_.reanalysingTitle).not.toBe(it_.preparingTitle);
+    expect(en.reanalysingTitle).not.toBe(en.preparingTitle);
+    expect(it_.carriedOverJoinsDropped(1)).toBe(
+      "Un'unione di carte non è stata ritrovata: controlla le carte della stessa persona",
+    );
+    expect(it_.carriedOverJoinsDropped(2)).toMatch(/^2 unioni/);
+    expect(en.carriedOverJoinsDropped(1)).toMatch(/^A join of cards was/);
+    expect(en.carriedOverJoinsDropped(3)).toMatch(/^3 joins of cards were/);
+  });
+
   it("tells the teacher that a refused download keeps the saved moves", () => {
     expect(stringsFor("it").errors.downloadRefused).toContain("restano salvati");
     expect(stringsFor("en").errors.downloadRefused).toContain("stay saved");

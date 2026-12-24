@@ -7,7 +7,8 @@ use body::{Confidence, Pose};
 
 use crate::pose_distance::{Located, pose_distance};
 use crate::{
-    CandidateJoining, CandidateRanking, Cast, DuplicatePoses, PersonTrack, Timestamp, TrackId,
+    CandidateJoining, CandidateRanking, Cast, DuplicatePoses, PersonTrack, RepairedSwap,
+    SwapLimits, SwapRepair, Timestamp, TrackId,
 };
 
 /// How far apart the two poses of a hand-over may be for track stitching to join their tracks.
@@ -162,6 +163,7 @@ impl Default for StitchingLimits {
 pub struct StitchedTracks {
     tracks: Vec<PersonTrack>,
     joins: Vec<(TrackId, TrackId)>,
+    swaps: Vec<RepairedSwap>,
 }
 
 impl StitchedTracks {
@@ -181,6 +183,18 @@ impl StitchedTracks {
     #[must_use]
     pub fn joined_any(&self) -> bool {
         !self.joins.is_empty()
+    }
+
+    /// The identity swaps undone before joining, in the order they were undone.
+    #[must_use]
+    pub fn repaired_swaps(&self) -> &[RepairedSwap] {
+        &self.swaps
+    }
+
+    /// Whether stitching changed anything: it undid an identity swap or joined two tracks.
+    #[must_use]
+    pub fn changed_any(&self) -> bool {
+        self.joined_any() || !self.swaps.is_empty()
     }
 
     /// The track that the track `id`, as it was before stitching, is now part of: `id` itself
@@ -223,6 +237,7 @@ impl StitchedTracks {
 pub struct TrackStitching {
     threshold: Confidence,
     limits: StitchingLimits,
+    swap_limits: SwapLimits,
 }
 
 impl TrackStitching {
@@ -233,6 +248,7 @@ impl TrackStitching {
         Self {
             threshold,
             limits: StitchingLimits::default(),
+            swap_limits: SwapLimits::DEFAULT,
         }
     }
 
@@ -249,9 +265,24 @@ impl TrackStitching {
         self.limits
     }
 
+    /// The same stitching, undoing identity swaps by `swap_limits`.
+    #[must_use]
+    pub const fn with_swap_limits(mut self, swap_limits: SwapLimits) -> Self {
+        self.swap_limits = swap_limits;
+        self
+    }
+
+    /// The swap limits.
+    #[must_use]
+    pub const fn swap_limits(&self) -> SwapLimits {
+        self.swap_limits
+    }
+
     /// Joins those of `tracks` that are the same person. Track ids are expected distinct.
     #[must_use]
     pub fn stitch(&self, tracks: Vec<PersonTrack>) -> StitchedTracks {
+        let (tracks, swaps) =
+            SwapRepair::new(self.threshold, self.limits, self.swap_limits).repair(tracks);
         let mut slots: Vec<Option<PersonTrack>> = self
             .without_blocking_ghosts(tracks)
             .into_iter()
@@ -296,6 +327,7 @@ impl TrackStitching {
         StitchedTracks {
             tracks: slots.into_iter().flatten().collect(),
             joins,
+            swaps,
         }
     }
 
@@ -309,7 +341,7 @@ impl TrackStitching {
     #[must_use]
     pub fn stitch_cast(&self, cast: &Cast) -> Option<Cast> {
         let stitched = self.stitch(cast.separated_tracks());
-        if !stitched.joined_any() {
+        if !stitched.changed_any() {
             return None;
         }
         let groups: Vec<Vec<TrackId>> = cast
@@ -1243,6 +1275,96 @@ mod tests {
         )
         .unwrap();
         assert_eq!(stitching().stitch_cast(&cast), None);
+    }
+
+    /// A 6 s cast at 10 fps of two dancers standing at 0.5 and 0.75, whose tracks swapped
+    /// them at 1.5 s after a stretch where only a pose spread over both was found; the teacher
+    /// chose the first track, the left dancer when they chose.
+    fn swapped_cast() -> Cast {
+        let (left, right) = (pose_at(0.5, 0.8), pose_at(0.75, 0.8));
+        let merged = crate::test_support::merged_pose(0.5, 0.75, 0.6);
+        let first = PersonTrack::new(
+            TrackId::new(0),
+            (0..60)
+                .map(|index| {
+                    let pose = match index {
+                        0..=10 => left.clone(),
+                        11..=14 => merged.clone(),
+                        _ => right.clone(),
+                    };
+                    (at(index), pose)
+                })
+                .collect(),
+        )
+        .unwrap();
+        let second = PersonTrack::new(
+            TrackId::new(1),
+            (0..60)
+                .filter(|index| !(11..=14).contains(index))
+                .map(|index| {
+                    let pose = if index <= 10 {
+                        right.clone()
+                    } else {
+                        left.clone()
+                    };
+                    (at(index), pose)
+                })
+                .collect(),
+        )
+        .unwrap();
+        Cast::with_reference_dancer(
+            video_of_secs(6),
+            rate(10.0),
+            (0..60).map(at).collect(),
+            vec![first, second],
+            TrackId::new(0),
+        )
+        .unwrap()
+        .with_reference_mirroring(ReferenceMirroring::AsIs)
+    }
+
+    #[test]
+    fn undoes_an_identity_swap_before_joining() {
+        let stitched = stitching().stitch(swapped_cast().candidates().to_vec());
+        assert!(stitched.changed_any());
+        assert!(!stitched.joined_any());
+        assert_eq!(
+            stitched.repaired_swaps(),
+            [RepairedSwap {
+                tracks: (TrackId::new(0), TrackId::new(1)),
+                at: at(15),
+            }]
+        );
+        let right = stitched.tracks()[1].pose_at(at(30)).unwrap();
+        assert_eq!(right, &pose_at(0.75, 0.8));
+    }
+
+    #[test]
+    fn undoes_an_identity_swap_of_a_stored_cast_and_keeps_the_teachers_choices() {
+        let cast = swapped_cast();
+        let repaired = stitching().stitch_cast(&cast).unwrap();
+        assert_eq!(repaired.reference_dancer(), TrackId::new(0));
+        assert_eq!(repaired.reference_mirroring(), ReferenceMirroring::AsIs);
+        let left = pose_at(0.5, 0.8);
+        let choreography = repaired.choreography();
+        assert_eq!(
+            repaired.candidate(TrackId::new(0)).unwrap().pose_at(at(40)),
+            Some(&left),
+            "the teacher's dancer throughout: {choreography:?}"
+        );
+        assert_eq!(stitching().stitch_cast(&repaired), None, "already repaired");
+    }
+
+    #[test]
+    fn swap_limits_can_turn_swap_repair_off() {
+        let never = SwapLimits::new(Duration::ZERO, SwapLimits::DEFAULT_EVIDENCE_RATIO).unwrap();
+        let stitching = stitching().with_swap_limits(never);
+        assert_eq!(stitching.swap_limits(), never);
+        assert_eq!(stitching.stitch_cast(&swapped_cast()), None);
+        assert_eq!(
+            TrackStitching::new(threshold()).swap_limits(),
+            SwapLimits::DEFAULT
+        );
     }
 
     #[test]

@@ -63,6 +63,15 @@ export interface PrepareChoreographyRequest {
   url: string;
 }
 
+/**
+ * `reanalyse_choreography`: the library entry the teacher wants analysed again, its video
+ * downloaded again and its choreography extracted again.
+ */
+export interface ReanalyseChoreographyRequest {
+  /** The `videoSourceId` of a `LibraryEntry`. */
+  videoSourceId: string;
+}
+
 /** `select_reference_dancer`: the candidate the teacher chose. */
 export interface SelectReferenceDancerRequest {
   /** The `trackId` of one of `PreparedChoreography.candidates`. */
@@ -229,6 +238,24 @@ export interface PreparedChoreography {
   mirroring: Mirroring;
   /** Choreography store failures that were worked around, in English. Informational. */
   storeProblems: string[];
+  /**
+   * After `reanalyse_choreography`, which of the teacher's choices were carried over to the
+   * fresh choreography; `null` after `prepare_choreography`.
+   */
+  carriedOver: CarriedOver | null;
+}
+
+/**
+ * `reanalyse_choreography`: which of the teacher's choices were carried over to the fresh
+ * choreography. The reference mirroring always is.
+ */
+export interface CarriedOver {
+  /** Whether the reference dancer was found again; if not, the proposed candidate is. */
+  referenceDancer: boolean;
+  /** How many of the teacher's candidate joins hold for the fresh candidates. */
+  joinsKept: number;
+  /** How many of the teacher's candidate joins were dropped, their parts not found again. */
+  joinsDropped: number;
 }
 
 /** `select_reference_dancer`: the chosen candidate is the reference dancer. */
@@ -478,6 +505,10 @@ export interface Commands {
     args: { request: PrepareChoreographyRequest };
     result: PreparedChoreography;
   };
+  reanalyse_choreography: {
+    args: { request: ReanalyseChoreographyRequest };
+    result: PreparedChoreography;
+  };
   cancel_preparation: { args: Record<string, never>; result: null };
   select_reference_dancer: {
     args: { request: SelectReferenceDancerRequest };
@@ -509,12 +540,14 @@ export type CommandName = keyof Commands;
 /** The commands that stream events, the name of their channel argument and its events. */
 export interface CommandChannels {
   prepare_choreography: { onProgress: PreparationProgress };
+  reanalyse_choreography: { onProgress: PreparationProgress };
   start_round: { onEvent: RoundEvent };
 }
 
 /** Every command name, in the order of `docs/ipc.md`. */
 export const COMMAND_NAMES = [
   "prepare_choreography",
+  "reanalyse_choreography",
   "cancel_preparation",
   "select_reference_dancer",
   "select_reference_mirroring",

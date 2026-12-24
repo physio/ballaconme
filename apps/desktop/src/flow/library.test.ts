@@ -317,4 +317,57 @@ describe("LibraryFlow", () => {
     await library.refresh();
     expect(library.state.confirming).toBeNull();
   });
+
+  it("asks before analysing an entry again, and hands the confirmed entry over once", async () => {
+    await library.refresh();
+    const [first] = library.state.entries!;
+    library.askToReanalyse(first!.videoSourceId);
+    expect(library.state.confirmingReanalysis).toBe(first!.videoSourceId);
+    expect(library.takeReanalysis()).toEqual(first);
+    expect(library.state.confirmingReanalysis).toBeNull();
+    expect(library.takeReanalysis()).toBeUndefined();
+    expect(engine.calls.some((call) => call.command === "reanalyse_choreography")).toBe(false);
+  });
+
+  it("leaves the entry as it is when the teacher changes their mind about analysing it again", async () => {
+    await library.refresh();
+    library.askToReanalyse(library.state.entries![0]!.videoSourceId);
+    library.cancelReanalyse();
+    expect(library.state.confirmingReanalysis).toBeNull();
+    expect(library.takeReanalysis()).toBeUndefined();
+  });
+
+  it("asks about one thing at a time: analysing again or deleting", async () => {
+    await library.refresh();
+    const [first, second] = library.state.entries!;
+    library.askToDelete(first!.videoSourceId);
+    library.askToReanalyse(second!.videoSourceId);
+    expect(library.state.confirming).toBeNull();
+    expect(library.state.confirmingReanalysis).toBe(second!.videoSourceId);
+    library.askToDelete(first!.videoSourceId);
+    expect(library.state.confirming).toBe(first!.videoSourceId);
+    expect(library.state.confirmingReanalysis).toBeNull();
+  });
+
+  it("does not ask to analyse again an entry it does not list, or while deleting", async () => {
+    library.askToReanalyse("youtube:abcdefghijk");
+    expect(library.state.confirmingReanalysis).toBeNull();
+    await library.refresh();
+    library.askToReanalyse("youtube:notlisted00");
+    expect(library.state.confirmingReanalysis).toBeNull();
+    const [first, second] = library.state.entries!;
+    library.askToDelete(first!.videoSourceId);
+    const deleting = library.confirmDelete();
+    library.askToReanalyse(second!.videoSourceId);
+    expect(library.state.confirmingReanalysis).toBeNull();
+    await deleting;
+  });
+
+  it("forgets a re-analysis to confirm whose entry is gone after loading again", async () => {
+    await library.refresh();
+    library.askToReanalyse(library.state.entries![0]!.videoSourceId);
+    engine.library = { entries: [], storeProblems: [] };
+    await library.refresh();
+    expect(library.state.confirmingReanalysis).toBeNull();
+  });
 });

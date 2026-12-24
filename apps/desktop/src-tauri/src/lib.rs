@@ -61,6 +61,7 @@ pub fn run() {
         .setup(set_up)
         .invoke_handler(tauri::generate_handler![
             commands::prepare_choreography,
+            commands::reanalyse_choreography,
             commands::cancel_preparation,
             commands::select_reference_dancer,
             commands::select_reference_mirroring,

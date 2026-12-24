@@ -11,6 +11,7 @@ for the pose estimation pipeline, [ADR 0003](adr/0003-desktop-shell-and-ipc.md) 
 [ADR 0012](adr/0012-brief-candidates.md) for hiding the candidates seen only briefly,
 [ADR 0014](adr/0014-identity-when-dancers-come-close.md) for keeping each dancer's track when dancers come close,
 [ADR 0015](adr/0015-teacher-joins-candidates.md) for letting the teacher join candidates that are the same person,
+[ADR 0016](adr/0016-identity-swaps-and-reanalysis.md) for holding, repairing and re-analysing identity swaps,
 [ipc.md](ipc.md) for the IPC contract and [domain.md](domain.md) for the domain model.
 
 ## Overview
@@ -209,9 +210,11 @@ picture and sound.
 - **Person tracking** (`PersonTracker`, pure) first suppresses duplicate poses (`DuplicatePoses`: the same
   person found twice in a frame, keeping the pose with more reliable keypoints; a weak duplicate, a weaker copy
   inside the person's body box, counts too) and drops merged poses (`MergedPoses`: one unsure pose spread over
-  two people close together), then links each person to their
-  pose in the next frame: greedy nearest-first matching on the mean distance between the keypoints both poses
-  show, as they are or with left and right swapped (a dancer who spins), in body sizes, against where a
+  two people close together). Ambiguous poses, lying between two tracks seen apart just before and worse than
+  both, go to neither: the two tracks are held, coasting on their motion, for up to the hold limit (`HoldLimit`,
+  1.5 s). It then links each person to their pose in the next frame: optimal assignment (Hungarian algorithm:
+  as many matches as possible, then the smallest total distance) on the mean distance between the keypoints
+  both poses show, as they are or with left and right swapped (a dancer who spins), in body sizes, against where a
   constant-velocity prediction expects the person (the body-box centre when fewer than 3 keypoints are
   shared). A match must be closer than 0.5 body size plus 1.5 per second since the track was last seen, and
   the two body sizes may differ by at most 3 times. A person at least twice as near to another track is claimed
@@ -219,6 +222,12 @@ picture and sound.
   match (track memory), so a
   dancer hidden for a moment, or crossing another one, keeps their track id; after that, or after a camera cut,
   the person gets a new track.
+- **Swap repair** (`SwapRepair`, pure, run by track stitching first) undoes identity swaps: two tracks that,
+  across a stretch of at most the swap window (`SwapLimits`, 1.5 s) holding a pose spread over both people,
+  each continue with the other's person, plausibly within the stitching limits and at least the swap evidence
+  ratio (3) times better swapped than as tracked, exchange their poses from the frame that fits best. Without
+  such clear evidence (dancers who really cross, a long stretch) nothing changes. See
+  [ADR 0016](adr/0016-identity-swaps-and-reanalysis.md).
 - **Track stitching** (`TrackStitching`, pure) then joins the tracks of one person that tracking split: two
   tracks seen together only as duplicate poses, whose every hand-over (one track's pose followed by the other's)
   lies within the stitching limits (`StitchingLimits`: at most 3 s apart, a pose distance of at most 0.3 body
@@ -253,8 +262,14 @@ picture and sound.
   cast. The teacher's choices of reference dancer and reference mirroring are part of the cast, so the store key
   stays the video source id and the sampling rate: choosing again saves the cast again, and the next preparation
   starts with those choices. A stored cast goes through track stitching again when it is loaded (and when the
-  library summarises it), so casts stored before stitching offer each person once without a new extraction; a
-  stitched cast is saved again with the reference dancer moved to the joined track.
+  library summarises it), so casts stored before stitching offer each person once, and their identity swaps are
+  undone, without a new extraction; a stitched cast is saved again with the reference dancer moved to the
+  joined track.
+- `reanalyse_cast` (use case) extracts the cast of a library entry again and replaces the stored one only once
+  the extraction succeeded, carrying the teacher's choices over (`ChoiceCarryOver`, pure): each stored track
+  goes to the fresh candidate whose body boxes overlap its poses (IoU ≥ 0.5) at the most timestamps, when that
+  is at least half of them; the reference dancer and the candidate joins follow, the mirroring is kept, and
+  what could not be carried over is reported (`CarriedOver`) for the UI to tell the teacher.
 - The `storage` adapter crate writes one JSON file per video source id. It is separate from `media`, which wraps
   external tools and devices, because it only needs the file system and serde, and keeps serde out of the core
   crates: the JSON shape lives in DTOs in the adapter. The file carries a `format_version` (2: the cast, with

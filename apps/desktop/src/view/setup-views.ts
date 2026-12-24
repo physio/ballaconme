@@ -114,7 +114,7 @@ export class PreparingView {
     this.cancel = button("secondary", strings.cancel, () => actions.cancel());
     this.track.append(this.bar);
     this.root.append(
-      el("h2", "screen-title", strings.preparingTitle),
+      el("h2", "screen-title", screen.reanalysis ? strings.reanalysingTitle : strings.preparingTitle),
       el("p", "url-echo", screen.title ?? screen.url),
       this.label,
       this.track,
@@ -139,6 +139,26 @@ export class PreparingView {
     this.cancel.disabled = screen.cancelling;
     this.cancel.textContent = screen.cancelling ? strings.cancelling : strings.cancel;
   }
+}
+
+/**
+ * After a re-analysis, which of the teacher's choices were carried over to the fresh
+ * choreography: one note when all were, a warning for each kind that was not. None after a
+ * plain preparation.
+ */
+export function carriedOverNotes(strings: Strings, prepared: PreparedChoreography): HTMLLIElement[] {
+  const carried = prepared.carriedOver;
+  if (carried === null) {
+    return [];
+  }
+  const notes: HTMLLIElement[] = [];
+  if (!carried.referenceDancer) {
+    notes.push(el("li", "warning carried-over", strings.carriedOverReferenceLost));
+  }
+  if (carried.joinsDropped > 0) {
+    notes.push(el("li", "warning carried-over", strings.carriedOverJoinsDropped(carried.joinsDropped)));
+  }
+  return notes.length > 0 ? notes : [el("li", "carried-over", strings.carriedOverAll)];
 }
 
 /** What the ready screen asks of the flow. */
@@ -393,6 +413,7 @@ export class ReadyView {
     if (prepared.fromStore) {
       items.push(el("li", "", strings.fromStore));
     }
+    items.push(...carriedOverNotes(strings, prepared));
     items.push(
       prepared.danceSegments.length > 0
         ? el("li", "", strings.danceSegments(formatSegments(prepared.danceSegments)))

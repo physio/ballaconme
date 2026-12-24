@@ -22,6 +22,7 @@ import type {
   PreparationProgress,
   PrepareChoreographyRequest,
   PreparedChoreography,
+  ReanalyseChoreographyRequest,
   ReferenceDancerSelected,
   ReferenceMirroringSelected,
   RoundEvent,
@@ -39,6 +40,7 @@ import { SimulatedJoins, type SimulatedCandidates } from "./simulated-joins";
 /** A command the fake engine received, with its arguments. */
 export type EngineCall =
   | { command: "prepare_choreography"; request: PrepareChoreographyRequest }
+  | { command: "reanalyse_choreography"; request: ReanalyseChoreographyRequest }
   | { command: "cancel_preparation" }
   | { command: "select_reference_dancer"; request: SelectReferenceDancerRequest }
   | { command: "select_reference_mirroring"; request: SelectReferenceMirroringRequest }
@@ -70,6 +72,14 @@ function sample<T>(value: T | undefined): T {
 /** A sample prepared choreography, from the contract fixtures. */
 export function samplePreparedChoreography(): PreparedChoreography {
   return sample(commandSamples.prepare_choreography.results[0]);
+}
+
+/**
+ * A sample choreography analysed again, with the reference dancer and one join carried over,
+ * from the contract fixtures.
+ */
+export function sampleReanalysedChoreography(): PreparedChoreography {
+  return sample(commandSamples.reanalyse_choreography.results[0]);
 }
 
 /** A sample selection of the reference dancer, from the contract fixtures. */
@@ -199,6 +209,30 @@ export class FakeEngine implements Engine {
     }
     if (this.preparation || this.roundListener) {
       return Promise.reject(new EngineError("busy", "fake engine is busy"));
+    }
+    return new Promise((resolve, reject) => {
+      this.preparation = { onProgress, resolve, reject };
+    });
+  }
+
+  /**
+   * Like `prepareChoreography`, finished or failed by hand the same way; rejects with
+   * `noChoreography` for an entry that is not in `library`.
+   */
+  reanalyseChoreography(
+    request: ReanalyseChoreographyRequest,
+    onProgress: (progress: PreparationProgress) => void,
+  ): Promise<PreparedChoreography> {
+    this.calls.push({ command: "reanalyse_choreography", request });
+    const failure = this.takeFailure("reanalyse_choreography");
+    if (failure) {
+      return Promise.reject(failure);
+    }
+    if (this.preparation || this.roundListener) {
+      return Promise.reject(new EngineError("busy", "fake engine is busy"));
+    }
+    if (!this.library.entries.some((entry) => entry.videoSourceId === request.videoSourceId)) {
+      return Promise.reject(new EngineError("noChoreography", "no such library entry"));
     }
     return new Promise((resolve, reject) => {
       this.preparation = { onProgress, resolve, reject };

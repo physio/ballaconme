@@ -2,7 +2,10 @@
 
 use core::fmt;
 
-use crate::{Cast, FrameRate, TrackStitching, VideoSourceId, VideoThumbnail, VideoTitle};
+use crate::{
+    CarriedOver, Cast, ChoiceCarryOver, FrameRate, TrackStitching, VideoSourceId, VideoThumbnail,
+    VideoTitle,
+};
 
 /// Why the choreography store could not load or save a choreography.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -242,12 +245,87 @@ where
     })
 }
 
+/// A cast extracted again by a re-analysis, with the teacher's choices carried over.
+#[derive(Debug, Clone, PartialEq)]
+pub struct ReanalysedCast {
+    obtained: ObtainedCast,
+    carried_over: CarriedOver,
+}
+
+impl ReanalysedCast {
+    /// The fresh cast, never from the store, and the store failures met saving it.
+    #[must_use]
+    pub const fn obtained(&self) -> &ObtainedCast {
+        &self.obtained
+    }
+
+    /// Which of the teacher's choices were carried over.
+    #[must_use]
+    pub const fn carried_over(&self) -> CarriedOver {
+        self.carried_over
+    }
+
+    /// Takes the fresh cast and the store failures met saving it.
+    #[must_use]
+    pub fn into_obtained(self) -> ObtainedCast {
+        self.obtained
+    }
+}
+
+/// Use case: the **re-analysis** of a stored cast, `previous`, of the video identified by
+/// `source`. A fresh cast is extracted through `extract`, at `sampling_rate`, so that it
+/// benefits from what person tracking and track stitching do now; the teacher's choices are
+/// carried over to it by `carry_over`, from `previous` as stitched again by `stitching` (as the
+/// teacher saw it last); it replaces `previous` in `store`.
+///
+/// The fresh cast keeps the title `extract` gives it (the title the video source reported while
+/// downloading the video again), or, without one, the title `previous` had.
+///
+/// A failure to save is listed in the store problems: the fresh cast is still returned.
+///
+/// # Errors
+///
+/// Returns the error of `extract`. Nothing is saved then: `previous` stays in the store as it
+/// was.
+pub fn reanalyse_cast<S, E>(
+    store: &S,
+    source: &VideoSourceId,
+    previous: &Cast,
+    sampling_rate: FrameRate,
+    stitching: &TrackStitching,
+    carry_over: &ChoiceCarryOver,
+    extract: impl FnOnce(FrameRate) -> Result<Cast, E>,
+) -> Result<ReanalysedCast, E>
+where
+    S: ChoreographyStore + ?Sized,
+{
+    let fresh = extract(sampling_rate)?;
+    let previous = stitching
+        .stitch_cast(previous)
+        .unwrap_or_else(|| previous.clone());
+    let title = fresh
+        .video_title()
+        .or_else(|| previous.video_title())
+        .cloned();
+    let (cast, carried_over) = carry_over.carry_over(&previous, fresh);
+    let cast = cast.with_video_title(title);
+    let store_problems = store.save(source, &cast).err().into_iter().collect();
+    Ok(ReanalysedCast {
+        obtained: ObtainedCast {
+            cast,
+            from_store: false,
+            store_problems,
+        },
+        carried_over,
+    })
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
     use crate::jpeg::test_support::jpeg_of;
     use crate::test_support::{pose_at, rate, threshold, video_of_secs};
-    use crate::{PersonTrack, ReferenceMirroring, Timestamp, TrackId, VideoUrl};
+    use crate::{CarriedOver, PersonTrack, ReferenceMirroring, Timestamp, TrackId, VideoUrl};
     use std::cell::{Cell, RefCell};
     use std::collections::HashMap;
 
@@ -355,6 +433,170 @@ mod tests {
                 result
             },
         )
+    }
+
+    /// Runs a re-analysis of `previous` with an extraction that counts its calls and returns
+    /// `result`.
+    fn reanalyse(
+        store: &FakeStore,
+        source: &VideoSourceId,
+        previous: &Cast,
+        result: Result<Cast, &'static str>,
+        extractions: &Cell<usize>,
+    ) -> Result<ReanalysedCast, &'static str> {
+        reanalyse_cast(
+            store,
+            source,
+            previous,
+            rate(10.0),
+            &stitching(),
+            &ChoiceCarryOver::new(threshold()),
+            |sampling_rate| {
+                extractions.set(extractions.get() + 1);
+                assert_eq!(sampling_rate, rate(10.0));
+                result
+            },
+        )
+    }
+
+    /// A 1 s cast at 10 fps of someone at 0.5 (track `left`) and someone at 1.3 (`right`), the
+    /// one at 1.3 chosen.
+    fn two_people(left: u32, right: u32) -> Cast {
+        let timeline: Vec<Timestamp> = (0..10)
+            .map(|index| Timestamp::from_millis(index * 100))
+            .collect();
+        let track = |id: u32, x: f32| {
+            PersonTrack::new(
+                TrackId::new(id),
+                timeline.iter().map(|&at| (at, pose_at(x, 0.8))).collect(),
+            )
+            .unwrap()
+        };
+        Cast::with_reference_dancer(
+            video_of_secs(1),
+            rate(10.0),
+            timeline.clone(),
+            vec![track(left, 0.5), track(right, 1.3)],
+            TrackId::new(right),
+        )
+        .unwrap()
+    }
+
+    #[test]
+    fn reanalyses_a_stored_cast_and_carries_the_teachers_choices_over() {
+        let store = FakeStore::default();
+        let id = source("https://youtu.be/cK-nxKOJUY8");
+        let previous = two_people(3, 8)
+            .with_reference_mirroring(ReferenceMirroring::AsIs)
+            .with_video_title(Some(title("Two dancers")));
+        store.save(&id, &previous).unwrap();
+        let extractions = Cell::new(0);
+        let mut fresh = two_people(0, 1);
+        fresh.choose_reference_dancer(TrackId::new(0)).unwrap();
+        let reanalysed = reanalyse(&store, &id, &previous, Ok(fresh), &extractions).unwrap();
+        assert_eq!(extractions.get(), 1);
+        assert_eq!(reanalysed.carried_over(), CarriedOver::new(true, 0, 0));
+        let cast = reanalysed.obtained().cast();
+        assert!(!reanalysed.obtained().from_store());
+        assert_eq!(cast.reference_dancer(), TrackId::new(1), "the one at 1.3");
+        assert_eq!(cast.reference_mirroring(), ReferenceMirroring::AsIs);
+        assert_eq!(
+            cast.video_title(),
+            Some(&title("Two dancers")),
+            "the title it had"
+        );
+        assert_eq!(store.entries.borrow().get(&id), Some(cast), "replaced");
+        assert_eq!(reanalysed.into_obtained().store_problems(), &[]);
+    }
+
+    #[test]
+    fn gives_a_reanalysed_cast_the_title_reported_again() {
+        let store = FakeStore::default();
+        let id = source("https://youtu.be/cK-nxKOJUY8");
+        let previous = two_people(3, 8).with_video_title(Some(title("Old")));
+        let fresh = two_people(0, 1).with_video_title(Some(title("New")));
+        let reanalysed = reanalyse(&store, &id, &previous, Ok(fresh), &Cell::new(0)).unwrap();
+        assert_eq!(
+            reanalysed.obtained().cast().video_title(),
+            Some(&title("New"))
+        );
+    }
+
+    #[test]
+    fn a_failed_reanalysis_leaves_the_stored_cast_as_it_was() {
+        let store = FakeStore::default();
+        let id = source("https://youtu.be/cK-nxKOJUY8");
+        let previous = two_people(3, 8);
+        store.save(&id, &previous).unwrap();
+        let extractions = Cell::new(0);
+        let failed = reanalyse(&store, &id, &previous, Err("refused"), &extractions);
+        assert_eq!(failed, Err("refused"));
+        assert_eq!(store.saves.get(), 1, "nothing saved");
+        assert_eq!(store.entries.borrow().get(&id), Some(&previous));
+    }
+
+    #[test]
+    fn reports_a_failure_to_save_a_reanalysed_cast_but_still_returns_it() {
+        let store = FakeStore {
+            save_error: Some(ChoreographyStoreError::Unavailable("disk full".into())),
+            ..FakeStore::default()
+        };
+        let id = source("https://youtu.be/cK-nxKOJUY8");
+        let reanalysed = reanalyse(
+            &store,
+            &id,
+            &two_people(3, 8),
+            Ok(two_people(0, 1)),
+            &Cell::new(0),
+        )
+        .unwrap();
+        assert_eq!(
+            reanalysed.obtained().store_problems(),
+            &[ChoreographyStoreError::Unavailable("disk full".into())]
+        );
+        assert_eq!(reanalysed.obtained().cast().candidates().len(), 2);
+    }
+
+    #[test]
+    fn carries_over_from_the_stored_cast_as_stitched_again() {
+        // The teacher's dancer was split in two tracks, joined on load: the choice holds for
+        // the joined track, carried over to the fresh one.
+        let timeline: Vec<Timestamp> = (0..10)
+            .map(|index| Timestamp::from_millis(index * 100))
+            .collect();
+        let part = |id: u32, range: core::ops::Range<usize>| {
+            PersonTrack::new(
+                TrackId::new(id),
+                timeline[range]
+                    .iter()
+                    .map(|&at| (at, pose_at(0.5, 0.8)))
+                    .collect(),
+            )
+            .unwrap()
+        };
+        let previous = Cast::with_reference_dancer(
+            video_of_secs(1),
+            rate(10.0),
+            timeline.clone(),
+            vec![part(4, 0..5), part(6, 5..10)],
+            TrackId::new(6),
+        )
+        .unwrap();
+        let fresh = Cast::new(
+            video_of_secs(1),
+            rate(10.0),
+            timeline.clone(),
+            vec![part(0, 0..10)],
+        )
+        .unwrap();
+        let store = FakeStore::default();
+        let id = source("https://youtu.be/cK-nxKOJUY8");
+        let reanalysed = reanalyse(&store, &id, &previous, Ok(fresh), &Cell::new(0)).unwrap();
+        assert!(reanalysed.carried_over().reference_dancer());
+        assert_eq!(
+            reanalysed.obtained().cast().reference_dancer(),
+            TrackId::new(0)
+        );
     }
 
     #[test]
