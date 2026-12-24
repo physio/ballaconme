@@ -1000,6 +1000,80 @@ button:disabled {
   place-items: center;
 }
 
+/*
+ * The judgement cue: every judged move flashes the HUD in the colour of its judgement, behind
+ * the numbers. Emoji are kept for notable moments.
+ */
+.hud-cue {
+  position: absolute;
+  inset: 0;
+  z-index: -1;
+  border-radius: inherit;
+  background: var(--cue-color, transparent);
+  opacity: 0;
+  pointer-events: none;
+}
+
+.hud-cue[data-judgement="perfect"] {
+  --cue-color: color-mix(in srgb, var(--accent-2) 70%, transparent);
+}
+
+.hud-cue[data-judgement="good"] {
+  --cue-color: rgba(80, 220, 140, 0.55);
+}
+
+.hud-cue[data-judgement="ok"] {
+  --cue-color: rgba(120, 190, 255, 0.45);
+}
+
+.hud-cue[data-judgement="miss"] {
+  --cue-color: rgba(200, 200, 220, 0.2);
+}
+
+.hud-cue.flash {
+  animation: cue 550ms ease-out;
+}
+
+@keyframes cue {
+  0% {
+    opacity: 0;
+  }
+  20% {
+    opacity: 1;
+  }
+  100% {
+    opacity: 0;
+  }
+}
+
+/* A lane whose player the camera does not see: dimmed, quietly waiting, never an emoji. */
+.player-lane .player-hud,
+.player-lane .feedback-slot {
+  transition: opacity 400ms ease-out;
+}
+
+.player-lane.waiting .player-hud {
+  opacity: 0.45;
+}
+
+.waiting-sign {
+  display: flex;
+  align-items: center;
+  gap: 1vh;
+  padding: 0.8vh 1.8vh;
+  border-radius: 2vh;
+  background: var(--panel);
+  color: var(--muted);
+  font-size: calc(var(--judgement-size) * 0.26);
+  font-weight: 800;
+  white-space: nowrap;
+  opacity: 0.8;
+}
+
+.waiting-emoji {
+  font-family: var(--emoji);
+}
+
 .judgement {
   font-family: var(--emoji);
   font-size: var(--judgement-size);
@@ -1491,6 +1565,24 @@ button:disabled {
   color: var(--accent-2);
 }
 
+/* A player the camera never saw: no place, no score, just a kind word. */
+.result-card.absent {
+  opacity: 0.6;
+}
+
+.did-not-play {
+  margin: 2vh 0;
+  font-size: 3.6vh;
+  font-weight: 800;
+  color: var(--muted);
+}
+
+.seen-moves {
+  margin-top: 1vh;
+  font-size: 2.6vh;
+  color: var(--muted);
+}
+
 .judgement-counts {
   list-style: none;
   margin: 3vh 0 0;
@@ -1548,7 +1640,8 @@ button:disabled {
   }
 
   .streak-flame.grow,
-  .player-hud[data-streak-tier="3"]::after {
+  .player-hud[data-streak-tier="3"]::after,
+  .hud-cue.flash {
     animation: none;
   }
 

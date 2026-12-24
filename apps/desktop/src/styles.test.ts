@@ -67,9 +67,9 @@ describe("the stylesheet", () => {
     }
   });
 
-  it("has the keyframes of the judgement pop and of the streak effects", () => {
+  it("has the keyframes of the judgement pop, the judgement cue and the streak effects", () => {
     const animations = keyframes();
-    for (const name of ["pop", "pop-spin", "pop-wobble", "pop-bounce", "grow", "glow", "burst"]) {
+    for (const name of ["pop", "pop-spin", "pop-wobble", "pop-bounce", "cue", "grow", "glow", "burst"]) {
       expect(animations.has(name), name).toBe(true);
     }
   });
@@ -82,6 +82,7 @@ describe("the stylesheet", () => {
       ".streak-burst",
       ".streak-flame.grow",
       '.player-hud[data-streak-tier="3"]::after',
+      ".hud-cue.flash",
       ".winner",
       ".result-card",
       ".result-card.first-place",
@@ -98,6 +99,10 @@ describe("the stylesheet", () => {
     expect(sizes.small).toBeGreaterThanOrEqual(12);
     expect(sizes.medium).toBeLessThan(sizes.large);
     expect(sizes.small).toBeLessThan(sizes.medium);
+  });
+
+  it("dims the lane of a player the camera does not see", () => {
+    expect(css).toMatch(/\.player-lane\.waiting \.player-hud \{[^}]*opacity: 0\.\d+/);
   });
 
   it("sizes the judgement emoji, and the miss run emoji, from the lane's size", () => {

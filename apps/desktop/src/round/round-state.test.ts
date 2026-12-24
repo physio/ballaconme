@@ -19,14 +19,46 @@ function reduceAll(events: readonly RoundEvent[], state = initialRoundState()): 
 }
 
 let nextMove = 0;
-function judged(judgement: Judgement, player = 0, score = 0): RoundEvent {
+function judged(judgement: Judgement, player = 0, score = 0, streak = 0): RoundEvent {
   const index = nextMove++;
   return {
     type: "moveJudged",
     move: { index, startSecs: index, endSecs: index + 1 },
     judgement,
     points: 0,
-    scorecard: { player, score, streak: 0, bestStreak: 0 },
+    scorecard: { player, score, streak, bestStreak: streak, judgedMoves: 1, unseenMoves: 0 },
+  };
+}
+
+function unseen(player = 0): RoundEvent {
+  const index = nextMove++;
+  return {
+    type: "moveUnseen",
+    move: { index, startSecs: index, endSecs: index + 1 },
+    scorecard: { player, score: 0, streak: 0, bestStreak: 0, judgedMoves: 0, unseenMoves: 1 },
+  };
+}
+
+/** One move judged for several players at once: `judgements[n]` for player n. */
+function together(judgements: readonly Judgement[]): RoundEvent[] {
+  const index = nextMove++;
+  return judgements.map((judgement, player) => ({
+    type: "moveJudged",
+    move: { index, startSecs: index, endSecs: index + 1 },
+    judgement,
+    points: 0,
+    scorecard: { player, score: 0, streak: 1, bestStreak: 1, judgedMoves: 1, unseenMoves: 0 },
+  }));
+}
+
+/** A camera frame that sees the players of `players`. */
+function seeing(...players: number[]): Extract<RoundEvent, { type: "livePoses" }> {
+  const keypoints = roundEventSamples.livePoses[0]!.people[0]!.keypoints;
+  return {
+    type: "livePoses",
+    timestampSecs: 1,
+    latencySecs: 0.03,
+    people: players.map((player) => ({ player, keypoints })),
   };
 }
 
@@ -57,8 +89,17 @@ describe("initialRoundState", () => {
     const state = initialRoundState();
     expect(state.phase).toBe("starting");
     expect(state.players).toHaveLength(1);
-    expect(state.players[0]?.scorecard).toEqual({ player: 0, score: 0, streak: 0, bestStreak: 0 });
+    expect(state.players[0]?.scorecard).toEqual({
+      player: 0,
+      score: 0,
+      streak: 0,
+      bestStreak: 0,
+      judgedMoves: 0,
+      unseenMoves: 0,
+    });
     expect(state.players[0]?.feedback).toBeNull();
+    expect(state.players[0]?.cue).toBeNull();
+    expect(state.players[0]?.present).toBe(false);
     expect(state.people).toEqual([]);
     expect(state.latency.samplesSecs).toEqual([]);
     expect(state.camera).toEqual({ kind: "ok" });
@@ -124,13 +165,16 @@ describe("reduceRound", () => {
     expect(playing.goCount).toBe(1);
   });
 
-  it("shows each judgement with an emoji of its level and keeps the scorecard", () => {
-    const state = reduceAll(roundEventSamples.moveJudged);
+  it("cues every judgement, shows an emoji for the PERFECT only, and keeps the scorecard", () => {
+    const state = reduceAll(roundEventSamples.moveJudged.filter((event) => event.scorecard.player === 0));
     const player = state.players[0]!;
     expect(player.scorecard).toEqual(roundEventSamples.moveJudged[3]!.scorecard);
     expect(player.counts).toEqual({ perfect: 1, good: 1, ok: 1, miss: 1 });
-    expect(player.feedback?.judgement).toBe("miss");
-    expect(JUDGEMENT_EMOJI.miss).toContain(player.feedback?.emoji);
+    expect(player.cue?.judgement).toBe("miss");
+    expect(player.feedback?.judgement).toBe("perfect");
+    expect(player.feedback?.moment).toBe("perfect");
+    expect(JUDGEMENT_EMOJI.perfect).toContain(player.feedback?.emoji);
+    expect(player.present).toBe(true);
     expect(state.movesDone).toBe(4);
   });
 
@@ -141,16 +185,43 @@ describe("reduceRound", () => {
       move,
       judgement: player === 1 ? "miss" : "perfect",
       points: player === 1 ? 0 : 100,
-      scorecard: { player, score: player === 1 ? 0 : 100, streak: 0, bestStreak: 0 },
+      scorecard: { player, score: player === 1 ? 0 : 100, streak: 0, bestStreak: 0, judgedMoves: 1, unseenMoves: 0 },
     }));
     const state = reduceAll(events, initialRoundState(3));
     expect(state.movesDone).toBe(1);
     expect(state.players.map((player) => player.scorecard.score)).toEqual([100, 0, 100]);
-    expect(state.players.map((player) => player.feedback?.judgement)).toEqual(["perfect", "miss", "perfect"]);
-    const ids = state.players.map((player) => player.feedback?.id);
+    expect(state.players.map((player) => player.cue?.judgement)).toEqual(["perfect", "miss", "perfect"]);
+    const ids = state.players.map((player) => player.cue?.id);
     expect(new Set(ids).size).toBe(3);
     const skipped = reduceRound(state, { type: "moveSkipped", move: { index: 1, startSecs: 2, endSecs: 3 } }, random);
     expect(skipped.movesDone).toBe(2);
+  });
+
+  it("never lets every lane burst at once: half the players at most get an emoji on a move", () => {
+    const state = reduceAll(together(["perfect", "perfect", "perfect", "perfect"]), initialRoundState(4));
+    expect(state.players.map((player) => player.feedback !== null)).toEqual([true, true, false, false]);
+    expect(state.players.every((player) => player.cue?.judgement === "perfect")).toBe(true);
+    expect(state.emojiTally).toEqual({ move: nextMove - 1, shown: 2 });
+    // The next move starts a new tally, and the players who had none are first in the pace.
+    const next = reduceAll(together(["perfect", "perfect", "perfect", "perfect"]), state);
+    expect(next.players.map((player, index) => player.feedback !== state.players[index]!.feedback)).toEqual([
+      false,
+      false,
+      true,
+      true,
+    ]);
+  });
+
+  it("lets two players of two share no move: one emoji per move between them", () => {
+    const state = reduceAll(together(["perfect", "perfect"]), initialRoundState(2));
+    expect(state.players.map((player) => player.feedback !== null)).toEqual([true, false]);
+  });
+
+  it("waits a few seconds between the emoji of a player", () => {
+    const first = reduceAll([judged("perfect")]);
+    const second = reduceRound(first, judged("perfect"), random);
+    expect(second.players[0]!.feedback).toBe(first.players[0]!.feedback);
+    expect(second.players[0]!.cue!.id).toBeGreaterThan(first.players[0]!.cue!.id);
   });
 
   it("ignores a scorecard of a player beyond the fourth", () => {
@@ -158,11 +229,11 @@ describe("reduceRound", () => {
     expect(state.players).toHaveLength(2);
   });
 
-  it("gives every judgement a new feedback id, so that it animates again", () => {
+  it("gives every judgement a new cue id, so that it flashes again", () => {
     const first = reduceAll([judged("good")]);
     const second = reduceRound(first, judged("good"), random);
-    expect(second.players[0]!.feedback!.id).toBeGreaterThan(first.players[0]!.feedback!.id);
-    expect(second.players[0]!.feedback!.emoji).not.toBe(first.players[0]!.feedback!.emoji);
+    expect(second.players[0]!.cue!.id).toBeGreaterThan(first.players[0]!.cue!.id);
+    expect(second.players[0]!.feedback).toBeNull();
   });
 
   it("shows the miss run emoji after three misses in a row, and a skipped move keeps the run", () => {
@@ -173,14 +244,14 @@ describe("reduceRound", () => {
       judged("miss"),
     ]);
     expect(state.players[0]!.feedback!.emoji).toBe(MISS_RUN_EMOJI);
-    expect(state.players[0]!.feedback!.missRunCompleted).toBe(true);
+    expect(state.players[0]!.feedback!.moment).toBe("missRun");
     expect(state.movesDone).toBe(4);
   });
 
   it("keeps a miss run per player", () => {
     const state = reduceAll([judged("miss", 0), judged("miss", 1), judged("miss", 0), judged("miss", 1)]);
     expect(state.players).toHaveLength(2);
-    expect(state.players[0]!.feedback!.emoji).not.toBe(MISS_RUN_EMOJI);
+    expect(state.players[0]!.feedback).toBeNull();
     const third = reduceRound(state, judged("miss", 1), random);
     expect(third.players[1]!.feedback!.emoji).toBe(MISS_RUN_EMOJI);
     expect(third.players[0]).toBe(state.players[0]);
@@ -190,6 +261,68 @@ describe("reduceRound", () => {
     const state = reduceAll([judged("perfect", -1), judged("perfect", 0.5)]);
     expect(state.players).toHaveLength(1);
     expect(state.players[0]!.feedback).toBeNull();
+    expect(state.players[0]!.cue).toBeNull();
+  });
+
+  it("records an unseen move without emoji or cue, and counts the move once", () => {
+    const state = reduceAll([seeing(0), unseen(1)], initialRoundState(2));
+    const absent = state.players[1]!;
+    expect(absent.scorecard.unseenMoves).toBe(1);
+    expect(absent.feedback).toBeNull();
+    expect(absent.cue).toBeNull();
+    expect(absent.present).toBe(false);
+    expect(absent.counts).toEqual({ perfect: 0, good: 0, ok: 0, miss: 0 });
+    expect(state.movesDone).toBe(1);
+  });
+
+  it("never shows an emoji or the miss run emoji for a slot nobody plays in", () => {
+    const events = Array.from({ length: 12 }, () => unseen(1));
+    const state = reduceAll(events, initialRoundState(2));
+    expect(state.players[1]!.feedback).toBeNull();
+    expect(state.players[1]!.present).toBe(false);
+  });
+
+  it("ends the miss run on an unseen move, so that a player who comes back starts afresh", () => {
+    const state = reduceAll([judged("miss"), judged("miss"), unseen(0), judged("miss")]);
+    expect(state.players[0]!.feedback).toBeNull();
+    expect(state.players[0]!.memory.missRun).toBe(1);
+  });
+
+  it("marks a player present as soon as a camera frame shows them", () => {
+    const state = reduceAll([seeing(1)], initialRoundState(3));
+    expect(state.players.map((player) => player.present)).toEqual([false, true, false]);
+    // The next frames change nothing about the players.
+    const again = reduceRound(state, seeing(1), random);
+    expect(again.players).toBe(state.players);
+  });
+
+  it("keeps a present player present while the detector misses them, until a move is unseen", () => {
+    const here = reduceAll([seeing(0), judged("good")]);
+    const lost = reduceAll([seeing(), seeing()], here);
+    expect(lost.players[0]!.present).toBe(true);
+    expect(reduceRound(lost, unseen(0), random).players[0]!.present).toBe(false);
+  });
+
+  it("keeps a player present when the last camera frame shows them back before the unseen move comes", () => {
+    const state = reduceAll([judged("good"), seeing(0), unseen(0)]);
+    expect(state.players[0]!.present).toBe(true);
+  });
+
+  it("welcomes back a player who left, as soon as they are seen or judged", () => {
+    const away = reduceAll([judged("good"), seeing(), unseen(0)]);
+    expect(away.players[0]!.present).toBe(false);
+    expect(reduceRound(away, seeing(0), random).players[0]!.present).toBe(true);
+    expect(reduceRound(away, judged("ok"), random).players[0]!.present).toBe(true);
+  });
+
+  it("ignores people who are no player for the presence", () => {
+    const state = reduceAll([seeing()], initialRoundState(2));
+    const bystander = reduceRound(
+      state,
+      { ...seeing(), people: [{ player: null, keypoints: [] }] },
+      random,
+    );
+    expect(bystander.players).toBe(state.players);
   });
 
   it("follows pause and resume", () => {
@@ -218,13 +351,14 @@ describe("reduceRound", () => {
     expect(reduceRound(over, roundEventSamples.livePoses[0]!, random)).toBe(over);
   });
 
-  it("keeps the people of the last camera frame, and leaves the players alone", () => {
+  it("keeps the people of the last camera frame", () => {
     const before = initialRoundState();
     const [poses, empty] = roundEventSamples.livePoses;
     const state = reduceRound(before, poses!, random);
     expect(state.people).toHaveLength(2);
-    expect(state.players).toBe(before.players);
-    expect(reduceRound(state, empty!, random).people).toEqual([]);
+    const cleared = reduceRound(state, empty!, random);
+    expect(cleared.people).toEqual([]);
+    expect(cleared.players).toBe(state.players);
   });
 
   it("keeps the capture-to-pose latency of the last live poses", () => {

@@ -297,6 +297,10 @@ export interface Scorecard {
   score: number;
   streak: number;
   bestStreak: number;
+  /** The moves the camera saw the player in, and judged. */
+  judgedMoves: number;
+  /** The moves the camera did not see the player in at all: not judged, no points. */
+  unseenMoves: number;
 }
 
 /**
@@ -354,6 +358,8 @@ export type RoundEvent =
       points: number;
       scorecard: Scorecard;
     }
+  /** Nobody was seen in the player's slot during the move: not judged, the streak kept. */
+  | { type: "moveUnseen"; move: Move; scorecard: Scorecard }
   | { type: "moveSkipped"; move: Move }
   | { type: "paused" }
   | { type: "resumed" }

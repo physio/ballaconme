@@ -16,6 +16,7 @@ import {
   JUDGEMENT_LEVELS,
   LEVEL_EMOJI,
   STREAK_EMOJI,
+  WAITING_EMOJI,
   WINNER_EMOJI,
   placeMedal,
 } from "../feedback/emoji";
@@ -446,7 +447,9 @@ export class ReadyView {
 /**
  * The results screen, made to be read on the projector: with several players the winner (or the
  * players who share the win), then a card for each player, ranked by score, with their name,
- * fun title, score, best streak and moves per level.
+ * fun title, score, best streak, moves per level and, when the camera lost them for a while,
+ * how many moves it saw them in. A player the camera never saw is not ranked: their card comes
+ * last, dimmed, and only says they did not play.
  */
 export class ResultsView {
   readonly root = el("section", "screen results-screen");
@@ -460,13 +463,16 @@ export class ResultsView {
       playerLabel(screen.names[index], strings.player(index + 1));
     const cards = el("div", "result-cards");
     const several = screen.players.length > 1;
+    const ranking = rankPlayers(screen.players);
+    // Places and medals only mean something between two players who played, or more.
+    const contest = ranking.filter((ranked) => ranked.place !== null).length > 1;
     cards.dataset.players = String(screen.players.length);
-    for (const [rank, { place, index, player }] of rankPlayers(screen.players).entries()) {
+    for (const [rank, { place, index, player }] of ranking.entries()) {
       const card = el("article", "result-card");
       card.style.setProperty("--player-color", personColor(index, screen.bibs));
       card.style.setProperty("--rank", String(rank));
       const heading = el("h3", "player-name");
-      if (several) {
+      if (contest && place !== null) {
         card.classList.toggle("first-place", place === 1);
         const medal = placeMedal(place);
         const placeBadge = el("span", "place", medal ?? strings.place(place));
@@ -479,6 +485,12 @@ export class ResultsView {
       heading.append(el("span", "player-label", label(index)));
       if (several || screen.names[index]) {
         card.append(heading);
+      }
+      if (place === null) {
+        card.classList.add("absent");
+        card.append(el("p", "did-not-play", `${WAITING_EMOJI} ${strings.didNotPlay}`));
+        cards.append(card);
+        continue;
       }
       const title = funTitle(player);
       const counts = el("ul", "judgement-counts");
@@ -498,6 +510,10 @@ export class ResultsView {
         el("div", "best-streak", `${strings.bestStreak}: ${STREAK_EMOJI} ${player.scorecard.bestStreak}`),
         counts,
       );
+      const { judgedMoves, unseenMoves } = player.scorecard;
+      if (unseenMoves > 0) {
+        card.append(el("p", "seen-moves", strings.seenMoves(judgedMoves, judgedMoves + unseenMoves)));
+      }
       cards.append(card);
     }
     const winning = winners(screen.players).map(label);

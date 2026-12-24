@@ -1,7 +1,9 @@
 /**
  * A pretend engine for trying the UI in a browser without the Rust side or a camera: open the
  * development server with `?demo`. It fakes a preparation and a round with random judgements and
- * a waving skeleton. It is only loaded in development builds.
+ * a waving skeleton. With several players, player 2 walks away for a few moves and comes back,
+ * and players 3 and 4 never show up, so that their slots stay waiting. It is only loaded in
+ * development builds.
  */
 
 import type {
@@ -55,6 +57,20 @@ export const DEMO_MOVES = 24;
 /** The moves that are always missed, so that the miss run shows. */
 const FORCED_MISSES = new Set([8, 9, 10]);
 
+/** The moves during which player 2 is away, so that their slot waits and they come back. */
+const AWAY_MOVES = new Set([13, 14, 15, 16]);
+
+/**
+ * Whether the demo camera sees the player of index `player` during move `move` (a negative move
+ * before the first one): player 1 always, player 2 except while away, players 3 and 4 never.
+ */
+export function demoSeen(player: number, move: number): boolean {
+  if (player === 0) {
+    return true;
+  }
+  return player === 1 && !AWAY_MOVES.has(move);
+}
+
 /** A judgement drawn at random: mostly good ones. */
 export function demoJudgement(random: number): Judgement {
   if (random < 0.3) return "perfect";
@@ -67,11 +83,17 @@ export function demoJudgement(random: number): Judgement {
 export function nextScorecard(card: Scorecard, judgement: Judgement): Scorecard {
   const streak = judgement === "perfect" || judgement === "good" ? card.streak + 1 : 0;
   return {
-    player: card.player,
+    ...card,
     score: card.score + DEMO_POINTS[judgement],
     streak,
     bestStreak: Math.max(card.bestStreak, streak),
+    judgedMoves: card.judgedMoves + 1,
   };
+}
+
+/** The scorecard after an unseen move: no points, the streak as it is. */
+export function unseenScorecard(card: Scorecard): Scorecard {
+  return { ...card, unseenMoves: card.unseenMoves + 1 };
 }
 
 /** The sample people of one player and of two players, each with a bystander. */
@@ -83,11 +105,17 @@ export function demoPeople(players: number): readonly Person[] {
   return players > 1 ? TWO_PLAYERS : ONE_PLAYER;
 }
 
-/** The demo people of a round of `players` at `secs`: the sample poses with waving arms. */
-export function wavingPeople(secs: number, players = 1): Person[] {
+/**
+ * The demo people of a round of `players` at `secs`, during move `move` (negative before the
+ * first): the sample poses with waving arms, without the players the camera does not see.
+ */
+export function wavingPeople(secs: number, players = 1, move = -1): Person[] {
   const wave = Math.sin(secs * Math.PI * 2 * 0.8);
   const lift: Record<number, number> = { 7: 0.08, 8: 0.08, 9: 0.2, 10: 0.2 };
-  return demoPeople(players).map((person) => ({
+  const seen = demoPeople(players).filter(
+    (person) => person.player === null || demoSeen(person.player, move),
+  );
+  return seen.map((person) => ({
     player: person.player,
     keypoints: person.keypoints.map(
       (keypoint, index): Keypoint => ({
@@ -199,6 +227,8 @@ export class DemoEngine implements Engine {
       score: 0,
       streak: 0,
       bestStreak: 0,
+      judgedMoves: 0,
+      unseenMoves: 0,
     }));
     this.round = { timer, onEvent, cards };
     return Promise.resolve({ ...structuredClone(commandSamples.start_round.results[0]!), players });
@@ -215,7 +245,7 @@ export class DemoEngine implements Engine {
       type: "livePoses",
       timestampSecs: null,
       latencySecs: 0,
-      people: wavingPeople(secs, round.cards.length),
+      people: wavingPeople(secs, round.cards.length, Math.floor(secs) - 4),
     });
     if (ticks % 10 !== 0) {
       return;
@@ -230,14 +260,20 @@ export class DemoEngine implements Engine {
       this.end({ type: "finished", scorecards: round.cards });
       return;
     }
+    const move = { index, startSecs: index, endSecs: index + 1 };
     round.cards = round.cards.map((card) => {
+      if (!demoSeen(card.player, index)) {
+        const unseen = unseenScorecard(card);
+        round.onEvent({ type: "moveUnseen", move, scorecard: unseen });
+        return unseen;
+      }
       // Player 1 always misses the forced moves, so that the miss run shows.
       const forced = card.player === 0 && FORCED_MISSES.has(index);
       const judgement = forced ? "miss" : demoJudgement(this.random());
       const next = nextScorecard(card, judgement);
       round.onEvent({
         type: "moveJudged",
-        move: { index, startSecs: index, endSecs: index + 1 },
+        move,
         judgement,
         points: DEMO_POINTS[judgement],
         scorecard: next,

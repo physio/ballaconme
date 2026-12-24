@@ -8,6 +8,10 @@
  * The emoji get smaller as the lanes get narrower, so that they never cover the dancer, and a
  * long streak makes the player's HUD glow and burst (see `feedback/streak.ts`).
  *
+ * Emoji show only for notable moments (see `feedback/emoji-policy.ts`); every judged move
+ * flashes the player's HUD in the colour of its judgement instead. A lane whose player the
+ * camera does not see is dimmed and quietly waits for them ("👀 Ti aspetto!"), without emoji.
+ *
  * Along the bottom edge, below the lanes, a progress bar shows how far the video has played and
  * where its dance segments are. It follows the `<video>` element itself, frame by frame.
  *
@@ -15,7 +19,7 @@
  */
 
 import type { BibColour, DanceSegment, RoundStarted } from "../ipc/contract";
-import { STREAK_EMOJI, judgementSize } from "../feedback/emoji";
+import { STREAK_EMOJI, WAITING_EMOJI, judgementSize } from "../feedback/emoji";
 import { reachedStreakMilestone, streakTier } from "../feedback/streak";
 import type { Strings } from "../i18n/strings";
 import type { Screen } from "../flow/app-flow";
@@ -41,11 +45,12 @@ export type FrameScheduler = (draw: () => void) => void;
 
 /**
  * One player's name, score and streak. The name shows with several players, or when the teacher
- * typed one. The streak's 🔥 grows with the streak tier, and the HUD bursts at each streak
- * milestone.
+ * typed one. The streak's 🔥 grows with the streak tier, the HUD bursts at each streak
+ * milestone, and it flashes in the colour of each judgement: the judgement cue.
  */
 class PlayerHud {
   readonly root = el("div", "player-hud");
+  private readonly cue = el("div", "hud-cue");
   private readonly score = el("div", "score", "0");
   private readonly streak = el("div", "streak");
   private readonly flame = el("span", "streak-flame", STREAK_EMOJI);
@@ -61,7 +66,8 @@ class PlayerHud {
     name.title = label;
     this.streak.append(this.flame, " ", this.streakCount);
     this.streak.hidden = true;
-    this.root.append(name, this.score, this.streak);
+    this.cue.setAttribute("aria-hidden", "true");
+    this.root.append(this.cue, name, this.score, this.streak);
   }
 
   update(player: PlayerView): void {
@@ -78,6 +84,10 @@ class PlayerHud {
     }
     if (previous?.streak !== streak) {
       this.showStreak(streak, previous?.streak);
+    }
+    if (player.cue !== null && player.cue.id !== this.shown?.cue?.id) {
+      this.cue.dataset.judgement = player.cue.judgement;
+      restartAnimation(this.cue, "flash");
     }
     this.shown = player;
   }
@@ -116,10 +126,11 @@ function restartAnimation(element: HTMLElement, className: string): void {
   element.classList.add(className);
 }
 
-/** One player's judgement emoji. */
+/** One player's judgement emoji, or the quiet "waiting" sign while the camera does not see them. */
 class FeedbackSlot {
   readonly root = el("div", "feedback-slot");
   private shownId = 0;
+  private waiting = false;
 
   constructor(
     color: string,
@@ -129,18 +140,38 @@ class FeedbackSlot {
   }
 
   update(player: PlayerView): void {
+    if (!player.present) {
+      if (!this.waiting) {
+        this.waiting = true;
+        this.root.replaceChildren(this.waitingSign());
+      }
+      return;
+    }
+    if (this.waiting) {
+      this.waiting = false;
+      this.root.replaceChildren();
+    }
     const feedback = player.feedback;
     if (feedback === null || feedback.id === this.shownId) {
       return;
     }
     this.shownId = feedback.id;
     const emoji = el("span", `judgement judgement-${feedback.judgement}`, feedback.emoji);
-    if (feedback.missRunCompleted) {
+    emoji.dataset.moment = feedback.moment;
+    if (feedback.moment === "missRun") {
       emoji.classList.add("miss-run");
     }
     emoji.setAttribute("role", "img");
     emoji.setAttribute("aria-label", this.strings.levels[feedback.judgement]);
     this.root.replaceChildren(emoji);
+  }
+
+  private waitingSign(): HTMLElement {
+    const sign = el("span", "waiting-sign");
+    const eyes = el("span", "waiting-emoji", WAITING_EMOJI);
+    eyes.setAttribute("aria-hidden", "true");
+    sign.append(eyes, el("span", "waiting-text", this.strings.waitingForPlayer));
+    return sign;
   }
 }
 
@@ -157,6 +188,7 @@ class PlayerLane {
   }
 
   update(player: PlayerView): void {
+    this.root.classList.toggle("waiting", !player.present);
     this.hud.update(player);
     this.feedback.update(player);
   }

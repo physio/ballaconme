@@ -101,16 +101,27 @@ fn person(player: Option<u8>, shift: f32) -> PersonDto {
     }
 }
 
-fn scorecard(score: u32, streak: u32, best_streak: u32) -> ScorecardDto {
-    scorecard_of(0, score, streak, best_streak)
+/// The scorecard of player 1 after `judged_moves` judged moves, none unseen.
+fn scorecard(score: u32, streak: u32, best_streak: u32, judged_moves: u32) -> ScorecardDto {
+    scorecard_of(0, score, streak, best_streak, judged_moves)
 }
 
-fn scorecard_of(player: u8, score: u32, streak: u32, best_streak: u32) -> ScorecardDto {
+/// The scorecard of the player of index `player` after `judged_moves` judged moves, none
+/// unseen.
+fn scorecard_of(
+    player: u8,
+    score: u32,
+    streak: u32,
+    best_streak: u32,
+    judged_moves: u32,
+) -> ScorecardDto {
     ScorecardDto {
         player,
         score,
         streak,
         best_streak,
+        judged_moves,
+        unseen_moves: 0,
     }
 }
 
@@ -406,6 +417,25 @@ fn preparation_progress() -> Vec<PreparationProgress> {
     ]
 }
 
+/// Player 3, whom nobody played for, on the move of index 3.
+fn move_unseen() -> RoundEventDto {
+    RoundEventDto::MoveUnseen {
+        dance_move: MoveDto {
+            index: 3,
+            start_secs: 7.5,
+            end_secs: 8.5,
+        },
+        scorecard: ScorecardDto {
+            player: 2,
+            score: 0,
+            streak: 0,
+            best_streak: 0,
+            judged_moves: 0,
+            unseen_moves: 4,
+        },
+    }
+}
+
 fn round_events() -> Vec<RoundEventDto> {
     vec![
         RoundEventDto::CountdownTick { seconds_left: 3 },
@@ -414,7 +444,7 @@ fn round_events() -> Vec<RoundEventDto> {
             dance_move: first_move(),
             judgement: JudgementDto::Perfect,
             points: 100,
-            scorecard: scorecard(100, 1, 1),
+            scorecard: scorecard(100, 1, 1, 1),
         },
         RoundEventDto::MoveJudged {
             dance_move: MoveDto {
@@ -424,7 +454,7 @@ fn round_events() -> Vec<RoundEventDto> {
             },
             judgement: JudgementDto::Good,
             points: 70,
-            scorecard: scorecard(170, 2, 2),
+            scorecard: scorecard(170, 2, 2, 2),
         },
         RoundEventDto::MoveJudged {
             dance_move: MoveDto {
@@ -434,7 +464,7 @@ fn round_events() -> Vec<RoundEventDto> {
             },
             judgement: JudgementDto::Ok,
             points: 40,
-            scorecard: scorecard(210, 0, 2),
+            scorecard: scorecard(210, 0, 2, 3),
         },
         RoundEventDto::MoveJudged {
             dance_move: MoveDto {
@@ -444,7 +474,7 @@ fn round_events() -> Vec<RoundEventDto> {
             },
             judgement: JudgementDto::Miss,
             points: 0,
-            scorecard: scorecard(210, 0, 2),
+            scorecard: scorecard(210, 0, 2, 4),
         },
         RoundEventDto::MoveJudged {
             dance_move: MoveDto {
@@ -454,8 +484,9 @@ fn round_events() -> Vec<RoundEventDto> {
             },
             judgement: JudgementDto::Perfect,
             points: 100,
-            scorecard: scorecard_of(1, 340, 3, 3),
+            scorecard: scorecard_of(1, 340, 3, 3, 4),
         },
+        move_unseen(),
         RoundEventDto::MoveSkipped {
             dance_move: MoveDto {
                 index: 4,
@@ -466,13 +497,13 @@ fn round_events() -> Vec<RoundEventDto> {
         RoundEventDto::Paused,
         RoundEventDto::Resumed,
         RoundEventDto::Finished {
-            scorecards: vec![scorecard(210, 0, 2)],
+            scorecards: vec![scorecard(210, 0, 2, 4)],
         },
         RoundEventDto::Finished {
-            scorecards: vec![scorecard(210, 0, 2), scorecard_of(1, 340, 3, 3)],
+            scorecards: vec![scorecard(210, 0, 2, 4), scorecard_of(1, 340, 3, 3, 4)],
         },
         RoundEventDto::Stopped {
-            scorecards: vec![scorecard(0, 0, 0)],
+            scorecards: vec![scorecard(0, 0, 0, 0)],
         },
         RoundEventDto::LivePoses {
             timestamp_secs: Some(6.75),

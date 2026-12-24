@@ -569,7 +569,7 @@ mod tests {
     }
 
     #[test]
-    fn scores_nothing_for_a_player_out_of_view() {
+    fn reports_the_moves_of_a_player_out_of_view_unseen() {
         let mut fixture = Fixture::playing();
         for millis in (0..3_600).step_by(100) {
             fixture.frame(millis, Vec::new());
@@ -577,14 +577,18 @@ mod tests {
         fixture.report(PlaybackReport::Ended { position_secs: 4.0 });
         fixture.frame(3_700, Vec::new());
         let events = fixture.sink_events();
-        let judgements: Vec<_> = events
+        let unseen: Vec<_> = events
             .iter()
             .filter_map(|event| match event {
-                RoundEventDto::MoveJudged { judgement, .. } => Some(*judgement),
+                RoundEventDto::MoveJudged { .. } => panic!("{event:?}"),
+                RoundEventDto::MoveUnseen {
+                    dance_move,
+                    scorecard,
+                } => Some((dance_move.index, scorecard.score, scorecard.unseen_moves)),
                 _ => None,
             })
             .collect();
-        assert_eq!(judgements, [JudgementDto::Miss, JudgementDto::Miss]);
+        assert_eq!(unseen, [(0, 0, 1), (1, 0, 2)]);
         assert!(events.last().unwrap().ends_the_round());
     }
 
@@ -655,7 +659,7 @@ mod tests {
         assert_eq!(fixture.types(), ["paused", "resumed"]);
         fixture.time.set_millis(1_000);
         fixture.session.tick();
-        assert_eq!(fixture.types(), ["moveJudged", "moveJudged", "finished"]);
+        assert_eq!(fixture.types(), ["moveUnseen", "moveUnseen", "finished"]);
         assert!(fixture.session.is_over());
     }
 
@@ -694,7 +698,9 @@ mod tests {
                     player: 0,
                     score: 0,
                     streak: 0,
-                    best_streak: 0
+                    best_streak: 0,
+                    judged_moves: 0,
+                    unseen_moves: 0,
                 }]
             }]
         );
@@ -762,13 +768,19 @@ mod tests {
         let events = fixture.sink_events();
         assert_eq!(
             Fixture::judged(&events),
-            [
-                (0, 0, JudgementDto::Perfect),
-                (0, 1, JudgementDto::Miss),
-                (1, 0, JudgementDto::Perfect),
-                (1, 1, JudgementDto::Miss),
-            ]
+            [(0, 0, JudgementDto::Perfect), (1, 0, JudgementDto::Perfect)]
         );
+        let unseen: Vec<_> = events
+            .iter()
+            .filter_map(|event| match event {
+                RoundEventDto::MoveUnseen {
+                    dance_move,
+                    scorecard,
+                } => Some((dance_move.index, scorecard.player)),
+                _ => None,
+            })
+            .collect();
+        assert_eq!(unseen, [(0, 1), (1, 1)]);
         let Some(RoundEventDto::Finished { scorecards }) = events.last() else {
             panic!("{events:?}");
         };
@@ -965,7 +977,7 @@ mod tests {
         assert_eq!(fixture.sink_events(), []);
         fixture.time.set_millis(5_000);
         fixture.session.tick();
-        assert_eq!(fixture.types(), ["moveJudged", "moveJudged", "finished"]);
+        assert_eq!(fixture.types(), ["moveUnseen", "moveUnseen", "finished"]);
         fixture.session.tick();
         assert_eq!(fixture.sink_events(), []);
     }
@@ -977,7 +989,7 @@ mod tests {
         stalled.report(PlaybackReport::Ended { position_secs: 4.0 });
         assert_eq!(
             stalled.types(),
-            ["cameraStalled", "moveJudged", "moveJudged", "finished"]
+            ["cameraStalled", "moveUnseen", "moveUnseen", "finished"]
         );
 
         let mut failing = Fixture::playing();
@@ -989,7 +1001,7 @@ mod tests {
             )));
         assert_eq!(
             failing.types(),
-            ["cameraFailed", "moveJudged", "moveJudged", "finished"]
+            ["cameraFailed", "moveUnseen", "moveUnseen", "finished"]
         );
     }
 
