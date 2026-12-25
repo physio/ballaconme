@@ -846,6 +846,11 @@ impl<P: EnginePorts> Engine<P> {
             bibs: BibColourDto::of(&slots),
             camera: CameraFormatDto::from(format),
             store_problems: Vec::new(),
+            resting_players: round
+                .parts()
+                .resting_players()
+                .map(session::Player::index)
+                .collect(),
         };
         let session = Arc::new(Mutex::new(RoundSession::new(
             round,

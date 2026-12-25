@@ -17,12 +17,13 @@ use super::fakes::{
 use super::{Engine, EngineSettings};
 use crate::ipc::{
     BibColourDto, CameraFormatDto, CameraInfo, CandidateSnapshotDto, CandidatesChanged,
-    DanceTrimRequest, DeleteChoreographyRequest, ErrorCode, IpcError, JoinCandidatesRequest,
-    JudgementDto, LibraryEntryDto, LoadCandidateSnapshotRequest, LoadVideoThumbnailRequest,
-    MirroringDto, PlaybackReport, PreparationProgress, PrepareChoreographyRequest,
-    PreparedChoreography, ReanalyseChoreographyRequest, RecordingSink, ReferenceMirroringSelected,
-    RoundEventDto, RoundSettingsRequest, RoundStarted, SelectReferenceDancerRequest,
-    SelectReferenceMirroringRequest, SeparateCandidateRequest, StartRoundRequest,
+    DanceSegmentDto, DanceTrimRequest, DeleteChoreographyRequest, ErrorCode, IpcError,
+    JoinCandidatesRequest, JudgementDto, LibraryEntryDto, LoadCandidateSnapshotRequest,
+    LoadVideoThumbnailRequest, MirroringDto, PlaybackReport, PreparationProgress,
+    PrepareChoreographyRequest, PreparedChoreography, ReanalyseChoreographyRequest, RecordingSink,
+    ReferenceMirroringSelected, RoundEventDto, RoundSettingsRequest, RoundStarted,
+    SelectReferenceDancerRequest, SelectReferenceMirroringRequest, SeparateCandidateRequest,
+    StartRoundRequest,
 };
 use crate::test_support::eventually;
 
@@ -1823,6 +1824,7 @@ fn starts_a_round_where_each_player_follows_their_own_dancer() {
     assert_eq!(started.players, 2);
     assert_eq!(started.dance_segments, prepared.dance_segments);
     assert_eq!(started.store_problems, Vec::<String>::new());
+    assert_eq!(started.resting_players, [1], "the poster never dances");
     assert!(eventually(PATIENCE, || events
         .events()
         .contains(&RoundEventDto::CountdownFinished)));
@@ -1855,6 +1857,115 @@ fn starts_a_round_where_each_player_follows_their_own_dancer() {
     };
     assert_eq!(scorecards.len(), 2);
     engine.stop_round();
+}
+
+/// A dance trim from `start_secs` to `end_secs`.
+fn trim_request(start_secs: f64, end_secs: f64) -> DanceTrimRequest {
+    DanceTrimRequest {
+        start_secs: Some(start_secs),
+        end_secs: Some(end_secs),
+    }
+}
+
+#[test]
+fn rests_a_player_whose_dancer_does_not_dance_inside_the_trim() {
+    let engine = engine_with_poster();
+    prepare(&engine).unwrap();
+    // Player 1 follows the dancer, player 2 the poster, who never dances: with a trim, the
+    // poster no longer gets the whole trim to dance.
+    let (started, events) = start(
+        &engine,
+        StartRoundRequest {
+            players: Some(2),
+            dancers: Some(vec![1, 0]),
+            trim: Some(trim_request(2.0, 4.0)),
+            ..no_countdown()
+        },
+    );
+    let started = started.unwrap();
+    assert_eq!(started.resting_players, [1]);
+    assert_eq!(
+        started.dance_segments,
+        [DanceSegmentDto {
+            start_secs: 2.0,
+            end_secs: 4.0
+        }]
+    );
+    assert!(eventually(PATIENCE, || events
+        .events()
+        .contains(&RoundEventDto::CountdownFinished)));
+    engine
+        .report_playback(PlaybackReport::Playing { position_secs: 0.0 })
+        .unwrap();
+    engine
+        .report_playback(PlaybackReport::Ended {
+            position_secs: 10.0,
+        })
+        .unwrap();
+    assert!(eventually(PATIENCE, || events
+        .events()
+        .last()
+        .is_some_and(RoundEventDto::ends_the_round)));
+    let all = events.events();
+    let player_two_outcomes = all
+        .iter()
+        .filter(|event| match event {
+            RoundEventDto::MoveJudged { scorecard, .. }
+            | RoundEventDto::MoveUnseen { scorecard, .. } => scorecard.player == 1,
+            _ => false,
+        })
+        .count();
+    assert_eq!(player_two_outcomes, 0, "player 2 rests for the whole round");
+    let Some(RoundEventDto::Finished {
+        scorecards,
+        best_moments,
+    }) = all.last()
+    else {
+        panic!("{all:?}");
+    };
+    assert_eq!(scorecards[1].score, 0);
+    assert_eq!(scorecards[1].judged_moves + scorecards[1].unseen_moves, 0);
+    assert!(best_moments.iter().all(|moment| moment.player != 1));
+    engine.stop_round();
+}
+
+#[test]
+fn every_player_dances_the_whole_trim_when_no_dancer_dances_inside_it() {
+    let engine = engine_with_poster();
+    prepare(&engine).unwrap();
+    // Both players follow the poster, who never dances: the trim alone says what to dance.
+    let (started, _events) = start(
+        &engine,
+        StartRoundRequest {
+            players: Some(2),
+            dancers: Some(vec![0, 0]),
+            trim: Some(trim_request(2.0, 4.0)),
+            ..no_countdown()
+        },
+    );
+    let started = started.unwrap();
+    assert_eq!(started.resting_players, Vec::<u8>::new());
+    assert_eq!(started.moves.len(), 2);
+    engine.stop_round();
+}
+
+#[test]
+fn tells_each_candidates_own_dance_segments() {
+    let engine = engine_with_poster();
+    let prepared = prepare(&engine).unwrap();
+    let dancer = prepared
+        .candidates
+        .iter()
+        .find(|candidate| candidate.track_id == prepared.reference_dancer)
+        .unwrap();
+    assert_eq!(dancer.dance_segments, prepared.dance_segments);
+    assert_ne!(dancer.dance_segments, [], "the dancer dances");
+    let poster = prepared
+        .candidates
+        .iter()
+        .find(|candidate| candidate.track_id != prepared.reference_dancer)
+        .unwrap();
+    assert_eq!(poster.dance_segments, [], "the poster never dances");
 }
 
 #[test]

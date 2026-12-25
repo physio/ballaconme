@@ -26,6 +26,7 @@ function candidate(
     parts,
     automaticJoin: false,
     stagePosition,
+    danceSegments: [],
   };
 }
 

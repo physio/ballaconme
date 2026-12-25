@@ -90,6 +90,11 @@ export interface Strings {
   readonly carriedOverPlayerDancersDropped: (count: number) => string;
   readonly danceSegments: (segments: string) => string;
   readonly noDanceSegments: string;
+  /**
+   * On the ready screen, when the dance trim and the dancers chosen leave some players' dancers
+   * without any dancing: those players would rest for the whole round.
+   */
+  readonly restingPlayersWarning: (names: readonly string[]) => string;
   readonly candidatesLegend: string;
   readonly candidatesHint: string;
   readonly candidate: (number: number) => string;
@@ -190,6 +195,8 @@ export interface Strings {
   readonly bestStreak: string;
   /** On the results card of a player the camera never saw. */
   readonly didNotPlay: string;
+  /** On the results card of a player whose dancer did not dance in the round: they rested. */
+  readonly restedThroughout: string;
   /** How many of the round's moves the camera saw the player in, when it missed some. */
   readonly seenMoves: (seen: number, total: number) => string;
   readonly playAgain: string;
@@ -305,6 +312,10 @@ const italian: Strings = {
       : `${count} giocatori seguivano persone che non ho ritrovato: ora seguono quella scelta sopra`,
   danceSegments: (segments) => `Parti da ballare: ${segments}`,
   noDanceSegments: "Non ho trovato parti da ballare: scrivi tu dove iniziare e finire.",
+  restingPlayersWarning: (names) =>
+    names.length === 1
+      ? `La persona seguita da ${names[0]} non balla in questa parte del video: ${names[0]} starà a guardare. Cambia la persona da seguire o dove iniziare e finire.`
+      : `Le persone seguite da ${listOf(names, "it-IT")} non ballano in questa parte del video: staranno a guardare. Cambia le persone da seguire o dove iniziare e finire.`,
   candidatesLegend: "Chi seguiamo?",
   candidatesHint: "Nel video ci sono più persone: scegli quella da imitare.",
   candidate: (number) => `Persona ${number}`,
@@ -408,6 +419,7 @@ const italian: Strings = {
   points: "punti",
   bestStreak: "Serie migliore",
   didNotPlay: "Non ha giocato",
+  restedThroughout: "La tua persona non balla in questa parte del video",
   seenMoves: (seen, total) => `In pista per ${seen} mosse su ${total}`,
   playAgain: "Balla ancora",
   changePlayers: "Cambia giocatori",
@@ -548,6 +560,10 @@ const english: Strings = {
       : `${count} players followed people who were not found again: they now follow the one chosen above`,
   danceSegments: (segments) => `Parts to dance: ${segments}`,
   noDanceSegments: "No parts to dance were found: write where to start and end.",
+  restingPlayersWarning: (names) =>
+    names.length === 1
+      ? `The dancer ${names[0]} follows does not dance in this part of the video: ${names[0]} will watch. Change whom to follow or where to start and end.`
+      : `The dancers ${listOf(names, "en-GB")} follow do not dance in this part of the video: they will watch. Change whom to follow or where to start and end.`,
   candidatesLegend: "Who do we follow?",
   candidatesHint: "There are several people in the video: pick the one to copy.",
   candidate: (number) => `Person ${number}`,
@@ -650,6 +666,7 @@ const english: Strings = {
   points: "points",
   bestStreak: "Best streak",
   didNotPlay: "Did not play",
+  restedThroughout: "Your dancer does not dance in this part of the video",
   seenMoves: (seen, total) => `On the floor for ${seen} of ${total} moves`,
   playAgain: "Dance again",
   changePlayers: "Change players",

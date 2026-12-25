@@ -3,7 +3,7 @@ import { describe, expect, it } from "vitest";
 import type { PreparedChoreography } from "../ipc/contract";
 import { samplePreparedChoreography, sampleReanalysedChoreography } from "../ipc/fake-engine";
 import { stringsFor } from "../i18n/strings";
-import { foldedNeedAttention, foldedSummary, type FoldedSettings } from "./ready-summary";
+import { foldedNeedAttention, foldedSummary, restingWarning, type FoldedSettings } from "./ready-summary";
 
 const it_ = stringsFor("it");
 const en = stringsFor("en");
@@ -110,6 +110,11 @@ describe("foldedNeedAttention", () => {
     expect(foldedNeedAttention(fromStore({ danceSegments: [] }), null, null)).toBe(true);
   });
 
+  it("unfolds them when the trim leaves a player's dancer without any dancing", () => {
+    expect(foldedNeedAttention(fromStore(), null, null, [1])).toBe(true);
+    expect(foldedNeedAttention(fromStore(), null, null, [])).toBe(false);
+  });
+
   it("unfolds them when no webcam is found", () => {
     expect(foldedNeedAttention(fromStore(), [], null)).toBe(true);
   });
@@ -121,5 +126,30 @@ describe("foldedNeedAttention", () => {
     for (const code of ["nameTooLong", "internal", "busy"] as const) {
       expect(foldedNeedAttention(fromStore(), null, code), code).toBe(false);
     }
+  });
+});
+
+describe("restingWarning", () => {
+  it("says nothing when every player dances", () => {
+    expect(restingWarning(it_, [], ["Anna", "Luca"])).toBe("");
+  });
+
+  it("names the resting player by the name typed for them", () => {
+    expect(restingWarning(it_, [1], ["Anna", "Luca"])).toBe(
+      "La persona seguita da Luca non balla in questa parte del video: Luca starà a guardare. " +
+        "Cambia la persona da seguire o dove iniziare e finire.",
+    );
+    expect(restingWarning(en, [0], ["Anna"])).toBe(
+      "The dancer Anna follows does not dance in this part of the video: Anna will watch. " +
+        "Change whom to follow or where to start and end.",
+    );
+  });
+
+  it("calls a player without a name by their number, and lists several players", () => {
+    expect(restingWarning(it_, [0, 2], ["", "Luca", "  "])).toBe(
+      "Le persone seguite da Giocatore 1 e Giocatore 3 non ballano in questa parte del video: " +
+        "staranno a guardare. Cambia le persone da seguire o dove iniziare e finire.",
+    );
+    expect(restingWarning(en, [1, 3], [])).toContain("Player 2 and Player 4 follow do not dance");
   });
 });

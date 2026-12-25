@@ -34,10 +34,12 @@ import {
   PLAYER_COUNTS,
   bibColours,
   playerCount,
+  startRoundRequest,
   withBib,
   type Identification,
   type RoundChoice,
 } from "../flow/round-choice";
+import { restingPlayers } from "../flow/resting-players";
 import { personColor } from "../overlay/skeleton";
 import { funTitle } from "../round/fun-title";
 import { clipPlayerName, playerLabel } from "../round/player-name";
@@ -46,7 +48,7 @@ import { CandidatePicker, pickerOrder, snapshotPicture, type Repeat } from "./ca
 import { BibPicker } from "./bib-picker";
 import { button, el, setMessage } from "./dom";
 import { onBack } from "./navigator";
-import { foldedNeedAttention, foldedSummary } from "./ready-summary";
+import { foldedNeedAttention, foldedSummary, restingWarning } from "./ready-summary";
 
 type ScreenOf<N extends Screen["name"]> = Extract<Screen, { name: N }>;
 
@@ -319,6 +321,8 @@ export class ReadyView {
   private readonly mirrorHint = el("p", "hint");
   private readonly error = el("p", "error");
   private readonly notice = el("p", "notice");
+  /** Warns when the dance trim and the dancers chosen would leave players resting all round. */
+  private readonly restingNote = el("p", "warning resting-warning");
   private readonly start: HTMLButtonElement;
   private shownCameras: readonly CameraInfo[] | null | undefined;
   /** Whether the start button should take the focus as soon as it can be pressed. */
@@ -387,6 +391,7 @@ export class ReadyView {
         if (clipped !== name.value) {
           name.value = clipped;
         }
+        this.showRestingWarning();
       });
       head.append(el("span", "player-swatch"), name);
       const bibs = new BibPicker(strings, index, (colour) => {
@@ -517,7 +522,7 @@ export class ReadyView {
     buttons.append(this.start, button("secondary", strings.newVideo, () => actions.newVideo()));
     const actionBar = el("div", "action-bar");
     actionBar.dataset.navSticky = "";
-    actionBar.append(this.cameraMessage, this.notice, this.error, buttons);
+    actionBar.append(this.cameraMessage, this.notice, this.restingNote, this.error, buttons);
 
     const header = el("header", "ready-header");
     header.append(el("h2", "screen-title", strings.readyTitle), this.info);
@@ -664,6 +669,19 @@ export class ReadyView {
       cameraName: cameras !== null && cameras.length > 1 ? (camera?.name ?? null) : null,
     });
     this.foldedOverview.textContent = parts.join(" · ");
+    this.showRestingWarning();
+  }
+
+  /** The players who would rest for the whole round with the choices as they stand. */
+  private foreseenResting(): number[] {
+    const request = startRoundRequest(this.choice(), this.lineupPrepared.referenceDancer);
+    return request === undefined ? [] : restingPlayers(this.lineupPrepared, request);
+  }
+
+  /** Warns the teacher, by the start button, about the players who would rest all round. */
+  private showRestingWarning(): void {
+    const names = this.nameInputs.map((input) => input.value);
+    setMessage(this.restingNote, restingWarning(this.strings, this.foreseenResting(), names));
   }
 
   /** The choices as they stand in the form. */
@@ -744,7 +762,7 @@ export class ReadyView {
       screen.savingMirroring !== null ||
       screen.regrouping;
     // Unfolded by itself when it needs the teacher's eye; never folded again by itself.
-    if (foldedNeedAttention(prepared, cameras, screen.error)) {
+    if (foldedNeedAttention(prepared, cameras, screen.error, this.foreseenResting())) {
       this.folded.open = true;
     }
     this.showFoldedOverview();
@@ -786,9 +804,10 @@ export class ReadyView {
  * players who share the win), then a card for each player, ranked by score, with their name,
  * fun title, score, best streak, moves per level and, when the camera lost them for a while,
  * how many moves it saw them in. A player the camera never saw is not ranked: their card comes
- * last, dimmed, and only says they did not play. When the players followed different dancers,
- * the results say that they danced different parts, and each card whom the player followed: the
- * ranking stays one.
+ * last, dimmed, and only says they did not play. Nor is a resting player, whose dancer did not
+ * dance in the round: their card comes last, dimmed, and kindly says so. When the players
+ * followed different dancers, the results say that they danced different parts, and each card
+ * whom the player followed: the ranking stays one.
  */
 export class ResultsView {
   readonly root = el("section", "screen results-screen");
@@ -807,7 +826,7 @@ export class ResultsView {
     const several = screen.players.length > 1;
     const { dancers } = screen;
     const differentParts = dancers !== null && dancers.some((dancer) => dancer !== dancers[0]);
-    const ranking = rankPlayers(screen.players);
+    const ranking = rankPlayers(screen.players, screen.resting);
     // Places and medals only mean something between two players who played, or more.
     const contest = ranking.filter((ranked) => ranked.place !== null).length > 1;
     cards.dataset.players = String(screen.players.length);
@@ -836,6 +855,13 @@ export class ResultsView {
         if (name !== "") {
           card.append(el("p", "followed-dancer", strings.followedDancer(name)));
         }
+      }
+      if (place === null && screen.resting.includes(index)) {
+        // Their dancer did not dance in the round: nothing to judge, nothing to replay.
+        card.classList.add("absent", "rested");
+        card.append(el("p", "rested-throughout", strings.restedThroughout));
+        cards.append(card);
+        continue;
       }
       if (place === null) {
         card.classList.add("absent");
@@ -867,7 +893,7 @@ export class ResultsView {
       }
       cards.append(card);
     }
-    const winning = winners(screen.players).map(label);
+    const winning = winners(screen.players, screen.resting).map(label);
     const headline = el("div", "results-headline");
     headline.append(el("h2", "screen-title results-title", strings.resultsTitle));
     if (winning.length > 0) {

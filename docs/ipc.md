@@ -128,7 +128,10 @@ and detects its dance segments.
     across the video, from left to right as the video shows it: the median x of the centre of
     their body box, in the normalized image coordinates of the video (see *Stage position* in
     `domain.md`), or `null` when their body boxes never have an area. The UI makes the line-up
-    proposal from it;
+    proposal from it. `danceSegments` (`{ startSecs, endSecs }[]`) are the candidate's own
+    detected dance segments, before any dance trim, as if they were the reference dancer or a
+    player's dancer, possibly **empty**: the ready screen foresees from them which players would
+    be resting players with the trim and line-up chosen, and warns the teacher;
   - `referenceDancer`: the `trackId` of the reference dancer. The proposed candidate, unless the
     teacher chose another one for this video before (the choice is remembered in the
     choreography store);
@@ -386,7 +389,10 @@ choreography, which starts counting down.
     `PreparedChoreography.dancerLineup`, or forgets the one it kept when `dancers` is left out or
     gives every player the reference dancer;
   - `trim: { startSecs?, endSecs? }`: the dance trim, applied to the dance segments of each
-    player's dancer;
+    player's dancer: each part keeps its dancer's segments inside the trim, and a player whose
+    dancer has none there is a **resting player** for the whole round. Only when no player's
+    dancer has any segment inside the trim does every part dance the whole trim, so that a trim
+    never leaves the round with nothing to dance;
   - `settings: { countdownSecs?, moveLengthSecs?, lagToleranceSecs? }`: countdown 0–10 s
     (default 3), move length 0.1–5 s (default 1), lag tolerance 0–2 s (default 0.5). There is no
     mirroring setting: the round uses the reference mirroring of the prepared choreography
@@ -396,8 +402,11 @@ choreography, which starts counting down.
   every player's dancer together), `moves: { index, startSecs, endSecs }[]` (never empty, `index`
   from 0 in timeline order, cut from the round segments and shared by every player),
   `countdownSecs`, `players` (as requested), `bibs` (the bib colours as requested, or `null` by
-  zone), `camera: { width, height, framesPerSecond }`, and `storeProblems: string[]` (the dancer
-  line-up could not be remembered; the round runs all the same. Informational).
+  zone), `camera: { width, height, framesPerSecond }`, `storeProblems: string[]` (the dancer
+  line-up could not be remembered; the round runs all the same. Informational), and
+  `restingPlayers: number[]`: the resting players, by player index from 0, in increasing order,
+  whose dancer does not dance in the round (not inside the trim, or never): they get no round
+  event at all, and the results show them apart from the ranking. Empty when everyone dances.
 - **Parts.** Each player is judged against the choreography of their own dancer, on the moves of
   their dancer's dance segments only: a move in which their dancer does not dance (off stage, or
   resting) is a resting move for them, with no event, no points and their streak unchanged.

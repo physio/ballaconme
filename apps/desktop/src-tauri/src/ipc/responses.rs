@@ -5,8 +5,8 @@ use std::path::Path;
 use body::{Confidence, Pose};
 use choreography::{
     BriefCandidates, CandidateSnapshot, CarriedOver, Cast, ChoreographyLibrary,
-    ChoreographyStoreError, DanceSegment, DanceSegments, LibraryEntry, Move, ObtainedCast,
-    SnapshotHighlight, StagePosition, TrackId, VideoSourceId, VideoThumbnail,
+    ChoreographyStoreError, DanceSegment, DanceSegmentDetector, DanceSegments, LibraryEntry, Move,
+    ObtainedCast, SnapshotHighlight, StagePosition, TrackId, VideoSourceId, VideoThumbnail,
 };
 use media::CaptureFormat;
 use serde::{Deserialize, Serialize};
@@ -132,17 +132,23 @@ pub struct CandidateDto {
     /// video (from 0 to its width over its height), to propose a dancer line-up. `None` when
     /// their body boxes never have an area.
     pub stage_position: Option<f32>,
+    /// The detected dance segments of the candidate's choreography, before any dance trim, as
+    /// they would be if the candidate were the reference dancer or a player's dancer. Empty when
+    /// nothing was detected. The ready screen tells from them which players would rest for the
+    /// whole round with the dance trim and dancer line-up chosen.
+    pub dance_segments: Vec<DanceSegmentDto>,
 }
 
 impl CandidateDto {
     /// How many poses each candidate brings for its thumbnail, at most.
     pub const THUMBNAIL_POSES: usize = 8;
 
-    /// Every candidate of `cast`, best first, those among `brief` hidden, placed on the stage by
-    /// their keypoints reliable from `threshold` up.
+    /// Every candidate of `cast`, best first, those among `brief` hidden, placed on the stage and
+    /// their dance segments detected by their keypoints reliable from `threshold` up.
     #[must_use]
     pub fn all(cast: &Cast, brief: &BriefCandidates, threshold: Confidence) -> Vec<Self> {
         let proposed = cast.proposed().id();
+        let detector = DanceSegmentDetector::new(threshold);
         cast.candidates()
             .iter()
             .map(|track| Self {
@@ -162,6 +168,11 @@ impl CandidateDto {
                     .join_of(track.id())
                     .is_some_and(choreography::CandidateJoin::is_automatic),
                 stage_position: StagePosition::of(track, threshold).map(StagePosition::x),
+                dance_segments: cast
+                    .choreography_of(track.id())
+                    .map_or_else(Vec::new, |choreography| {
+                        DanceSegmentDto::all(&detector.detect(&choreography))
+                    }),
             })
             .collect()
     }
@@ -616,6 +627,10 @@ pub struct RoundStarted {
     /// The choreography store failures met while remembering the round's dancer line-up, in
     /// English. Informational: the line-up holds until the video is discarded anyway.
     pub store_problems: Vec<String>,
+    /// The resting players, by player index from 0, in increasing order: those whose dancer
+    /// does not dance in the round (not inside the dance trim, or never), who rest for the
+    /// whole round, with no move outcome. Empty when every player dances.
+    pub resting_players: Vec<u8>,
 }
 
 #[cfg(test)]
@@ -1198,7 +1213,8 @@ mod tests {
                 "poses": [{ "keypoints": vec![json!({ "x": 1.5, "y": 0.5, "confidence": 0.9_f32 }); 17] }],
                 "parts": [],
                 "automaticJoin": false,
-                "stagePosition": null
+                "stagePosition": null,
+                "danceSegments": []
             })
         );
     }
@@ -1256,6 +1272,7 @@ mod tests {
                 frames_per_second: 30,
             },
             store_problems: Vec::new(),
+            resting_players: vec![1],
         };
         assert_eq!(
             serde_json::to_value(started).unwrap(),
@@ -1266,7 +1283,8 @@ mod tests {
                 "players": 2,
                 "bibs": ["green", "red"],
                 "camera": { "width": 1280, "height": 720, "framesPerSecond": 30 },
-                "storeProblems": []
+                "storeProblems": [],
+                "restingPlayers": [1]
             })
         );
     }
@@ -1285,6 +1303,7 @@ mod tests {
                 frames_per_second: 15,
             },
             store_problems: Vec::new(),
+            resting_players: Vec::new(),
         };
         assert_eq!(serde_json::to_value(started).unwrap()["bibs"], json!(null));
     }

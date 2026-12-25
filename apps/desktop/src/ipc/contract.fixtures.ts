@@ -72,6 +72,16 @@ export const commandSamples = {
         "candidates": [
           {
             "automaticJoin": false,
+            "danceSegments": [
+              {
+                "endSecs": 92.0,
+                "startSecs": 4.5
+              },
+              {
+                "endSecs": 171.5,
+                "startSecs": 96.0
+              }
+            ],
             "hidden": false,
             "parts": [
               3,
@@ -353,6 +363,12 @@ export const commandSamples = {
           },
           {
             "automaticJoin": false,
+            "danceSegments": [
+              {
+                "endSecs": 60.0,
+                "startSecs": 30.0
+              }
+            ],
             "hidden": false,
             "parts": [],
             "poses": [
@@ -558,6 +574,16 @@ export const commandSamples = {
         "candidates": [
           {
             "automaticJoin": false,
+            "danceSegments": [
+              {
+                "endSecs": 92.0,
+                "startSecs": 4.5
+              },
+              {
+                "endSecs": 171.5,
+                "startSecs": 96.0
+              }
+            ],
             "hidden": false,
             "parts": [],
             "poses": [
@@ -836,6 +862,12 @@ export const commandSamples = {
           },
           {
             "automaticJoin": false,
+            "danceSegments": [
+              {
+                "endSecs": 60.0,
+                "startSecs": 30.0
+              }
+            ],
             "hidden": false,
             "parts": [],
             "poses": [
@@ -1025,6 +1057,12 @@ export const commandSamples = {
           },
           {
             "automaticJoin": false,
+            "danceSegments": [
+              {
+                "endSecs": 60.0,
+                "startSecs": 30.0
+              }
+            ],
             "hidden": true,
             "parts": [],
             "poses": [
@@ -1346,6 +1384,16 @@ export const commandSamples = {
         "candidates": [
           {
             "automaticJoin": false,
+            "danceSegments": [
+              {
+                "endSecs": 92.0,
+                "startSecs": 4.5
+              },
+              {
+                "endSecs": 171.5,
+                "startSecs": 96.0
+              }
+            ],
             "hidden": false,
             "parts": [],
             "poses": [
@@ -1624,6 +1672,12 @@ export const commandSamples = {
           },
           {
             "automaticJoin": false,
+            "danceSegments": [
+              {
+                "endSecs": 60.0,
+                "startSecs": 30.0
+              }
+            ],
             "hidden": false,
             "parts": [],
             "poses": [
@@ -1813,6 +1867,12 @@ export const commandSamples = {
           },
           {
             "automaticJoin": false,
+            "danceSegments": [
+              {
+                "endSecs": 60.0,
+                "startSecs": 30.0
+              }
+            ],
             "hidden": true,
             "parts": [],
             "poses": [
@@ -1936,6 +1996,16 @@ export const commandSamples = {
         "candidates": [
           {
             "automaticJoin": false,
+            "danceSegments": [
+              {
+                "endSecs": 92.0,
+                "startSecs": 4.5
+              },
+              {
+                "endSecs": 171.5,
+                "startSecs": 96.0
+              }
+            ],
             "hidden": false,
             "parts": [],
             "poses": [
@@ -2052,6 +2122,16 @@ export const commandSamples = {
         "candidates": [
           {
             "automaticJoin": false,
+            "danceSegments": [
+              {
+                "endSecs": 92.0,
+                "startSecs": 4.5
+              },
+              {
+                "endSecs": 171.5,
+                "startSecs": 96.0
+              }
+            ],
             "hidden": false,
             "parts": [],
             "poses": [
@@ -2330,6 +2410,12 @@ export const commandSamples = {
           },
           {
             "automaticJoin": false,
+            "danceSegments": [
+              {
+                "endSecs": 60.0,
+                "startSecs": 30.0
+              }
+            ],
             "hidden": false,
             "parts": [],
             "poses": [
@@ -2519,6 +2605,12 @@ export const commandSamples = {
           },
           {
             "automaticJoin": false,
+            "danceSegments": [
+              {
+                "endSecs": 60.0,
+                "startSecs": 30.0
+              }
+            ],
             "hidden": true,
             "parts": [],
             "poses": [
@@ -2656,6 +2748,16 @@ export const commandSamples = {
         "candidates": [
           {
             "automaticJoin": false,
+            "danceSegments": [
+              {
+                "endSecs": 92.0,
+                "startSecs": 4.5
+              },
+              {
+                "endSecs": 171.5,
+                "startSecs": 96.0
+              }
+            ],
             "hidden": false,
             "parts": [],
             "poses": [
@@ -2934,6 +3036,12 @@ export const commandSamples = {
           },
           {
             "automaticJoin": false,
+            "danceSegments": [
+              {
+                "endSecs": 60.0,
+                "startSecs": 30.0
+              }
+            ],
             "hidden": false,
             "parts": [],
             "poses": [
@@ -3123,6 +3231,12 @@ export const commandSamples = {
           },
           {
             "automaticJoin": false,
+            "danceSegments": [
+              {
+                "endSecs": 60.0,
+                "startSecs": 30.0
+              }
+            ],
             "hidden": true,
             "parts": [],
             "poses": [
@@ -3254,6 +3368,16 @@ export const commandSamples = {
         "candidates": [
           {
             "automaticJoin": false,
+            "danceSegments": [
+              {
+                "endSecs": 92.0,
+                "startSecs": 4.5
+              },
+              {
+                "endSecs": 171.5,
+                "startSecs": 96.0
+              }
+            ],
             "hidden": false,
             "parts": [],
             "poses": [
@@ -3485,6 +3609,16 @@ export const commandSamples = {
         "candidates": [
           {
             "automaticJoin": false,
+            "danceSegments": [
+              {
+                "endSecs": 92.0,
+                "startSecs": 4.5
+              },
+              {
+                "endSecs": 171.5,
+                "startSecs": 96.0
+              }
+            ],
             "hidden": false,
             "parts": [],
             "poses": [
@@ -3763,6 +3897,12 @@ export const commandSamples = {
           },
           {
             "automaticJoin": false,
+            "danceSegments": [
+              {
+                "endSecs": 60.0,
+                "startSecs": 30.0
+              }
+            ],
             "hidden": false,
             "parts": [],
             "poses": [
@@ -3952,6 +4092,12 @@ export const commandSamples = {
           },
           {
             "automaticJoin": false,
+            "danceSegments": [
+              {
+                "endSecs": 60.0,
+                "startSecs": 30.0
+              }
+            ],
             "hidden": true,
             "parts": [],
             "poses": [
@@ -4061,6 +4207,16 @@ export const commandSamples = {
         "candidates": [
           {
             "automaticJoin": false,
+            "danceSegments": [
+              {
+                "endSecs": 92.0,
+                "startSecs": 4.5
+              },
+              {
+                "endSecs": 171.5,
+                "startSecs": 96.0
+              }
+            ],
             "hidden": false,
             "parts": [
               3,
@@ -4342,6 +4498,12 @@ export const commandSamples = {
           },
           {
             "automaticJoin": false,
+            "danceSegments": [
+              {
+                "endSecs": 60.0,
+                "startSecs": 30.0
+              }
+            ],
             "hidden": false,
             "parts": [],
             "poses": [
@@ -4635,6 +4797,7 @@ export const commandSamples = {
           }
         ],
         "players": 1,
+        "restingPlayers": [],
         "storeProblems": []
       },
       {
@@ -4668,6 +4831,7 @@ export const commandSamples = {
           }
         ],
         "players": 2,
+        "restingPlayers": [],
         "storeProblems": []
       },
       {
@@ -4704,9 +4868,46 @@ export const commandSamples = {
           }
         ],
         "players": 2,
+        "restingPlayers": [],
         "storeProblems": [
           "the choreography storage is not available: disk full"
         ]
+      },
+      {
+        "bibs": null,
+        "camera": {
+          "framesPerSecond": 30,
+          "height": 720,
+          "width": 1280
+        },
+        "countdownSecs": 3.0,
+        "danceSegments": [
+          {
+            "endSecs": 92.0,
+            "startSecs": 4.5
+          },
+          {
+            "endSecs": 171.5,
+            "startSecs": 96.0
+          }
+        ],
+        "moves": [
+          {
+            "endSecs": 5.5,
+            "index": 0,
+            "startSecs": 4.5
+          },
+          {
+            "endSecs": 6.5,
+            "index": 1,
+            "startSecs": 5.5
+          }
+        ],
+        "players": 2,
+        "restingPlayers": [
+          1
+        ],
+        "storeProblems": []
       }
     ]
   },

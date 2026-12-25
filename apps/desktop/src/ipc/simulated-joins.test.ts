@@ -14,6 +14,7 @@ function candidate(trackId: number, screenTimeSecs: number, hidden = false): Can
     parts: [],
     automaticJoin: false,
     stagePosition: null,
+    danceSegments: [],
   };
 }
 

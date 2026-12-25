@@ -92,9 +92,11 @@ impl<V> Prepared<V> {
 
 impl<V> Prepared<V> {
     /// The part of each of `players`: the choreography of their player's dancer (their own in
-    /// `lineup`, or the reference dancer), with its detected dance segments and `trim` applied
-    /// to them, keypoints being reliable from `threshold` up. Players who follow the same dancer
-    /// share the part, which is detected once.
+    /// `lineup`, or the reference dancer), with its detected dance segments, keypoints being
+    /// reliable from `threshold` up, and `trim` applied to them as [`PlayerParts::trimmed`]
+    /// does: a player whose dancer does not dance inside the trim rests for the whole round,
+    /// unless no dancer does, and then everyone dances the whole trim. Players who follow the
+    /// same dancer share the part, which is detected once.
     ///
     /// # Errors
     ///
@@ -120,19 +122,19 @@ impl<V> Prepared<V> {
                 continue;
             }
             let part = if dancer == reference {
-                Part::new(self.choreography.clone(), self.segments.trimmed(trim)?)?
+                Part::new(self.choreography.clone(), self.segments.clone())?
             } else {
                 let choreography = self
                     .cast
                     .choreography_of(dancer)
                     .ok_or(CastError::UnknownCandidate(dancer))?;
-                let segments = detector.detect(&choreography).trimmed(trim)?;
+                let segments = detector.detect(&choreography);
                 Part::new(choreography, segments)?
             };
             known.push((dancer, part.clone()));
             parts.push(part);
         }
-        Ok(PlayerParts::new(players, |player| {
+        Ok(PlayerParts::trimmed(players, trim, |player| {
             parts[usize::from(player.index())].clone()
         })?)
     }

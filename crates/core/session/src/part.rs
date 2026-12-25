@@ -2,7 +2,9 @@
 
 use core::time::Duration;
 
-use choreography::{Choreography, DanceSegments, Move, Timestamp, VideoInfo};
+use choreography::{
+    Choreography, DanceSegments, DanceTrim, DanceTrimError, Move, Timestamp, VideoInfo,
+};
 
 use crate::{Player, PlayerCount, RoundError};
 
@@ -43,8 +45,9 @@ impl Part {
         &self.choreography
     }
 
-    /// The dance segments of the part, the dance trim applied. May be empty: that dancer never
-    /// dances.
+    /// The dance segments of the part, the dance trim applied once it is a player's part in a
+    /// round. May be empty: that dancer does not dance, and their player rests for the whole
+    /// round.
     #[must_use]
     pub const fn segments(&self) -> &DanceSegments {
         &self.segments
@@ -95,7 +98,53 @@ impl PlayerParts {
         players: PlayerCount,
         part_of: impl FnMut(Player) -> Part,
     ) -> Result<Self, RoundError> {
-        let parts: Vec<Part> = players.players().map(part_of).collect();
+        Self::of(players.players().map(part_of).collect())
+    }
+
+    /// Each of `players` dancing their own part, `part_of` them with their dancer's detected
+    /// dance segments, once the dance `trim` is applied to every part:
+    /// - a part keeps its dance segments inside the trim ([`DanceSegments::inside`]); a player
+    ///   whose dancer has none there rests for the whole round (see
+    ///   [`PlayerParts::rests_throughout`]), as when their dancer is off stage;
+    /// - when no part has any dance segment inside the trim, the trim alone says where dancing
+    ///   is: every part dances the whole trim ([`DanceSegments::trimmed`]), as the single
+    ///   reference dancer always did, so that a teacher's trim never leaves a round with
+    ///   nothing to dance nor favours one player over another.
+    ///
+    /// Without a trim, a part keeps its detected dance segments, possibly none.
+    ///
+    /// # Errors
+    ///
+    /// Returns [`RoundError::Trim`] when `trim` does not fit the video, and
+    /// [`RoundError::PartsOfAnotherVideo`] when two parts belong to videos of different
+    /// durations.
+    pub fn trimmed(
+        players: PlayerCount,
+        trim: DanceTrim,
+        part_of: impl FnMut(Player) -> Part,
+    ) -> Result<Self, RoundError> {
+        type TrimPart = fn(&DanceSegments, DanceTrim) -> Result<DanceSegments, DanceTrimError>;
+        let detected: Vec<Part> = players.players().map(part_of).collect();
+        let with_segments = |trim_part: TrimPart| {
+            detected
+                .iter()
+                .map(|part| {
+                    Ok(Part {
+                        choreography: part.choreography.clone(),
+                        segments: trim_part(&part.segments, trim).map_err(RoundError::Trim)?,
+                    })
+                })
+                .collect::<Result<Vec<Part>, RoundError>>()
+        };
+        let inside = with_segments(DanceSegments::inside)?;
+        if inside.iter().any(|part| !part.segments.is_empty()) {
+            return Self::of(inside);
+        }
+        Self::of(with_segments(DanceSegments::trimmed)?)
+    }
+
+    /// `parts`, one per player from player 1, 1 to 4 of them, and their round segments.
+    fn of(parts: Vec<Part>) -> Result<Self, RoundError> {
         let first = &parts[0];
         let mut segments = first.segments.clone();
         for part in &parts[1..] {
@@ -125,6 +174,22 @@ impl PlayerParts {
     #[must_use]
     pub fn part_of(&self, player: Player) -> Option<&Part> {
         self.parts.get(usize::from(player.index()))
+    }
+
+    /// Whether `player` rests for the whole round, a resting player: their part has no dance
+    /// segment, their dancer does not dance in it, so every move of the round is a resting move
+    /// for them. False for a player who does not dance the round.
+    #[must_use]
+    pub fn rests_throughout(&self, player: Player) -> bool {
+        self.part_of(player)
+            .is_some_and(|part| part.segments.is_empty())
+    }
+
+    /// The resting players, from player 1: those who rest for the whole round.
+    pub fn resting_players(&self) -> impl Iterator<Item = Player> + '_ {
+        self.players()
+            .players()
+            .filter(|&player| self.rests_throughout(player))
     }
 
     /// The round segments: the dance segments of every part taken together, where any player's
@@ -276,6 +341,130 @@ mod tests {
             .is_err(),
             "even without segments"
         );
+    }
+
+    fn trim(start: Option<u64>, end: Option<u64>) -> DanceTrim {
+        DanceTrim::new(start.map(at), end.map(at)).unwrap()
+    }
+
+    /// The parts of two players with the detected dance segments `first` and `second`, once
+    /// `trim` is applied.
+    fn trimmed(
+        first: &[(u64, u64)],
+        second: &[(u64, u64)],
+        trim: DanceTrim,
+    ) -> Result<PlayerParts, RoundError> {
+        PlayerParts::trimmed(players(2), trim, |player| {
+            part(if player.index() == 0 { first } else { second })
+        })
+    }
+
+    fn segments_of(parts: &PlayerParts, index: u8) -> Vec<(u128, u128)> {
+        spans(
+            parts
+                .part_of(players(2).player(index).unwrap())
+                .unwrap()
+                .segments(),
+        )
+    }
+
+    fn resting(parts: &PlayerParts) -> Vec<u8> {
+        parts.resting_players().map(Player::index).collect()
+    }
+
+    #[test]
+    fn rests_a_player_whose_dancer_has_no_segment_inside_the_trim() {
+        let parts = trimmed(
+            &[(1000, 4000)],
+            &[(6000, 9000)],
+            trim(Some(500), Some(5000)),
+        )
+        .unwrap();
+        assert_eq!(segments_of(&parts, 0), [(500, 5000)]);
+        assert_eq!(segments_of(&parts, 1), []);
+        assert_eq!(resting(&parts), [1]);
+        assert!(parts.rests_throughout(players(2).player(1).unwrap()));
+        assert!(!parts.rests_throughout(players(2).player(0).unwrap()));
+        assert_eq!(spans(parts.segments()), [(500, 5000)]);
+    }
+
+    #[test]
+    fn rests_the_player_of_the_reference_dancer_like_any_other() {
+        // Player 1 follows the reference dancer, who dances only before the trim.
+        let parts = trimmed(&[(0, 2000)], &[(3000, 9000)], trim(Some(4000), None)).unwrap();
+        assert_eq!(resting(&parts), [0]);
+        assert_eq!(segments_of(&parts, 1), [(4000, 9000)]);
+    }
+
+    #[test]
+    fn every_part_dances_the_whole_trim_when_no_dancer_dances_inside_it() {
+        let parts = trimmed(&[(0, 1000)], &[(9000, 10000)], trim(Some(2000), Some(8000))).unwrap();
+        assert_eq!(segments_of(&parts, 0), [(2000, 8000)]);
+        assert_eq!(segments_of(&parts, 1), [(2000, 8000)]);
+        assert_eq!(resting(&parts), []);
+        let open = trimmed(&[(0, 1000)], &[], trim(Some(2000), None)).unwrap();
+        assert_eq!(segments_of(&open, 0), [(2000, 10000)]);
+        assert_eq!(segments_of(&open, 1), [(2000, 10000)]);
+    }
+
+    #[test]
+    fn every_dancer_without_any_segment_dances_the_whole_trim() {
+        let parts = trimmed(&[], &[], trim(None, Some(3000))).unwrap();
+        assert_eq!(segments_of(&parts, 0), [(0, 3000)]);
+        assert_eq!(segments_of(&parts, 1), [(0, 3000)]);
+        assert_eq!(resting(&parts), []);
+    }
+
+    #[test]
+    fn without_a_trim_a_dancer_who_never_dances_rests_and_nobody_dances_when_none_does() {
+        let parts = trimmed(&[(1000, 4000)], &[], DanceTrim::NONE).unwrap();
+        assert_eq!(segments_of(&parts, 0), [(1000, 4000)]);
+        assert_eq!(resting(&parts), [1]);
+        let silent = trimmed(&[], &[], DanceTrim::NONE).unwrap();
+        assert_eq!(resting(&silent), [0, 1]);
+        assert!(silent.segments().is_empty());
+    }
+
+    #[test]
+    fn a_segment_touching_the_trim_from_outside_rests_its_player() {
+        // Player 2's dancer stops exactly where the trim starts.
+        let parts = trimmed(&[(3000, 6000)], &[(0, 2000)], trim(Some(2000), Some(7000))).unwrap();
+        assert_eq!(resting(&parts), [1]);
+        // And starts exactly where it ends.
+        let after = trimmed(
+            &[(3000, 6000)],
+            &[(7000, 9000)],
+            trim(Some(2000), Some(7000)),
+        )
+        .unwrap();
+        assert_eq!(resting(&after), [1]);
+    }
+
+    #[test]
+    fn a_segment_partly_inside_the_trim_makes_its_player_dance_the_trim_from_there() {
+        let parts = trimmed(&[(3000, 6000)], &[(0, 2500)], trim(Some(2000), Some(7000))).unwrap();
+        assert_eq!(resting(&parts), []);
+        // Its only segment inside is stretched to the trim's bounds, as the dance trim does.
+        assert_eq!(segments_of(&parts, 1), [(2000, 7000)]);
+    }
+
+    #[test]
+    fn refuses_a_trim_beyond_the_video() {
+        let bad = trim(Some(10_000), None);
+        assert_eq!(
+            trimmed(&[(1000, 2000)], &[], bad),
+            Err(RoundError::Trim(DanceTrimError::BeyondVideo {
+                trim: bad,
+                duration: Duration::from_secs(10),
+            }))
+        );
+    }
+
+    #[test]
+    fn a_player_who_does_not_dance_the_round_does_not_rest_in_it() {
+        let parts = PlayerParts::trimmed(players(1), DanceTrim::NONE, |_| part(&[])).unwrap();
+        assert!(!parts.rests_throughout(players(4).player(3).unwrap()));
+        assert_eq!(resting(&parts), [0]);
     }
 
     #[test]
