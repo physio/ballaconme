@@ -9,6 +9,7 @@ for the pose estimation pipeline, [ADR 0003](adr/0003-desktop-shell-and-ipc.md) 
 [ADR 0008](adr/0008-choreography-library.md) for the choreography library,
 [ADR 0011](adr/0011-library-pictures.md) for the pictures of the library entries,
 [ADR 0024](adr/0024-library-grid.md) for the library grid on the home screen,
+[ADR 0026](adr/0026-gamepad-and-remote-input.md) for gamepads and presentation remotes,
 [ADR 0012](adr/0012-brief-candidates.md) for hiding the candidates seen only briefly,
 [ADR 0014](adr/0014-identity-when-dancers-come-close.md) for keeping each dancer's track when dancers come close,
 [ADR 0015](adr/0015-teacher-joins-candidates.md) for letting the teacher join candidates that are the same person,
@@ -96,6 +97,15 @@ it is domain logic. The UI owns playback and the screens; the engine owns everyt
   boxes, `view/navigation.ts`) and by the mouse, confirmed with Enter or Space; Escape and
   Backspace go back. Only the keys it leaves reach full screen: F11, and Escape where nothing goes
   back (the home screen).
+- **Gamepads and presentation remotes** (ADR 0026). `input/gamepad-input.ts` reads the pads
+  through the Gamepad API on animation frames, only while one is connected (`gamepadconnected`
+  starts the frames, the last pad gone stops them; without the API it does nothing), and
+  `input/gamepad-mapping.ts` turns their buttons, D-pad and left stick into commands as pure
+  functions (dead zone, held-direction repeat, several pads). `AppView.runGamepad` runs them: the
+  navigator's `run(command)` in the menus, the pause and "Fine!" during a round. A presentation
+  remote is a keyboard: `view/keys.ts` gives its PageDown, PageUp, F5, B and "." their meaning.
+  `AppView.inputDevice` (and `data-input` on the root) says whether the keyboard or a gamepad was
+  used last, for the button prompts. Nothing a pad does reaches the engine or the scoring.
 - **Home screen.** `view/home-view.ts` lays out the address field and the **library grid**
   (`view/library-view.ts`): pages of tiles moved through with the arrows and PageUp/PageDown (the
   page arithmetic is `view/library-grid.ts`, hooked into the navigator by `onMove`), and an

@@ -15,8 +15,10 @@ import { otherLanguage, stringsFor, type Language, type Strings } from "../i18n/
 import { el } from "./dom";
 import type { Repeat } from "./candidate-picker";
 import type { ProgressSource } from "../playback/follow-playback";
-import { roundKeyCommand, skipsFinish } from "./keys";
-import { Navigator, onBack, type Measure } from "./navigator";
+import { keepsFromBrowser, pageKeyFallback, roundKeyCommand, skipsFinish } from "./keys";
+import { Navigator, isTextField, onBack, type Measure } from "./navigator";
+import { gamepadAction, type GamepadCommand } from "../input/gamepad-mapping";
+import { LastInputDevice } from "../input/input-device";
 import { RoundView, type FrameScheduler } from "./round-view";
 import { HomeView } from "./home-view";
 import { PreparingView } from "./setup-views";
@@ -84,6 +86,11 @@ export class AppView {
   private lastDanced: string | null = null;
   /** Where the next lobby opens its selection: the first player card after "Cambia giocatori". */
   private lobbySelection: LobbySelection = "start";
+  /**
+   * The input device used last (ADR 0026), also on the root as `data-input`, so that the button
+   * prompts can show the keys or the gamepad's buttons.
+   */
+  readonly inputDevice = new LastInputDevice();
 
   constructor(options: AppViewOptions) {
     this.root = options.root;
@@ -104,6 +111,10 @@ export class AppView {
       measure: options.measure,
     });
     document.documentElement.lang = this.strings.language;
+    this.root.dataset.input = this.inputDevice.current;
+    this.inputDevice.subscribe((device) => {
+      this.root.dataset.input = device;
+    });
     this.flow.subscribe((screen) => this.render(screen));
     this.render(this.flow.screen);
   }
@@ -122,9 +133,11 @@ export class AppView {
   /**
    * Handles a key press, and returns whether it did something, so that the page does not act on
    * it as well. During a round Space and Escape act on the pause (ADR 0019) and F3 shows the
-   * developer overlay; everywhere else, and in the pause menu, the keys navigate (ADR 0021).
+   * developer overlay; everywhere else, and in the pause menu, the keys navigate (ADR 0021). A
+   * presentation remote's keys do the same (ADR 0026, `keys.ts`).
    */
   handleKey(event: KeyboardEvent): boolean {
+    this.inputDevice.use("keyboard");
     const { screen } = this.flow;
     if (screen.name === "round" && screen.finish !== null && skipsFinish(event)) {
       // "Fine!" at the end of the round: Enter, Space and Escape skip it to the results.
@@ -155,7 +168,47 @@ export class AppView {
       }
       // Space on a button of the pause menu presses it.
     }
-    return this.navigator.handleKey(event);
+    if (this.navigator.handleKey(event)) {
+      return true;
+    }
+    // A presentation remote with only "next" and "previous": where no page or tab takes them,
+    // PageDown confirms and PageUp goes back (ADR 0026).
+    const fallback = pageKeyFallback(event, this.flow.screen.name, isTextField(document.activeElement));
+    if (fallback !== undefined && this.navigator.run(fallback)) {
+      event.preventDefault();
+      return true;
+    }
+    if (keepsFromBrowser(event)) {
+      // F5 never loads the page again in the middle of the game.
+      event.preventDefault();
+      return true;
+    }
+    return false;
+  }
+
+  /**
+   * Runs a gamepad's command (ADR 0026), and returns whether it did something. In the menus it is
+   * the navigation command of the same key, Start confirming; during a round Start and back act
+   * on the pause as Escape does and the rest moves through the pause menu; on "Fine!" Start,
+   * confirm and back skip it. A gamepad never reaches the scoring.
+   */
+  runGamepad(command: GamepadCommand): boolean {
+    this.inputDevice.use("gamepad");
+    const { screen } = this.flow;
+    const context = screen.name !== "round" ? "menus" : screen.finish !== null ? "finish" : "round";
+    const action = gamepadAction(command, context);
+    switch (action?.kind) {
+      case undefined:
+        return false;
+      case "skipFinish":
+        return this.flow.skipFinish();
+      case "pause": {
+        const focused = document.activeElement;
+        return this.flow.pressPauseKey("escape", focused instanceof HTMLButtonElement);
+      }
+      case "navigate":
+        return this.navigator.run(action.command);
+    }
   }
 
   /** Switches to `language` and draws the screen again. */
