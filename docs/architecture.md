@@ -88,8 +88,13 @@ it is domain logic. The UI owns playback and the screens; the engine owns everyt
   video cache folder (`$APPCACHE/videos`). The pose models and the choreography store must live
   elsewhere.
 - **Lock-down.** The window may call the commands of the contract and set full screen, nothing
-  else; the CSP allows no remote content. Full screen (F11, Escape to leave) fills the projector.
-  During a round Escape opens the pause menu instead, like Space (ADR 0019).
+  else; the CSP allows no remote content. Full screen (F11) fills the projector.
+- **Keys.** Every key press goes to `AppView.handleKey`: during a round Space and Escape act on the
+  pause (ADR 0019); everywhere else, and in the pause menu, the game's navigation model applies
+  (ADR 0021): one selection, moved by the arrows (spatial navigation over the elements' bounding
+  boxes, `view/navigation.ts`) and by the mouse, confirmed with Enter or Space; Escape and
+  Backspace go back. Only the keys it leaves reach full screen: F11, and Escape where nothing goes
+  back (the home screen).
 
 ### The engine behind the commands
 

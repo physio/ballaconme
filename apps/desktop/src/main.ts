@@ -15,7 +15,6 @@ import { TauriEngine, type Engine } from "./ipc/engine";
 import type { ProgressSource } from "./playback/follow-playback";
 import { attachPlaybackReporter } from "./playback/playback-reporter";
 import { AppView } from "./view/app-view";
-import { roundKeyCommand } from "./view/keys";
 import { HtmlVideoPort, type VideoElement } from "./view/video-port";
 import "./styles.css";
 import "./replay/replay.css";
@@ -91,24 +90,14 @@ async function start(): Promise<void> {
 
   const appWindow = demo ? undefined : getCurrentWindow();
   window.addEventListener("keydown", (event) => {
-    // During a round Space and Escape act on the pause (Escape does not leave full screen).
-    const roundCommand = flow.screen.name === "round" ? roundKeyCommand(event) : undefined;
-    if (roundCommand === "toggleDeveloperOverlay") {
-      event.preventDefault();
-      view.toggleDeveloperOverlay();
+    if (event.defaultPrevented) {
       return;
     }
-    if (roundCommand !== undefined) {
-      const focused = document.activeElement;
-      if (flow.pressPauseKey(roundCommand, focused instanceof HTMLButtonElement)) {
-        // Space would otherwise also press the focused button, such as Pause.
-        event.preventDefault();
-        if (focused instanceof HTMLElement && roundCommand === "space") {
-          focused.blur();
-        }
-      }
+    // The game's keys first (ADR 0021): navigation, back, and the pause during a round.
+    if (view.handleKey(event)) {
       return;
     }
+    // F11 toggles full screen; Escape leaves it where it does not go back.
     const command = fullscreenCommand(event);
     if (command) {
       event.preventDefault();

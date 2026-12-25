@@ -45,6 +45,7 @@ import { rankPlayers, winners } from "../round/ranking";
 import { CandidatePicker, pickerOrder, snapshotPicture, type Repeat } from "./candidate-picker";
 import { BibPicker } from "./bib-picker";
 import { button, el, setMessage } from "./dom";
+import { onBack } from "./navigator";
 import { foldedNeedAttention, foldedSummary } from "./ready-summary";
 
 type ScreenOf<N extends Screen["name"]> = Extract<Screen, { name: N }>;
@@ -74,6 +75,7 @@ export class HomeView {
     this.input.value = screen.url;
     this.input.autocomplete = "off";
     this.input.spellcheck = false;
+    this.input.dataset.navDefault = "";
     label.htmlFor = this.input.id;
     const submit = el("button", "primary", strings.prepare);
     submit.type = "submit";
@@ -103,13 +105,19 @@ export class HomeView {
     setMessage(this.error, screen.error === null ? "" : strings.errors[screen.error]);
   }
 
-  /** Puts the cursor in the URL field. */
+  /**
+   * Selects the URL field, without typing in it yet: the arrow keys move on, Enter or a paste
+   * starts typing.
+   */
   focus(): void {
     this.input.focus();
   }
 }
 
-/** The preparation screen: progress and cancel. */
+/**
+ * The preparation screen: progress and cancel. Cancelling asks first, in the app (never with a
+ * browser dialog), since preparing again takes as long: "No, continua" is selected.
+ */
 export class PreparingView {
   readonly root = el("section", "screen preparing-screen");
   private readonly label = el("p", "progress-label");
@@ -117,10 +125,29 @@ export class PreparingView {
   private readonly track = el("div", "progress-track");
   private readonly bar = el("div", "progress-bar");
   private readonly cancel: HTMLButtonElement;
+  private readonly confirm = el("div", "cancel-confirm");
+  private readonly keepGoing: HTMLButtonElement;
+  private readonly stop: HTMLButtonElement;
 
   constructor(strings: Strings, screen: ScreenOf<"preparing">, actions: { cancel(): void }) {
-    this.cancel = button("secondary", strings.cancel, () => actions.cancel());
+    this.cancel = button("secondary", strings.cancel, () => this.askToCancel());
+    this.cancel.dataset.navDefault = "";
     this.track.append(this.bar);
+    const question = el("h3", "cancel-confirm-title", strings.cancelPreparationQuestion);
+    question.id = "cancel-preparation-title";
+    this.keepGoing = button("secondary", strings.cancelPreparationNo, () => this.closeConfirm());
+    this.keepGoing.dataset.navDefault = "";
+    this.stop = button("danger", strings.cancelPreparationYes, () => actions.cancel());
+    const buttons = el("div", "button-row");
+    buttons.dataset.navWrap = "";
+    buttons.append(this.keepGoing, this.stop);
+    this.confirm.append(question, el("p", "cancel-confirm-warning", strings.cancelPreparationWarning), buttons);
+    this.confirm.setAttribute("role", "alertdialog");
+    this.confirm.setAttribute("aria-modal", "true");
+    this.confirm.setAttribute("aria-labelledby", question.id);
+    this.confirm.dataset.navScope = "";
+    this.confirm.hidden = true;
+    onBack(this.confirm, () => this.closeConfirm());
     this.root.append(
       el("h2", "screen-title", screen.reanalysis ? strings.reanalysingTitle : strings.preparingTitle),
       el("p", "url-echo", screen.title ?? screen.url),
@@ -128,6 +155,7 @@ export class PreparingView {
       this.track,
       this.detail,
       this.cancel,
+      this.confirm,
     );
     this.update(strings, screen);
   }
@@ -146,6 +174,36 @@ export class PreparingView {
     }
     this.cancel.disabled = screen.cancelling;
     this.cancel.textContent = screen.cancelling ? strings.cancelling : strings.cancel;
+    if (screen.cancelling) {
+      this.confirm.hidden = true;
+    }
+  }
+
+  /** Selects "Annulla", so that Enter (or Escape) asks to cancel. */
+  focus(): void {
+    this.cancel.focus();
+  }
+
+  /** Asks to confirm cancelling, with "No, continua" selected. Returns whether it asked. */
+  askToCancel(): boolean {
+    if (this.cancel.disabled || !this.confirm.hidden) {
+      return false;
+    }
+    this.confirm.hidden = false;
+    this.keepGoing.focus();
+    return true;
+  }
+
+  /** Closes the confirmation, back on "Annulla". Returns whether it was open. */
+  private closeConfirm(): boolean {
+    if (this.confirm.hidden) {
+      return false;
+    }
+    this.confirm.hidden = true;
+    if (!this.cancel.disabled) {
+      this.cancel.focus();
+    }
+    return true;
   }
 }
 
@@ -290,6 +348,7 @@ export class ReadyView {
     const players = el("fieldset", "players setting");
     players.append(el("legend", "field-label", strings.playersLegend));
     const options = el("div", "player-counts");
+    options.dataset.navWrap = "";
     this.playerInputs = PLAYER_COUNTS.map((count) => {
       const option = el("label", "player-count");
       const input = el("input");
@@ -389,6 +448,7 @@ export class ReadyView {
     const identification = el("fieldset", "identification setting");
     identification.append(el("legend", "field-label", strings.identificationLegend));
     const modes = el("div", "identification-modes");
+    modes.dataset.navWrap = "";
     const modeInput = (mode: Identification, text: string): HTMLInputElement => {
       const option = el("label", "identification-mode");
       const input = el("input");
@@ -440,11 +500,23 @@ export class ReadyView {
     const settings = el("div", "more-settings-body");
     settings.append(this.candidates.root, mirror, identification, cameraField, trim);
     this.folded.append(summary, settings);
+    // Back from inside the folded settings folds them, on their line.
+    onBack(settings, () => {
+      if (!this.folded.open) {
+        return false;
+      }
+      this.folded.open = false;
+      summary.focus();
+      return true;
+    });
 
     this.start = button("primary big", strings.start, () => actions.start(this.choice()));
+    this.start.dataset.navDefault = "";
     const buttons = el("div", "button-row");
+    buttons.dataset.navWrap = "";
     buttons.append(this.start, button("secondary", strings.newVideo, () => actions.newVideo()));
     const actionBar = el("div", "action-bar");
+    actionBar.dataset.navSticky = "";
     actionBar.append(this.cameraMessage, this.notice, this.error, buttons);
 
     const header = el("header", "ready-header");
@@ -806,7 +878,9 @@ export class ResultsView {
       headline.append(el("p", "different-parts", strings.differentParts));
     }
     const buttons = el("div", "button-row");
+    buttons.dataset.navWrap = "";
     this.playAgain = button("primary big", strings.playAgain, () => actions.playAgain());
+    this.playAgain.dataset.navDefault = "";
     buttons.append(
       this.playAgain,
       button("secondary", strings.changePlayers, () => actions.changePlayers()),

@@ -1,6 +1,12 @@
 /**
- * Renders the screens of the flow into the page, and turns clicks into flow actions.
+ * Renders the screens of the flow into the page, and turns clicks and keys into flow actions.
  * The `<video>` element stays in place across screens; the round screen is drawn over it.
+ *
+ * Every screen follows the game's navigation model (ADR 0021): one selection, moved by the arrow
+ * keys and the mouse, confirmed with Enter or Space; Escape and Backspace go back. Each screen
+ * opens with its default selection, and going back has a destination on every screen: the
+ * preparation asks to cancel, the ready screen and the results go back to the library (on the
+ * video danced last), the pause menu resumes, dialogs close.
  */
 
 import type { AppFlow, Screen } from "../flow/app-flow";
@@ -8,6 +14,8 @@ import { otherLanguage, stringsFor, type Language, type Strings } from "../i18n/
 import { el } from "./dom";
 import type { Repeat } from "./candidate-picker";
 import type { ProgressSource } from "../playback/follow-playback";
+import { roundKeyCommand } from "./keys";
+import { Navigator, onBack, type Measure } from "./navigator";
 import { RoundView, type FrameScheduler } from "./round-view";
 import { LibraryView } from "./library-view";
 import { HomeView, PreparingView, ReadyView, ResultsView } from "./setup-views";
@@ -48,6 +56,8 @@ export interface AppViewOptions {
   readonly now?: () => number;
   /** Whether the system asks for less motion; the `prefers-reduced-motion` query by default. */
   readonly reducedMotion?: () => boolean;
+  /** Where an element is on the screen, for the arrow keys; `getBoundingClientRect` by default. */
+  readonly measure?: Measure;
 }
 
 /** The whole UI. */
@@ -65,6 +75,9 @@ export class AppView {
   private shown: ShownScreen | undefined;
   /** Whether the developer overlay is on, across rounds. Off by default. */
   private developerOverlay = false;
+  private readonly navigator: Navigator;
+  /** The video of the last ready screen, so that the library selects it again on the way back. */
+  private lastDanced: string | null = null;
 
   constructor(options: AppViewOptions) {
     this.root = options.root;
@@ -79,6 +92,11 @@ export class AppView {
     this.playback = options.playback ?? options.video;
     options.video.classList.add("stage-video");
     this.root.replaceChildren(options.video, this.layer);
+    this.navigator = new Navigator({
+      root: this.root,
+      screen: () => this.shown?.root ?? null,
+      measure: options.measure,
+    });
     document.documentElement.lang = this.strings.language;
     this.flow.subscribe((screen) => this.render(screen));
     this.render(this.flow.screen);
@@ -95,6 +113,38 @@ export class AppView {
     this.shown?.setDeveloperOverlay?.(this.developerOverlay);
   }
 
+  /**
+   * Handles a key press, and returns whether it did something, so that the page does not act on
+   * it as well. During a round Space and Escape act on the pause (ADR 0019) and F3 shows the
+   * developer overlay; everywhere else, and in the pause menu, the keys navigate (ADR 0021).
+   */
+  handleKey(event: KeyboardEvent): boolean {
+    const roundCommand = this.flow.screen.name === "round" ? roundKeyCommand(event) : undefined;
+    if (roundCommand === "toggleDeveloperOverlay") {
+      event.preventDefault();
+      this.toggleDeveloperOverlay();
+      return true;
+    }
+    if (roundCommand !== undefined) {
+      const focused = document.activeElement;
+      if (this.flow.pressPauseKey(roundCommand, focused instanceof HTMLButtonElement)) {
+        // Space would otherwise also press the focused button, such as Pause.
+        event.preventDefault();
+        if (focused instanceof HTMLElement && roundCommand === "space") {
+          focused.blur();
+        }
+        return true;
+      }
+      if (roundCommand === "escape") {
+        // During a round Escape never leaves full screen, even when it does nothing.
+        event.preventDefault();
+        return true;
+      }
+      // Space on a button of the pause menu presses it.
+    }
+    return this.navigator.handleKey(event);
+  }
+
   /** Switches to `language` and draws the screen again. */
   setLanguage(language: Language): void {
     this.strings = stringsFor(language);
@@ -107,12 +157,18 @@ export class AppView {
 
   private render(screen: Screen): void {
     this.root.dataset.screen = screen.name;
+    if (screen.name === "ready") {
+      this.lastDanced = screen.setup.prepared.videoSourceId;
+    }
     if (this.shown?.key === screenKey(screen)) {
       this.shown.update(screen);
+      this.navigator.restore();
       return;
     }
     this.shown?.dispose?.();
     this.shown = this.create(screen);
+    // Never an invisible stop of the Tab key, though the screen may scroll.
+    this.shown.root.tabIndex = -1;
     this.layer.replaceChildren(this.shown.root);
     this.shown.focus?.();
   }
@@ -145,11 +201,18 @@ export class AppView {
         view.librarySlot.append(libraryView.root);
         const stopListening = library.subscribe((state) => libraryView.update(strings, state));
         void library.refresh();
+        const lastDanced = this.lastDanced;
         return {
           key: screenKey(screen),
           root: view.root,
           update: (next) => next.name === "home" && view.update(strings, next),
-          focus: () => view.focus(),
+          // The video danced last, when coming back from it; the address field otherwise.
+          focus: () => {
+            view.focus();
+            if (screen.error === null && lastDanced !== null) {
+              libraryView.selectEntry(lastDanced);
+            }
+          },
           dispose: () => stopListening(),
         };
       }
@@ -157,10 +220,13 @@ export class AppView {
         const view = new PreparingView(strings, screen, {
           cancel: () => void flow.cancelPreparation(),
         });
+        // Back asks to cancel, in the app: preparing again takes as long.
+        onBack(view.root, () => view.askToCancel());
         return {
           key: screenKey(screen),
           root: view.root,
           update: (next) => next.name === "preparing" && view.update(strings, next),
+          focus: () => view.focus(),
         };
       }
       case "ready": {
@@ -183,6 +249,10 @@ export class AppView {
         view.showSnapshots(snapshots.state);
         const stopShowing = snapshots.subscribe((state) => view.showSnapshots(state));
         void snapshots.load(screen.setup.prepared);
+        onBack(view.root, () => {
+          void flow.newVideo();
+          return true;
+        });
         return {
           key: screenKey(screen),
           root: view.root,
@@ -235,6 +305,10 @@ export class AppView {
         if (replay !== null) {
           view.replaySlot.append(replay.root);
         }
+        onBack(view.root, () => {
+          void flow.newVideo();
+          return true;
+        });
         return {
           key: screenKey(screen),
           root: view.root,

@@ -111,7 +111,30 @@ function create(language: Language = "it"): void {
     onLanguageChange: (next) => languages.push(next),
     scheduleFrame: (draw) => frames.push(draw),
     repeat: (_ms, tick) => ticks.push(tick),
+    measure: listLayout,
   });
+}
+
+/**
+ * A page without layout (happy-dom) laid out as one column in the page's order, each element
+ * below the one before: ↓ walks the page's order, ↑ back.
+ */
+function listLayout(element: Element): { left: number; top: number; width: number; height: number } {
+  const all = [...document.querySelectorAll("*")];
+  return { left: 0, top: all.indexOf(element) * 50, width: 100, height: 40 };
+}
+
+/** Presses `key` as the window would: through the view's keys. */
+function press(key: string, init: KeyboardEventInit = {}): KeyboardEvent {
+  const event = new KeyboardEvent("keydown", { key, bubbles: true, cancelable: true, ...init });
+  view.handleKey(event);
+  return event;
+}
+
+/** The text of the element that has the focus, or its class when it has no text. */
+function selected(): string {
+  const active = document.activeElement as HTMLElement | null;
+  return active?.textContent || active?.className || "";
 }
 
 function $(selector: string): HTMLElement {
@@ -441,7 +464,7 @@ describe("the library on the home screen", () => {
   it("closes the confirmation with Escape", async () => {
     await settle();
     click(".library-delete");
-    $(".library-confirm").dispatchEvent(new KeyboardEvent("keydown", { key: "Escape", bubbles: true }));
+    expect(press("Escape").defaultPrevented).toBe(true);
     expect(root.querySelector(".library-confirm")).toBeNull();
   });
 
@@ -456,7 +479,7 @@ describe("the library on the home screen", () => {
     click(".library-keep");
     expect(root.querySelector(".library-confirm")).toBeNull();
     click(".library-reanalyse");
-    $(".library-confirm").dispatchEvent(new KeyboardEvent("keydown", { key: "Escape", bubbles: true }));
+    press("Backspace");
     expect(root.querySelector(".library-confirm")).toBeNull();
     expect(engine.calls.some((call) => call.command === "reanalyse_choreography")).toBe(false);
   });
@@ -570,7 +593,8 @@ describe("the preparation screen", () => {
     expect($(".progress-detail").textContent).toBe("1:30 di 3:00");
     expect($(".progress-bar").style.transform).toBe("scaleX(0.5)");
     expect($(".progress-track").getAttribute("aria-valuenow")).toBe("50");
-    click("button.secondary");
+    click("button.secondary", it_.cancel);
+    click("button.danger", it_.cancelPreparationYes);
     await settle();
     expect(root.dataset.screen).toBe("home");
     expect(visibleText(".error")).toBe("");
@@ -1431,7 +1455,8 @@ describe("the pause menu", () => {
     expect(document.activeElement?.textContent).toBe(it_.quitNo);
     click(".pause-choice", it_.quitNo);
     expect(menuButtons()).toEqual([it_.resume, it_.restart, it_.quit]);
-    expect(document.activeElement?.textContent).toBe(it_.resume);
+    // Back on "Esci", where the teacher was.
+    expect(document.activeElement?.textContent).toBe(it_.quit);
     expect(root.dataset.screen).toBe("round");
   });
 
@@ -1461,12 +1486,9 @@ describe("the pause menu", () => {
     await paused();
     const buttons = [...root.querySelectorAll<HTMLButtonElement>(".pause-buttons button")].slice(0, 3);
     buttons[2]!.focus();
-    const forward = new KeyboardEvent("keydown", { key: "Tab", bubbles: true, cancelable: true });
-    buttons[2]!.dispatchEvent(forward);
-    expect(forward.defaultPrevented).toBe(true);
+    expect(press("Tab").defaultPrevented).toBe(true);
     expect(document.activeElement).toBe(buttons[0]);
-    const back = new KeyboardEvent("keydown", { key: "Tab", shiftKey: true, bubbles: true, cancelable: true });
-    buttons[0]!.dispatchEvent(back);
+    press("Tab", { shiftKey: true });
     expect(document.activeElement).toBe(buttons[2]);
   });
 
@@ -2068,5 +2090,284 @@ describe("the replay on the results screen", () => {
     engine.emitRoundEvents([{ type: "countdownFinished" }, finishedWith([0, 0], 0, [0, 1])]);
     expect(root.querySelector(".replay")).toBeNull();
     expect($(".replay-slot").children).toHaveLength(0);
+  });
+});
+
+describe("the game's navigation", () => {
+  /** The library entry of `videoSourceId`, as listed on the home screen. */
+  function entry(videoSourceId: string): HTMLElement {
+    const found = [...root.querySelectorAll<HTMLElement>(".library-entry")].find(
+      (item) => item.dataset.videoSourceId === videoSourceId,
+    );
+    if (!found) {
+      throw new Error(`no library entry ${videoSourceId}`);
+    }
+    return found;
+  }
+
+  function editing(): boolean {
+    return (document.activeElement as HTMLElement | null)?.classList.contains("editing") ?? false;
+  }
+
+  async function toResults(): Promise<void> {
+    await toRound();
+    engine.emitRoundEvents([{ type: "countdownFinished" }, roundEventSamples.finished[0]!]);
+    expect(root.dataset.screen).toBe("results");
+  }
+
+  it("never makes a screen or a scrolling list a stop of the Tab key", async () => {
+    await settle();
+    expect($(".home-screen").tabIndex).toBe(-1);
+    expect($(".library-list").tabIndex).toBe(-1);
+    await toReady();
+    expect($(".ready-screen").tabIndex).toBe(-1);
+  });
+
+  describe("on the home screen", () => {
+    it("selects the address field without typing in it, so that the arrows move on", async () => {
+      await settle();
+      expect(document.activeElement).toBe($("#video-url"));
+      expect(editing()).toBe(false);
+      expect(press("ArrowDown").defaultPrevented).toBe(true);
+      expect(selected()).toBe(it_.prepare);
+    });
+
+    it("keeps Backspace for deleting in the address field, and goes nowhere back", async () => {
+      await settle();
+      expect(press("Backspace").defaultPrevented).toBe(false);
+      expect(root.dataset.screen).toBe("home");
+    });
+
+    it("starts typing the address with Enter, never with an empty submit", async () => {
+      await settle();
+      press("Enter");
+      expect(editing()).toBe(true);
+      expect(visibleText(".url-form .error")).toBe("");
+      // Typing, Enter submits the form as usual.
+      expect(press("Enter").defaultPrevented).toBe(false);
+      expect(press("Escape").defaultPrevented).toBe(true);
+      expect(editing()).toBe(false);
+      expect(document.activeElement).toBe($("#video-url"));
+    });
+
+    it("keeps the selection on the same library button while the list is drawn afresh", async () => {
+      await settle();
+      const reanalyse = entry("url:https://example.org/dance.mp4").querySelector<HTMLElement>(".library-reanalyse")!;
+      reanalyse.focus();
+      flow.library.setQuery("");
+      await settle();
+      const now = document.activeElement as HTMLElement;
+      expect(now.classList.contains("library-reanalyse")).toBe(true);
+      expect(now.closest<HTMLElement>(".library-entry")?.dataset.videoSourceId).toBe(
+        "url:https://example.org/dance.mp4",
+      );
+    });
+
+    it("keeps the arrows inside a library confirmation, and goes back to the button that asked", async () => {
+      await settle();
+      const remove = entry("youtube:abcdefghijk").querySelector<HTMLButtonElement>(".library-delete")!;
+      remove.focus();
+      remove.click();
+      expect(selected()).toBe(it_.libraryConfirmNo);
+      press("ArrowUp");
+      expect(selected()).toBe(it_.libraryConfirmYes);
+      press("ArrowUp");
+      expect(selected()).toBe(it_.libraryConfirmNo);
+      press("Escape");
+      expect(root.querySelector(".library-confirm")).toBeNull();
+      const now = document.activeElement as HTMLElement;
+      expect(now.classList.contains("library-delete")).toBe(true);
+      expect(now.closest<HTMLElement>(".library-entry")?.dataset.videoSourceId).toBe("youtube:abcdefghijk");
+    });
+  });
+
+  describe("on the preparation screen", () => {
+    it("selects Annulla, and asks before cancelling: No is selected, Escape says no", async () => {
+      ($("#video-url") as HTMLInputElement).value = "https://example.org/x";
+      $("form").dispatchEvent(new Event("submit", { cancelable: true }));
+      expect(selected()).toBe(it_.cancel);
+      press("Escape");
+      expect($(".cancel-confirm").hidden).toBe(false);
+      expect($(".cancel-confirm").getAttribute("role")).toBe("alertdialog");
+      expect(visibleText(".cancel-confirm-title")).toBe(it_.cancelPreparationQuestion);
+      expect(selected()).toBe(it_.cancelPreparationNo);
+      press("Escape");
+      expect($(".cancel-confirm").hidden).toBe(true);
+      expect(selected()).toBe(it_.cancel);
+      expect(engine.calls.some((call) => call.command === "cancel_preparation")).toBe(false);
+      press("Enter");
+      expect(selected()).toBe(it_.cancelPreparationNo);
+      press("ArrowDown");
+      expect(selected()).toBe(it_.cancelPreparationYes);
+      press("Enter");
+      await settle();
+      expect(root.dataset.screen).toBe("home");
+    });
+
+    it("forgets the question once the preparation is being cancelled", async () => {
+      ($("#video-url") as HTMLInputElement).value = "https://example.org/x";
+      $("form").dispatchEvent(new Event("submit", { cancelable: true }));
+      press("Escape");
+      flow.cancelPreparation();
+      expect($(".cancel-confirm").hidden).toBe(true);
+      expect(press("Escape").defaultPrevented).toBe(false);
+    });
+  });
+
+  describe("on the ready screen", () => {
+    it("selects Si balla! and presses it with Enter", async () => {
+      await toReady();
+      expect(selected()).toBe(it_.start);
+      press("Enter");
+      await settle();
+      expect(root.dataset.screen).toBe("round");
+    });
+
+    it("goes back to the library with Escape, on the video danced last", async () => {
+      await settle();
+      ($("#video-url") as HTMLInputElement).value = "https://example.org/dance.mp4";
+      $("form").dispatchEvent(new Event("submit", { cancelable: true }));
+      engine.finishPreparation({ ...samplePreparedChoreography(), videoSourceId: "url:https://example.org/dance.mp4" });
+      await settle();
+      expect(root.dataset.screen).toBe("ready");
+      press("Escape");
+      await settle();
+      expect(root.dataset.screen).toBe("home");
+      expect(engine.calls.some((call) => call.command === "discard_choreography")).toBe(true);
+      const now = document.activeElement as HTMLElement;
+      expect(now.classList.contains("library-dance")).toBe(true);
+      expect(now.closest<HTMLElement>(".library-entry")?.dataset.videoSourceId).toBe(
+        "url:https://example.org/dance.mp4",
+      );
+    });
+
+    it("goes back to the library with Backspace too", async () => {
+      await toReady();
+      press("Backspace");
+      await settle();
+      expect(root.dataset.screen).toBe("home");
+    });
+
+    it("moves the selection over the choices without changing them until confirmed", async () => {
+      await toReady();
+      const three = $('input[name=players][value="3"]') as HTMLInputElement;
+      three.focus();
+      press("ArrowUp");
+      const two = $('input[name=players][value="2"]') as HTMLInputElement;
+      expect(document.activeElement).toBe(two);
+      expect(two.checked).toBe(false);
+      press("Enter");
+      expect(two.checked).toBe(true);
+      expect(nameInputs().filter((input) => !input.closest("[hidden]"))).toHaveLength(2);
+    });
+
+    it("leaves a player's name with Escape, keeping it, and goes back with a second Escape", async () => {
+      await toReady();
+      const name = nameInputs()[0]!;
+      name.focus();
+      press("Enter");
+      typeName(0, "Anna");
+      expect(editing()).toBe(true);
+      press("Escape");
+      expect(root.dataset.screen).toBe("ready");
+      expect(name.value).toBe("Anna");
+      expect(document.activeElement).toBe(name);
+      press("Escape");
+      await settle();
+      expect(root.dataset.screen).toBe("home");
+    });
+
+    it("folds the folded settings with Escape, on their line", async () => {
+      await toReady();
+      const folded = $(".more-settings") as HTMLDetailsElement;
+      folded.open = true;
+      $("#mirror").focus();
+      press("Escape");
+      expect(folded.open).toBe(false);
+      expect(document.activeElement).toBe($(".more-settings-summary"));
+      expect(root.dataset.screen).toBe("ready");
+    });
+
+    it("cancels picking the cards to join with Escape, on the button that started it", async () => {
+      await toReady();
+      ($(".more-settings") as HTMLDetailsElement).open = true;
+      click(".candidate-same", it_.samePerson);
+      expect((document.activeElement as HTMLElement).classList.contains("candidate")).toBe(true);
+      press("Escape");
+      expect($(".candidate-join-bar").hidden).toBe(true);
+      expect(document.activeElement).toBe($(".candidate-same"));
+      expect(root.dataset.screen).toBe("ready");
+    });
+  });
+
+  describe("during a round", () => {
+    it("keeps the arrows off the Pause button while the round plays, and pauses with Escape", async () => {
+      await toRound();
+      engine.emitRoundEvent({ type: "countdownFinished" });
+      expect(press("ArrowDown").defaultPrevented).toBe(false);
+      expect(document.activeElement).not.toBe($(".pause-button"));
+      expect(press("Escape").defaultPrevented).toBe(true);
+      expect($(".pause-overlay").hidden).toBe(false);
+    });
+
+    it("moves through the pause menu with the arrows, wrapping around, and Enter presses the selection", async () => {
+      await toRound();
+      engine.emitRoundEvent({ type: "countdownFinished" });
+      press("Escape");
+      expect(selected()).toBe(it_.resume);
+      press("ArrowDown");
+      expect(selected()).toBe(it_.restart);
+      press("ArrowDown");
+      expect(selected()).toBe(it_.quit);
+      press("ArrowDown");
+      expect(selected()).toBe(it_.resume);
+      press("ArrowUp");
+      expect(selected()).toBe(it_.quit);
+      press("Enter");
+      expect(selected()).toBe(it_.quitNo);
+      press(" ");
+      expect(selected()).toBe(it_.quit);
+      expect(root.dataset.screen).toBe("round");
+    });
+
+    it("takes Escape back from the quit confirmation and from the resume countdown, never out of full screen", async () => {
+      await toRound();
+      engine.emitRoundEvent({ type: "countdownFinished" });
+      press("Escape");
+      click(".pause-choice", it_.quit);
+      expect(press("Escape").defaultPrevented).toBe(true);
+      expect(selected()).toBe(it_.quit);
+      click(".pause-choice", it_.resume);
+      expect(press("Escape").defaultPrevented).toBe(true);
+      expect(selected()).toBe(it_.resume);
+      expect(root.dataset.screen).toBe("round");
+    });
+  });
+
+  describe("on the results", () => {
+    it("selects Balla ancora, and goes back to the library with Escape", async () => {
+      await toResults();
+      expect(selected()).toBe(it_.playAgain);
+      press("Escape");
+      await settle();
+      expect(root.dataset.screen).toBe("home");
+    });
+
+    it("selects the default with a stray Enter when nothing is selected, pressing nothing", async () => {
+      await toResults();
+      (document.activeElement as HTMLElement).blur();
+      press("Enter");
+      expect(root.dataset.screen).toBe("results");
+      expect(selected()).toBe(it_.playAgain);
+    });
+
+    it("selects what the mouse hovers, so that mouse and keys share one selection", async () => {
+      await toResults();
+      const newVideo = [...root.querySelectorAll<HTMLButtonElement>(".button-row button")].find(
+        (candidate) => candidate.textContent === it_.newVideo,
+      )!;
+      newVideo.dispatchEvent(new PointerEvent("pointermove", { bubbles: true, pointerType: "mouse" }));
+      expect(document.activeElement).toBe(newVideo);
+    });
   });
 });
