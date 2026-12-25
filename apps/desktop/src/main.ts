@@ -18,6 +18,7 @@ import { AppView } from "./view/app-view";
 import { roundKeyCommand } from "./view/keys";
 import { HtmlVideoPort, type VideoElement } from "./view/video-port";
 import "./styles.css";
+import "./replay/replay.css";
 
 const LANGUAGE_KEY = "ballaconme.language";
 

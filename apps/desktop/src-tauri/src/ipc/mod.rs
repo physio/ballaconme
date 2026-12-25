@@ -26,8 +26,8 @@ mod sink;
 pub use command_names::COMMAND_NAMES;
 pub use error::{ErrorCode, IpcError};
 pub use events::{
-    JudgementDto, KEYPOINTS_PER_PERSON, KeypointDto, PersonDto, PreparationProgress, RoundEventDto,
-    ScorecardDto,
+    BestMomentDto, JudgementDto, KEYPOINTS_PER_PERSON, KeypointDto, PersonDto, PreparationProgress,
+    RoundEventDto, ScorecardDto, TimedPoseDto,
 };
 pub use requests::{
     BibColourDto, DanceTrimRequest, DeleteChoreographyRequest, JoinCandidatesRequest,

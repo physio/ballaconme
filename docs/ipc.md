@@ -458,7 +458,7 @@ Sent through the `onEvent` channel of `start_round`, in the order they happen.
 | `moveSkipped` | `move: Move` | a seek jumped over or into a move: not judged, for any player |
 | `paused` | — | the round paused, after a `paused` report |
 | `resumed` | — | the round resumed, after a `playing` report |
-| `finished` | `scorecards: Scorecard[]` | every move judged or skipped, or the video ended: the results |
+| `finished` | `scorecards: Scorecard[]`, `bestMoments: BestMoment[]` | every move judged or skipped, or the video ended: the results |
 | `stopped` | `scorecards: Scorecard[]` | `stop_round` was called |
 | `livePoses` | `timestampSecs: number \| null`, `latencySecs: number`, `people: Person[]` | each estimated camera frame |
 | `cameraStalled` | — | no camera frame for the stall timeout (1 s); it may recover |
@@ -477,6 +477,18 @@ Sent through the `onEvent` channel of `start_round`, in the order they happen.
   or a failed camera never scores misses. One pose in the window is enough to be judged, so a
   short detector miss changes nothing.
 - `Move`: `{ index, startSecs, endSecs }`, as in `RoundStarted.moves`.
+- `BestMoment` (in `finished` only): `{ player, move, judgement, mirroring, referencePoses, playerPoses }`,
+  the **best moment** of each player who has one, in player order, for the replay on the results (see
+  *Best moment* and *Replay* in `domain.md`, ADR 0020): the judged move with the highest move similarity (the
+  earliest of equals). A player with no judged move (an absent player) has none, so the list may be empty.
+  `referencePoses` are the poses of the player's own dancer in the move, in normalized image coordinates of
+  the video; `playerPoses` are the player's poses in the move window, in normalized image coordinates of the
+  camera frame, **not mirrored**. Both are `{ timestampSecs, keypoints }[]`, in time order, never empty, at
+  most 90 each, with 17 keypoints as in `Person`. `mirroring` is the reference mirroring the player was
+  compared with: the UI shows the player like a mirror when it is `"mirrored"`, as the camera saw them when it
+  is `"asIs"`. Only poses: the UI keeps them in memory for the results screen alone, never stores, logs or
+  sends them, and forgets them with it. The engine keeps no copy once `finished` is sent, and `stopped`
+  carries none.
 - `Person`: `{ player, keypoints }`. `player` is the index of the player the person was assigned
   to (the person standing in that player's zone, or wearing their bib), or `null` for anyone else in
   view: at most one person per player. The UI colours each player's skeleton with their colour, or

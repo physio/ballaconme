@@ -6,9 +6,9 @@ use body::{Keypoint, Landmark, Pose};
 use choreography::{DownloadProgress, ExtractionProgress, Move, Timestamp};
 use scoring::{Judgement, Scorecard};
 use serde::{Deserialize, Serialize};
-use session::{Player, RoundEvent, Scorecards};
+use session::{BestMoment, BestMoments, Player, RoundEvent, Scorecards};
 
-use super::{IpcError, MoveDto};
+use super::{IpcError, MirroringDto, MoveDto};
 
 /// `prepare_choreography`: how far the preparation has got.
 ///
@@ -174,6 +174,93 @@ impl PersonDto {
     }
 }
 
+/// A pose at a timestamp of the reference video, for the replay of a best moment: keypoints
+/// only, never an image.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+pub struct TimedPoseDto {
+    /// When the pose was seen, in seconds on the reference video's timeline.
+    pub timestamp_secs: f64,
+    /// The 17 keypoints, in COCO landmark order.
+    pub keypoints: Vec<KeypointDto>,
+}
+
+impl TimedPoseDto {
+    /// The pose `pose` seen at `timestamp`.
+    #[must_use]
+    pub fn new(timestamp: Timestamp, pose: &Pose) -> Self {
+        Self {
+            timestamp_secs: timestamp.as_secs_f64(),
+            keypoints: pose
+                .keypoints()
+                .map(|(_, keypoint)| keypoint.into())
+                .collect(),
+        }
+    }
+}
+
+/// A player's best moment, for the replay on the results screen: the move they danced best,
+/// their poses in its move window and their dancer's poses in the move. Only poses.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+pub struct BestMomentDto {
+    /// The player's index, from 0.
+    pub player: u8,
+    /// The move they danced best.
+    #[serde(rename = "move")]
+    pub dance_move: MoveDto,
+    /// Their judgement on it.
+    pub judgement: JudgementDto,
+    /// How the player's poses were compared with the dancer's: the replay shows the player
+    /// like a mirror (as the players see themselves) when `mirrored`, as the camera sees them
+    /// when `asIs`, so that a well danced move looks like the dancer's.
+    pub mirroring: MirroringDto,
+    /// The dancer's poses in the move, in timeline order, in normalized image coordinates of
+    /// the video. Never empty.
+    pub reference_poses: Vec<TimedPoseDto>,
+    /// The player's poses in the move window, in timeline order, in normalized image
+    /// coordinates of the camera frame, not mirrored. Never empty.
+    pub player_poses: Vec<TimedPoseDto>,
+}
+
+impl BestMomentDto {
+    /// The best moment `moment` of a round whose moves are `moves`.
+    #[must_use]
+    pub fn new(moment: &BestMoment, moves: &[Move]) -> Self {
+        Self {
+            player: moment.player().index(),
+            dance_move: MoveDto::in_round(moment.dance_move(), moves),
+            judgement: moment.judgement().into(),
+            mirroring: moment.mirroring().into(),
+            reference_poses: moment
+                .reference_poses()
+                .iter()
+                .filter_map(|sample| {
+                    sample
+                        .pose()
+                        .map(|pose| TimedPoseDto::new(sample.timestamp(), pose))
+                })
+                .collect(),
+            player_poses: moment
+                .player_poses()
+                .iter()
+                .map(|pose| TimedPoseDto::new(pose.timestamp(), pose.pose()))
+                .collect(),
+        }
+    }
+
+    /// The best moments of `moments` that the replay can show, in player order: those with
+    /// both reference poses and player poses.
+    #[must_use]
+    pub fn all(moments: &BestMoments, moves: &[Move]) -> Vec<Self> {
+        moments
+            .iter()
+            .map(|moment| Self::new(moment, moves))
+            .filter(|moment| !moment.reference_poses.is_empty() && !moment.player_poses.is_empty())
+            .collect()
+    }
+}
+
 /// `start_round`: what happens in the round, in the order it happened.
 ///
 /// On the wire: `{ "type": "countdownTick", "secondsLeft": 3 }`.
@@ -228,6 +315,9 @@ pub enum RoundEventDto {
     Finished {
         /// The final scorecards: the results, one per player.
         scorecards: Vec<ScorecardDto>,
+        /// The best moment of each player who has one, in player order, for the replay on
+        /// the results screen. The engine keeps no copy.
+        best_moments: Vec<BestMomentDto>,
     },
     /// The round was stopped before its end. The last event of the round.
     Stopped {
@@ -289,8 +379,12 @@ impl RoundEventDto {
             },
             RoundEvent::Paused => Self::Paused,
             RoundEvent::Resumed => Self::Resumed,
-            RoundEvent::Finished { scorecards } => Self::Finished {
+            RoundEvent::Finished {
+                scorecards,
+                best_moments,
+            } => Self::Finished {
                 scorecards: ScorecardDto::all(&scorecards),
+                best_moments: BestMomentDto::all(&best_moments, moves),
             },
             RoundEvent::Stopped { scorecards } => Self::Stopped {
                 scorecards: ScorecardDto::all(&scorecards),
@@ -357,6 +451,123 @@ mod tests {
             let x = landmark.index() as f32 / 10.0;
             Keypoint::from_raw(x, 0.5, 0.75).unwrap()
         })
+    }
+
+    /// The best moment of `player` on the second move of [`moves`], with a reference pose at
+    /// 1.5 s and a gap, and the player's poses at `player_secs`.
+    fn best_moment(player: Player, player_secs: &[f64]) -> BestMoment {
+        BestMoment::new(
+            player,
+            moves()[1],
+            Judgement::Perfect,
+            scoring::PoseSimilarity::new(0.93).unwrap(),
+            scoring::ReferenceMirroring::Mirrored,
+            vec![
+                choreography::PoseSample::found(secs(1.5), pose()),
+                choreography::PoseSample::gap(secs(1.6)),
+            ],
+            player_secs
+                .iter()
+                .map(|&at| scoring::PlayerPose::new(secs(at), pose()))
+                .collect(),
+        )
+    }
+
+    #[test]
+    fn maps_a_best_moment_to_its_poses_on_the_timeline() {
+        let all = moves();
+        let dto = BestMomentDto::new(&best_moment(player(2), &[1.75, 1.5]), &all);
+        assert_eq!(dto.player, 2);
+        assert_eq!(dto.dance_move, MoveDto::in_round(all[1], &all));
+        assert_eq!(dto.judgement, JudgementDto::Perfect);
+        assert_eq!(dto.mirroring, MirroringDto::Mirrored);
+        let times = |poses: &[TimedPoseDto]| -> Vec<f64> {
+            poses.iter().map(|pose| pose.timestamp_secs).collect()
+        };
+        assert_eq!(times(&dto.reference_poses), [1.5]);
+        assert_eq!(times(&dto.player_poses), [1.5, 1.75]);
+        assert!(
+            dto.player_poses
+                .iter()
+                .chain(&dto.reference_poses)
+                .all(|pose| pose.keypoints.len() == KEYPOINTS_PER_PERSON)
+        );
+    }
+
+    #[test]
+    fn leaves_out_a_best_moment_without_player_poses() {
+        let mut moments = BestMoments::new();
+        moments.offer(best_moment(player(0), &[]));
+        moments.offer(best_moment(player(1), &[1.5]));
+        let dtos = BestMomentDto::all(&moments, &moves());
+        let players: Vec<u8> = dtos.iter().map(|dto| dto.player).collect();
+        assert_eq!(players, [1]);
+        assert_eq!(BestMomentDto::all(&BestMoments::new(), &moves()), []);
+    }
+
+    /// Every key of `value` and of the values it holds, with the strings it holds.
+    fn keys_and_strings(
+        value: &serde_json::Value,
+        keys: &mut Vec<String>,
+        strings: &mut Vec<String>,
+    ) {
+        match value {
+            serde_json::Value::Object(map) => {
+                for (key, inner) in map {
+                    keys.push(key.clone());
+                    keys_and_strings(inner, keys, strings);
+                }
+            }
+            serde_json::Value::Array(items) => {
+                for inner in items {
+                    keys_and_strings(inner, keys, strings);
+                }
+            }
+            serde_json::Value::String(text) => strings.push(text.clone()),
+            _ => {}
+        }
+    }
+
+    #[test]
+    fn sends_nothing_but_poses_and_judgements_in_the_best_moments() {
+        let mut moments = BestMoments::new();
+        moments.offer(best_moment(player(0), &[1.5, 1.6]));
+        let event = RoundEventDto::from_round_event(
+            RoundEvent::Finished {
+                scorecards: Scorecards::new(PlayerCount::ONE),
+                best_moments: moments,
+            },
+            &moves(),
+        );
+        let RoundEventDto::Finished { best_moments, .. } = &event else {
+            panic!("{event:?}");
+        };
+        let wire = serde_json::to_value(best_moments).unwrap();
+        let (mut keys, mut strings) = (Vec::new(), Vec::new());
+        keys_and_strings(&wire, &mut keys, &mut strings);
+        keys.sort();
+        keys.dedup();
+        assert_eq!(
+            keys,
+            [
+                "confidence",
+                "endSecs",
+                "index",
+                "judgement",
+                "keypoints",
+                "mirroring",
+                "move",
+                "player",
+                "playerPoses",
+                "referencePoses",
+                "startSecs",
+                "timestampSecs",
+                "x",
+                "y",
+            ]
+        );
+        // The only strings are a judgement and a mirroring: no picture, no name, no path.
+        assert_eq!(strings, ["perfect", "mirrored"]);
     }
 
     #[test]
@@ -512,9 +723,13 @@ mod tests {
             (RoundEvent::Paused, RoundEventDto::Paused),
             (RoundEvent::Resumed, RoundEventDto::Resumed),
             (
-                RoundEvent::Finished { scorecards },
+                RoundEvent::Finished {
+                    scorecards,
+                    best_moments: BestMoments::new(),
+                },
                 RoundEventDto::Finished {
                     scorecards: zero.clone(),
+                    best_moments: vec![],
                 },
             ),
             (
@@ -535,15 +750,27 @@ mod tests {
             .map(|card| card.player)
             .collect();
         assert_eq!(players, [0, 1, 2, 3]);
-        let finished = RoundEventDto::from_round_event(RoundEvent::Finished { scorecards }, &[]);
+        let finished = RoundEventDto::from_round_event(
+            RoundEvent::Finished {
+                scorecards,
+                best_moments: BestMoments::new(),
+            },
+            &[],
+        );
         assert!(
-            matches!(finished, RoundEventDto::Finished { scorecards } if scorecards.len() == 4)
+            matches!(finished, RoundEventDto::Finished { scorecards, .. } if scorecards.len() == 4)
         );
     }
 
     #[test]
     fn ends_the_round_only_when_finished_or_stopped() {
-        assert!(RoundEventDto::Finished { scorecards: vec![] }.ends_the_round());
+        assert!(
+            RoundEventDto::Finished {
+                scorecards: vec![],
+                best_moments: vec![]
+            }
+            .ends_the_round()
+        );
         assert!(RoundEventDto::Stopped { scorecards: vec![] }.ends_the_round());
         assert!(!RoundEventDto::Paused.ends_the_round());
         assert!(!RoundEventDto::live_poses(None, Duration::ZERO, vec![]).ends_the_round());

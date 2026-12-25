@@ -7,6 +7,7 @@
 //! This crate is pure. Cameras, pose estimators and the UI are reached through
 //! ports implemented in `crates/adapters` and the desktop app.
 
+mod best_moment;
 mod bib;
 mod camera;
 mod live_poses;
@@ -22,6 +23,7 @@ mod round_event;
 mod round_settings;
 mod torso_colour;
 
+pub use best_moment::{BestMoment, BestMoments};
 pub use bib::{BibColour, BibColours, BibError, BibPalette, BibReading, Hue, HueTolerance};
 pub use camera::{Camera, CameraError};
 pub use live_poses::LivePoses;

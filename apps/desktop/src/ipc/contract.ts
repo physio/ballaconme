@@ -501,6 +501,38 @@ export interface Person {
   keypoints: Keypoint[];
 }
 
+/** A pose at a timestamp of the reference video: keypoints only, never an image. */
+export interface TimedPose {
+  /** Seconds on the reference video's timeline. */
+  timestampSecs: number;
+  /** Always 17 keypoints, indexed like `LANDMARKS`. */
+  keypoints: Keypoint[];
+}
+
+/**
+ * A player's best moment, for the replay on the results: the judged move they danced best (the
+ * highest move similarity; the earliest of equals), with only the poses the replay shows. Kept
+ * in memory for the results screen only, never stored, logged or sent anywhere.
+ */
+export interface BestMoment {
+  /** The player's index, from 0. */
+  player: number;
+  move: Move;
+  judgement: Judgement;
+  /**
+   * How the player was compared with the dancer: shown like a mirror when `mirrored`, as the
+   * camera saw them when `asIs`, so that a well danced move looks like the dancer's.
+   */
+  mirroring: Mirroring;
+  /** The dancer's poses in the move, in time order, in coordinates of the video. Never empty. */
+  referencePoses: TimedPose[];
+  /**
+   * The player's poses in the move window, in time order, in coordinates of the camera frame,
+   * not mirrored. Never empty.
+   */
+  playerPoses: TimedPose[];
+}
+
 /** `start_round`: what happens in the round, in order. `finished` or `stopped` comes last. */
 export type RoundEvent =
   | { type: "countdownTick"; secondsLeft: number }
@@ -517,7 +549,8 @@ export type RoundEvent =
   | { type: "moveSkipped"; move: Move }
   | { type: "paused" }
   | { type: "resumed" }
-  | { type: "finished"; scorecards: Scorecard[] }
+  /** `bestMoments`: one per player who has one, in player order, for the replay. */
+  | { type: "finished"; scorecards: Scorecard[]; bestMoments: BestMoment[] }
   | { type: "stopped"; scorecards: Scorecard[] }
   | {
       type: "livePoses";

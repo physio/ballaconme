@@ -492,8 +492,14 @@ tests read the events directly.
   before it, skips the moves it jumps over or into, and drops the buffered poses. Moves already judged stay
   judged and are never judged again, even when played again; a skipped move leaves the score and streak as they
   are. A forward jump of the playback time without a seek counts as played.
-- **End.** The round finishes, with its results, once every move is judged or skipped, or when the UI reports the
-  end of the video. Stopping keeps the scorecards so far, without results.
+- **Best moments.** When a player is judged on a move with a higher move similarity than any before, the round
+  keeps it as their **best moment** (`BestMoments`, [ADR 0020](adr/0020-skeleton-replay.md)): the move, its
+  judgement and similarity, the reference mirroring, the reference poses of the player's part in the move and the
+  player's buffered poses in its move window, at most 90 of each. Each player's best moment replaces the previous
+  one, so the round holds one move window of poses per player at most, in memory.
+- **End.** The round finishes, with its results and the best moments, once every move is judged or skipped, or
+  when the UI reports the end of the video; it hands the best moments over in `Finished` and keeps none. Stopping
+  keeps the scorecards so far, without results, and drops the best moments.
 - **The teacher's controls (UI).** During a round the UI offers only Pause (also Space or Escape), which opens the
   **pause menu** over the video (ADR 0019): it pauses the `<video>` element, so the playback report pauses the
   round. "Riprendi" counts down 3, 2, 1 with the video still paused, then plays it, and the round resumes with the
