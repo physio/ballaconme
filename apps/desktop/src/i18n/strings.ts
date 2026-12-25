@@ -62,6 +62,17 @@ export interface Strings {
   readonly libraryConfirmReanalyse: (title: string, duration: string) => string;
   readonly libraryConfirmReanalyseYes: string;
   readonly libraryConfirmReanalyseNo: string;
+  /** The options menu of a library tile (ADR 0024): its "⋯" button and its key. */
+  readonly libraryOptions: string;
+  readonly libraryOptionsClose: string;
+  /** The page of the library grid on show, from 1. */
+  readonly libraryPage: (page: number, pages: number) => string;
+  readonly libraryPreviousPage: string;
+  readonly libraryNextPage: string;
+  /** The keys of the library grid, shown under it. */
+  readonly libraryKeyDance: string;
+  readonly libraryKeyOptions: string;
+  readonly libraryKeyPages: string;
 
   readonly preparingTitle: string;
   readonly reanalysingTitle: string;
@@ -285,7 +296,7 @@ const italian: Strings = {
   libraryTitle: "Balli già preparati",
   libraryLoading: "Carico i balli già preparati…",
   libraryEmpty:
-    "Qui troverai i video che prepari: potrai ballarli di nuovo senza incollare l'indirizzo.",
+    "Qui troverai i video che prepari: potrai ballarli di nuovo senza incollare l'indirizzo. Incolla qui sopra l'indirizzo del primo.",
   librarySearch: "Cerca per titolo",
   libraryNoMatch: "Nessun ballo corrisponde alla ricerca.",
   libraryDuration: (duration) => `Durata ${duration}`,
@@ -314,6 +325,14 @@ const italian: Strings = {
     `Analizzare di nuovo «${title}»? Il video viene scaricato di nuovo e lo studio dei passi dura circa quanto il video (${duration}). Le tue scelte (chi seguire, specchio, carte unite) restano dove possibile.`,
   libraryConfirmReanalyseYes: "Sì, analizza di nuovo",
   libraryConfirmReanalyseNo: "No, lascia così",
+  libraryOptions: "Opzioni",
+  libraryOptionsClose: "Chiudi",
+  libraryPage: (page, pages) => `Pagina ${page} di ${pages}`,
+  libraryPreviousPage: "Pagina precedente",
+  libraryNextPage: "Pagina successiva",
+  libraryKeyDance: "↵ Balla",
+  libraryKeyOptions: "O Opzioni",
+  libraryKeyPages: "PagSu PagGiù Pagina",
 
   preparingTitle: "Preparo il video…",
   reanalysingTitle: "Analizzo di nuovo il video…",
@@ -564,7 +583,7 @@ const english: Strings = {
   libraryTitle: "Dances prepared before",
   libraryLoading: "Loading the dances prepared before…",
   libraryEmpty:
-    "The videos you prepare will show up here: you can dance them again without pasting the address.",
+    "The videos you prepare will show up here: you can dance them again without pasting the address. Paste the address of the first one above.",
   librarySearch: "Search by title",
   libraryNoMatch: "No dance matches the search.",
   libraryDuration: (duration) => `Length ${duration}`,
@@ -593,6 +612,14 @@ const english: Strings = {
     `Analyse “${title}” again? The video is downloaded again and learning the moves takes about as long as the video (${duration}). Your choices (whom to follow, mirror, joined cards) are kept where possible.`,
   libraryConfirmReanalyseYes: "Yes, analyse again",
   libraryConfirmReanalyseNo: "No, leave it",
+  libraryOptions: "Options",
+  libraryOptionsClose: "Close",
+  libraryPage: (page, pages) => `Page ${page} of ${pages}`,
+  libraryPreviousPage: "Previous page",
+  libraryNextPage: "Next page",
+  libraryKeyDance: "↵ Dance",
+  libraryKeyOptions: "O Options",
+  libraryKeyPages: "PgUp PgDn Page",
 
   preparingTitle: "Getting the video ready…",
   reanalysingTitle: "Analysing the video again…",
