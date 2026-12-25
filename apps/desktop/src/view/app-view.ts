@@ -5,8 +5,9 @@
  * Every screen follows the game's navigation model (ADR 0021): one selection, moved by the arrow
  * keys and the mouse, confirmed with Enter or Space; Escape and Backspace go back. Each screen
  * opens with its default selection, and going back has a destination on every screen: the
- * preparation asks to cancel, the ready screen and the results go back to the library (on the
- * video danced last), the pause menu resumes, dialogs close.
+ * preparation asks to cancel, the lobby asks before going back to the library and its dance
+ * settings go back to it, the results go back to the library (on the video danced last), the
+ * pause menu resumes, dialogs close.
  */
 
 import type { AppFlow, Screen } from "../flow/app-flow";
@@ -18,7 +19,9 @@ import { roundKeyCommand } from "./keys";
 import { Navigator, onBack, type Measure } from "./navigator";
 import { RoundView, type FrameScheduler } from "./round-view";
 import { LibraryView } from "./library-view";
-import { HomeView, PreparingView, ReadyView, ResultsView } from "./setup-views";
+import { HomeView, PreparingView, ResultsView } from "./setup-views";
+import { ReadyView, type LobbySelection, type VideoFacts } from "./ready-view";
+import { entryPicture } from "./library-view";
 import { replayForResults } from "../replay/replay-view";
 
 /** A screen on show: its name, its root element and how to update it. */
@@ -78,6 +81,8 @@ export class AppView {
   private readonly navigator: Navigator;
   /** The video of the last ready screen, so that the library selects it again on the way back. */
   private lastDanced: string | null = null;
+  /** Where the next lobby opens its selection: the first player card after "Cambia giocatori". */
+  private lobbySelection: LobbySelection = "start";
 
   constructor(options: AppViewOptions) {
     this.root = options.root;
@@ -173,6 +178,16 @@ export class AppView {
     this.shown.focus?.();
   }
 
+  /** The title and picture of a video of the library, for the lobby; nothing for a new video. */
+  private videoFacts(videoSourceId: string): VideoFacts | undefined {
+    const { entries, thumbnails } = this.flow.library.state;
+    const entry = entries?.find((candidate) => candidate.videoSourceId === videoSourceId);
+    if (entry === undefined) {
+      return undefined;
+    }
+    return { title: entry.title, picture: entryPicture(entry, thumbnails[videoSourceId]) };
+  }
+
   private create(screen: Screen): ShownScreen {
     const strings = this.strings;
     const flow = this.flow;
@@ -231,6 +246,9 @@ export class AppView {
       }
       case "ready": {
         const snapshots = flow.snapshots;
+        const select = this.lobbySelection;
+        this.lobbySelection = "start";
+        // The lobby goes back to the library itself, once the teacher confirms.
         const view = new ReadyView(
           strings,
           screen,
@@ -243,16 +261,12 @@ export class AppView {
             reloadCameras: () => void flow.reloadCameras(),
             newVideo: () => void flow.newVideo(),
           },
-          this.repeat,
+          { repeat: this.repeat, facts: this.videoFacts(screen.setup.prepared.videoSourceId), select },
         );
         // The candidate snapshots: loaded while the ready screen shows, held for the video.
         view.showSnapshots(snapshots.state);
         const stopShowing = snapshots.subscribe((state) => view.showSnapshots(state));
         void snapshots.load(screen.setup.prepared);
-        onBack(view.root, () => {
-          void flow.newVideo();
-          return true;
-        });
         return {
           key: screenKey(screen),
           root: view.root,
@@ -292,7 +306,11 @@ export class AppView {
       case "results": {
         const view = new ResultsView(strings, screen, {
           playAgain: () => void flow.playAgain(),
-          changePlayers: () => flow.openSettings(),
+          changePlayers: () => {
+            // The lobby opens on the first player card, to change the players.
+            this.lobbySelection = "players";
+            flow.openSettings();
+          },
           newVideo: () => void flow.newVideo(),
         });
         // The replay of the players' best moves: poses only, forgotten with the screen.

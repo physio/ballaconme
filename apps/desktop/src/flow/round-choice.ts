@@ -123,6 +123,21 @@ export function withBib(bibs: readonly BibColour[], index: number, colour: BibCo
 }
 
 /**
+ * The bib colours the player at `index` may step to, in palette order: their own, and those no
+ * other of the first `players` players wears. Stepping through them never takes a colour away from
+ * another player who dances; the colour of a player who does not dance is free (`withBib` gives
+ * them the one left). Empty for a player who does not exist.
+ */
+export function freeBibs(bibs: readonly BibColour[], index: number, players: number): BibColour[] {
+  const valid = bibColours(bibs);
+  if (!Number.isInteger(index) || index < 0 || index >= valid.length) {
+    return [];
+  }
+  const dancing = valid.slice(0, Math.max(playerCount(players), index + 1));
+  return BIB_COLOURS.filter((colour) => colour === valid[index] || !dancing.includes(colour));
+}
+
+/**
  * The `start_round` request for `choice`, or `undefined` when a typed time cannot be read.
  * Player names are never part of it: the engine knows players by number. The dancer line-up is,
  * for two players or more, unless every player follows `referenceDancer`: the engine then

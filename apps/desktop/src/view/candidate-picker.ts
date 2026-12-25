@@ -136,15 +136,19 @@ class CandidateCard {
     }
   }
 
-  /** Whether the card is on show. */
+  /** Whether the card is listed: shown, or on another page of the picker. */
+  listed = true;
+
+  /** Whether the card is on show, on the page shown. */
   get shown(): boolean {
     return !this.root.hidden;
   }
 
-  /** Shows or hides the card. */
-  show(shown: boolean): void {
-    this.root.hidden = !shown;
-    this.button.hidden = !shown;
+  /** Lists the card or not, and shows it when listed and on the page shown. */
+  show(listed: boolean, onPage = true): void {
+    this.listed = listed;
+    this.root.hidden = !listed || !onPage;
+    this.button.hidden = this.root.hidden;
   }
 
   /**
@@ -232,6 +236,25 @@ export function pickerOrder(candidates: readonly Candidate[]): Candidate[] {
   ];
 }
 
+/** How many candidate cards a page of the picker shows: one row that fits a 16:9 stage. */
+export const CANDIDATES_PER_PAGE = 6;
+
+/** How many pages `count` cards take, `perPage` a page: at least one. */
+export function pageCount(count: number, perPage = CANDIDATES_PER_PAGE): number {
+  if (!Number.isFinite(count) || count <= 0 || !Number.isInteger(perPage) || perPage <= 0) {
+    return 1;
+  }
+  return Math.ceil(count / perPage);
+}
+
+/** The page the card at `index` is on, `perPage` a page; the first for an index that is no card. */
+export function pageOfCard(index: number, perPage = CANDIDATES_PER_PAGE): number {
+  if (!Number.isInteger(index) || index < 0 || !Number.isInteger(perPage) || perPage <= 0) {
+    return 0;
+  }
+  return Math.floor(index / perPage);
+}
+
 /** What the picker asks of the flow. */
 export interface CandidatePickerActions {
   /** Makes the candidate `trackId` the reference dancer. */
@@ -256,6 +279,12 @@ export class CandidatePicker {
   private readonly row = el("div", "candidate-row");
   private readonly toggle: HTMLButtonElement;
   private readonly samePerson: HTMLButtonElement;
+  /** The arrows to the previous and next page of cards, at both ends of the row. */
+  private readonly previousPage: HTMLButtonElement;
+  private readonly nextPage: HTMLButtonElement;
+  private readonly pageLabel = el("span", "candidate-page");
+  /** The page of cards on show, from 0. */
+  private page = 0;
   private readonly joinBar = el("div", "candidate-join-bar");
   private readonly joinConfirm: HTMLButtonElement;
   private readonly joinCancel: HTMLButtonElement;
@@ -287,6 +316,10 @@ export class CandidatePicker {
       this.draw();
     });
     this.toggle.title = strings.briefCandidatesHint;
+    this.previousPage = button("candidate-page-arrow previous", "◀", () => this.turnPage(-1));
+    this.previousPage.setAttribute("aria-label", strings.previousCandidates);
+    this.nextPage = button("candidate-page-arrow next", "▶", () => this.turnPage(1));
+    this.nextPage.setAttribute("aria-label", strings.nextCandidates);
     this.samePerson = button("secondary small candidate-same", strings.samePerson, () => {
       this.picked = new Set();
       this.refresh();
@@ -316,10 +349,9 @@ export class CandidatePicker {
     // Back while picking the cards to join cancels the picking.
     onBack(this.root, () => this.cancelPicking());
     const actionsRow = el("div", "candidate-actions");
-    actionsRow.append(this.samePerson, this.toggle);
+    actionsRow.append(this.samePerson, this.toggle, this.pageLabel);
     this.root.append(
       el("legend", "field-label", strings.candidatesLegend),
-      el("p", "hint", strings.candidatesHint),
       this.row,
       this.joinBar,
       actionsRow,
@@ -328,9 +360,23 @@ export class CandidatePicker {
     repeat(THUMBNAIL_STEP_MS, () => this.tick());
   }
 
-  /** The track ids of the candidates on show, in order. */
+  /** The track ids of the candidates listed (on any page), in order. */
   get trackIds(): number[] {
+    return this.cards.filter((card) => card.listed).map((card) => card.candidate.trackId);
+  }
+
+  /** The track ids of the candidates on the page shown, in order. */
+  get trackIdsOnPage(): number[] {
     return this.cards.filter((card) => card.shown).map((card) => card.candidate.trackId);
+  }
+
+  /** Shows the previous (`-1`) or next (`1`) page of cards, wrapping around. */
+  private turnPage(step: -1 | 1): void {
+    const listed = this.cards.filter((card) => card.listed).length;
+    const pages = pageCount(listed);
+    this.page = (this.page + step + pages) % pages;
+    this.layout();
+    this.draw();
   }
 
   /**
@@ -354,7 +400,8 @@ export class CandidatePicker {
             separate: (trackId) => this.actions.separate(trackId),
           }),
       );
-      this.row.replaceChildren(...this.cards.map((card) => card.root));
+      this.row.replaceChildren(this.previousPage, ...this.cards.map((card) => card.root), this.nextPage);
+      this.page = -1;
     }
     this.root.hidden = prepared.candidates.length < 2;
     this.referenceDancer = prepared.referenceDancer;
@@ -456,9 +503,21 @@ export class CandidatePicker {
     const brief = this.cards.filter(
       (card) => card.candidate.hidden && card.candidate.trackId !== this.referenceDancer,
     );
-    for (const card of this.cards) {
-      card.show(this.showEveryone || !brief.includes(card));
+    const listed = this.cards.filter((card) => this.showEveryone || !brief.includes(card));
+    const pages = pageCount(listed.length);
+    if (this.page < 0) {
+      // Drawn afresh: the page of the reference dancer.
+      const chosen = listed.findIndex((card) => card.candidate.trackId === this.referenceDancer);
+      this.page = pageOfCard(chosen);
     }
+    this.page = Math.min(Math.max(this.page, 0), pages - 1);
+    for (const card of this.cards) {
+      const at = listed.indexOf(card);
+      card.show(at >= 0, pageOfCard(at) === this.page);
+    }
+    this.previousPage.hidden = pages < 2;
+    this.nextPage.hidden = pages < 2;
+    setMessage(this.pageLabel, pages < 2 ? "" : this.strings.candidatesPage(this.page + 1, pages));
     this.toggle.hidden = brief.length === 0;
     this.toggle.textContent = this.showEveryone
       ? this.strings.showFewerCandidates

@@ -3,12 +3,19 @@ import { describe, expect, it } from "vitest";
 import type { PreparedChoreography } from "../ipc/contract";
 import { samplePreparedChoreography, sampleReanalysedChoreography } from "../ipc/fake-engine";
 import { stringsFor } from "../i18n/strings";
-import { foldedNeedAttention, foldedSummary, type FoldedSettings } from "./ready-summary";
+import {
+  badgedTabs,
+  settingsSummary,
+  tabsNeedingAttention,
+  type Attention,
+  type DanceSettings,
+  type DanceSettingsTab,
+} from "./ready-summary";
 
 const it_ = stringsFor("it");
 const en = stringsFor("en");
 
-const DEFAULTS: FoldedSettings = {
+const DEFAULTS: DanceSettings = {
   referenceName: "Persona 1",
   ownDancers: false,
   mirroring: "mirrored",
@@ -18,9 +25,9 @@ const DEFAULTS: FoldedSettings = {
   cameraName: "Integrated Camera",
 };
 
-describe("foldedSummary", () => {
+describe("settingsSummary", () => {
   it("sums the defaults up in a few words each, in the order of the settings", () => {
-    expect(foldedSummary(it_, DEFAULTS)).toEqual([
+    expect(settingsSummary(it_, DEFAULTS)).toEqual([
       "Segue: Persona 1",
       "Specchio acceso",
       "Ognuno nella sua colonna",
@@ -31,7 +38,7 @@ describe("foldedSummary", () => {
 
   it("follows the teacher's changes, in English too", () => {
     expect(
-      foldedSummary(en, {
+      settingsSummary(en, {
         ...DEFAULTS,
         referenceName: "Person 2",
         mirroring: "asIs",
@@ -43,58 +50,62 @@ describe("foldedSummary", () => {
   });
 
   it("says that each player follows their own dancer instead of naming one", () => {
-    expect(foldedSummary(it_, { ...DEFAULTS, ownDancers: true })[0]).toBe(it_.ownDancers);
+    expect(settingsSummary(it_, { ...DEFAULTS, ownDancers: true })[0]).toBe(it_.ownDancers);
   });
 
   it("names nobody to follow when the video shows a single person", () => {
-    expect(foldedSummary(it_, { ...DEFAULTS, referenceName: null })[0]).toBe("Specchio acceso");
-    expect(foldedSummary(it_, { ...DEFAULTS, referenceName: "" })[0]).toBe("Specchio acceso");
+    expect(settingsSummary(it_, { ...DEFAULTS, referenceName: null })[0]).toBe("Specchio acceso");
+    expect(settingsSummary(it_, { ...DEFAULTS, referenceName: "" })[0]).toBe("Specchio acceso");
   });
 
   it("sums up a trim with only a start or only an end", () => {
-    expect(foldedSummary(it_, { ...DEFAULTS, trimStart: "10" })).toContain("Da 10");
-    expect(foldedSummary(it_, { ...DEFAULTS, trimEnd: "1:00" })).toContain("Fino a 1:00");
+    expect(settingsSummary(it_, { ...DEFAULTS, trimStart: "10" })).toContain("Da 10");
+    expect(settingsSummary(it_, { ...DEFAULTS, trimEnd: "1:00" })).toContain("Fino a 1:00");
   });
 
   it("treats a trim of blanks as the whole video", () => {
-    expect(foldedSummary(it_, { ...DEFAULTS, trimStart: "  ", trimEnd: " " })).toContain("Tutto il video");
+    expect(settingsSummary(it_, { ...DEFAULTS, trimStart: "  ", trimEnd: " " })).toContain("Tutto il video");
   });
 
   it("leaves the webcam out when there is none to name", () => {
-    expect(foldedSummary(it_, { ...DEFAULTS, cameraName: null })).toHaveLength(4);
-    expect(foldedSummary(it_, { ...DEFAULTS, cameraName: " " })).toHaveLength(4);
+    expect(settingsSummary(it_, { ...DEFAULTS, cameraName: null })).toHaveLength(4);
+    expect(settingsSummary(it_, { ...DEFAULTS, cameraName: " " })).toHaveLength(4);
   });
 });
 
-describe("foldedNeedAttention", () => {
+describe("tabsNeedingAttention", () => {
   /** A video from the library: its choices were made before. */
   function fromStore(changes: Partial<PreparedChoreography> = {}): PreparedChoreography {
     return { ...samplePreparedChoreography(), fromStore: true, ...changes };
   }
 
-  it("keeps the settings folded for a video of the library with nothing to fix", () => {
-    expect(foldedNeedAttention(fromStore(), [{ index: 0, name: "Cam" }], null)).toBe(false);
+  function tabs(attention: ReadonlyMap<DanceSettingsTab, Attention>): [DanceSettingsTab, Attention][] {
+    return [...attention];
+  }
+
+  it("needs nothing for a video of the library with nothing to fix", () => {
+    expect(tabs(tabsNeedingAttention(fromStore(), [{ index: 0, name: "Cam" }], null))).toEqual([]);
   });
 
-  it("keeps them folded while the webcams are still being listed", () => {
-    expect(foldedNeedAttention(fromStore(), null, null)).toBe(false);
+  it("needs nothing while the webcams are still being listed", () => {
+    expect(tabs(tabsNeedingAttention(fromStore(), null, null))).toEqual([]);
   });
 
-  it("unfolds them for a video prepared for the first time that shows several people", () => {
-    expect(foldedNeedAttention(samplePreparedChoreography(), null, null)).toBe(true);
+  it("asks to check whom to follow for a video prepared for the first time that shows several people", () => {
+    expect(tabs(tabsNeedingAttention(samplePreparedChoreography(), null, null))).toEqual([["follow", "check"]]);
   });
 
-  it("keeps them folded for a video prepared for the first time that shows one person", () => {
+  it("asks nothing for a video prepared for the first time that shows one person", () => {
     const prepared = samplePreparedChoreography();
     const single = { ...prepared, candidates: prepared.candidates.slice(0, 1) };
-    expect(foldedNeedAttention(single, null, null)).toBe(false);
+    expect(tabs(tabsNeedingAttention(single, null, null))).toEqual([]);
   });
 
-  it("keeps them folded after a re-analysis that carried every choice over", () => {
-    expect(foldedNeedAttention(sampleReanalysedChoreography(), null, null)).toBe(false);
+  it("asks nothing after a re-analysis that carried every choice over", () => {
+    expect(tabs(tabsNeedingAttention(sampleReanalysedChoreography(), null, null))).toEqual([]);
   });
 
-  it("unfolds them when a re-analysis could not carry a choice over", () => {
+  it("asks to check whom to follow when a re-analysis could not carry a choice over", () => {
     const reanalysed = sampleReanalysedChoreography();
     const carried = reanalysed.carriedOver!;
     for (const lost of [
@@ -102,24 +113,57 @@ describe("foldedNeedAttention", () => {
       { ...carried, joinsDropped: 1 },
       { ...carried, playerDancersDropped: 2 },
     ]) {
-      expect(foldedNeedAttention({ ...reanalysed, carriedOver: lost }, null, null)).toBe(true);
+      expect(tabs(tabsNeedingAttention({ ...reanalysed, carriedOver: lost }, null, null))).toEqual([
+        ["follow", "check"],
+      ]);
     }
   });
 
-  it("unfolds them when nothing to dance was found, so that the trim can be set", () => {
-    expect(foldedNeedAttention(fromStore({ danceSegments: [] }), null, null)).toBe(true);
+  it("asks to fix the trim when nothing to dance was found", () => {
+    expect(tabs(tabsNeedingAttention(fromStore({ danceSegments: [] }), null, null))).toEqual([["trim", "fix"]]);
   });
 
-  it("unfolds them when no webcam is found", () => {
-    expect(foldedNeedAttention(fromStore(), [], null)).toBe(true);
+  it("asks to fix the webcam when none is found", () => {
+    expect(tabs(tabsNeedingAttention(fromStore(), [], null))).toEqual([["webcam", "fix"]]);
   });
 
-  it("unfolds them for an error that only a folded setting fixes, not for others", () => {
-    for (const code of ["trimText", "invalidTrim", "noDanceSegment", "cameraUnavailable"] as const) {
-      expect(foldedNeedAttention(fromStore(), null, code), code).toBe(true);
+  it("points an error at the tab that fixes it, and ignores the others", () => {
+    for (const code of ["trimText", "invalidTrim", "noDanceSegment"] as const) {
+      expect(tabs(tabsNeedingAttention(fromStore(), null, code)), code).toEqual([["trim", "fix"]]);
+    }
+    for (const code of ["cameraNotFound", "cameraUnavailable", "cameraFailed"] as const) {
+      expect(tabs(tabsNeedingAttention(fromStore(), null, code)), code).toEqual([["webcam", "fix"]]);
     }
     for (const code of ["nameTooLong", "internal", "busy"] as const) {
-      expect(foldedNeedAttention(fromStore(), null, code), code).toBe(false);
+      expect(tabs(tabsNeedingAttention(fromStore(), null, code)), code).toEqual([]);
     }
+  });
+
+  it("lists several tabs in the order of the settings", () => {
+    const prepared = { ...samplePreparedChoreography(), danceSegments: [] };
+    expect(tabs(tabsNeedingAttention(prepared, [], null)).map(([tab]) => tab)).toEqual(["follow", "webcam", "trim"]);
+  });
+});
+
+describe("badgedTabs", () => {
+  const attention = new Map<DanceSettingsTab, Attention>([
+    ["follow", "check"],
+    ["trim", "fix"],
+  ]);
+
+  it("badges every tab that needs the teacher's eye before any was opened", () => {
+    expect([...badgedTabs(attention, new Set())]).toEqual(["follow", "trim"]);
+  });
+
+  it("drops the badge of a tab to check once the teacher opened it", () => {
+    expect([...badgedTabs(attention, new Set<DanceSettingsTab>(["follow"]))]).toEqual(["trim"]);
+  });
+
+  it("keeps the badge of a tab to fix until it is fixed, even when opened", () => {
+    expect([...badgedTabs(attention, new Set<DanceSettingsTab>(["trim", "follow"]))]).toEqual(["trim"]);
+  });
+
+  it("badges nothing when nothing needs attention", () => {
+    expect(badgedTabs(new Map(), new Set<DanceSettingsTab>(["mirror"])).size).toBe(0);
   });
 });

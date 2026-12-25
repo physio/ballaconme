@@ -7,6 +7,7 @@ import {
   parseTime,
   playerCount,
   startRoundRequest,
+  freeBibs,
   withBib,
 } from "./round-choice";
 
@@ -137,6 +138,38 @@ describe("bib colours", () => {
     expect(withBib(bibs, 4, "orange")).toEqual([...bibs]);
     expect(withBib(bibs, -1, "orange")).toEqual([...bibs]);
     expect(withBib(bibs, 1.5, "orange")).toEqual([...bibs]);
+  });
+});
+
+describe("freeBibs", () => {
+  const bibs = ["red", "blue", "yellow", "green"] as const;
+
+  it("offers a player their own colour and those no other dancing player wears, in palette order", () => {
+    expect(freeBibs(bibs, 2, 3)).toEqual(["orange", "yellow", "green"]);
+    expect(freeBibs(bibs, 0, 2)).toEqual(["red", "orange", "yellow", "green"]);
+  });
+
+  it("leaves a player of four their own colour and the one left", () => {
+    expect(freeBibs(bibs, 3, 4)).toEqual(["orange", "green"]);
+  });
+
+  it("offers every colour to a single player", () => {
+    expect(freeBibs(bibs, 0, 1)).toEqual(["red", "orange", "yellow", "green", "blue"]);
+  });
+
+  it("counts the player asked about as dancing, even past the number of players", () => {
+    expect(freeBibs(bibs, 3, 1)).toEqual(["orange", "green"]);
+  });
+
+  it("offers nothing to a player who does not exist", () => {
+    expect(freeBibs(bibs, 4, 4)).toEqual([]);
+    expect(freeBibs(bibs, -1, 2)).toEqual([]);
+    expect(freeBibs(bibs, 0.5, 2)).toEqual([]);
+  });
+
+  it("makes invalid colours valid first", () => {
+    // ["red", "red", "purple"] is read as red, orange, yellow, green: player 2 wears orange.
+    expect(freeBibs(["red", "red", "purple"] as never, 1, 2)).toEqual(["orange", "yellow", "green", "blue"]);
   });
 });
 

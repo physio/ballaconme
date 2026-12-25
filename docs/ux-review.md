@@ -12,7 +12,9 @@ or a follow-up issue. The changes are in the pull request that closes #75; the p
 
 The game UX audit (#103) since went through every screen again with the keyboard only. Its
 foundations, the navigation model (#104) and the selection highlight (#113), are
-[ADR 0021](adr/0021-game-navigation-model.md): see "Navigation and selection" below.
+[ADR 0021](adr/0021-game-navigation-model.md): see "Navigation and selection" below. The ready
+screen then became a lobby with a tabbed settings screen (#109, #110, part of #105,
+[ADR 0022](adr/0022-lobby-and-settings-screen.md)): see "Ready screen" below.
 
 ## Principles
 
@@ -118,14 +120,42 @@ the moves are studied, which can take as long as the video.
 - The start button takes the focus as soon as it can be pressed, unless the teacher already
   went elsewhere (typing a name).
 
+**Then, as a game** (#109, #110, part of #105, [ADR 0022](adr/0022-lobby-and-settings-screen.md)).
+The game UX audit found the layout above still a web form: it scrolled on a laptop, the action bar
+stuck over the content, and the folded settings unfolded into a long column. The product owner:
+no game scrolls vertically.
+
+- **Lobby.** One 16:9 screen that never scrolls (measured at 1280×720, 1520×783 and 1920×1080, one
+  to four players, by zone and by bib, each player following their own dancer): on top "◀
+  Indietro", the video's picture, title, length and dance segments, and the **Impostazioni del
+  ballo** entry with its one-line summary; in the middle four **player cards** in one row, in zone
+  order, empty ones offering "+ Aggiungi"; at the bottom the description band and "Si balla!",
+  selected.
+- **Player cards** show the number, the name, the bib (by bib) and the player's dancer (own
+  dancers), each value a **cycler** ("◀ value ▶", ← → change it). The bib cycler steps only
+  through the colours nobody else wears. "+ Aggiungi" and "− Togli" set the number of players.
+- **Settings screen** with five tabs, one visible at a time: Chi seguiamo, Specchio, Giocatori,
+  Webcam, Inizio e fine. PageUp/PageDown switch tabs (PageDown also opens it from the lobby);
+  ← → on the tab bar too. Escape or Backspace go back to the lobby, on the entry. The candidate
+  picker shows six cards a page, with ◀ ▶ to the others.
+- **Attention badges** replace the unfolding: "!" on the entry and the tab, and "Da controllare:
+  …", for whom to follow on a new video with several people or a choice a re-analysis lost
+  (until seen), and for no webcam, nothing to dance or a setting error (until fixed). The settings
+  open on the first badged tab.
+- **Leaving asks first**: Escape, Backspace or "◀ Indietro" in the lobby ask "Tornare alla
+  libreria?" in an in-app dialog, "No, resta" selected; "Nuovo video" is gone from the lobby.
+- **Trim** by time steppers: ← → one second, five when held; Enter types a time; empty is the
+  whole video.
+- **Description band** at the bottom says what the selected element does, instead of a hint under
+  every control.
+
 **Proposed.**
 
-- (follow-up #98) **Position check before the round:** a step, or a panel on the ready screen,
-  that shows the players' skeletons and zones from the camera (poses only, never the image), so
-  that the teacher can place the kids before pressing "Si balla!". Today this happens during the
-  3-second countdown only.
-- The ready screen could show the video's title and picture, like the library entry.
-- The manual trim (#26) would be easier with a scrubber on the video than with typed times.
+- (follow-up #98) **Position check before the round:** shown inside the player cards, from the
+  camera's poses (never the image), so that the teacher can place the kids before pressing "Si
+  balla!". Today this happens during the 3-second countdown only.
+- The manual trim (#26) would be easier with a scrubber on the video than with times.
+- The candidate picker as a grid of big cards (#111).
 
 ## Round screen
 
@@ -171,8 +201,7 @@ and the moves per level. "Balla ancora" is primary. The focus was nowhere, so En
 **Done.** "Balla ancora" takes the focus, so that Enter dances again. The layout of the results
 is otherwise unchanged here: the end-of-round replay (#89) adds its own section.
 
-**Proposed.** "Cambia giocatori" opens the whole ready screen, not only the players: "Impostazioni"
-would be more honest, or the ready screen could scroll to the players.
+**Done** (#109). "Cambia giocatori" opens the lobby with the first player's name selected.
 
 ## Navigation and selection
 
@@ -193,12 +222,13 @@ focused "Ricomincia"; in the quit question "No" and "Sì, esci" were two warm fi
   selection.
 - **Default selection and return**: home selects the address field (without typing in it), or
   the video danced last when coming back to the library; the preparation selects "Annulla"; the
-  ready screen "Si balla!"; the results "Balla ancora"; the pause menu "Riprendi", and "Esci" again
+  lobby "Si balla!"; the results "Balla ancora"; the pause menu "Riprendi", and "Esci" again
   after saying no to quitting; questions select the safe answer; a closed library question selects
   the button that asked.
-- **Back everywhere**: preparation → asks to cancel, in the app ("No, continua" selected); ready →
-  library; results → library; pause menu → resume; quit question, library questions → close; join
-  mode → cancel; inside the folded settings → fold them. Home has no back: Escape still leaves full
+- **Back everywhere**: preparation → asks to cancel, in the app ("No, continua" selected); lobby →
+  asks to go back to the library ("No, resta" selected, #109); settings screen → lobby (#110);
+  results → library; pause menu → resume; quit question, library questions → close; join mode →
+  cancel. Home has no back: Escape still leaves full
   screen there, until #114.
 - **Text fields do not trap the keys**: selected without a caret, Enter or typing starts typing,
   ↑ ↓ leave, Escape stops typing and keeps the text, Backspace only ever deletes.
@@ -207,12 +237,13 @@ focused "Ricomincia"; in the quit question "No" and "Sì, esci" were two warm fi
   gradient and "Sì, esci" its salmon fill: unselected buttons share one neutral fill, danger keeps
   a red label. Chosen values (players, how they are told apart, bibs, the reference dancer, a
   switch that is on) carry a ✓ badge.
-- The ready screen keeps the selection above its action bar (`scroll-padding`), and the action bar
-  is reached last by the arrows.
+- The lobby and the settings screen (#109, #110) never scroll: their action bar and its
+  `scroll-padding` are gone. On a cycler, a time stepper or the tab bar, ← → change the value
+  (`navigation-adjust`, ADR 0022) instead of moving.
 
-**Left to the rest of the audit**: no scrolling (#105), the prompt bar (#106), the title screen
-(#107), grids (#108, #111), the lobby (#109), tabbed settings (#110), game dialogs (#116), full
-screen and Escape (#114), gamepads (#118).
+**Left to the rest of the audit**: no scrolling on the other screens (#105), the prompt bar (#106),
+the title screen (#107), grids (#108, #111), game dialogs (#116), full screen and Escape (#114),
+gamepads (#118).
 
 ## Readability on a projector
 

@@ -35,6 +35,21 @@ export function isDirection(command: NavigationCommand): command is Direction {
 }
 
 /**
+ * The step ← or → asks of a value the selection is on (a cycler, a time stepper, a tab bar):
+ * `-1` for ←, `1` for →, `undefined` for ↑ and ↓, which always move the selection.
+ */
+export function adjustStep(direction: Direction): -1 | 1 | undefined {
+  switch (direction) {
+    case "left":
+      return -1;
+    case "right":
+      return 1;
+    default:
+      return undefined;
+  }
+}
+
+/**
  * What the selection is on, as far as the keys are concerned: a text field, which the teacher may
  * be typing in (`editing`), or anything else (a button, a toggle, a drop-down, or nothing).
  */
