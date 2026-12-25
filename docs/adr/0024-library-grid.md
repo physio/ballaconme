@@ -25,7 +25,8 @@ the field on the home screen and does not block that.
 
 1. **One 16:9 screen.** The home screen is a grid of three bands, `auto minmax(0, 1fr) auto`, with
    `height: 100%` and `overflow: hidden`: the title and the new video's address on top, the
-   **library grid** in the middle, the footer (full screen hint, language) at the bottom. The
+   **library grid** in the middle, the footer (full screen hint, language) at the bottom (since ADR 0027: language and the game
+   menu). The
    library is itself four bands: its title with the page's name and the search field, an error
    line, the board (◀ tiles ▶), and the selected tile's facts with the keys of the grid. Nothing
    scrolls and nothing is cut: what does not fit goes on another page.

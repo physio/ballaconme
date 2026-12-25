@@ -1,6 +1,6 @@
 /**
  * The entry point of the UI: wires the engine, the game flow, the `<video>` element and the
- * screens, and handles the keyboard.
+ * screens, and handles the keyboard, full screen and the idle pointer (ADR 0027).
  *
  * In development, `?demo` in the address runs a pretend engine and a pretend video clock, to try
  * the UI in a browser.
@@ -8,13 +8,21 @@
 
 import { getCurrentWindow } from "@tauri-apps/api/window";
 
-import { applyFullscreen, fullscreenCommand } from "./fullscreen";
+import {
+  FULLSCREEN_KEY,
+  FullscreenControl,
+  isFullscreenKey,
+  type FullscreenWindow,
+  type PreferenceStore,
+} from "./fullscreen";
 import { AppFlow } from "./flow/app-flow";
 import { chooseLanguage } from "./i18n/strings";
 import { TauriEngine, type Engine } from "./ipc/engine";
 import type { ProgressSource } from "./playback/follow-playback";
 import { attachPlaybackReporter } from "./playback/playback-reporter";
+import { watchPointer } from "./pointer-idle";
 import { AppView } from "./view/app-view";
+import { EDITING_CLASS } from "./view/navigator";
 import { HtmlVideoPort, type VideoElement } from "./view/video-port";
 import "./styles.css";
 import "./results/results.css";
@@ -54,6 +62,24 @@ function storeLanguage(language: string): void {
   }
 }
 
+/** The full-screen choice, in the page's local storage: on this computer only. */
+const fullscreenStore: PreferenceStore = {
+  get: () => window.localStorage.getItem(FULLSCREEN_KEY),
+  set: (value) => window.localStorage.setItem(FULLSCREEN_KEY, value),
+};
+
+/** The demo's pretend window, in a browser: full screen is only a flag there. */
+function demoWindow(): FullscreenWindow & { close(): Promise<void> } {
+  let fullscreen = true;
+  return {
+    isFullscreen: async () => fullscreen,
+    setFullscreen: async (wanted) => {
+      fullscreen = wanted;
+    },
+    close: async () => console.info("the demo has no window to close"),
+  };
+}
+
 async function start(): Promise<void> {
   const root = document.getElementById("app");
   if (!root) {
@@ -80,6 +106,12 @@ async function start(): Promise<void> {
     },
     () => flow.isRoundRunning,
   );
+  // Full screen as the teacher left it: the window is created full screen (ADR 0027).
+  const appWindow = demo ? demoWindow() : getCurrentWindow();
+  const fullscreen = new FullscreenControl(appWindow, fullscreenStore);
+  const warn = (what: string) => (reason: unknown) => console.warn(what, reason);
+  fullscreen.start().catch(warn("full screen could not be restored"));
+
   const view = new AppView({
     root,
     flow,
@@ -87,24 +119,49 @@ async function start(): Promise<void> {
     playback,
     language: chooseLanguage(storedLanguage(), navigator.languages),
     onLanguageChange: storeLanguage,
+    game: {
+      fullscreen: {
+        get fullscreen() {
+          return fullscreen.fullscreen;
+        },
+        set: (on) => void fullscreen.set(on).catch(warn("full screen could not be changed")),
+        subscribe: (listener) => fullscreen.subscribe(listener),
+      },
+      // As Alt+F4: the window closes and the engine shuts down with the app.
+      quit: () => void appWindow.close().catch(warn("the window could not be closed")),
+    },
   });
 
-  const appWindow = demo ? undefined : getCurrentWindow();
+  // The idle pointer hides, and hides at once as each round's countdown starts.
+  const pointer = watchPointer({
+    events: window,
+    root: document.documentElement,
+    typing: () => document.activeElement?.classList.contains(EDITING_CLASS) ?? false,
+    now: () => performance.now(),
+    setTimeout: (callback, ms) => window.setTimeout(callback, ms),
+    clearTimeout: (handle) => window.clearTimeout(handle as number),
+  });
+  let round: number | null = null;
+  flow.subscribe((screen) => {
+    const next = screen.name === "round" ? screen.roundId : null;
+    if (next !== null && next !== round) {
+      pointer.hideNow();
+    }
+    round = next;
+  });
+
   window.addEventListener("keydown", (event) => {
     if (event.defaultPrevented) {
       return;
     }
-    // The game's keys first (ADR 0021): navigation, back, and the pause during a round.
+    // The game's keys first (ADR 0021): navigation, back, and the pause during a round. Escape is
+    // always one of them: it never leaves full screen.
     if (view.handleKey(event)) {
       return;
     }
-    // F11 toggles full screen; Escape leaves it where it does not go back.
-    const command = fullscreenCommand(event);
-    if (command) {
+    if (isFullscreenKey(event)) {
       event.preventDefault();
-      if (appWindow) {
-        void applyFullscreen(appWindow, command);
-      }
+      fullscreen.toggle().catch(warn("full screen could not be changed"));
     }
   });
 }

@@ -310,3 +310,15 @@ describe("the stylesheet", () => {
     expect(rule(".dialog-backdrop")).toMatch(/inset:\s*0/);
   });
 });
+
+describe("the idle pointer", () => {
+  it("hides the pointer over every element while it is idle, whatever their own cursor", () => {
+    expect(rule("html.pointer-idle *")).toMatch(/cursor:\s*none\s*!important/);
+    expect(css).toMatch(/html\.pointer-idle,\s*html\.pointer-idle \*\s*\{/);
+  });
+
+  it("hides the pointer with the class the watcher sets", async () => {
+    const { POINTER_IDLE_CLASS } = await import("./pointer-idle");
+    expect(css).toContain(`html.${POINTER_IDLE_CLASS} *`);
+  });
+});

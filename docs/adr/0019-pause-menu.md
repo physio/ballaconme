@@ -52,6 +52,7 @@ the moves whose poses were captured before the pause, as they come out of the li
   `report_playback`, `stop_round` and `start_round`.
 - The demo engine now follows the playback reports like the engine, so that the pause menu can be
   tried in a browser.
-- ADR 0003 said Escape leaves full screen: it still does, except during a round.
+- ADR 0003 said Escape leaves full screen: it still does, except during a round. Since ADR 0027
+  Escape never leaves full screen.
 - Players who wander off during the pause are judged as usual once the video plays again; the
   resume countdown gives them three seconds to get back.

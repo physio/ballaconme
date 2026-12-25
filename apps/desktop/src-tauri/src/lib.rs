@@ -127,4 +127,41 @@ mod tests {
             .collect();
         assert_eq!(granted, expected);
     }
+
+    #[test]
+    fn lets_the_window_only_switch_full_screen_and_close_itself() {
+        let capability: serde_json::Value =
+            serde_json::from_str(include_str!("../capabilities/default.json")).unwrap();
+        let window: Vec<&str> = capability["permissions"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .filter_map(serde_json::Value::as_str)
+            .filter(|permission| permission.starts_with("core:"))
+            .collect();
+        assert_eq!(
+            window,
+            [
+                "core:window:allow-set-fullscreen",
+                "core:window:allow-is-fullscreen",
+                "core:window:allow-close",
+            ]
+        );
+    }
+
+    #[test]
+    fn starts_the_main_window_full_screen_with_a_window_size_to_fall_back_to() {
+        let config: serde_json::Value =
+            serde_json::from_str(include_str!("../tauri.conf.json")).unwrap();
+        let windows = config["app"]["windows"].as_array().unwrap();
+        assert_eq!(windows.len(), 1);
+        let main = &windows[0];
+        assert_eq!(main["label"], "main");
+        assert_eq!(main["fullscreen"], true);
+        assert_eq!(
+            (main["width"].as_u64(), main["height"].as_u64()),
+            (Some(1280), Some(720))
+        );
+        assert_eq!(main["center"], true);
+    }
 }

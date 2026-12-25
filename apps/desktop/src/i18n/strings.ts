@@ -33,7 +33,13 @@ export interface Strings {
   readonly appName: string;
   readonly tagline: string;
   readonly otherLanguage: string;
-  readonly fullscreenHint: string;
+  /** The home screen's button that opens the game menu (ADR 0027). */
+  readonly gameMenuOpen: string;
+  readonly gameMenuTitle: string;
+  readonly gameMenuResume: string;
+  /** The game menu's full-screen row: "Schermo intero ◀ Sì ▶". */
+  readonly fullscreenSetting: string;
+  readonly quitGame: string;
 
   readonly urlLabel: string;
   readonly urlPlaceholder: string;
@@ -300,7 +306,11 @@ const italian: Strings = {
   appName: "Ballaconme",
   tagline: "Balla con il video: la webcam guarda i tuoi passi e ti dà i punti",
   otherLanguage: "English",
-  fullscreenHint: "F11 schermo intero · Esc esci",
+  gameMenuOpen: "☰ Menu",
+  gameMenuTitle: "Menu",
+  gameMenuResume: "Continua",
+  fullscreenSetting: "Schermo intero",
+  quitGame: "Esci dal gioco",
 
   urlLabel: "Incolla l'indirizzo del video",
   urlPlaceholder: "https://www.youtube.com/watch?v=…",
@@ -595,7 +605,11 @@ const english: Strings = {
   appName: "Ballaconme",
   tagline: "Dance along with the video: the webcam watches your moves and scores them",
   otherLanguage: "Italiano",
-  fullscreenHint: "F11 full screen · Esc leave",
+  gameMenuOpen: "☰ Menu",
+  gameMenuTitle: "Menu",
+  gameMenuResume: "Continue",
+  fullscreenSetting: "Full screen",
+  quitGame: "Quit the game",
 
   urlLabel: "Paste the address of the video",
   urlPlaceholder: "https://www.youtube.com/watch?v=…",

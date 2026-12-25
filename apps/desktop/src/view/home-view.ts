@@ -8,6 +8,9 @@
  * new one is pasted. Pasting anywhere on the screen pastes into the address field, so that a new
  * video never needs the field selected first. PageUp and PageDown flip the library's pages from
  * anywhere on the screen.
+ *
+ * The home screen has no back destination: Escape and Backspace (outside the address field) open
+ * the game menu instead (full screen, quit the game), with "Continua" selected (ADR 0027).
  */
 
 import type { Screen } from "../flow/app-flow";
@@ -15,7 +18,8 @@ import type { LibraryState } from "../flow/library";
 import type { Strings } from "../i18n/strings";
 import { button, el, setMessage } from "./dom";
 import { LibraryView, type LibraryActions } from "./library-view";
-import { EDITING_CLASS, isTextField, onPage } from "./navigator";
+import { GameMenu, type GameMenuActions } from "./game-menu";
+import { EDITING_CLASS, isTextField, onBack, onPage } from "./navigator";
 
 type HomeScreen = Extract<Screen, { name: "home" }>;
 
@@ -24,12 +28,14 @@ export interface HomeActions {
   prepare(url: string): void;
   switchLanguage(): void;
   readonly library: LibraryActions;
+  readonly game: GameMenuActions;
 }
 
 /** The home screen: paste a video URL, or pick a video of the library. */
 export class HomeView {
   readonly root = el("section", "screen home-screen");
   readonly library: LibraryView;
+  readonly menu: GameMenu;
   private readonly input = el("input", "url-input");
   private readonly error = el("p", "error");
   /** Whether the teacher did anything on the screen: then the library keeps off the selection. */
@@ -68,12 +74,13 @@ export class HomeView {
     const librarySlot = el("div", "library-slot");
     librarySlot.append(this.library.root);
 
+    this.menu = new GameMenu(strings, actions.game);
     const footer = el("footer", "screen-footer");
     footer.append(
-      el("span", "hint", strings.fullscreenHint),
       button("link-button", strings.otherLanguage, () => actions.switchLanguage()),
+      button("link-button game-menu-open", strings.gameMenuOpen, () => this.menu.open()),
     );
-    this.root.append(top, librarySlot, footer);
+    this.root.append(top, librarySlot, footer, this.menu.root);
 
     for (const type of ["keydown", "pointerdown", "input"]) {
       this.root.addEventListener(type, () => {
@@ -82,6 +89,8 @@ export class HomeView {
     }
     this.root.addEventListener("paste", (event) => this.paste(event));
     onPage(this.root, (step) => this.library.turnPage(step));
+    // Nothing to go back to: back opens the game menu, never leaves full screen.
+    onBack(this.root, () => this.menu.open());
     this.update(strings, screen);
   }
 
@@ -107,6 +116,11 @@ export class HomeView {
     if (screen.error === null) {
       this.library.selectEntry(lastDanced);
     }
+  }
+
+  /** Lets go of what the screen follows outside its elements. */
+  dispose(): void {
+    this.menu.dispose();
   }
 
   /** Whether the library may still select a tile: the teacher has done nothing on the screen yet. */
