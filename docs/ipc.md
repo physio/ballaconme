@@ -26,7 +26,7 @@ The decision behind it is [ADR 0003](adr/0003-desktop-shell-and-ipc.md); the ter
 - **Times** are seconds on the reference video's timeline (or durations in seconds), as JSON
   numbers, in fields whose names end in `Secs`. They match `<video>.currentTime`. A wall-clock
   date is a whole number of **milliseconds** since 1970-01-01 UTC, in a field whose name ends in
-  `At` (`extractedAt`): `new Date(extractedAt)` reads it.
+  `At` (`extractedAt`, `lastDancedAt`): `new Date(extractedAt)` reads it.
 - **Optional request fields** may be left out; the engine then uses its default. Unknown request
   fields are rejected (`invalidRequest`), so that a typo fails loudly.
 - **Response and event fields** are always present; a missing value is `null`.
@@ -287,8 +287,10 @@ never waits for a preparation or a round: a store that cannot be read gives an e
 a problem.
 
 - Result `ChoreographyLibrary`:
-  - `entries: LibraryEntry[]`: the most recently extracted first; entries without `extractedAt`
-    (stored by older versions) last, by `videoSourceId`. Each has:
+  - `entries: LibraryEntry[]`: in the library order: the entries danced first, the most recent
+    `lastDancedAt` first; then the entries never danced, the most recent `extractedAt` first, and
+    those without `extractedAt` (stored by older versions) last. Ties go to the most recent
+    `extractedAt`, then to `videoSourceId`. Each has:
     - `videoSourceId`: the key of the stored choreography, for `delete_choreography`;
     - `videoUrl`: the address to prepare it again with, derived from `videoSourceId` (the watch
       page of a YouTube video, or the stored address);
@@ -306,7 +308,10 @@ a problem.
     - `danceSegmentCount`: the dance segments detected for the reference dancer, before any dance
       trim;
     - `extractedAt`: when the choreography was extracted, in milliseconds since 1970-01-01 UTC, or
-      `null` for choreographies stored before it was kept.
+      `null` for choreographies stored before it was kept;
+    - `lastDancedAt`: when the last round of the video started (`start_round`), in milliseconds
+      since 1970-01-01 UTC, or `null` when it was never danced (or not since this date was kept).
+      A date per video only: nothing about the players.
   - `storeProblems: string[]`: stored choreographies that could not be read (damaged, another
     format version) and are left out, or why the store could not be listed. Informational.
 
@@ -388,6 +393,9 @@ choreography, which starts counting down.
     round has started, the engine keeps the line-up with the choreography, for
     `PreparedChoreography.dancerLineup`, or forgets the one it kept when `dancers` is left out or
     gives every player the reference dancer;
+  - once the round has started, the engine also keeps with the choreography when it started, as
+    when the video was last danced (`LibraryEntry.lastDancedAt`), so that `list_choreographies`
+    lists it first;
   - `trim: { startSecs?, endSecs? }`: the dance trim, applied to the dance segments of each
     player's dancer: each part keeps its dancer's segments inside the trim, and a player whose
     dancer has none there is a **resting player** for the whole round. Only when no player's
@@ -403,7 +411,7 @@ choreography, which starts counting down.
   from 0 in timeline order, cut from the round segments and shared by every player),
   `countdownSecs`, `players` (as requested), `bibs` (the bib colours as requested, or `null` by
   zone), `camera: { width, height, framesPerSecond }`, `storeProblems: string[]` (the dancer
-  line-up could not be remembered; the round runs all the same. Informational), and
+  line-up or the date could not be remembered; the round runs all the same. Informational), and
   `restingPlayers: number[]`: the resting players, by player index from 0, in increasing order,
   whose dancer does not dance in the round (not inside the trim, or never): they get no round
   event at all, and the results show them apart from the ranking. Empty when everyone dances.
@@ -427,8 +435,8 @@ choreography, which starts counting down.
   round, `invalidTrim` when the trim does not fit the video, `invalidSettings` for a setting, a
   number of players out of range or a number of dancers other than `players`, `invalidRequest`
   for a dancer who is no candidate, `noDanceSegment` when no player's dancer has anything left to
-  dance, or a camera or pose model error. Nothing is left running, and no line-up is kept, when
-  it fails.
+  dance, or a camera or pose model error. Nothing is left running, and no line-up or date is kept,
+  when it fails.
 
 ### `report_playback`
 

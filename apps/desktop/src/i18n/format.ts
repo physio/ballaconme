@@ -60,6 +60,55 @@ export function formatDate(epochMs: number, strings: Pick<Strings, "locale">): s
   });
 }
 
+/**
+ * How many calendar days, in the local time zone, lie between the day of `epochMs` and the day of
+ * `nowMs`: 0 the same day, 1 the day before, negative for a later day (a clock set back). `null`
+ * when either is not a date.
+ */
+export function calendarDaysAgo(epochMs: number, nowMs: number): number | null {
+  const then = new Date(epochMs);
+  const now = new Date(nowMs);
+  if (Number.isNaN(then.getTime()) || Number.isNaN(now.getTime())) {
+    return null;
+  }
+  // The local calendar day as a whole number of days, so that a change of summer time counts no hour.
+  const day = (date: Date) => Date.UTC(date.getFullYear(), date.getMonth(), date.getDate()) / 86_400_000;
+  return day(now) - day(then);
+}
+
+/** Up to how many days ago a video's last dance is told in days; earlier ones by their date. */
+export const DANCED_DAYS_AGO_MAX = 6;
+
+/**
+ * When a video was last danced, from milliseconds since 1970-01-01 UTC, as the library's facts
+ * tell it at `nowMs`: today, yesterday, a few days ago, else on its date. `""` for a time that is
+ * not a date.
+ */
+export function formatLastDanced(
+  epochMs: number,
+  nowMs: number,
+  strings: Pick<
+    Strings,
+    "locale" | "libraryDancedToday" | "libraryDancedYesterday" | "libraryDancedDaysAgo" | "libraryDancedOn"
+  >,
+): string {
+  const days = calendarDaysAgo(epochMs, nowMs);
+  if (days === null) {
+    return "";
+  }
+  if (days === 0) {
+    return strings.libraryDancedToday;
+  }
+  if (days === 1) {
+    return strings.libraryDancedYesterday;
+  }
+  if (days > 1 && days <= DANCED_DAYS_AGO_MAX) {
+    return strings.libraryDancedDaysAgo(days);
+  }
+  const date = formatDate(epochMs, strings);
+  return date === "" ? "" : strings.libraryDancedOn(date);
+}
+
 /** How the preparation screen shows a progress event. */
 export interface ProgressView {
   readonly label: string;

@@ -356,11 +356,20 @@ export interface LibraryEntry {
    * or `null` for choreographies stored before it was kept.
    */
   extractedAt: number | null;
+  /**
+   * When the last round of the video started, in milliseconds since 1970-01-01 UTC, or `null` when
+   * it was never danced (or not since this date was kept). A date per video only: nothing about
+   * the players.
+   */
+  lastDancedAt: number | null;
 }
 
 /** `list_choreographies`: the choreography library. */
 export interface ChoreographyLibrary {
-  /** The most recently extracted first; those without a date last. */
+  /**
+   * In the library order: the most recently danced first; then those never danced, the most
+   * recently extracted first, and those without a date last.
+   */
   entries: LibraryEntry[];
   /** Entries that could not be read and are left out, in English. Informational. */
   storeProblems: string[];

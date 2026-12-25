@@ -6,7 +6,7 @@
 //! the candidate snapshots the teacher recognises the candidates by, the candidate joins the
 //! teacher makes of candidates that are one person, the camera cuts and the clothing signatures
 //! that re-link the person tracks of one person across them, and the dancer line-up that gives
-//! each player their own dancer.
+//! each player their own dancer, and when each video was last danced.
 //! See `docs/domain.md`.
 //!
 //! This crate is pure. Downloading and decoding videos, estimating poses and
@@ -36,6 +36,7 @@ mod extraction;
 mod extraction_time;
 mod frame_decoder;
 mod jpeg;
+mod last_danced;
 mod library;
 mod merged_pose;
 mod pose_distance;
@@ -94,6 +95,7 @@ pub use extraction::{
 };
 pub use extraction_time::ExtractionTime;
 pub use frame_decoder::{DecodedFrame, FrameDecoder, FrameDecoderError, VideoInfo};
+pub use last_danced::{LastDanced, LastDancedError};
 pub use library::{ChoreographyLibrary, LibraryEntry, choreography_library};
 pub use merged_pose::{MergedPoseLimits, MergedPoseLimitsError, MergedPoses};
 pub use reference_mirroring::ReferenceMirroring;

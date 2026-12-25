@@ -411,6 +411,9 @@ pub struct LibraryEntryDto {
     /// When the choreography was extracted, in milliseconds since 1970-01-01 UTC (as
     /// `Date.now()`), or `None` for choreographies stored before it was kept.
     pub extracted_at: Option<u64>,
+    /// When the last round of the video started, in milliseconds since 1970-01-01 UTC, or
+    /// `None` when the video was never danced (or not since this date was kept).
+    pub last_danced_at: Option<u64>,
 }
 
 impl From<&LibraryEntry> for LibraryEntryDto {
@@ -430,6 +433,10 @@ impl From<&LibraryEntry> for LibraryEntryDto {
             extracted_at: entry
                 .extraction_time()
                 .map(|time| time.unix_secs().saturating_mul(1000)),
+            // At most the end of the year 9999: it never overflows.
+            last_danced_at: entry
+                .last_danced()
+                .map(|time| time.unix_secs().saturating_mul(1000)),
         }
     }
 }
@@ -438,7 +445,8 @@ impl From<&LibraryEntry> for LibraryEntryDto {
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase", deny_unknown_fields)]
 pub struct ChoreographyLibraryDto {
-    /// The entries, the most recently extracted first; those without a date last.
+    /// The entries in the library order: the most recently danced first, then those never
+    /// danced, the most recently extracted first, and those without a date last.
     pub entries: Vec<LibraryEntryDto>,
     /// The choreography store failures met while listing, in English: entries that could not
     /// be read and are left out. Informational.
@@ -639,7 +647,7 @@ mod tests {
 
     use body::{Keypoint, Pose};
     use choreography::{
-        ChoreographyStore, DanceSegmentDetector, ExtractionTime, FrameRate, MoveLength,
+        ChoreographyStore, DanceSegmentDetector, ExtractionTime, FrameRate, LastDanced, MoveLength,
         PersonTrack, ReferenceMirroring, ScreenTimeThreshold, StoredCasts, Timestamp, TrackId,
         TrackStitching, VideoInfo, VideoTitle, VideoUrl, choreography_library, obtain_cast,
     };
@@ -785,6 +793,7 @@ mod tests {
         let mut cast = cast()
             .with_video_title(Some(VideoTitle::new("Kids group dance").unwrap()))
             .with_extraction_time(Some(ExtractionTime::from_unix_secs(1_798_000_000)))
+            .with_last_danced(Some(LastDanced::from_unix_secs(1_798_600_000).unwrap()))
             .with_reference_mirroring(ReferenceMirroring::AsIs);
         cast.choose_reference_dancer(TrackId::new(1)).unwrap();
         let library = choreography_library(
@@ -808,7 +817,8 @@ mod tests {
                 "referenceDancerRank": 2,
                 "mirroring": "asIs",
                 "danceSegmentCount": 0,
-                "extractedAt": 1_798_000_000_000_u64
+                "extractedAt": 1_798_000_000_000_u64,
+                "lastDancedAt": 1_798_600_000_000_u64
             })
         );
     }
@@ -826,6 +836,7 @@ mod tests {
         let value = serde_json::to_value(LibraryEntryDto::from(&library.entries()[0])).unwrap();
         assert_eq!(value["title"], json!(null));
         assert_eq!(value["extractedAt"], json!(null));
+        assert_eq!(value["lastDancedAt"], json!(null), "never danced");
         assert_eq!(value["videoUrl"], json!("https://example.com/dance.mp4"));
         assert_eq!(value["referenceDancerRank"], json!(1));
         assert_eq!(value["mirroring"], json!("mirrored"));
@@ -1002,6 +1013,24 @@ mod tests {
         assert_eq!(
             LibraryEntryDto::from(&library.entries()[0]).extracted_at,
             Some(u64::MAX)
+        );
+    }
+
+    #[test]
+    fn gives_the_latest_last_danced_date_in_milliseconds_exactly() {
+        let source =
+            VideoSourceId::from_url(&VideoUrl::parse("https://example.com/dance.mp4").unwrap());
+        let cast = cast().with_last_danced(Some(LastDanced::LATEST));
+        let library = choreography_library(
+            &ListedStore(vec![(source, cast)]),
+            detector(),
+            &stitching(),
+            ScreenTimeThreshold::default(),
+        );
+        assert_eq!(
+            LibraryEntryDto::from(&library.entries()[0]).last_danced_at,
+            Some(253_402_300_799_000),
+            "9999-12-31T23:59:59Z"
         );
     }
 

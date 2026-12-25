@@ -177,7 +177,10 @@ export class DemoEngine implements Engine {
         paused: boolean;
       }
     | undefined;
-  /** The demo's choreography library: the sample entries, until the teacher deletes them. */
+  /**
+   * The demo's choreography library: the sample entries, until the teacher deletes them, the
+   * video of each round started dated and moved first, as the engine lists it.
+   */
   private library: ChoreographyLibrary = structuredClone(
     commandSamples.list_choreographies.results[0]!,
   );
@@ -191,6 +194,7 @@ export class DemoEngine implements Engine {
   constructor(
     private readonly random: Random = Math.random,
     private readonly timers: DemoTimers = BROWSER_TIMERS,
+    private readonly now: () => number = Date.now,
   ) {}
 
   prepareChoreography(
@@ -348,7 +352,18 @@ export class DemoEngine implements Engine {
       unseenMoves: 0,
     }));
     this.round = { timer, onEvent, cards, ticks: 0, paused: false };
+    this.markDanced(commandSamples.prepare_choreography.results[0]!.videoSourceId);
     return Promise.resolve({ ...structuredClone(commandSamples.start_round.results[0]!), players });
+  }
+
+  /** Dates the library entry `videoSourceId` as danced now, first in the library. */
+  private markDanced(videoSourceId: string): void {
+    const entry = this.library.entries.find((shown) => shown.videoSourceId === videoSourceId);
+    if (entry === undefined) {
+      return;
+    }
+    const others = this.library.entries.filter((shown) => shown !== entry);
+    this.library = { ...this.library, entries: [{ ...entry, lastDancedAt: this.now() }, ...others] };
   }
 
   /**

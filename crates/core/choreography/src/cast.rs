@@ -9,7 +9,8 @@ use body::Pose;
 use crate::choreography::ChoreographyBuilder;
 use crate::{
     CameraCuts, CandidateJoin, Choreography, ChoreographyError, ClothingSignature, DancerLineup,
-    ExtractionTime, FrameRate, PoseSample, ReferenceMirroring, Timestamp, VideoInfo, VideoTitle,
+    ExtractionTime, FrameRate, LastDanced, PoseSample, ReferenceMirroring, Timestamp, VideoInfo,
+    VideoTitle,
 };
 
 /// Identifies a person track within the cast of one reference video.
@@ -219,6 +220,7 @@ pub struct Cast {
     reference_mirroring: ReferenceMirroring,
     video_title: Option<VideoTitle>,
     extraction_time: Option<ExtractionTime>,
+    last_danced: Option<LastDanced>,
     joins: Vec<CandidateJoin>,
     dancer_lineup: Option<DancerLineup>,
     camera_cuts: CameraCuts,
@@ -297,6 +299,7 @@ impl Cast {
             reference_mirroring: ReferenceMirroring::default(),
             video_title: None,
             extraction_time: None,
+            last_danced: None,
             joins: Vec::new(),
             dancer_lineup: None,
             camera_cuts: CameraCuts::none(),
@@ -486,6 +489,28 @@ impl Cast {
     #[must_use]
     pub const fn extraction_time(&self) -> Option<ExtractionTime> {
         self.extraction_time
+    }
+
+    /// The same cast with `last_danced`, or never danced when it is `None`.
+    #[must_use]
+    pub fn with_last_danced(self, last_danced: Option<LastDanced>) -> Self {
+        Self {
+            last_danced,
+            ..self
+        }
+    }
+
+    /// Records that a round of the video started `at`: it is now when the video was last
+    /// danced, even if the clock went back since the last round.
+    pub const fn mark_danced(&mut self, at: LastDanced) {
+        self.last_danced = Some(at);
+    }
+
+    /// When the video was last danced, or `None` when it never was since the cast was kept
+    /// with this date.
+    #[must_use]
+    pub const fn last_danced(&self) -> Option<LastDanced> {
+        self.last_danced
     }
 
     /// The same cast with the candidate joins `joins`, replacing any it had: each names the
@@ -985,6 +1010,51 @@ mod tests {
         let cleared = described.with_video_title(None).with_extraction_time(None);
         assert_eq!(cleared.video_title(), None);
         assert_eq!(cleared.extraction_time(), None);
+    }
+
+    fn danced(secs: u64) -> LastDanced {
+        LastDanced::from_unix_secs(secs).unwrap()
+    }
+
+    #[test]
+    fn is_never_danced_until_a_round_starts() {
+        let cast = cast(vec![track(0, &[0], 0.5)]).unwrap();
+        assert_eq!(cast.last_danced(), None);
+    }
+
+    #[test]
+    fn marks_the_last_round_started_even_when_the_clock_went_back() {
+        let mut cast = cast(vec![track(0, &[0], 0.5), track(1, &[1], 1.0)]).unwrap();
+        cast.mark_danced(danced(1_798_000_000));
+        assert_eq!(cast.last_danced(), Some(danced(1_798_000_000)));
+        cast.mark_danced(danced(1_798_000_000));
+        assert_eq!(
+            cast.last_danced(),
+            Some(danced(1_798_000_000)),
+            "same second"
+        );
+        cast.mark_danced(danced(1_700_000_000));
+        assert_eq!(
+            cast.last_danced(),
+            Some(danced(1_700_000_000)),
+            "the last round started, not the latest date"
+        );
+    }
+
+    #[test]
+    fn keeps_the_last_danced_date_through_choices_and_apart_from_the_poses() {
+        let plain = cast(vec![track(0, &[0, 1], 0.5), track(1, &[2], 1.0)]).unwrap();
+        let mut danced_cast = plain.clone().with_last_danced(Some(danced(0)));
+        assert_eq!(danced_cast.choreography(), plain.choreography());
+        danced_cast
+            .choose_reference_dancer(TrackId::new(1))
+            .unwrap();
+        danced_cast.choose_reference_mirroring(ReferenceMirroring::AsIs);
+        let described = danced_cast
+            .with_video_title(None)
+            .with_extraction_time(None);
+        assert_eq!(described.last_danced(), Some(danced(0)));
+        assert_eq!(described.with_last_danced(None).last_danced(), None);
     }
 
     /// A cast of the candidates 0 (seen at samples 0–4) and 3, the parts 1 (samples 0–1) and

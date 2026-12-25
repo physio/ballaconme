@@ -95,8 +95,37 @@ the field on the home screen and does not block that.
   prompt bar until #106.
 - The list's inline confirmations and their CSS are gone; the dialog reuses `.dialog-backdrop` and
   `.game-dialog` of the lobby.
-- Sorting the library by the last danced (#97) needs the store to remember when a video was danced;
-  it is left for a follow-up. The grid keeps the most recently extracted first.
+- Sorting the library by the last danced (#97) needed the store to remember when a video was
+  danced; it came with #126, see *Addendum: the library order* below.
 - `HomeView` moved to `view/home-view.ts`, which owns the default selection and the paste; the
   library view (`view/library-view.ts`) draws the grid and the dialog; `view/library-grid.ts` holds
   the page arithmetic.
+
+## Addendum: the library order (#126)
+
+The videos the class dances most must be on the grid's first page, so the library is listed in
+the **library order** (`docs/domain.md`): the videos danced first, the last danced first; then the
+videos never danced, the most recently extracted first, those without an extraction time last.
+Ties go to the most recently extracted, then to the video source id, so the order never depends on
+how the store lists the files.
+
+- **Storage.** The cast keeps when the video was **last danced** (`LastDanced`, in `choreography`:
+  whole seconds since 1970, at most the end of the year 9999), in an optional `last_danced_at`
+  field of the cast file. The format stays version 2: a file without it reads as never danced, and
+  a value out of range or of the wrong type makes the file corrupted, as for the other fields. It
+  is a date per video only: nothing about the players.
+- **Written when a round starts**, through the save path of the dancer line-up (ADR 0017): once the
+  round has started, `start_round` reads the wall clock through the engine's `now` port (the core
+  crates never read it), dates the cast and saves it outside the lock when the date or the line-up
+  changed. A store failure goes into `RoundStarted.storeProblems` and never stops the round. A
+  round that fails to start dates nothing. Track stitching, candidate joins and a re-analysis keep
+  the date.
+- **IPC, additive.** `LibraryEntry.lastDancedAt`, in milliseconds, or `null`.
+- **UI.** The grid shows the entries in the engine's order. Coming back from a round, the home
+  screen waits for the library to be loaded again before selecting the video's tile, so that the
+  selection lands on the first page where the video now is, instead of on its old page and then
+  jumping; the address field is selected meanwhile, as when the library first loads. The other
+  default selections and the paging are unchanged. The selected tile's facts say when a video was
+  last danced ("Ballato oggi", "ieri", "3 giorni fa", else "il 24 dicembre 2026") **in place of**
+  when it was prepared, so that the one-line facts band stays as short and is never cut; a video
+  never danced still says when it was prepared.

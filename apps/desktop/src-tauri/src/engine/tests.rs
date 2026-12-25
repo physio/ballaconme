@@ -824,6 +824,7 @@ fn lists_a_prepared_choreography_with_its_title_date_and_choices() {
             mirroring: MirroringDto::AsIs,
             dance_segment_count: prepared.dance_segments.len().try_into().unwrap(),
             extracted_at: Some(NOW_UNIX_SECS * 1000),
+            last_danced_at: None,
         }]
     );
 }
@@ -972,6 +973,11 @@ fn reanalyses_a_library_entry_and_keeps_the_teachers_choices() {
         entry.extracted_at,
         Some((NOW_UNIX_SECS + 3600) * 1000),
         "the stored choreography is replaced"
+    );
+    assert_eq!(
+        entry.last_danced_at,
+        Some(NOW_UNIX_SECS * 1000),
+        "the class danced it before the re-analysis"
     );
     // The fresh choreography is the prepared one.
     select(&engine, first.reference_dancer).unwrap();
@@ -2086,6 +2092,160 @@ fn keeps_the_dancer_lineup_when_the_store_cannot_remember_it() {
     // The same line-up again changes nothing, so nothing is saved.
     let again = start_and_stop(&engine, Some(vec![1, 0])).unwrap();
     assert_eq!(again.store_problems, Vec::<String>::new());
+}
+
+// Last danced.
+
+const OTHER_URL: &str = "https://example.com/other.mp4";
+
+/// The video source ids of the library, in its order, with when each was last danced.
+fn library_order(engine: &Engine<FakePorts>) -> Vec<(String, Option<u64>)> {
+    library_entries(engine)
+        .into_iter()
+        .map(|entry| (entry.video_source_id, entry.last_danced_at))
+        .collect()
+}
+
+/// Moves the fake wall clock on by `secs`.
+fn wait_secs(engine: &Engine<FakePorts>, secs: u64) {
+    *engine.ports().now.lock().unwrap() += Duration::from_secs(secs);
+}
+
+#[test]
+fn dates_a_video_when_a_round_starts_and_lists_it_first() {
+    let engine = engine();
+    prepare(&engine).unwrap();
+    wait_secs(&engine, 60);
+    engine
+        .prepare(&request(OTHER_URL), &RecordingSink::new())
+        .unwrap();
+    let other = "url:https://example.com/other.mp4".to_owned();
+    assert_eq!(
+        library_order(&engine),
+        [(other.clone(), None), (SOURCE.to_owned(), None)],
+        "never danced: the most recently extracted first"
+    );
+
+    prepare(&engine).unwrap();
+    wait_secs(&engine, 60);
+    let started = start_and_stop(&engine, None).unwrap();
+    assert_eq!(started.store_problems, Vec::<String>::new());
+    let danced = (NOW_UNIX_SECS + 120) * 1000;
+    assert_eq!(
+        library_order(&engine),
+        [(SOURCE.to_owned(), Some(danced)), (other.clone(), None)],
+        "the video danced comes first, though extracted earlier"
+    );
+
+    engine
+        .prepare(&request(OTHER_URL), &RecordingSink::new())
+        .unwrap();
+    wait_secs(&engine, 1);
+    start_and_stop(&engine, None).unwrap();
+    assert_eq!(
+        library_order(&engine),
+        [
+            (other, Some(danced + 1000)),
+            (SOURCE.to_owned(), Some(danced))
+        ],
+        "the last danced first"
+    );
+}
+
+#[test]
+fn dates_each_round_again_and_keeps_the_date_for_the_next_preparation() {
+    let engine = engine_with_poster();
+    prepare(&engine).unwrap();
+    start_and_stop(&engine, None).unwrap();
+    wait_secs(&engine, 3600);
+    start_and_stop(&engine, Some(vec![1, 0])).unwrap();
+    let again = prepare(&engine).unwrap();
+    assert!(again.from_store);
+    assert_eq!(
+        again.dancer_lineup,
+        Some(vec![1, 0]),
+        "the line-up is kept too"
+    );
+    assert_eq!(
+        library_order(&engine),
+        [(SOURCE.to_owned(), Some((NOW_UNIX_SECS + 3600) * 1000))]
+    );
+}
+
+#[test]
+fn starts_the_round_when_the_store_cannot_date_the_video() {
+    let engine = engine();
+    prepare(&engine).unwrap();
+    *engine.ports().store_save_error.lock().unwrap() =
+        Some(ChoreographyStoreError::Unavailable("disk full".into()));
+    let (started, events) = start(&engine, no_countdown());
+    let started = started.unwrap();
+    assert_eq!(started.store_problems.len(), 1);
+    assert!(started.store_problems[0].contains("disk full"));
+    assert!(
+        eventually(PATIENCE, || events
+            .events()
+            .contains(&RoundEventDto::CountdownFinished)),
+        "the round runs"
+    );
+    engine.stop_round();
+    *engine.ports().store_save_error.lock().unwrap() = None;
+    assert_eq!(
+        library_order(&engine),
+        [(SOURCE.to_owned(), None)],
+        "the stored choreography stays as it was"
+    );
+}
+
+#[test]
+fn does_not_date_a_video_whose_round_did_not_start() {
+    let engine = engine();
+    prepare(&engine).unwrap();
+    *engine.ports().live_models_error.lock().unwrap() =
+        Some(PoseEstimatorError::ModelUnavailable("offline".into()));
+    let (started, _events) = start(&engine, no_countdown());
+    assert_eq!(code(started), ErrorCode::PoseModelUnavailable);
+    assert_eq!(library_order(&engine), [(SOURCE.to_owned(), None)]);
+}
+
+#[test]
+fn saves_nothing_for_a_second_round_in_the_same_second_with_the_same_line_up() {
+    let engine = engine();
+    prepare(&engine).unwrap();
+    start_and_stop(&engine, None).unwrap();
+    *engine.ports().store_save_error.lock().unwrap() =
+        Some(ChoreographyStoreError::Unavailable("disk full".into()));
+    let again = start_and_stop(&engine, None).unwrap();
+    assert_eq!(
+        again.store_problems,
+        Vec::<String>::new(),
+        "nothing changed"
+    );
+}
+
+#[test]
+fn dates_a_round_in_whole_seconds_whatever_the_clock_says() {
+    use std::time::UNIX_EPOCH;
+
+    use choreography::LastDanced;
+
+    use super::last_danced;
+
+    assert_eq!(
+        last_danced(UNIX_EPOCH + Duration::from_millis(1_798_000_000_999)).unix_secs(),
+        1_798_000_000
+    );
+    assert_eq!(last_danced(UNIX_EPOCH).unix_secs(), 0);
+    assert_eq!(
+        last_danced(UNIX_EPOCH - Duration::from_secs(3600)).unix_secs(),
+        0,
+        "a clock set before the epoch"
+    );
+    assert_eq!(
+        last_danced(UNIX_EPOCH + Duration::from_secs(253_402_300_801)),
+        LastDanced::LATEST,
+        "a clock set past the year 9999"
+    );
 }
 
 #[test]

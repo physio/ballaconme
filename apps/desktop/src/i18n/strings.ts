@@ -49,6 +49,11 @@ export interface Strings {
   readonly libraryMirror: (mirrored: boolean) => string;
   readonly libraryParts: (count: number) => string;
   readonly libraryPreparedOn: (date: string) => string;
+  /** When a video was last danced, in the library's facts: today, yesterday, days ago, on a date. */
+  readonly libraryDancedToday: string;
+  readonly libraryDancedYesterday: string;
+  readonly libraryDancedDaysAgo: (days: number) => string;
+  readonly libraryDancedOn: (date: string) => string;
   readonly libraryDance: string;
   readonly libraryDelete: string;
   readonly libraryConfirmDelete: (title: string) => string;
@@ -318,6 +323,10 @@ const italian: Strings = {
         ? "1 parte da ballare"
         : `${count} parti da ballare`,
   libraryPreparedOn: (date) => `Preparato il ${date}`,
+  libraryDancedToday: "Ballato oggi",
+  libraryDancedYesterday: "Ballato ieri",
+  libraryDancedDaysAgo: (days) => `Ballato ${days} giorni fa`,
+  libraryDancedOn: (date) => `Ballato il ${date}`,
   libraryDance: "Balla",
   libraryDelete: "Elimina",
   libraryConfirmDelete: (title) =>
@@ -609,6 +618,10 @@ const english: Strings = {
         ? "1 part to dance"
         : `${count} parts to dance`,
   libraryPreparedOn: (date) => `Prepared on ${date}`,
+  libraryDancedToday: "Danced today",
+  libraryDancedYesterday: "Danced yesterday",
+  libraryDancedDaysAgo: (days) => `Danced ${days} days ago`,
+  libraryDancedOn: (date) => `Danced on ${date}`,
   libraryDance: "Dance",
   libraryDelete: "Delete",
   libraryConfirmDelete: (title) =>

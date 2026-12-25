@@ -7,7 +7,7 @@ use body::Pose;
 
 use crate::{
     BriefCandidates, Cast, ChoreographyStore, ChoreographyStoreError, DanceSegmentDetector,
-    ExtractionTime, ReferenceMirroring, ScreenTimeThreshold, TrackId, TrackStitching,
+    ExtractionTime, LastDanced, ReferenceMirroring, ScreenTimeThreshold, TrackId, TrackStitching,
     VideoSourceId, VideoTitle, VideoUrl, signature_pose,
 };
 
@@ -27,6 +27,7 @@ pub struct LibraryEntry {
     reference_mirroring: ReferenceMirroring,
     dance_segment_count: usize,
     extraction_time: Option<ExtractionTime>,
+    last_danced: Option<LastDanced>,
 }
 
 impl LibraryEntry {
@@ -58,6 +59,7 @@ impl LibraryEntry {
             reference_mirroring: cast.reference_mirroring(),
             dance_segment_count: segments.len(),
             extraction_time: cast.extraction_time(),
+            last_danced: cast.last_danced(),
         }
     }
 
@@ -129,10 +131,27 @@ impl LibraryEntry {
     pub const fn extraction_time(&self) -> Option<ExtractionTime> {
         self.extraction_time
     }
+
+    /// When the video was last danced, or `None` when it never was.
+    #[must_use]
+    pub const fn last_danced(&self) -> Option<LastDanced> {
+        self.last_danced
+    }
+
+    /// The **library order**: the videos danced first, the most recently danced first; then the
+    /// videos never danced, the most recently extracted first, those without an extraction time
+    /// last. Videos danced at the same time are in extraction order, and any that are left tied
+    /// in video source id order, so that the order never depends on how the store lists them.
+    fn library_order(&self, other: &Self) -> core::cmp::Ordering {
+        Reverse(self.last_danced)
+            .cmp(&Reverse(other.last_danced))
+            .then_with(|| Reverse(self.extraction_time).cmp(&Reverse(other.extraction_time)))
+            .then_with(|| self.source.cmp(&other.source))
+    }
 }
 
-/// The choreography library: an entry for every stored cast that could be read, the most
-/// recently extracted first, and the store failures met while listing them.
+/// The choreography library: an entry for every stored cast that could be read, in the library
+/// order (the most recently danced first), and the store failures met while listing them.
 #[derive(Debug, Clone, PartialEq, Default)]
 pub struct ChoreographyLibrary {
     entries: Vec<LibraryEntry>,
@@ -140,9 +159,10 @@ pub struct ChoreographyLibrary {
 }
 
 impl ChoreographyLibrary {
-    /// The entries, the most recently extracted first; those without an extraction time come
-    /// last. Entries extracted at the same time, or both without one, are in video source id
-    /// order.
+    /// The entries in the library order: the videos danced, the most recently danced first,
+    /// then those never danced, the most recently extracted first and those without an
+    /// extraction time last. Ties go to the most recently extracted, then to the video source
+    /// id order.
     #[must_use]
     pub fn entries(&self) -> &[LibraryEntry] {
         &self.entries
@@ -191,11 +211,7 @@ where
             None => LibraryEntry::of(source.clone(), cast, detector, screen_time),
         })
         .collect();
-    entries.sort_by(|a, b| {
-        Reverse(a.extraction_time)
-            .cmp(&Reverse(b.extraction_time))
-            .then_with(|| a.source.cmp(&b.source))
-    });
+    entries.sort_by(LibraryEntry::library_order);
     ChoreographyLibrary {
         entries,
         problems: stored.problems().to_vec(),
@@ -590,6 +606,156 @@ mod tests {
             ]
         );
         assert_eq!(*store.loads.borrow(), 0, "listing loads no cast again");
+    }
+
+    fn danced(secs: u64) -> LastDanced {
+        LastDanced::from_unix_secs(secs).unwrap()
+    }
+
+    fn order_of(casts: Vec<(&str, Cast)>) -> Vec<String> {
+        let store = ListedStore::with(
+            casts
+                .into_iter()
+                .map(|(url, cast)| (source(url), cast))
+                .collect(),
+            Vec::new(),
+        );
+        choreography_library(&store, detector(), &stitching(), screen_time())
+            .entries()
+            .iter()
+            .map(|entry| {
+                entry
+                    .source()
+                    .as_str()
+                    .trim_start_matches("url:https://example.com/")
+                    .to_owned()
+            })
+            .collect()
+    }
+
+    #[test]
+    fn gives_the_entry_when_the_video_was_last_danced() {
+        let cast = still_cast().with_last_danced(Some(danced(1_799_000_000)));
+        let entry = LibraryEntry::of(
+            source("https://example.com/v.mp4"),
+            &cast,
+            detector(),
+            screen_time(),
+        );
+        assert_eq!(entry.last_danced(), Some(danced(1_799_000_000)));
+        let never = LibraryEntry::of(
+            source("https://example.com/v.mp4"),
+            &still_cast(),
+            detector(),
+            screen_time(),
+        );
+        assert_eq!(never.last_danced(), None);
+    }
+
+    #[test]
+    fn lists_the_most_recently_danced_first_then_the_never_danced_by_extraction() {
+        let order = order_of(vec![
+            (
+                "https://example.com/fresh",
+                still_cast().with_extraction_time(Some(at(900))),
+            ),
+            (
+                "https://example.com/yesterday",
+                still_cast()
+                    .with_extraction_time(Some(at(100)))
+                    .with_last_danced(Some(danced(500))),
+            ),
+            ("https://example.com/undated", still_cast()),
+            (
+                "https://example.com/today",
+                still_cast()
+                    .with_extraction_time(Some(at(50)))
+                    .with_last_danced(Some(danced(800))),
+            ),
+            (
+                "https://example.com/older",
+                still_cast().with_extraction_time(Some(at(200))),
+            ),
+            (
+                "https://example.com/danced-undated",
+                still_cast().with_last_danced(Some(danced(600))),
+            ),
+        ]);
+        assert_eq!(
+            order,
+            [
+                "today",
+                "danced-undated",
+                "yesterday",
+                "fresh",
+                "older",
+                "undated"
+            ],
+            "a video danced long ago still comes before one extracted later but never danced"
+        );
+    }
+
+    #[test]
+    fn breaks_ties_of_videos_danced_at_the_same_time_by_extraction_then_by_source() {
+        let order = order_of(vec![
+            (
+                "https://example.com/c",
+                still_cast()
+                    .with_extraction_time(Some(at(100)))
+                    .with_last_danced(Some(danced(700))),
+            ),
+            (
+                "https://example.com/b",
+                still_cast().with_last_danced(Some(danced(700))),
+            ),
+            (
+                "https://example.com/z",
+                still_cast()
+                    .with_extraction_time(Some(at(300)))
+                    .with_last_danced(Some(danced(700))),
+            ),
+            (
+                "https://example.com/a",
+                still_cast()
+                    .with_extraction_time(Some(at(100)))
+                    .with_last_danced(Some(danced(700))),
+            ),
+            (
+                "https://example.com/y",
+                still_cast().with_last_danced(Some(danced(700))),
+            ),
+        ]);
+        assert_eq!(order, ["z", "a", "c", "b", "y"]);
+    }
+
+    #[test]
+    fn lists_the_same_order_however_the_store_lists_the_entries() {
+        let casts = || {
+            vec![
+                ("https://example.com/a", still_cast()),
+                (
+                    "https://example.com/b",
+                    still_cast().with_last_danced(Some(danced(0))),
+                ),
+                (
+                    "https://example.com/c",
+                    still_cast().with_last_danced(Some(danced(0))),
+                ),
+                (
+                    "https://example.com/d",
+                    still_cast().with_extraction_time(Some(at(0))),
+                ),
+            ]
+        };
+        let forward = order_of(casts());
+        let mut reversed = casts();
+        reversed.reverse();
+        assert_eq!(forward, order_of(reversed));
+        assert_eq!(
+            forward,
+            ["b", "c", "d", "a"],
+            "danced at the epoch is still danced"
+        );
     }
 
     #[test]
