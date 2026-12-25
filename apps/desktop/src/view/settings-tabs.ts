@@ -17,7 +17,7 @@
 import { cycle } from "./cycler";
 import { DescriptionBand } from "./description-band";
 import { button, el } from "./dom";
-import { onAdjust, onBack, onPage } from "./navigator";
+import { onAdjust, onBack, onMove, onPage } from "./navigator";
 
 /** One tab of a settings screen. */
 export interface SettingsTab<T extends string> {
@@ -35,6 +35,21 @@ export function openingTab<T extends string>(
   last: T | undefined,
 ): T | undefined {
   return shown.find((id) => attention.has(id)) ?? (last !== undefined && shown.includes(last) ? last : shown[0]);
+}
+
+/** What can be selected in a tab, as the navigator counts it. */
+const SELECTABLE = 'button, input:not([type="hidden"]), select, textarea, [tabindex]:not([tabindex="-1"])';
+
+/**
+ * The first element of `panel` the selection can go to, in the order of its rows: shown, enabled
+ * and not skipped by the navigator; `undefined` when there is none.
+ */
+export function firstStop(panel: HTMLElement): HTMLElement | undefined {
+  return [...panel.querySelectorAll<HTMLElement>(SELECTABLE)].find(
+    (element) =>
+      (element as HTMLButtonElement).disabled !== true &&
+      element.closest("[hidden], [inert], [data-nav-skip]") === null,
+  );
 }
 
 /** A row of a settings tab: its label, then its control (a cycler, a stepper, a button). */
@@ -116,6 +131,13 @@ export class SettingsScreen<T extends string> {
     this.root.append(header, bar, panels, this.description.root);
     // ← → on the tab bar, and PageUp/PageDown anywhere, switch tabs; Escape goes back.
     onAdjust(bar, (step) => this.step(step));
+    // ↓ on the tab bar goes to the tab's first row, wherever it lies across the screen: the
+    // nearest element below could be a card further down (#127).
+    onMove(bar, (direction) => {
+      const first = direction === "down" ? firstStop(this.panel(this.shown)) : undefined;
+      first?.focus();
+      return first !== undefined;
+    });
     onPage(this.root, (step) => this.step(step));
     onBack(this.root, () => {
       options.back();

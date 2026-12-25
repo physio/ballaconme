@@ -77,8 +77,11 @@ interface CardActions {
 }
 
 /**
- * One candidate: their picture, their name, how long they are on screen and, when the teacher
- * joined several parts into them, how many, with a button to separate them again.
+ * One candidate: their picture (with "Consigliata" on it for the proposed one), and under it a
+ * caption of one-line texts: their name, how many parts they join when the teacher or the engine
+ * joined several, and how long they are on screen. A joined card has a compact button under it to
+ * separate it again. The picture takes the height the row leaves (see `styles.css`), so that the
+ * card never grows past the tab.
  */
 class CandidateCard {
   /** The card and, for a joined candidate, its "separate" button below it. */
@@ -107,13 +110,15 @@ class CandidateCard {
     this.canvas.setAttribute("aria-hidden", "true");
     const check = el("span", "candidate-check", "✓");
     check.setAttribute("aria-hidden", "true");
-    const name = el("span", "candidate-name", strings.candidate(number));
-    this.button.append(check, this.canvas, name);
+    const picture = el("span", "candidate-picture");
+    picture.append(this.canvas);
     if (candidate.proposed) {
-      this.button.append(el("span", "candidate-badge", strings.proposedCandidate));
+      picture.append(el("span", "candidate-badge", strings.proposedCandidate));
     }
+    const caption = el("span", "candidate-caption");
+    caption.append(el("span", "candidate-name", strings.candidate(number)));
     if (candidate.parts.length > 0) {
-      this.button.append(
+      caption.append(
         el(
           "span",
           "candidate-joined",
@@ -123,17 +128,23 @@ class CandidateCard {
         ),
       );
     }
-    this.button.append(
+    caption.append(
       el("span", "candidate-time", strings.candidateScreenTime(formatClock(candidate.screenTimeSecs))),
     );
+    this.button.append(check, picture, caption);
     this.root.append(this.button);
     if (candidate.parts.length > 0) {
-      this.separate = button("secondary small candidate-separate", strings.separateCandidate, () =>
+      this.separate = button("secondary candidate-separate", strings.separateCandidate, () =>
         actions.separate(candidate.trackId),
       );
       this.separate.title = strings.separateCandidateHint;
       this.root.append(this.separate);
     }
+  }
+
+  /** Whether the candidate joins several parts, and so has a "separate" button. */
+  get joined(): boolean {
+    return this.separate !== undefined;
   }
 
   /** Whether the card is listed: shown, or on another page of the picker. */
@@ -236,8 +247,24 @@ export function pickerOrder(candidates: readonly Candidate[]): Candidate[] {
   ];
 }
 
-/** How many candidate cards a page of the picker shows: one row that fits a 16:9 stage. */
+/** The most candidate cards a page of the picker shows: one row of a 16:9 stage. */
 export const CANDIDATES_PER_PAGE = 6;
+
+/**
+ * How many candidate cards a page shows: as many as fit side by side in a row `rowWidth` pixels
+ * wide, each `cardWidth` wide with `gap` between them, from 1 to `CANDIDATES_PER_PAGE`. The cards
+ * keep a width that holds their name and their join badge on one line, so a narrow window gets
+ * fewer cards a page rather than narrower ones. Sizes not measured yet (zero, negative or not
+ * finite) give the most.
+ */
+export function cardsPerPage(rowWidth: number, cardWidth: number, gap: number): number {
+  if (!Number.isFinite(rowWidth) || !Number.isFinite(cardWidth) || rowWidth <= 0 || cardWidth <= 0) {
+    return CANDIDATES_PER_PAGE;
+  }
+  const between = Number.isFinite(gap) && gap > 0 ? gap : 0;
+  const fit = Math.floor((rowWidth + between) / (cardWidth + between));
+  return Math.min(Math.max(fit, 1), CANDIDATES_PER_PAGE);
+}
 
 /** How many pages `count` cards take, `perPage` a page: at least one. */
 export function pageCount(count: number, perPage = CANDIDATES_PER_PAGE): number {
@@ -273,10 +300,19 @@ export interface CandidatePickerActions {
  * example), "Same person" turns the cards into check boxes: the teacher taps the cards of that
  * person and joins them, or cancels. A joined card says how many parts it joins, and can be
  * separated again.
+ *
+ * It fills the height its tab leaves it and never more (issue #127): one row of cards between the
+ * page arrows, which keep their place, then one line of actions ("È la stessa persona" or "Unisci"
+ * and "Annulla", "Mostra tutti", the page, the status). The pictures shrink with the row; the
+ * cards keep their width, and a page shows as many as fit (`cardsPerPage`).
  */
 export class CandidatePicker {
   readonly root = el("fieldset", "candidates");
   private readonly row = el("div", "candidate-row");
+  /** The cards of the page on show, between the arrows. */
+  private readonly track = el("div", "candidate-track");
+  /** How many cards a page shows, from the width of the row. */
+  private perPage = CANDIDATES_PER_PAGE;
   private readonly toggle: HTMLButtonElement;
   private readonly samePerson: HTMLButtonElement;
   /** The arrows to the previous and next page of cards, at both ends of the row. */
@@ -285,7 +321,7 @@ export class CandidatePicker {
   private readonly pageLabel = el("span", "candidate-page");
   /** The page of cards on show, from 0. */
   private page = 0;
-  private readonly joinBar = el("div", "candidate-join-bar");
+  private readonly joinBar = el("span", "candidate-join-bar");
   private readonly joinConfirm: HTMLButtonElement;
   private readonly joinCancel: HTMLButtonElement;
   private readonly status = el("p", "candidate-status");
@@ -328,15 +364,13 @@ export class CandidatePicker {
     });
     this.samePerson.title = strings.samePersonHint;
     this.joinConfirm = button("secondary small candidate-join", "", () => this.join());
+    this.joinConfirm.title = strings.joinHint;
     this.joinCancel = button("secondary small candidate-join-cancel", strings.cancelJoin, () =>
       this.cancelPicking(),
     );
-    this.joinBar.append(
-      el("p", "candidate-join-hint", strings.joinHint),
-      this.joinConfirm,
-      this.joinCancel,
-    );
+    this.joinBar.append(this.joinConfirm, this.joinCancel);
     this.row.dataset.navWrap = "";
+    this.row.append(this.previousPage, this.track, this.nextPage);
     this.root.addEventListener("focusin", () => {
       this.selectionHere = true;
     });
@@ -348,16 +382,48 @@ export class CandidatePicker {
     });
     // Back while picking the cards to join cancels the picking.
     onBack(this.root, () => this.cancelPicking());
+    // One line of actions under the row, whatever the mode: the row takes the rest.
     const actionsRow = el("div", "candidate-actions");
-    actionsRow.append(this.samePerson, this.toggle, this.pageLabel);
-    this.root.append(
-      el("legend", "field-label", strings.candidatesLegend),
-      this.row,
-      this.joinBar,
-      actionsRow,
-      this.status,
-    );
+    actionsRow.append(this.samePerson, this.joinBar, this.toggle, this.pageLabel, this.status);
+    this.root.append(el("legend", "candidates-legend", strings.candidatesLegend), this.row, actionsRow);
     repeat(THUMBNAIL_STEP_MS, () => this.tick());
+    // The window's width, and the tab coming into view, decide how many cards a page shows.
+    if (typeof ResizeObserver !== "undefined") {
+      new ResizeObserver(() => this.fitToRow()).observe(this.track);
+    }
+  }
+
+  /** Whether the teacher is picking the cards to join. */
+  get picking(): boolean {
+    return this.picked !== null;
+  }
+
+  /**
+   * Shows as many cards a page as fit the row's width (`cardsPerPage`), keeping the selected card,
+   * else the reference dancer, else the first card on show, on the page shown. Nothing changes
+   * while the row is not on show (another tab, or no candidates to choose from).
+   */
+  fitToRow(): void {
+    const shown = this.cards.filter((card) => card.shown);
+    const width = this.track.clientWidth;
+    const cardWidth = shown[0]?.root.offsetWidth ?? 0;
+    if (width <= 0 || cardWidth <= 0) {
+      return;
+    }
+    const gap = Number.parseFloat(getComputedStyle(this.track).columnGap);
+    const perPage = cardsPerPage(width, cardWidth, gap);
+    if (perPage === this.perPage) {
+      return;
+    }
+    const anchor =
+      shown.find((card) => card.button === document.activeElement) ??
+      shown.find((card) => card.candidate.trackId === this.referenceDancer) ??
+      shown[0];
+    this.perPage = perPage;
+    const at = anchor === undefined ? -1 : this.listedCards().indexOf(anchor);
+    this.page = pageOfCard(at, perPage);
+    this.layout();
+    this.draw();
   }
 
   /** The track ids of the candidates listed (on any page), in order. */
@@ -373,7 +439,7 @@ export class CandidatePicker {
   /** Shows the previous (`-1`) or next (`1`) page of cards, wrapping around. */
   private turnPage(step: -1 | 1): void {
     const listed = this.cards.filter((card) => card.listed).length;
-    const pages = pageCount(listed);
+    const pages = pageCount(listed, this.perPage);
     this.page = (this.page + step + pages) % pages;
     this.layout();
     this.draw();
@@ -400,7 +466,7 @@ export class CandidatePicker {
             separate: (trackId) => this.actions.separate(trackId),
           }),
       );
-      this.row.replaceChildren(this.previousPage, ...this.cards.map((card) => card.root), this.nextPage);
+      this.track.replaceChildren(...this.cards.map((card) => card.root));
       this.page = -1;
     }
     this.root.hidden = prepared.candidates.length < 2;
@@ -495,28 +561,47 @@ export class CandidatePicker {
     this.layout();
   }
 
+  /** The brief candidates hidden unless the teacher asks to show everyone: never the reference dancer. */
+  private briefCards(): CandidateCard[] {
+    return this.cards.filter((card) => card.candidate.hidden && card.candidate.trackId !== this.referenceDancer);
+  }
+
+  /** The cards listed, on any page, in order. */
+  private listedCards(): CandidateCard[] {
+    const brief = this.briefCards();
+    return this.cards.filter((card) => this.showEveryone || !brief.includes(card));
+  }
+
   /**
    * Hides the brief candidates, but for the reference dancer, unless the teacher asked to show
    * everyone, and offers the toggle when there is someone to show or hide.
    */
   private layout(): void {
-    const brief = this.cards.filter(
-      (card) => card.candidate.hidden && card.candidate.trackId !== this.referenceDancer,
-    );
-    const listed = this.cards.filter((card) => this.showEveryone || !brief.includes(card));
-    const pages = pageCount(listed.length);
+    const brief = this.briefCards();
+    const listed = this.listedCards();
+    const pages = pageCount(listed.length, this.perPage);
     if (this.page < 0) {
       // Drawn afresh: the page of the reference dancer.
       const chosen = listed.findIndex((card) => card.candidate.trackId === this.referenceDancer);
-      this.page = pageOfCard(chosen);
+      this.page = pageOfCard(chosen, this.perPage);
     }
     this.page = Math.min(Math.max(this.page, 0), pages - 1);
     for (const card of this.cards) {
       const at = listed.indexOf(card);
-      card.show(at >= 0, pageOfCard(at) === this.page);
+      card.show(at >= 0, pageOfCard(at, this.perPage) === this.page);
     }
-    this.previousPage.hidden = pages < 2;
-    this.nextPage.hidden = pages < 2;
+    // The arrows keep their place on a single page, so that the cards keep theirs.
+    for (const arrow of [this.previousPage, this.nextPage]) {
+      arrow.classList.toggle("inactive", pages < 2);
+      arrow.disabled = pages < 2;
+      arrow.setAttribute("aria-hidden", String(pages < 2));
+    }
+    // Room for the join badge and "Separa" under every card when any card listed has them, so
+    // that the pictures keep their size from page to page.
+    this.track.classList.toggle(
+      "has-joined",
+      listed.some((card) => card.joined),
+    );
     setMessage(this.pageLabel, pages < 2 ? "" : this.strings.candidatesPage(this.page + 1, pages));
     this.toggle.hidden = brief.length === 0;
     this.toggle.textContent = this.showEveryone

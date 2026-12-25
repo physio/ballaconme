@@ -188,6 +188,55 @@ describe("the stylesheet", () => {
     expect(css.slice(start, end)).not.toMatch(/overflow(-y)?:\s*(auto|scroll)|position:\s*sticky/);
   });
 
+  it("never lets a settings tab grow past the stage: every box down to the cards can shrink", () => {
+    // The chain from the panels to the row of cards: each one shrinks, none is taller than its place.
+    expect(rule(".settings-panels")).toMatch(/min-height:\s*0/);
+    for (const selector of [".settings-panel", ".settings-panel-body", ".candidates", ".candidate-row"]) {
+      expect(rule(selector), selector).toMatch(/min-height:\s*0/);
+    }
+    for (const selector of [".settings-panel", ".settings-panel-body"]) {
+      expect(rule(selector), selector).toMatch(/flex:\s*1 1 auto/);
+    }
+    for (const selector of [".candidates", ".candidate-row"]) {
+      expect(rule(selector), selector).toMatch(/flex:\s*1 1 0/);
+    }
+    // The setting rows and the line of actions keep their height: the row of cards gives way.
+    expect(rule(".setting-row")).toMatch(/flex:\s*none/);
+    expect(rule(".candidate-actions")).toMatch(/flex:\s*none/);
+    expect(rule(".candidate-actions")).toMatch(/flex-wrap:\s*nowrap/);
+  });
+
+  it("sizes the candidates' pictures from the height the row leaves, never past it", () => {
+    expect(rule(".candidate-row")).toMatch(/container-type:\s*size/);
+    const picture = rule(".candidate-picture");
+    expect(picture).toMatch(/aspect-ratio:\s*3 \/ 4/);
+    // At most the card's width, and the row's height less the caption and room for the selection.
+    expect(picture).toMatch(/width:\s*min\(100%, calc\(\(\d+cqh - [^)]*var\(--candidate-chrome\)\) \* 0\.75\)\)/);
+    expect(rule(".candidate-track")).toMatch(/--candidate-chrome:/);
+    expect(rule(".candidate-track.has-joined")).toMatch(/--candidate-chrome:/);
+  });
+
+  it("keeps the candidates' texts on one line, wide cards ending a text too long with an ellipsis", () => {
+    const lines = rule(".candidate-badge");
+    expect(lines).toMatch(/white-space:\s*nowrap/);
+    expect(lines).toMatch(/text-overflow:\s*ellipsis/);
+    expect(css).toMatch(/\.candidate-caption > \*,\s*\.candidate-badge \{/);
+    expect(rule(".candidate-slot")).toMatch(/width:\s*\d+(\.\d+)?em/);
+    expect(rule(".candidate-separate")).toMatch(/white-space:\s*nowrap/);
+  });
+
+  it("leaves room for the selection's outline and scale inside a settings tab, so that it is never cut", () => {
+    expect(rule(".settings-panels")).toMatch(/padding-block:\s*calc\(var\(--select-width\) \+ var\(--select-offset\)\)/);
+    expect(rule(".candidate-row")).toMatch(/padding-inline:/);
+    // The picture leaves a share of the row's height for the 1.06 scale, and pixels for the outline.
+    const room = /calc\(\((\d+)cqh - (\d+)px/.exec(rule(".candidate-picture"));
+    expect(room).not.toBeNull();
+    expect(100 - Number(room![1])).toBeGreaterThanOrEqual(6);
+    expect(Number(room![2])).toBeGreaterThanOrEqual(22);
+    // The page arrows keep their place on a single page, so that the cards keep theirs.
+    expect(rule(".candidate-page-arrow.inactive")).toMatch(/visibility:\s*hidden/);
+  });
+
   it("lays four players out as one row of four cards, in zone order", () => {
     expect(rule(".player-cards")).toMatch(/grid-template-columns:\s*repeat\(4, minmax\(0, 1fr\)\)/);
   });

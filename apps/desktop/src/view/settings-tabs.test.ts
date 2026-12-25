@@ -3,7 +3,7 @@
 import { beforeEach, describe, expect, it } from "vitest";
 
 import { Navigator } from "./navigator";
-import { SettingsScreen, openingTab, settingRow } from "./settings-tabs";
+import { SettingsScreen, firstStop, openingTab, settingRow } from "./settings-tabs";
 
 type Tab = "follow" | "mirror" | "trim";
 
@@ -26,6 +26,39 @@ describe("openingTab", () => {
   it("ignores attention on a tab that does not show, and has nothing without tabs", () => {
     expect(openingTab(["mirror"], new Set<Tab>(["follow"]), undefined)).toBe("mirror");
     expect(openingTab([], new Set<Tab>(["follow"]), "follow")).toBeUndefined();
+  });
+});
+
+describe("firstStop", () => {
+  function button(text: string): HTMLButtonElement {
+    const element = document.createElement("button");
+    element.textContent = text;
+    return element;
+  }
+
+  it("finds the first control of the first row", () => {
+    const panel = document.createElement("div");
+    panel.append(settingRow("Switch", button("No")), button("Card"));
+    expect(firstStop(panel)!.textContent).toBe("No");
+  });
+
+  it("skips hidden rows, disabled controls and what the navigator skips", () => {
+    const panel = document.createElement("div");
+    const hiddenRow = settingRow("Switch", button("No"));
+    hiddenRow.hidden = true;
+    const disabled = button("Arrow");
+    disabled.disabled = true;
+    const skipped = button("Skipped");
+    skipped.dataset.navSkip = "";
+    panel.append(hiddenRow, disabled, skipped, button("Card"));
+    expect(firstStop(panel)!.textContent).toBe("Card");
+  });
+
+  it("finds nothing in an empty tab, or one with labels only", () => {
+    const panel = document.createElement("div");
+    expect(firstStop(panel)).toBeUndefined();
+    panel.append(document.createElement("span"));
+    expect(firstStop(panel)).toBeUndefined();
   });
 });
 
@@ -138,6 +171,30 @@ describe("SettingsScreen", () => {
     settings.show("mirror", true);
     press("ArrowDown");
     expect((document.activeElement as HTMLElement).textContent).toBe("Mirror row");
+  });
+
+  it("moves down from the tab bar to the tab's first row, even when something else lies nearer below", () => {
+    const first = document.createElement("button");
+    first.textContent = "Switch";
+    const card = document.createElement("button");
+    card.textContent = "Card";
+    settings.panel("follow").append(first, card);
+    // The switch sits far to the right, a card right under the tab.
+    boxes.set(first, { left: 900, top: 160, width: 300, height: 40 });
+    boxes.set(card, { left: 0, top: 220, width: 100, height: 200 });
+    settings.show("follow", true);
+    expect(press("ArrowDown")).toBe(true);
+    expect(document.activeElement).toBe(first);
+    // The other arrows on the tab bar keep their meaning.
+    settings.show("follow", true);
+    press("ArrowRight");
+    expect(settings.current).toBe("mirror");
+  });
+
+  it("moves down from the tab bar as usual when the tab has nothing to select", () => {
+    settings.show("trim", true);
+    press("ArrowDown");
+    expect(document.activeElement).toBe(tabs()[2]);
   });
 
   it("goes back with Escape and with the back button", () => {
