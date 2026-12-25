@@ -250,6 +250,8 @@ export class ReadyView {
     // Back from the lobby asks first; PageDown opens the dance settings.
     onBack(this.lobby, () => this.askToLeave());
     onPage(this.lobby, (step) => step === 1 && this.openSettings());
+    this.lobby.dataset.prompts = "lobby";
+    this.lobby.dataset.promptPages = "settings";
 
     // The dance settings screen.
     this.settings = new SettingsScreen<DanceSettingsTab>({
@@ -362,6 +364,7 @@ export class ReadyView {
     dialog.setAttribute("aria-labelledby", question.id);
     this.leave.append(dialog);
     this.leave.dataset.navScope = "";
+    this.leave.dataset.prompts = "question";
     this.leave.hidden = true;
     onBack(this.leave, () => this.closeLeave());
 
@@ -412,9 +415,12 @@ export class ReadyView {
       trim: () => strings.trimHint,
     };
     band.otherwise(() => byTab[this.settings.current]());
-    band.describe(this.candidates.root, () =>
-      this.candidates.picking ? strings.joinHint : strings.candidatesHint,
-    );
+    band.describe(this.candidates.root, () => {
+      const hint = this.candidates.picking ? strings.joinHint : strings.candidatesHint;
+      // On a card, its facts first: how long the person is on screen, what it joins.
+      const facts = this.candidates.selectedFacts();
+      return facts === null ? hint : `${facts}. ${hint}`;
+    });
     band.describe(this.ownDancersRow, () => strings.ownDancersHint);
     band.describe(this.mirror.root, mirror);
     band.describe(this.identification.root, identification);

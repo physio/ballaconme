@@ -46,6 +46,7 @@ export class PreparingView {
     this.confirm.setAttribute("aria-modal", "true");
     this.confirm.setAttribute("aria-labelledby", question.id);
     this.confirm.dataset.navScope = "";
+    this.confirm.dataset.prompts = "question";
     this.confirm.hidden = true;
     onBack(this.confirm, () => this.closeConfirm());
     this.root.append(
@@ -73,6 +74,8 @@ export class PreparingView {
       this.track.setAttribute("aria-valuenow", String(Math.round(view.fraction * 100)));
     }
     this.cancel.disabled = screen.cancelling;
+    // While it cancels, no key does anything more.
+    this.root.dataset.prompts = screen.cancelling ? "none" : "preparing";
     this.cancel.textContent = screen.cancelling ? strings.cancelling : strings.cancel;
     if (screen.cancelling) {
       this.confirm.hidden = true;

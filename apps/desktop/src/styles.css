@@ -4,8 +4,10 @@
  *
  * One visual language for every screen (see docs/ux-review.md): the colours, the type scale,
  * the spacing, the corners, the selection highlight and the chosen state are the custom
- * properties below. Teacher screens size text with `clamp()` so that it stays readable both on a
- * laptop and on a projector; the round screen, made for the projector only, sizes it in `vh`.
+ * properties below. Text is sized for the far end of a gym, a 10-foot UI (ADR 0025): in stage
+ * units (`--su`), 1 % of the height of the 16:9 stage, never below `--text-min`. A high-contrast
+ * theme (#100) can override the colour tokens alone: no rule below names a colour for text that
+ * matters but through them.
  */
 
 :root {
@@ -15,7 +17,8 @@
   --bg-deep: #0c0712;
   --panel: rgba(12, 7, 18, 0.72);
   --text: #ffffff;
-  --muted: #c9bfd6;
+  /* Secondary text: light enough for a washed-out projection, never for what matters. */
+  --muted: #e2d9ee;
   --accent: #ff4fa3;
   --accent-2: #ff9a28;
   --warning: #ffd23f;
@@ -40,21 +43,34 @@
   --select-scale: 1.06;
   --select-fill: rgba(255, 255, 255, 0.26);
 
-  /* The type scale of the teacher screens. */
-  --text-s: clamp(0.95rem, 2.2vh, 1.3rem);
-  --text-m: clamp(1rem, 2.6vh, 1.6rem);
-  --text-l: clamp(1.15rem, 3.2vh, 2rem);
-  --text-xl: clamp(2rem, 7vh, 5rem);
+  /*
+   * The type scale (ADR 0025). One stage unit is 1 % of the height of the largest 16:9 stage the
+   * window holds (the height on a 16:9 or wider window, less on a 4:3 one, so that nothing
+   * overflows sideways): 7.2 px at 1280×720, 10.8 px at 1920×1080. Text grows with the stage, as
+   * a game's does, and nothing anyone has to read is smaller than `--text-min`, 3 stage units
+   * (21.6 px at 720p). Titles, player names, scores and "Si balla!" are 5 units or more.
+   */
+  --su: min(1vh, 0.5625vw);
+  --text-min: calc(3 * var(--su));
+  --text-s: var(--text-min);
+  --text-m: calc(3.5 * var(--su));
+  --text-l: calc(4.2 * var(--su));
+  --text-name: calc(5 * var(--su));
+  --text-xl: calc(6.5 * var(--su));
+  --text-display: calc(9 * var(--su));
 
   /* Spacing, corners, and the smallest target a finger or a hurried click hits. */
-  --space-1: clamp(0.4rem, 1vh, 0.8rem);
-  --space-2: clamp(0.7rem, 1.8vh, 1.3rem);
-  --space-3: clamp(1rem, 2.8vh, 2rem);
+  --space-1: calc(1 * var(--su));
+  --space-2: calc(1.8 * var(--su));
+  --space-3: calc(2.8 * var(--su));
   --radius-s: 0.5rem;
   --radius-m: 0.8rem;
   --radius-l: 1rem;
-  --touch: clamp(2.75rem, 6vh, 3.75rem);
-  --content-width: min(92vw, 64rem);
+  --touch: calc(6.5 * var(--su));
+
+  /* The prompt bar along the bottom of the stage, and the round's progress band above its edge. */
+  --prompt-bar-height: calc(7 * var(--su));
+  --progress-band: 4.4vh;
 
   background: var(--bg-deep);
   color: var(--text);
@@ -100,9 +116,112 @@ body {
   opacity: 1;
 }
 
+/* The screens take the stage above the prompt bar; the round takes the whole of it. */
 .screen-layer {
   position: absolute;
+  inset: 0 0 var(--prompt-bar-height);
+}
+
+#app[data-screen="round"] .screen-layer {
   inset: 0;
+}
+
+/* ---------------------------------------------------------------------------------------- */
+/*
+ * The prompt bar (ADR 0025): the keys that work on the screen and what they do, in a band of its
+ * own along the bottom, never over the content. Keycaps are light on dark, the labels white and
+ * bold, at least the type scale's minimum: read from the back of a gym. Each key is a button for
+ * the mouse and touch. While dancing it shrinks to the pause key in the bottom-left corner, over
+ * the video and above the progress bar.
+ */
+.prompt-bar {
+  position: absolute;
+  z-index: 10;
+  left: 0;
+  right: 0;
+  bottom: 0;
+  height: var(--prompt-bar-height);
+  display: flex;
+  align-items: center;
+  justify-content: flex-end;
+  gap: calc(3 * var(--su));
+  padding: 0 3vw;
+  background: var(--bg-deep);
+  border-top: 2px solid var(--line);
+  font-size: var(--text-s);
+  font-weight: 800;
+  white-space: nowrap;
+  user-select: none;
+}
+
+/* Over the paused video, the band lets the veil show through. */
+#app[data-screen="round"] .prompt-bar {
+  background: rgba(8, 4, 12, 0.88);
+}
+
+.prompt-bar[data-layout="corner"] {
+  right: auto;
+  bottom: calc(var(--progress-band) + 0.8vh);
+  left: 2vw;
+  height: auto;
+  padding: 0;
+  background: none;
+  border: none;
+  opacity: 0.75;
+  transition: opacity 200ms ease;
+}
+
+.prompt-bar[data-layout="corner"]:hover {
+  opacity: 1;
+}
+
+.prompt {
+  display: inline-flex;
+  align-items: center;
+  gap: calc(1 * var(--su));
+}
+
+/* A prompt, or one key of a two-key prompt, is a button with no look of its own but its keycap. */
+.prompt-bar button {
+  min-height: 0;
+  padding: 0;
+  display: inline-flex;
+  align-items: center;
+  gap: calc(1 * var(--su));
+  background: none;
+  border: none;
+  border-radius: var(--radius-s);
+  color: var(--text);
+  font: inherit;
+}
+
+.prompt-bar[data-layout="corner"] button {
+  padding: calc(0.8 * var(--su)) calc(1.6 * var(--su));
+  background: rgba(12, 7, 18, 0.8);
+  border: 2px solid rgba(255, 255, 255, 0.4);
+  border-radius: var(--radius-m);
+}
+
+.keycap {
+  display: inline-grid;
+  place-items: center;
+  min-width: 1.9em;
+  padding: 0.1em 0.45em;
+  border-radius: 0.35em;
+  background: var(--text);
+  color: var(--bg-deep);
+  box-shadow: inset 0 -0.14em 0 rgba(0, 0, 0, 0.3);
+  font: inherit;
+  font-weight: 900;
+  line-height: 1.2;
+}
+
+.prompt-label {
+  color: var(--text);
+}
+
+.prompt-bar button:hover .keycap {
+  background: var(--select-color);
 }
 
 /* ---------------------------------------------------------------------------------------- */
@@ -134,19 +253,12 @@ body {
 
 .app-title {
   margin: 0;
-  font-size: clamp(3rem, 12vh, 9rem);
+  font-size: calc(12 * var(--su));
   font-weight: 900;
   letter-spacing: -0.02em;
   background: linear-gradient(135deg, var(--accent), var(--accent-2));
   background-clip: text;
   color: transparent;
-}
-
-.tagline {
-  margin: 0;
-  font-size: var(--text-l);
-  color: var(--muted);
-  max-width: 50ch;
 }
 
 .screen-title {
@@ -183,7 +295,7 @@ button {
 input,
 select {
   min-height: var(--touch);
-  padding: 0.6rem 1rem;
+  padding: 0.25em 0.6em;
   border: 2px solid var(--line);
   background: rgba(0, 0, 0, 0.35);
   color: var(--text);
@@ -202,7 +314,7 @@ button {
   cursor: pointer;
   border: none;
   min-height: var(--touch);
-  padding: 0.6rem 1.6rem;
+  padding: 0.25em 0.9em;
   font-weight: 800;
   transition: transform 120ms ease;
 }
@@ -231,9 +343,10 @@ button:disabled {
   font-weight: 900;
 }
 
+/* The start prompt ("Si balla!", "Balla ancora"): five stage units at least. */
 .primary.big {
-  font-size: clamp(1.4rem, 4.5vh, 3rem);
-  padding: 1rem 3rem;
+  font-size: calc(5.5 * var(--su));
+  padding: 0.3em 1.3em;
 }
 
 .secondary.small {
@@ -280,14 +393,6 @@ button:disabled {
   font-size: var(--text-s);
 }
 
-.screen-footer {
-  display: flex;
-  gap: 2rem;
-  align-items: center;
-  color: var(--muted);
-  font-size: var(--text-s);
-}
-
 .url-echo {
   margin: 0;
   font-size: var(--text-m);
@@ -300,10 +405,10 @@ button:disabled {
 
 /* ---------------------------------------------------------------------------------------- */
 /*
- * Home screen and library grid (ADR 0024): one 16:9 screen that never scrolls. Three bands: the
- * title and the new video's address on top, the library grid in the middle (it takes what is
- * left, never more), the footer at the bottom. The grid shows four columns of two rows of large
- * tiles a page; more tiles go on more pages, never below the fold.
+ * Home screen and library grid (ADR 0024): one 16:9 screen that never scrolls. Two bands: the
+ * title, the language and the new video's address on top, the library grid under them (it takes
+ * what is left, never more); the keys are on the prompt bar (ADR 0025). The grid shows four
+ * columns of two rows of large tiles a page; more tiles go on more pages, never below the fold.
  */
 
 .home-screen {
@@ -312,7 +417,7 @@ button:disabled {
   overflow: hidden;
   padding: 3vh 3vw 2vh;
   display: grid;
-  grid-template-rows: auto minmax(0, 1fr) auto;
+  grid-template-rows: auto minmax(0, 1fr);
   gap: var(--space-2);
 }
 
@@ -325,16 +430,14 @@ button:disabled {
 
 .home-brand {
   min-width: 0;
+  display: flex;
+  align-items: center;
+  gap: var(--space-3);
 }
 
 .home-brand .app-title {
-  font-size: clamp(2.4rem, 9vh, 6.5rem);
+  font-size: var(--text-display);
   line-height: 1.05;
-}
-
-.home-brand .tagline {
-  margin-top: 0.4vh;
-  font-size: var(--text-m);
 }
 
 .home-top .url-form {
@@ -352,10 +455,6 @@ button:disabled {
 .home-top .url-form .error {
   margin: var(--space-1) 0 0;
   max-width: none;
-}
-
-.home-screen .screen-footer {
-  justify-content: center;
 }
 
 .library-slot {
@@ -392,8 +491,8 @@ button:disabled {
 }
 
 .library-search {
-  flex: 0 1 22rem;
-  min-width: 10rem;
+  flex: 0 1 calc(50 * var(--su));
+  min-width: calc(24 * var(--su));
   margin-left: auto;
 }
 
@@ -418,8 +517,8 @@ button:disabled {
 
 /* The arrows to the other pages, for the mouse and touch; they keep their place on one page. */
 .library-page-arrow {
-  width: clamp(2.5rem, 6.5vh, 4.5rem);
-  height: clamp(2.5rem, 6.5vh, 4.5rem);
+  width: calc(6.5 * var(--su));
+  height: calc(6.5 * var(--su));
   min-height: 0;
   padding: 0;
   align-self: center;
@@ -565,8 +664,8 @@ button:disabled {
   z-index: 2;
   top: calc(var(--space-1) + 0.3rem);
   right: calc(var(--space-1) + 0.3rem);
-  width: clamp(2.2rem, 5.5vh, 3.4rem);
-  height: clamp(2.2rem, 5.5vh, 3.4rem);
+  width: calc(5.5 * var(--su));
+  height: calc(5.5 * var(--su));
   min-height: 0;
   padding: 0;
   border-radius: 50%;
@@ -609,18 +708,11 @@ button:disabled {
   margin: 0;
 }
 
-.library-keys {
-  flex: none;
-  margin: 0;
-  color: var(--muted);
-  font-size: var(--text-s);
-  font-weight: 700;
-}
 
 /* The video thumbnail, or the skeleton of the signature pose, in a 16:9 frame (tiles, lobby). */
 .library-entry-picture {
   flex: 0 0 auto;
-  width: clamp(7rem, 22vh, 13rem);
+  width: calc(22 * var(--su));
   aspect-ratio: 16 / 9;
   border-radius: 0.5rem;
   overflow: hidden;
@@ -654,7 +746,7 @@ button:disabled {
   display: flex;
   flex-direction: column;
   gap: var(--space-1);
-  width: min(70vw, 30rem);
+  width: min(70vw, calc(70 * var(--su)));
 }
 
 .library-options-choices button {
@@ -688,7 +780,7 @@ button:disabled {
 
 .progress-label {
   margin: 0;
-  font-size: clamp(1.3rem, 4vh, 2.6rem);
+  font-size: var(--text-l);
   font-weight: 800;
 }
 
@@ -701,7 +793,7 @@ button:disabled {
 
 .progress-track {
   position: relative;
-  width: min(80vw, 50rem);
+  width: min(80vw, calc(120 * var(--su)));
   height: 2.2vh;
   min-height: 0.8rem;
   border-radius: 999px;
@@ -802,7 +894,7 @@ button:disabled {
 }
 
 .lobby-video .library-entry-picture {
-  width: clamp(6rem, 20vh, 14rem);
+  width: calc(20 * var(--su));
 }
 
 .lobby-video-text {
@@ -814,7 +906,7 @@ button:disabled {
 
 .lobby .screen-title,
 .settings-title {
-  font-size: clamp(1.6rem, 5.5vh, 4rem);
+  font-size: calc(5.5 * var(--su));
   line-height: 1.05;
 }
 
@@ -904,7 +996,7 @@ button:disabled {
   border-radius: 50%;
   background: var(--warning);
   color: var(--bg-deep);
-  font-size: 0.8em;
+  font-size: inherit;
   font-weight: 900;
   line-height: 1;
 }
@@ -926,7 +1018,7 @@ button:disabled {
   border-radius: var(--radius-l);
   background: var(--surface);
   border: 3px solid var(--player-color, var(--accent));
-  border-top-width: clamp(0.4rem, 1.2vh, 0.8rem);
+  border-top-width: calc(1.2 * var(--su));
 }
 
 .player-card.empty {
@@ -952,12 +1044,12 @@ button:disabled {
   flex: none;
   display: grid;
   place-items: center;
-  width: clamp(2.2rem, 6.5vh, 4rem);
+  width: calc(6.5 * var(--su));
   aspect-ratio: 1;
   border-radius: 50%;
   background: var(--player-color, var(--accent));
   color: #fff;
-  font-size: clamp(1.2rem, 3.8vh, 2.4rem);
+  font-size: var(--text-l);
   font-weight: 900;
   text-shadow: 0 1px 3px rgba(0, 0, 0, 0.7);
 }
@@ -965,6 +1057,7 @@ button:disabled {
 .player-name-input {
   flex: 1 1 auto;
   min-width: 0;
+  font-size: var(--text-l);
   font-weight: 700;
 }
 
@@ -1015,7 +1108,7 @@ button:disabled {
   flex: none;
   padding: 0 0.25em;
   color: var(--accent-2);
-  font-size: 0.85em;
+  font-size: inherit;
 }
 
 .cycler.single .cycler-arrow {
@@ -1054,7 +1147,7 @@ button:disabled {
 }
 
 .dancer-cycler .cycler-picture {
-  width: clamp(2.4rem, 9vh, 5rem);
+  width: calc(9 * var(--su));
 }
 
 .dancer-cycler .candidate-snapshot {
@@ -1077,7 +1170,7 @@ button:disabled {
   margin: 0;
   max-width: 90ch;
   min-height: 2.7em;
-  color: var(--muted);
+  color: var(--text);
   font-size: var(--text-s);
   line-height: 1.35;
 }
@@ -1196,7 +1289,7 @@ button:disabled {
   grid-template-columns: minmax(0, 1fr) minmax(0, 1.3fr) auto;
   align-items: center;
   gap: var(--space-2);
-  width: min(100%, 60rem);
+  width: min(100%, calc(140 * var(--su)));
   padding: var(--space-1) var(--space-2);
   border-radius: var(--radius-l);
   background: var(--surface);
@@ -1248,7 +1341,7 @@ button:disabled {
   flex-direction: column;
   align-items: center;
   gap: var(--space-2);
-  max-width: min(90vw, 46rem);
+  max-width: min(90vw, calc(110 * var(--su)));
   padding: var(--space-3);
   border-radius: var(--radius-l);
   background: var(--bg);
@@ -1312,8 +1405,8 @@ button:disabled {
 }
 
 .candidate-track {
-  /* What a card slot holds besides its picture: border, padding, gap and the caption's lines. */
-  --candidate-chrome: calc(3.45em + 6px);
+  /* What a card slot holds besides its picture: border, padding, gap and the name's line. */
+  --candidate-chrome: calc(2.3em + 6px);
   flex: 1 1 0;
   min-width: 0;
   display: flex;
@@ -1321,11 +1414,6 @@ button:disabled {
   align-items: flex-start;
   gap: 1rem;
   font-size: var(--text-m);
-}
-
-/* With a joined card listed, every card keeps room for the join badge and "Separa". */
-.candidate-track.has-joined {
-  --candidate-chrome: calc(6.35em + 14px + var(--select-width) + var(--select-offset));
 }
 
 .candidate-page-arrow {
@@ -1348,15 +1436,14 @@ button:disabled {
   font-weight: 700;
 }
 
-/* A card and, for a joined candidate, its "Separa" under it. Wide enough for one-line texts. */
+/* A card and, for a joined candidate, its "🔗 N ✕" on its corner. Wide enough for its name. */
 .candidate-slot {
+  position: relative;
   flex: none;
-  width: 10em;
+  width: 7.5em;
   display: flex;
   flex-direction: column;
   align-items: center;
-  /* "Separa" stays clear of the card's selection, which grows over the gap. */
-  gap: calc(0.5em + var(--select-width) + var(--select-offset));
 }
 
 .candidate {
@@ -1461,11 +1548,6 @@ button:disabled {
   font-weight: 700;
 }
 
-/* With a joined card listed, every caption has room for a join badge: the cards line up. */
-.candidate-track.has-joined .candidate-caption {
-  min-height: calc(3.45em + 4px);
-}
-
 /* "Consigliata", on the picture's bottom edge. */
 .candidate-badge {
   position: absolute;
@@ -1473,7 +1555,9 @@ button:disabled {
   left: 50%;
   bottom: 0.3em;
   translate: -50% 0;
-  font-size: 0.72em;
+  /* Wider than a small picture if need be: it stays inside the card. */
+  max-width: 6.5em;
+  font-size: var(--text-min);
   font-weight: 700;
   line-height: 1.2;
   padding: 0.1em 0.6em;
@@ -1481,25 +1565,23 @@ button:disabled {
   background: linear-gradient(135deg, var(--accent), var(--accent-2));
 }
 
-.candidate-time {
-  font-size: 0.75em;
-  color: var(--muted);
-}
-
-/* A joined candidate: how many parts it joins, and the compact button that separates them. */
-.candidate-joined {
-  font-size: 0.72em;
-  font-weight: 700;
-  padding: 0.1em 0.5em;
-  border-radius: 999px;
-  border: 2px solid var(--accent-2);
-}
-
+/*
+ * A joined candidate: "🔗 N ✕" on the card's top-left corner, which separates it (O does it on the
+ * selected card). Like the library tiles' "⋯", the arrows never stop on it.
+ */
 .candidate-separate {
+  position: absolute;
+  z-index: 2;
+  top: calc(3px + 0.3em);
+  left: calc(3px + 0.3em);
   min-height: 0;
-  max-width: 100%;
-  padding: 0.25em 0.9em;
-  font-size: 0.72em;
+  padding: 0.05em 0.45em;
+  border-radius: 999px;
+  background: rgba(0, 0, 0, 0.78);
+  border: 2px solid var(--accent-2);
+  color: var(--text);
+  font-size: var(--text-min);
+  font-weight: 800;
   line-height: 1.2;
   white-space: nowrap;
 }
@@ -1511,15 +1593,16 @@ button:disabled {
   top: 0.3rem;
   right: 0.3rem;
   z-index: 2;
-  width: 2rem;
-  height: 2rem;
-  line-height: 2rem;
+  width: 1.6em;
+  height: 1.6em;
+  line-height: 1.4em;
+  text-align: center;
   border-radius: 50%;
   border: 3px solid var(--text);
   background: rgba(0, 0, 0, 0.55);
   color: transparent;
   font-weight: 800;
-  font-size: 1.2rem;
+  font-size: var(--text-min);
 }
 
 .candidate-row.picking .candidate-check {
@@ -1585,8 +1668,7 @@ button:disabled {
 /* Round screen, over the video */
 
 .round-screen {
-  /* The band along the bottom edge that holds the playback progress bar. */
-  --progress-band: 4.4vh;
+  /* `--progress-band` (in :root) is the band along the bottom edge that holds the progress bar. */
   position: absolute;
   inset: 0;
   pointer-events: none;
@@ -1666,7 +1748,7 @@ button:disabled {
 
 .hud-name {
   max-width: 22vw;
-  font-size: 2.8vh;
+  font-size: 3.5vh;
   font-weight: 800;
   color: var(--player-color, var(--accent));
   white-space: nowrap;
@@ -2164,22 +2246,6 @@ button:disabled {
   border: 2px solid var(--line-strong);
 }
 
-.round-controls {
-  position: absolute;
-  bottom: calc(var(--progress-band) + 0.8vh);
-  left: 2vw;
-  display: flex;
-  flex-direction: column-reverse;
-  align-items: flex-start;
-  gap: 0.6vh;
-  opacity: 0.7;
-  transition: opacity 200ms ease;
-}
-
-.round-controls:hover,
-.round-controls:focus-within {
-  opacity: 1;
-}
 
 /*
  * The playback progress along the bottom edge, under the lanes and the dancer: time gone, the
@@ -2202,7 +2268,7 @@ button:disabled {
 
 .progress-time {
   min-width: 7.5ch;
-  font-size: 2.6vh;
+  font-size: 3vh;
   font-weight: 800;
   font-variant-numeric: tabular-nums;
   text-shadow: 0 0 0.6vh #000;
@@ -2263,27 +2329,6 @@ button:disabled {
   box-shadow: 0 0 0.8vh rgba(0, 0, 0, 0.7);
 }
 
-/* The only control of a running round: Pause, which opens the pause menu. */
-.pause-button {
-  display: inline-flex;
-  align-items: center;
-  gap: 1vh;
-  background: rgba(12, 7, 18, 0.8);
-  color: #fff;
-  border: 2px solid rgba(255, 255, 255, 0.4);
-  font-size: 2.8vh;
-  padding: 1vh 2.8vh;
-}
-
-.pause-icon {
-  font-family: var(--emoji);
-}
-
-.pause-hint {
-  font-size: 1.8vh;
-  color: var(--muted);
-  text-shadow: 0 0 0.6vh #000;
-}
 
 /*
  * The pause menu over the video: dark enough to read from the back of the gym, with big
@@ -2348,10 +2393,9 @@ button:disabled {
   color: var(--warning);
 }
 
-.pause-keys,
 .pause-status {
   margin: 0;
-  font-size: 2.4vh;
+  font-size: 3vh;
   color: var(--muted);
 }
 

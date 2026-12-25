@@ -67,6 +67,7 @@ export class Cycler<T> {
     });
     // ← and → change the value while the selection stays on it; with a single value they move on.
     onAdjust(this.root, (step) => this.step(step));
+    this.root.dataset.promptAdjust = "value";
   }
 
   /** The value on show, or `undefined` when there is none. */

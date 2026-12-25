@@ -16,6 +16,7 @@ import {
   pickerOrder,
   snapshotPicture,
 } from "./candidate-picker";
+import { OPTIONS_EVENT } from "./navigator";
 
 const strings = stringsFor("it");
 
@@ -264,15 +265,13 @@ describe("CandidatePicker", () => {
         preparedWith([candidate(1, false, true, [1, 4, 6]), candidate(2, false)]),
         null,
       );
-      const joinedCard = card(shown, 1);
-      expect(joinedCard.querySelector(".candidate-joined")!.textContent).toBe(
-        strings.joinedCandidate(3),
-      );
-      expect(card(shown, 2).querySelector(".candidate-joined")).toBeNull();
       const separate = shown.root.querySelectorAll<HTMLButtonElement>(".candidate-separate");
       expect(separate).toHaveLength(1);
-      expect(separate[0]!.textContent).toBe(strings.separateCandidate);
-      expect(separate[0]!.title).toBe(strings.separateCandidateHint);
+      expect(separate[0]!.textContent).toBe(strings.joinedBadge(3));
+      expect(separate[0]!.title).toBe(`${strings.joinedCandidate(3)}: ${strings.separateCandidateHint}`);
+      expect(separate[0]!.getAttribute("aria-label")).toBe(
+        `${strings.separateCandidate}: ${strings.joinedCandidate(3)}`,
+      );
       separate[0]!.click();
       expect(separated).toEqual([1]);
       expect(chosen, "separating chooses nobody").toEqual([]);
@@ -281,28 +280,65 @@ describe("CandidatePicker", () => {
       expect(separate[0]!.hidden, "no separating while picking").toBe(true);
     });
 
-    it("keeps one line per caption text, the join badge and the name on lines of their own", () => {
+    it("captions a card with the name only, its other facts left to the description band", () => {
       const { picker: shown } = picker();
       shown.update(preparedWith([candidate(1, false, true, [1, 4], true), candidate(2, false)]), null);
       const caption = card(shown, 1).querySelector(".candidate-caption")!;
-      expect([...caption.children].map((line) => line.className)).toEqual([
-        "candidate-name",
-        "candidate-joined",
-        "candidate-time",
-      ]);
+      expect([...caption.children].map((line) => line.className)).toEqual(["candidate-name"]);
       // "Consigliata" sits on the picture, not in the caption.
       expect(card(shown, 1).querySelector(".candidate-picture .candidate-badge")!.textContent).toBe(
         strings.proposedCandidate,
       );
+      // The facts the caption no longer has: for the band, and for assistive technologies.
+      const facts = [strings.candidate(1), strings.autoJoinedCandidate(2), strings.candidateScreenTime("2:00")];
+      expect(card(shown, 1).getAttribute("aria-description")).toBe(facts.join(" · "));
+      expect(card(shown, 2).getAttribute("aria-description")).toBe(
+        [strings.candidate(2), strings.candidateScreenTime("2:00")].join(" · "),
+      );
     });
 
-    it("keeps room for the join badge and Separa under every card once any card is joined", () => {
+    it("tells the facts of the card the selection is on, and none elsewhere", () => {
       const { picker: shown } = picker();
-      shown.update(preparedWith([candidate(1, false, true), candidate(2, false)]), null);
-      const track = shown.root.querySelector(".candidate-track")!;
-      expect(track.classList.contains("has-joined")).toBe(false);
-      shown.update(preparedWith([candidate(1, false, true), candidate(2, false, false, [2, 3])]), null);
-      expect(track.classList.contains("has-joined")).toBe(true);
+      document.body.append(shown.root);
+      shown.update(preparedWith([candidate(1, false, true, [1, 4, 6]), candidate(2, false)]), null);
+      expect(shown.selectedFacts()).toBeNull();
+      card(shown, 1).focus();
+      expect(shown.selectedFacts()).toBe(
+        [strings.candidate(1), strings.joinedCandidate(3), strings.candidateScreenTime("2:00")].join(" · "),
+      );
+      control(shown, ".candidate-same").focus();
+      expect(shown.selectedFacts()).toBeNull();
+      shown.root.remove();
+    });
+
+    it("separates the selected joined card with the options key, and only a joined one", () => {
+      const { picker: shown, separated } = picker();
+      document.body.append(shown.root);
+      shown.update(preparedWith([candidate(1, false, true, [1, 4]), candidate(2, false)]), null);
+      const options = (target: HTMLElement) => {
+        const event = new CustomEvent(OPTIONS_EVENT, { bubbles: true, cancelable: true });
+        target.dispatchEvent(event);
+        return event.defaultPrevented;
+      };
+      expect(card(shown, 1).dataset.promptOptions).toBe("separate");
+      expect(card(shown, 2).dataset.promptOptions).toBeUndefined();
+      card(shown, 2).focus();
+      expect(options(card(shown, 2)), "nothing to separate").toBe(false);
+      card(shown, 1).focus();
+      expect(options(card(shown, 1))).toBe(true);
+      expect(separated).toEqual([1]);
+      shown.root.remove();
+    });
+
+    it("keeps the join badge out of the arrows' way and the selection where it is on a click", () => {
+      const { picker: shown } = picker();
+      shown.update(preparedWith([candidate(1, false, true, [1, 4]), candidate(2, false)]), null);
+      const badge = control(shown, ".candidate-separate");
+      expect(badge.tabIndex).toBe(-1);
+      expect(badge.dataset.navSkip).toBe("");
+      const press = new MouseEvent("mousedown", { bubbles: true, cancelable: true });
+      badge.dispatchEvent(press);
+      expect(press.defaultPrevented).toBe(true);
     });
 
     it("tells a card re-linking joined across camera cuts, and separates it like any other", () => {
@@ -311,14 +347,11 @@ describe("CandidatePicker", () => {
         preparedWith([candidate(1, false, true, [1, 4, 6], true), candidate(2, false, false, [2, 5])]),
         null,
       );
-      expect(card(shown, 1).querySelector(".candidate-joined")!.textContent).toBe(
-        strings.autoJoinedCandidate(3),
-      );
-      expect(card(shown, 2).querySelector(".candidate-joined")!.textContent).toBe(
-        strings.joinedCandidate(2),
-      );
+      expect(card(shown, 1).getAttribute("aria-description")).toContain(strings.autoJoinedCandidate(3));
+      expect(card(shown, 2).getAttribute("aria-description")).toContain(strings.joinedCandidate(2));
       const separate = shown.root.querySelectorAll<HTMLButtonElement>(".candidate-separate");
       expect(separate).toHaveLength(2);
+      expect(separate[0]!.title).toContain(strings.autoJoinedCandidate(3));
       separate[0]!.click();
       expect(separated).toEqual([1]);
     });

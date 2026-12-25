@@ -15,7 +15,8 @@
  * Along the bottom edge, below the lanes, a progress bar shows how far the video has played and
  * where its dance segments are. It follows the `<video>` element itself, frame by frame.
  *
- * The only control is Pause (also Space or Escape): resuming, restarting and quitting are in the
+ * The only control is Pause (Space or Escape), drawn by the prompt bar in the bottom-left corner,
+ * where a click or a tap on it pauses too (ADR 0025): resuming, restarting and quitting are in the
  * pause menu it opens (see `pause-menu-view.ts`).
  *
  * When the round finishes, "Fine!" shows over the last frame, the HUDs staying, until the results
@@ -34,16 +35,15 @@ import { followPlayback, type ProgressSource } from "../playback/follow-playback
 import { playbackProgress, progressSpans } from "../playback/playback-progress";
 import { summarizeLatency } from "../round/latency";
 import { playerLabel, type PlayerName } from "../round/player-name";
-import { isRoundOver, type PlayerView, type RoundState } from "../round/round-state";
+import type { PlayerView, RoundState } from "../round/round-state";
 import { button, el, setMessage } from "./dom";
 import { PauseMenuView, type PauseMenuActions } from "./pause-menu-view";
 import { ProgressBar } from "./progress-bar";
 
 type RoundScreen = Extract<Screen, { name: "round" }>;
 
-/** What the round screen asks of the flow: pausing, the pause menu's choices, and a tap to play. */
+/** What the round screen asks of the flow: the pause menu's choices, and a tap to play. */
 export interface RoundActions extends PauseMenuActions {
-  pause(): void;
   tapToPlay(): void;
   /** Skips "Fine!" to the results. */
   skipFinish(): void;
@@ -218,8 +218,6 @@ export class RoundView {
   /** For developers, off by default: the capture-to-pose latency, over the skeletons. */
   private readonly developerOverlay = el("div", "developer-overlay");
   private readonly tapButton: HTMLButtonElement;
-  private readonly pauseButton: HTMLButtonElement;
-  private readonly controls = el("div", "round-controls");
   private readonly playerLanes: PlayerLane[] = [];
   private readonly progress: ProgressBar;
   private readonly stopFollowing: () => void;
@@ -243,14 +241,6 @@ export class RoundView {
     private readonly video: ProgressSource,
   ) {
     this.tapButton = button("tap-to-play", strings.tapToPlay, () => actions.tapToPlay());
-    this.pauseButton = button("pause-button", "", () => actions.pause());
-    const icon = el("span", "pause-icon", "⏸");
-    icon.setAttribute("aria-hidden", "true");
-    this.pauseButton.append(icon, el("span", "", strings.pauseButton));
-    this.pauseButton.setAttribute("aria-keyshortcuts", "Space Escape");
-    // Space and Escape press it: the arrow keys never select it over the dancing video.
-    this.pauseButton.dataset.navSkip = "";
-    this.controls.append(this.pauseButton, el("span", "pause-hint", strings.pauseHint));
     this.pauseMenu = new PauseMenuView(strings, actions);
     this.skeletonPanel.append(this.canvas, this.developerOverlay);
     this.progress = new ProgressBar(strings);
@@ -266,7 +256,6 @@ export class RoundView {
       this.countdown,
       this.banner,
       this.tapButton,
-      this.controls,
       this.pauseMenu.root,
       this.finish,
     );
@@ -328,9 +317,7 @@ export class RoundView {
       // The video waits for a click: Enter gives it.
       this.tapButton.focus();
     }
-    this.controls.hidden = screen.pause !== null || isRoundOver(round);
     this.finish.hidden = screen.finish === null;
-    this.pauseButton.disabled = screen.stopping;
     this.pauseMenu.update(screen);
     if (round.people !== previous?.people) {
       this.requestDraw();

@@ -129,6 +129,10 @@ export class SettingsScreen<T extends string> {
     }
     this.description = new DescriptionBand(this.root);
     this.root.append(header, bar, panels, this.description.root);
+    // What the prompt bar shows: PageUp and PageDown switch tabs, ← → too on the tab bar.
+    this.root.dataset.prompts = "settings";
+    this.root.dataset.promptPages = "tabs";
+    bar.dataset.promptAdjust = "tab";
     // ← → on the tab bar, and PageUp/PageDown anywhere, switch tabs; Escape goes back.
     onAdjust(bar, (step) => this.step(step));
     // ↓ on the tab bar goes to the tab's first row, wherever it lies across the screen: the

@@ -72,7 +72,8 @@ export class PauseMenuView {
     const title = el("h2", "pause-title", strings.roundPaused);
     title.id = "pause-title";
     this.menuButtons.append(this.resumeButton, this.restartButton, this.quitButton);
-    this.menu.append(title, this.menuButtons, this.status, el("p", "pause-keys", strings.pauseMenuHint));
+    // The keys are on the prompt bar, under the menu (ADR 0025).
+    this.menu.append(title, this.menuButtons, this.status);
 
     const question = el("h2", "pause-title", strings.quitQuestion);
     question.id = "quit-title";

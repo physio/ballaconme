@@ -96,21 +96,17 @@ describe("stringsFor", () => {
     expect(en.libraryConfirmDelete("Waka")).toContain("“Waka”");
   });
 
-  it("names the library grid's pages and keys in each language", () => {
+  it("names the library grid's pages and its options in each language", () => {
     const it_ = stringsFor("it");
     const en = stringsFor("en");
     expect(it_.libraryPage(2, 4)).toBe("Pagina 2 di 4");
     expect(en.libraryPage(1, 1)).toBe("Page 1 of 1");
-    expect(it_.libraryKeyOptions).toBe("O Opzioni");
-    expect(en.libraryKeyOptions).toBe("O Options");
     for (const strings of [it_, en]) {
       for (const text of [
         strings.libraryOptions,
         strings.libraryOptionsClose,
         strings.libraryPreviousPage,
         strings.libraryNextPage,
-        strings.libraryKeyDance,
-        strings.libraryKeyPages,
       ]) {
         expect(text, strings.language).toMatch(/\S/);
       }
@@ -298,7 +294,7 @@ describe("the texts of the pause menu and the ready screen", () => {
   it("never mentions a Stop button, which rounds no longer have", () => {
     for (const language of LANGUAGES) {
       const texts = stringsFor(language);
-      for (const text of [texts.cameraFailedHint, texts.pauseHint, texts.pauseMenuHint]) {
+      for (const text of [texts.cameraFailedHint, texts.prompts.pause, texts.prompts.resume]) {
         expect(text, language).not.toMatch(/stop/i);
       }
     }

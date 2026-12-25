@@ -1,6 +1,7 @@
 /**
- * The home screen: one 16:9 screen that never scrolls (ADR 0024), with the title and the new
- * video's address on top, the library grid in the middle and the footer at the bottom.
+ * The home screen: one 16:9 screen that never scrolls (ADR 0024), with the title, the language and
+ * the new video's address on top and the library grid under them; the keys are on the prompt bar
+ * (ADR 0025).
  *
  * It opens on the video danced last when coming back from it, otherwise on the first tile of the
  * library, and on the address field while the library is empty or when a preparation failed: a
@@ -56,8 +57,12 @@ export class HomeView {
     row.append(this.input, submit);
     form.append(label, row, this.error);
 
+    // The title and the language: the stage's height goes to the library (ADR 0025).
     const brand = el("div", "home-brand");
-    brand.append(el("h1", "app-title", strings.appName), el("p", "tagline", strings.tagline));
+    brand.append(
+      el("h1", "app-title", strings.appName),
+      button("link-button", strings.otherLanguage, () => actions.switchLanguage()),
+    );
     const top = el("div", "home-top");
     top.append(brand, form);
 
@@ -68,12 +73,9 @@ export class HomeView {
     const librarySlot = el("div", "library-slot");
     librarySlot.append(this.library.root);
 
-    const footer = el("footer", "screen-footer");
-    footer.append(
-      el("span", "hint", strings.fullscreenHint),
-      button("link-button", strings.otherLanguage, () => actions.switchLanguage()),
-    );
-    this.root.append(top, librarySlot, footer);
+    // The keys are on the prompt bar, under the screen (ADR 0025).
+    this.root.dataset.prompts = "home";
+    this.root.append(top, librarySlot);
 
     for (const type of ["keydown", "pointerdown", "input"]) {
       this.root.addEventListener(type, () => {

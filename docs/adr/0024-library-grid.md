@@ -1,6 +1,6 @@
 # ADR 0024 — The library as a paged grid of tiles, with an options menu
 
-- **Status:** Accepted
+- **Status:** Accepted. The footer and the line of keys under the grid are replaced by the prompt bar of [ADR 0025](0025-prompt-bar-and-type-scale.md)
 - **Date:** 2026-12-25
 
 ## Context
