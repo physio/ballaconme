@@ -44,6 +44,8 @@ describe("stringsFor", () => {
     expect(stringsFor("it").player(2)).toBe("Giocatore 2");
     expect(stringsFor("en").downloadedOf("1 MB", "2 MB")).toBe("1 MB of 2 MB");
     expect(stringsFor("it").candidate(3)).toBe("Persona 3");
+    expect(stringsFor("it").autoJoinedCandidate(3)).toBe("🔗 3 inquadrature unite in automatico");
+    expect(stringsFor("en").autoJoinedCandidate(2)).toBe("🔗 2 shots joined automatically");
     expect(stringsFor("en").candidateScreenTime("2:30")).toBe("On screen for 2:30");
     expect(stringsFor("it").showEveryoneCandidates(3)).toBe("Mostra tutti (3)");
     expect(stringsFor("en").showEveryoneCandidates(1)).toBe("Show everyone (1)");

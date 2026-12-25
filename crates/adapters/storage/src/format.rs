@@ -23,9 +23,19 @@
 //!     }
 //!   ],
 //!   "joins": [
-//!     { "parts": [{ "track_id": 3, "poses": ["…"] }, { "track_id": 8, "poses": ["…"] }] }
+//!     { "parts": [{ "track_id": 3, "poses": ["…"] }, { "track_id": 8, "poses": ["…"] }] },
+//!     { "parts": ["…"], "automatic": true }
 //!   ],
-//!   "dancer_lineup": [3, 9]
+//!   "dancer_lineup": [3, 9],
+//!   "camera_cuts": [120, 455],
+//!   "clothing": [
+//!     {
+//!       "track_id": 3,
+//!       "torso": { "colour": [0.89, -0.17, 0.06], "samples": 412 },
+//!       "legs": { "colour": [0.45, -0.16, 0.21], "samples": 230 }
+//!     }
+//!   ],
+//!   "kept_apart": [[8, 11]]
 //! }
 //! ```
 //!
@@ -53,6 +63,16 @@
 //! out when there is none) has every player follow the reference dancer. A line-up that is empty,
 //! too long or names no candidate breaks the cast's invariants, as a bad join does.
 //!
+//! `camera_cuts`, `clothing` and `kept_apart` came later too, with camera cuts (each left out when
+//! empty, and a file without them read as having none): `camera_cuts` holds the index in
+//! `timeline_ns` of the first sampled frame of each new shot, in increasing order; `clothing` the
+//! clothing signature of each person track as it was before any join (a candidate that joins
+//! nothing, or a part): for its torso and its legs, if seen, the clothing colour (luma, blue and
+//! red differences) and how many samples it was taken from; `kept_apart` the pairs of track ids
+//! the teacher said are different people, by separating an automatic join. A join made by
+//! re-linking says `"automatic": true`; the teacher's joins leave it out. These are a few numbers
+//! per person track: never a picture.
+//!
 //! Version 1 held a single choreography, picked before the teacher could choose. Files of an
 //! older version are treated as missing, so that the video is processed again and the file
 //! replaced.
@@ -61,8 +81,9 @@ use core::time::Duration;
 
 use body::{Keypoint, Landmark, Pose};
 use choreography::{
-    CandidateJoin, Cast, ChoreographyStoreError, DancerLineup, ExtractionTime, FrameRate,
-    PersonTrack, ReferenceMirroring, Timestamp, TrackId, VideoInfo, VideoSourceId, VideoTitle,
+    CameraCuts, CandidateJoin, Cast, ChoreographyStoreError, ClothingColour, ClothingSignature,
+    DancerLineup, ExtractionTime, FrameRate, PersonTrack, ReferenceMirroring, SignaturePart,
+    Timestamp, TrackId, VideoInfo, VideoSourceId, VideoTitle,
 };
 use serde::{Deserialize, Serialize};
 
@@ -101,12 +122,52 @@ struct CastFile {
     /// when every player follows the reference dancer.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     dancer_lineup: Option<Vec<u32>>,
+    /// Left out by the files written before camera cuts were detected, and when there is none.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    camera_cuts: Vec<usize>,
+    /// Left out by the files written before clothing signatures were recorded, and when there
+    /// is none.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    clothing: Vec<ClothingDto>,
+    /// Left out by the files written before the teacher could keep tracks apart, and when none
+    /// is.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    kept_apart: Vec<[u32; 2]>,
 }
 
-/// A candidate join: the person tracks it takes together, as they were.
+/// A candidate join: the person tracks it takes together, as they were, and whether
+/// re-linking made it rather than the teacher.
 #[derive(Debug, Serialize, Deserialize)]
 struct JoinDto {
     parts: Vec<TrackDto>,
+    /// Left out for the teacher's joins.
+    #[serde(default, skip_serializing_if = "is_false")]
+    automatic: bool,
+}
+
+#[expect(
+    clippy::trivially_copy_pass_by_ref,
+    reason = "serde's skip_serializing_if passes a reference"
+)]
+const fn is_false(value: &bool) -> bool {
+    !*value
+}
+
+/// The clothing signature of a person track.
+#[derive(Debug, Serialize, Deserialize)]
+struct ClothingDto {
+    track_id: u32,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    torso: Option<SignaturePartDto>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    legs: Option<SignaturePartDto>,
+}
+
+/// One part of a clothing signature: luma, blue and red differences, and how many samples.
+#[derive(Debug, Serialize, Deserialize)]
+struct SignaturePartDto {
+    colour: [f32; 3],
+    samples: u32,
 }
 
 /// How the players copy the reference dancer.
@@ -182,6 +243,26 @@ pub fn encode(source: &VideoSourceId, cast: &Cast) -> Result<Vec<u8>, Choreograp
                 .iter()
                 .map(|part| encode_track(part, timeline))
                 .collect(),
+            automatic: join.is_automatic(),
+        })
+        .collect();
+    let part = |part: Option<SignaturePart>| {
+        part.map(|part| SignaturePartDto {
+            colour: [
+                part.colour().luma(),
+                part.colour().blue(),
+                part.colour().red(),
+            ],
+            samples: part.samples(),
+        })
+    };
+    let clothing = cast
+        .clothing_signatures()
+        .iter()
+        .map(|(id, signature)| ClothingDto {
+            track_id: id.value(),
+            torso: part(signature.torso()),
+            legs: part(signature.legs()),
         })
         .collect();
     let file = CastFile {
@@ -205,6 +286,26 @@ pub fn encode(source: &VideoSourceId, cast: &Cast) -> Result<Vec<u8>, Choreograp
         dancer_lineup: cast
             .dancer_lineup()
             .map(|lineup| lineup.dancers().iter().map(|id| id.value()).collect()),
+        camera_cuts: cast
+            .camera_cuts()
+            .timestamps()
+            .iter()
+            // A camera cut is detected at a sampled frame; one between two of them would go to
+            // the next, and one after the last is no new shot.
+            .map(|cut| timeline.binary_search(cut).unwrap_or_else(|next| next))
+            .filter(|&sample| sample < timeline.len())
+            .fold(Vec::new(), |mut samples, sample| {
+                if samples.last() != Some(&sample) {
+                    samples.push(sample);
+                }
+                samples
+            }),
+        clothing,
+        kept_apart: cast
+            .kept_apart()
+            .iter()
+            .map(|(a, b)| [a.value(), b.value()])
+            .collect(),
     };
     serde_json::to_vec(&file).map_err(|error| {
         ChoreographyStoreError::Unavailable(format!("cannot write the choreography: {error}"))
@@ -311,7 +412,12 @@ fn cast_of(file: &CastFile) -> Result<Cast, ChoreographyStoreError> {
                 .iter()
                 .map(|part| decode_track(part, &timeline))
                 .collect::<Result<Vec<_>, _>>()?;
-            CandidateJoin::new(parts).map_err(corrupted)
+            if join.automatic {
+                CandidateJoin::automatic(parts)
+            } else {
+                CandidateJoin::new(parts)
+            }
+            .map_err(corrupted)
         })
         .collect::<Result<Vec<_>, _>>()?;
     let lineup = file
@@ -320,6 +426,28 @@ fn cast_of(file: &CastFile) -> Result<Cast, ChoreographyStoreError> {
         .map(|ids| DancerLineup::new(ids.iter().copied().map(TrackId::new).collect()))
         .transpose()
         .map_err(corrupted)?;
+    let camera_cuts = file
+        .camera_cuts
+        .iter()
+        .map(|&sample| {
+            timeline.get(sample).copied().ok_or_else(|| {
+                ChoreographyStoreError::Corrupted(format!(
+                    "camera cut {sample} lies beyond the timeline"
+                ))
+            })
+        })
+        .collect::<Result<Vec<_>, _>>()
+        .and_then(|cuts| CameraCuts::new(cuts).map_err(corrupted))?;
+    let clothing = file
+        .clothing
+        .iter()
+        .map(decode_signature)
+        .collect::<Result<Vec<_>, _>>()?;
+    let kept_apart = file
+        .kept_apart
+        .iter()
+        .map(|&[a, b]| (TrackId::new(a), TrackId::new(b)))
+        .collect();
     let cast = Cast::with_reference_dancer(
         video,
         frame_rate(file.sampling_rate)?,
@@ -340,7 +468,34 @@ fn cast_of(file: &CastFile) -> Result<Cast, ChoreographyStoreError> {
     Ok(cast
         .with_reference_mirroring(mirroring)
         .with_video_title(title)
-        .with_extraction_time(file.extracted_at.map(ExtractionTime::from_unix_secs)))
+        .with_extraction_time(file.extracted_at.map(ExtractionTime::from_unix_secs))
+        .with_camera_cuts(camera_cuts)
+        .with_clothing_signatures(clothing)
+        .with_kept_apart(kept_apart))
+}
+
+fn decode_signature(
+    dto: &ClothingDto,
+) -> Result<(TrackId, ClothingSignature), ChoreographyStoreError> {
+    let part = |part: &Option<SignaturePartDto>| {
+        part.as_ref()
+            .map(|part| {
+                let [luma, blue, red] = part.colour;
+                let colour = ClothingColour::new(luma, blue, red).map_err(corrupted)?;
+                SignaturePart::new(colour, part.samples).ok_or_else(|| {
+                    ChoreographyStoreError::Corrupted("a clothing colour of no sample".into())
+                })
+            })
+            .transpose()
+    };
+    let signature =
+        ClothingSignature::new(part(&dto.torso)?, part(&dto.legs)?).ok_or_else(|| {
+            ChoreographyStoreError::Corrupted(format!(
+                "the clothing signature of track {} has no part",
+                dto.track_id
+            ))
+        })?;
+    Ok((TrackId::new(dto.track_id), signature))
 }
 
 fn decode_track(
@@ -393,7 +548,10 @@ fn corrupted(error: impl std::fmt::Display) -> ChoreographyStoreError {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::test_support::{cast_with_two_candidates, described_cast, joined_cast, source};
+    use crate::test_support::{
+        cast_with_cuts, cast_with_two_candidates, described_cast, joined_cast, relinked_cast,
+        source,
+    };
     use serde_json::{Value, json};
 
     fn decode_value(value: &Value) -> Result<Option<Cast>, ChoreographyStoreError> {
@@ -523,6 +681,97 @@ mod tests {
             value[field] = wrong.clone();
             assert_corrupted(&value, &format!("{field}: {wrong}"));
         }
+    }
+
+    #[test]
+    fn round_trips_camera_cuts_clothing_signatures_and_tracks_kept_apart_exactly() {
+        let cast = cast_with_cuts();
+        assert_eq!(cast.camera_cuts().len(), 2);
+        assert_eq!(cast.clothing_signatures().len(), 2);
+        assert_eq!(cast.kept_apart().len(), 1);
+        let value = encoded_value(&cast);
+        assert_eq!(value["camera_cuts"], json!([1, 3]));
+        assert_eq!(value["kept_apart"], json!([[2, 5]]));
+        assert_eq!(value["clothing"][0]["track_id"], json!(2));
+        assert_eq!(value["clothing"][0]["torso"]["samples"], json!(12));
+        assert_eq!(value["clothing"][0].get("legs"), None);
+        assert_eq!(value["clothing"][1]["legs"]["samples"], json!(3));
+        let json = encode(&source(), &cast).unwrap();
+        assert_eq!(decode(&source(), &json), Ok(Some(cast)));
+    }
+
+    #[test]
+    fn round_trips_an_automatic_join_and_marks_only_it() {
+        let relinked = relinked_cast();
+        let value = encoded_value(&relinked);
+        assert_eq!(value["joins"][0]["automatic"], json!(true));
+        assert_eq!(
+            encoded_value(&joined_cast())["joins"][0].get("automatic"),
+            None
+        );
+        let json = encode(&source(), &relinked).unwrap();
+        let decoded = decode(&source(), &json).unwrap().unwrap();
+        assert!(decoded.joins()[0].is_automatic());
+        assert_eq!(decoded, relinked);
+    }
+
+    #[test]
+    fn reads_a_file_written_before_camera_cuts_as_having_none() {
+        let mut value = encoded_value(&cast_with_cuts());
+        let object = value.as_object_mut().unwrap();
+        object.remove("camera_cuts");
+        object.remove("clothing");
+        object.remove("kept_apart");
+        let decoded = decode_value(&value).unwrap().unwrap();
+        assert!(decoded.camera_cuts().is_empty());
+        assert_eq!(decoded.clothing_signatures(), &[]);
+        assert_eq!(decoded.kept_apart(), &[]);
+        assert_eq!(decoded, cast_with_two_candidates());
+        for field in ["camera_cuts", "clothing", "kept_apart"] {
+            assert_eq!(sample().get(field), None, "{field} is left out when empty");
+        }
+    }
+
+    #[test]
+    fn rejects_camera_cuts_off_the_timeline_or_out_of_order() {
+        for cuts in [
+            json!([4]),
+            json!([3, 1]),
+            json!([1, 1]),
+            json!([-1]),
+            json!("1"),
+        ] {
+            let mut value = encoded_value(&cast_with_cuts());
+            value["camera_cuts"] = cuts.clone();
+            assert_corrupted(&value, &format!("camera cuts {cuts}"));
+        }
+    }
+
+    #[test]
+    fn rejects_a_clothing_signature_out_of_range_of_no_sample_or_without_parts() {
+        for (path, wrong) in [
+            ("colour", json!([1.5, 0.0, 0.0])),
+            ("colour", json!([0.5, 0.0])),
+            ("samples", json!(0)),
+            ("samples", json!(-3)),
+        ] {
+            let mut value = encoded_value(&cast_with_cuts());
+            value["clothing"][0]["torso"][path] = wrong.clone();
+            assert_corrupted(&value, &format!("{path}: {wrong}"));
+        }
+        let mut value = encoded_value(&cast_with_cuts());
+        value["clothing"][0] = json!({ "track_id": 2 });
+        assert_corrupted(&value, "a signature without parts");
+    }
+
+    #[test]
+    fn drops_what_names_no_track_of_the_cast() {
+        let mut value = encoded_value(&cast_with_cuts());
+        value["kept_apart"] = json!([[2, 99], [5, 5]]);
+        value["clothing"][0]["track_id"] = json!(99);
+        let decoded = decode_value(&value).unwrap().unwrap();
+        assert_eq!(decoded.kept_apart(), &[]);
+        assert_eq!(decoded.clothing_signatures().len(), 1);
     }
 
     #[test]

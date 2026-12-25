@@ -407,6 +407,13 @@ impl PersonTracker {
         Ok(())
     }
 
+    /// A camera cut before the next frame: every person track ends, so that nobody is followed
+    /// from one shot into the next, even when someone else stands where they stood.
+    pub fn cut(&mut self) {
+        self.closed
+            .extend(self.open.drain(..).map(OpenTrack::close));
+    }
+
     /// Every sampled timestamp and every person track, in the order their people first
     /// appeared.
     #[must_use]
@@ -629,6 +636,40 @@ mod tests {
                 (centre * 100.0).round() as i32
             })
             .collect()
+    }
+
+    #[test]
+    fn ends_every_track_at_a_camera_cut() {
+        let mut tracker = tracker();
+        for index in 0..10 {
+            if index == 5 {
+                tracker.cut();
+            }
+            // Two people who stand still: a cut, then two other people in their places.
+            tracker
+                .track(at(index * 100), vec![pose_at(0.5, 0.8), pose_at(1.2, 0.8)])
+                .unwrap();
+        }
+        let tracks = tracker.finish().1;
+        assert_eq!(tracks.len(), 4);
+        assert!(tracks.iter().all(|track| track.pose_count() == 5));
+        assert_eq!(tracks[2].first_seen(), at(500));
+        assert_eq!(tracks[3].first_seen(), at(500));
+        assert_eq!(tracks[0].last_seen(), at(400));
+    }
+
+    #[test]
+    fn a_camera_cut_before_anyone_is_seen_changes_nothing() {
+        let mut tracker = tracker();
+        tracker.cut();
+        assert!(tracker.is_empty());
+        tracker.track(at(0), vec![pose_at(0.5, 0.8)]).unwrap();
+        tracker.cut();
+        tracker.cut();
+        tracker.track(at(100), Vec::new()).unwrap();
+        let (timeline, tracks) = tracker.finish();
+        assert_eq!(timeline, vec![at(0), at(100)]);
+        assert_eq!(tracks.len(), 1);
     }
 
     #[test]

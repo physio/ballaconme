@@ -5,7 +5,7 @@ use core::fmt;
 
 use body::{BodyBox, Confidence};
 
-use crate::{CandidateJoining, Cast, DancerLineup, PersonTrack, TrackId};
+use crate::{CandidateJoin, CandidateJoining, Cast, DancerLineup, PersonTrack, TrackId};
 
 /// When a person track of the previous cast is carried over to a candidate of the fresh one:
 ///
@@ -170,9 +170,13 @@ impl CarriedOver {
 /// - The **reference dancer** goes to the candidate its track is carried over to, or, for a
 ///   joined candidate whose whole track is not, the one its largest part that is goes to.
 ///   Otherwise the fresh cast's proposed candidate stays the reference dancer.
-/// - Each **candidate join** is made again of the candidates its parts are carried over to, when
-///   at least two of its parts are; parts carried over to one candidate need no join. A join
-///   with fewer parts carried over is dropped.
+/// - Each of the teacher's **candidate joins** is made again of the candidates its parts are
+///   carried over to, when at least two of its parts are; parts carried over to one candidate
+///   need no join. A join with fewer parts carried over is dropped. **Automatic joins** are not
+///   carried over: the fresh cast was re-linked anew.
+/// - Two tracks **kept apart** stay kept apart: each is carried over to a fresh person track as
+///   it was before any join (a candidate that joins nothing, or a part), by the same rule; when
+///   both go to parts of one automatic join, that join is separated first.
 /// - Each player's dancer of the **dancer line-up** goes to the candidate their dancer is carried
 ///   over to, as the reference dancer does, then to the joined candidate it may be part of. A
 ///   player whose dancer is not carried over follows the reference dancer of the result.
@@ -210,6 +214,7 @@ impl ChoiceCarryOver {
     /// `fresh` with the choices of `previous` carried over, and what was.
     #[must_use]
     pub fn carry_over(&self, previous: &Cast, fresh: Cast) -> (Cast, CarriedOver) {
+        let fresh = self.kept_apart_carried_over(previous, fresh);
         let mut cast = fresh.with_reference_mirroring(previous.reference_mirroring());
         let reference = self.candidate_counterpart(previous, previous.reference_dancer(), &cast);
         let lineup: Option<Vec<Option<TrackId>>> = previous.dancer_lineup().map(|lineup| {
@@ -226,7 +231,7 @@ impl ChoiceCarryOver {
         let mut groups: Vec<Vec<TrackId>> = Vec::new();
         let mut dropped = 0;
         let mut kept = 0;
-        for join in previous.joins() {
+        for join in previous.joins().iter().filter(|join| !join.is_automatic()) {
             let mut ids: Vec<TrackId> = join
                 .parts()
                 .iter()
@@ -271,6 +276,49 @@ impl ChoiceCarryOver {
         (cast, report)
     }
 
+    /// `fresh` with the tracks `previous` keeps apart carried over and kept apart: an automatic
+    /// join of `fresh` that two of them are carried over to is separated.
+    fn kept_apart_carried_over(&self, previous: &Cast, fresh: Cast) -> Cast {
+        if previous.kept_apart().is_empty() {
+            return fresh;
+        }
+        let previous_tracks = previous.separated_tracks();
+        let find = |id: TrackId| previous_tracks.iter().find(|track| track.id() == id);
+        let mut cast = fresh;
+        let mut kept_apart: Vec<(TrackId, TrackId)> = cast.kept_apart().to_vec();
+        for &(a, b) in previous.kept_apart() {
+            let (Some(a), Some(b)) = (find(a), find(b)) else {
+                continue;
+            };
+            let fresh_tracks = cast.separated_tracks();
+            let (Some(a), Some(b)) = (
+                self.counterpart_in(a, &fresh_tracks),
+                self.counterpart_in(b, &fresh_tracks),
+            ) else {
+                continue;
+            };
+            if a == b {
+                continue;
+            }
+            if let Some(joined) = cast.candidate_with(a)
+                && cast.candidate_with(b) == Some(joined)
+                && cast
+                    .join_of(joined)
+                    .is_some_and(CandidateJoin::is_automatic)
+            {
+                let separated = CandidateJoining::new(self.threshold).separate_keeping_apart(
+                    &cast,
+                    joined,
+                    &[],
+                );
+                debug_assert!(separated.is_ok(), "an automatic join can be separated");
+                cast = separated.unwrap_or(cast);
+            }
+            kept_apart.push((a, b));
+        }
+        cast.with_kept_apart(kept_apart)
+    }
+
     /// The fresh candidate the candidate `id` of `previous` is carried over to, if any: the
     /// one its track is carried over to, or, for a joined candidate whose whole track is not,
     /// the one its largest part carried over is.
@@ -290,8 +338,12 @@ impl ChoiceCarryOver {
 
     /// The fresh candidate `track` is carried over to, if any.
     fn counterpart(&self, track: &PersonTrack, fresh: &Cast) -> Option<TrackId> {
+        self.counterpart_in(track, fresh.candidates())
+    }
+
+    /// The track of `fresh` that `track` is carried over to, if any.
+    fn counterpart_in(&self, track: &PersonTrack, fresh: &[PersonTrack]) -> Option<TrackId> {
         let (best, shared) = fresh
-            .candidates()
             .iter()
             .map(|candidate| (candidate.id(), self.shared_poses(track, candidate)))
             .fold(
@@ -359,6 +411,81 @@ mod tests {
 
     fn carry_over() -> ChoiceCarryOver {
         ChoiceCarryOver::new(threshold())
+    }
+
+    /// A 10 s cast at 10 fps whose single candidate is `parts` joined by re-linking.
+    fn relinked(parts: Vec<PersonTrack>) -> Cast {
+        let join = CandidateJoin::automatic(parts).unwrap();
+        let joined = join.joined_track(threshold());
+        Cast::new(
+            video_of_secs(10),
+            rate(10.0),
+            (0..100).map(at).collect(),
+            vec![joined],
+        )
+        .unwrap()
+        .with_joins(vec![join])
+        .unwrap()
+    }
+
+    /// The same dancer before (0–4 s) and after (6–10 s) a camera cut, as tracks `a` and `b`.
+    fn split_dancer(a: u32, b: u32) -> Vec<PersonTrack> {
+        vec![track(a, 0..40, |_| 0.5), track(b, 60..100, |_| 0.5)]
+    }
+
+    #[test]
+    fn does_not_carry_an_automatic_join_over_to_the_fresh_cast() {
+        let previous = relinked(split_dancer(3, 4));
+        let fresh = cast(split_dancer(0, 1), 0);
+        let (carried, report) = carry_over().carry_over(&previous, fresh.clone());
+        assert_eq!(carried.joins(), &[], "re-linking decides anew");
+        assert_eq!(carried.candidates(), fresh.candidates());
+        assert_eq!(report.joins_dropped(), 0, "no teacher's join was lost");
+    }
+
+    #[test]
+    fn keeps_apart_the_tracks_the_teacher_kept_apart_separating_a_fresh_automatic_join() {
+        let previous =
+            cast(split_dancer(3, 4), 3).with_kept_apart(vec![(TrackId::new(3), TrackId::new(4))]);
+        let fresh = relinked(split_dancer(0, 1));
+        assert_eq!(fresh.candidates().len(), 1);
+        let (carried, _) = carry_over().carry_over(&previous, fresh);
+        assert_eq!(carried.candidates().len(), 2, "separated again");
+        assert_eq!(carried.joins(), &[]);
+        assert_eq!(carried.kept_apart(), &[(TrackId::new(0), TrackId::new(1))]);
+    }
+
+    #[test]
+    fn keeps_apart_tracks_the_fresh_cast_did_not_join_and_drops_those_found_nowhere() {
+        let previous = cast(
+            vec![
+                track(3, 0..40, |_| 0.5),
+                track(4, 60..100, |_| 0.5),
+                track(5, 0..100, |_| 1.6),
+            ],
+            3,
+        )
+        .with_kept_apart(vec![
+            (TrackId::new(3), TrackId::new(4)),
+            (TrackId::new(4), TrackId::new(5)),
+        ]);
+        let fresh = cast(split_dancer(0, 1), 0);
+        let (carried, _) = carry_over().carry_over(&previous, fresh);
+        assert_eq!(carried.candidates().len(), 2);
+        assert_eq!(
+            carried.kept_apart(),
+            &[(TrackId::new(0), TrackId::new(1))],
+            "track 5 has no counterpart"
+        );
+    }
+
+    #[test]
+    fn leaves_a_fresh_automatic_join_alone_without_tracks_kept_apart_in_it() {
+        let previous = cast(split_dancer(3, 4), 3);
+        let fresh = relinked(split_dancer(0, 1));
+        let (carried, _) = carry_over().carry_over(&previous, fresh.clone());
+        assert_eq!(carried.joins(), fresh.joins());
+        assert_eq!(carried.kept_apart(), &[]);
     }
 
     #[test]

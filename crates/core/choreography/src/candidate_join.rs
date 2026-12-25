@@ -49,11 +49,15 @@ impl std::error::Error for CandidateJoinError {}
 /// the better pose, the one with more reliable keypoints, then the higher total confidence of
 /// them; on a tie, the pose of the part with the smaller track id.
 ///
+/// A join is the teacher's, or an **automatic join** that re-linking made at camera cuts; the
+/// teacher may separate either.
+///
 /// Invariants, checked on construction: at least two parts, with distinct track ids, kept in
 /// track id order.
 #[derive(Debug, Clone, PartialEq)]
 pub struct CandidateJoin {
     parts: Vec<PersonTrack>,
+    automatic: bool,
 }
 
 impl CandidateJoin {
@@ -71,7 +75,29 @@ impl CandidateJoin {
         if let Some(pair) = parts.windows(2).find(|pair| pair[0].id() == pair[1].id()) {
             return Err(CandidateJoinError::DuplicatePart(pair[0].id()));
         }
-        Ok(Self { parts })
+        Ok(Self {
+            parts,
+            automatic: false,
+        })
+    }
+
+    /// The automatic join of `parts`, in any order, made by re-linking rather than by the
+    /// teacher.
+    ///
+    /// # Errors
+    ///
+    /// As [`new`](Self::new).
+    pub fn automatic(parts: Vec<PersonTrack>) -> Result<Self, CandidateJoinError> {
+        Self::new(parts).map(|join| Self {
+            automatic: true,
+            ..join
+        })
+    }
+
+    /// Whether re-linking made the join, rather than the teacher.
+    #[must_use]
+    pub const fn is_automatic(&self) -> bool {
+        self.automatic
     }
 
     /// The track id of the joined candidate: the smallest of the parts'.
@@ -196,6 +222,16 @@ impl CandidateJoining {
     /// Returns [`CandidateJoinError::UnknownCandidate`] when an id is no candidate's, and
     /// [`CandidateJoinError::TooFewParts`] with fewer than two different candidates.
     pub fn join(&self, cast: &Cast, ids: &[TrackId]) -> Result<Cast, CandidateJoinError> {
+        self.join_as(cast, ids, false)
+    }
+
+    /// As [`join`](Self::join), the join being automatic when `automatic` is true.
+    fn join_as(
+        self,
+        cast: &Cast,
+        ids: &[TrackId],
+        automatic: bool,
+    ) -> Result<Cast, CandidateJoinError> {
         let mut joined_ids: Vec<TrackId> = Vec::with_capacity(ids.len());
         for &id in ids {
             if cast.candidate(id).is_none() {
@@ -219,7 +255,11 @@ impl CandidateJoining {
                 parts.push(track.clone());
             }
         }
-        let join = CandidateJoin::new(parts)?;
+        let join = if automatic {
+            CandidateJoin::automatic(parts)?
+        } else {
+            CandidateJoin::new(parts)?
+        };
         let reference_dancer = if joined_ids.contains(&cast.reference_dancer()) {
             join.id()
         } else {
@@ -233,17 +273,43 @@ impl CandidateJoining {
             .cloned()
             .collect();
         joins.push(join);
-        Ok(self.rebuild(cast, tracks, joins, reference_dancer))
+        Ok(self.rebuild(cast, tracks, joins, reference_dancer, &[]))
     }
 
     /// `cast` with the joined candidate `id` separated again into its parts, exactly as they
-    /// were joined.
+    /// were joined. The parts of an automatic join are then kept apart, two by two: the teacher
+    /// said that the people re-linking joined are different people.
     ///
     /// # Errors
     ///
     /// Returns [`CandidateJoinError::UnknownCandidate`] when `id` is no candidate's, and
     /// [`CandidateJoinError::NotJoined`] when that candidate joins nothing.
     pub fn separate(&self, cast: &Cast, id: TrackId) -> Result<Cast, CandidateJoinError> {
+        let automatic = cast.join_of(id).is_some_and(CandidateJoin::is_automatic);
+        let ids: Vec<TrackId> = cast
+            .join_of(id)
+            .filter(|_| automatic)
+            .map_or_else(Vec::new, |join| join.part_ids().collect());
+        let kept_apart: Vec<(TrackId, TrackId)> = ids
+            .iter()
+            .enumerate()
+            .flat_map(|(index, &a)| ids[index + 1..].iter().map(move |&b| (a, b)))
+            .collect();
+        self.separate_keeping_apart(cast, id, &kept_apart)
+    }
+
+    /// `cast` with the joined candidate `id` separated again into its parts, and the tracks
+    /// `kept_apart` kept apart.
+    ///
+    /// # Errors
+    ///
+    /// As [`separate`](Self::separate).
+    pub(crate) fn separate_keeping_apart(
+        self,
+        cast: &Cast,
+        id: TrackId,
+        kept_apart: &[(TrackId, TrackId)],
+    ) -> Result<Cast, CandidateJoinError> {
         if cast.candidate(id).is_none() {
             return Err(CandidateJoinError::UnknownCandidate(id));
         }
@@ -261,7 +327,7 @@ impl CandidateJoining {
             .filter(|other| other.id() != id)
             .cloned()
             .collect();
-        Ok(self.rebuild(cast, tracks, joins, cast.reference_dancer()))
+        Ok(self.rebuild(cast, tracks, joins, cast.reference_dancer(), kept_apart))
     }
 
     /// `cast` with each of `groups` joined, a group naming its tracks by the track ids they
@@ -270,23 +336,33 @@ impl CandidateJoining {
     /// and a group of fewer than two candidates left joins nothing.
     #[must_use]
     pub fn join_groups(&self, cast: Cast, groups: &[Vec<TrackId>]) -> Cast {
-        groups.iter().fold(cast, |cast, group| {
+        let groups: Vec<(Vec<TrackId>, bool)> =
+            groups.iter().map(|group| (group.clone(), false)).collect();
+        self.remake_joins(cast, &groups)
+    }
+
+    /// As [`join_groups`](Self::join_groups), each group with whether its join is automatic.
+    #[must_use]
+    pub(crate) fn remake_joins(self, cast: Cast, groups: &[(Vec<TrackId>, bool)]) -> Cast {
+        groups.iter().fold(cast, |cast, (group, automatic)| {
             let ids: Vec<TrackId> = group
                 .iter()
                 .filter_map(|&id| cast.candidate_with(id))
                 .collect();
-            self.join(&cast, &ids).unwrap_or(cast)
+            self.join_as(&cast, &ids, *automatic).unwrap_or(cast)
         })
     }
 
     /// The cast of `cast`'s video, timeline and choices, with the candidates `tracks` ranked
-    /// again, the candidate joins `joins` and the reference dancer `reference_dancer`.
+    /// again, the candidate joins `joins`, the reference dancer `reference_dancer`, and the
+    /// tracks `kept_apart` kept apart besides those `cast` keeps apart.
     fn rebuild(
         self,
         cast: &Cast,
         tracks: Vec<PersonTrack>,
         joins: Vec<CandidateJoin>,
         reference_dancer: TrackId,
+        kept_apart: &[(TrackId, TrackId)],
     ) -> Cast {
         let candidates = CandidateRanking::new(self.threshold).order(tracks, cast.sampling_rate());
         let rebuilt = Cast::with_reference_dancer(
@@ -303,6 +379,15 @@ impl CandidateJoining {
             .with_reference_mirroring(cast.reference_mirroring())
             .with_video_title(cast.video_title().cloned())
             .with_extraction_time(cast.extraction_time())
+            .with_camera_cuts(cast.camera_cuts().clone())
+            .with_clothing_signatures(cast.clothing_signatures().to_vec())
+            .with_kept_apart(
+                cast.kept_apart()
+                    .iter()
+                    .chain(kept_apart)
+                    .copied()
+                    .collect(),
+            )
             .with_lineup_followed(cast.dancer_lineup(), Some)
     }
 }
@@ -392,6 +477,29 @@ mod tests {
                 part(5, 150..300, 1.3),
             ],
         )
+    }
+
+    #[test]
+    fn separating_an_automatic_join_keeps_its_parts_apart() {
+        let relinked = joining().remake_joins(cut_cast(), &[(vec![id(2), id(5)], true)]);
+        let join = relinked.join_of(id(2)).unwrap();
+        assert!(join.is_automatic());
+        let separated = joining().separate(&relinked, id(2)).unwrap();
+        assert_eq!(separated.kept_apart(), &[(id(2), id(5))]);
+        assert_eq!(separated.clone().with_kept_apart(Vec::new()), cut_cast());
+        // The teacher may still join them: that forgets the pair.
+        let joined = joining().join(&separated, &[id(5), id(2)]).unwrap();
+        assert_eq!(joined.kept_apart(), &[]);
+        assert!(!joined.join_of(id(2)).unwrap().is_automatic());
+    }
+
+    #[test]
+    fn separating_the_teachers_join_keeps_nothing_apart() {
+        let joined = joining().join(&cut_cast(), &[id(5), id(2)]).unwrap();
+        assert!(!joined.join_of(id(2)).unwrap().is_automatic());
+        let separated = joining().separate(&joined, id(2)).unwrap();
+        assert_eq!(separated.kept_apart(), &[]);
+        assert_eq!(separated, cut_cast());
     }
 
     #[test]

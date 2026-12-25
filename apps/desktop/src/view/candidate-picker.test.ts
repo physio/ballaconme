@@ -29,9 +29,24 @@ describe("browserRepeat", () => {
   });
 });
 
-/** A candidate `trackId`, brief when `hidden`, joining `parts`. */
-function candidate(trackId: number, hidden: boolean, proposed = false, parts: number[] = []): Candidate {
-  return { trackId, screenTimeSecs: hidden ? 4 : 120, proposed, hidden, poses: [], parts, stagePosition: null };
+/** A candidate `trackId`, brief when `hidden`, joining `parts`, by re-linking when `automaticJoin`. */
+function candidate(
+  trackId: number,
+  hidden: boolean,
+  proposed = false,
+  parts: number[] = [],
+  automaticJoin = false,
+): Candidate {
+  return {
+    trackId,
+    screenTimeSecs: hidden ? 4 : 120,
+    proposed,
+    hidden,
+    poses: [],
+    parts,
+    automaticJoin,
+    stagePosition: null,
+  };
 }
 
 /** The sample preparation with `candidates`, the first being the reference dancer. */
@@ -189,6 +204,24 @@ describe("CandidatePicker", () => {
 
       control(shown, ".candidate-same").click();
       expect(separate[0]!.hidden, "no separating while picking").toBe(true);
+    });
+
+    it("tells a card re-linking joined across camera cuts, and separates it like any other", () => {
+      const { picker: shown, separated } = picker();
+      shown.update(
+        preparedWith([candidate(1, false, true, [1, 4, 6], true), candidate(2, false, false, [2, 5])]),
+        null,
+      );
+      expect(card(shown, 1).querySelector(".candidate-joined")!.textContent).toBe(
+        strings.autoJoinedCandidate(3),
+      );
+      expect(card(shown, 2).querySelector(".candidate-joined")!.textContent).toBe(
+        strings.joinedCandidate(2),
+      );
+      const separate = shown.root.querySelectorAll<HTMLButtonElement>(".candidate-separate");
+      expect(separate).toHaveLength(2);
+      separate[0]!.click();
+      expect(separated).toEqual([1]);
     });
 
     it("blocks every card and action while the engine joins or separates", () => {

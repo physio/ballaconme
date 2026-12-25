@@ -8,8 +8,9 @@ use core::time::Duration;
 use body::{Confidence, PoseEstimator, PoseEstimatorError};
 
 use crate::{
-    Cancellation, CandidateRanking, Cast, CastError, ChoreographyError, FrameDecoder,
-    FrameDecoderError, FrameRate, PersonTracker, Timestamp, TrackStitching,
+    AppearanceSampler, Cancellation, Cast, CastAssembly, CastError, ChoreographyError,
+    FrameDecoder, FrameDecoderError, FrameRate, ObservedFrame, ObservedPerson, Timestamp,
+    VideoInfo,
 };
 
 /// The default sampling rate of choreography extraction, in frames per second.
@@ -116,16 +117,19 @@ impl std::error::Error for ExtractionError {
 /// Application service: extracts the cast of a reference video, from which its choreography
 /// is derived.
 ///
-/// It decodes the video at the sampling rate, runs the pose estimator on each frame, follows
-/// everyone found with a [`PersonTracker`], joins the tracks of one person with
-/// [`TrackStitching`], and ranks the person tracks with a [`CandidateRanking`]. Pose estimation, the slow part, runs once: the teacher can then choose
-/// any candidate as the reference dancer without processing the video again. Frames are
-/// processed one at a time and never kept.
+/// It decodes the video at the sampling rate, runs the pose estimator on each frame and, with
+/// an [`AppearanceSampler`], reads its frame histogram and each person's clothing sample, then
+/// assembles the cast with a [`CastAssembly`]: cut detection, person tracking, track stitching,
+/// re-linking across camera cuts and candidate ranking. Pose estimation, the slow part, runs
+/// once: the teacher can then choose any candidate as the reference dancer without processing
+/// the video again. Frames are processed one at a time and never kept; only the poses and the
+/// few numbers the sampler reads are.
 pub struct ChoreographyExtractor<'p, D: ?Sized, E: ?Sized> {
     decoder: &'p D,
     estimator: &'p mut E,
     threshold: Confidence,
     sampling_rate: FrameRate,
+    appearance: Option<&'p dyn AppearanceSampler>,
 }
 
 impl<'p, D, E> ChoreographyExtractor<'p, D, E>
@@ -142,7 +146,17 @@ where
             estimator,
             threshold,
             sampling_rate: default_sampling_rate(),
+            appearance: None,
         }
+    }
+
+    /// The same extractor, reading frame histograms and clothing samples with `appearance`, so
+    /// that camera cuts are found and the tracks of one person re-linked across them. Without
+    /// it, the video counts as one shot and nobody is re-linked.
+    #[must_use]
+    pub fn with_appearance(mut self, appearance: &'p dyn AppearanceSampler) -> Self {
+        self.appearance = Some(appearance);
+        self
     }
 
     /// The same extractor, sampling at `sampling_rate` instead.
@@ -187,7 +201,9 @@ where
         }
 
         let estimator = &mut *self.estimator;
-        let mut tracker = PersonTracker::new(info, self.threshold);
+        let appearance = self.appearance;
+        let threshold = self.threshold;
+        let mut frames: Vec<ObservedFrame> = Vec::new();
         let mut failure = None;
         let decoded = self.decoder.decode(
             video,
@@ -198,18 +214,28 @@ where
                     return ControlFlow::Break(());
                 }
                 let (timestamp, frame) = decoded.into_parts();
-                let people = match estimator.estimate(&frame) {
+                if let Err(error) = in_order(frames.last(), timestamp, info) {
+                    failure = Some(ExtractionError::InconsistentFrames(error));
+                    return ControlFlow::Break(());
+                }
+                let poses = match estimator.estimate(&frame) {
                     Ok(people) => people,
                     Err(error) => {
                         failure = Some(ExtractionError::Estimator(error));
                         return ControlFlow::Break(());
                     }
                 };
+                let people = poses
+                    .into_iter()
+                    .map(|pose| {
+                        let clothing = appearance
+                            .and_then(|sampler| sampler.clothing_sample(&frame, &pose, threshold));
+                        ObservedPerson::new(pose, clothing)
+                    })
+                    .collect();
+                let histogram = appearance.and_then(|sampler| sampler.frame_histogram(&frame));
                 drop(frame);
-                if let Err(error) = tracker.track(timestamp, people) {
-                    failure = Some(ExtractionError::InconsistentFrames(error));
-                    return ControlFlow::Break(());
-                }
+                frames.push(ObservedFrame::new(timestamp, people, histogram));
                 on_progress(ExtractionProgress::new(timestamp, info.duration()));
                 ControlFlow::Continue(())
             },
@@ -219,20 +245,32 @@ where
             return Err(failure);
         }
         decoded?;
-
-        if tracker.is_empty() {
-            return Err(ExtractionError::EmptyVideo);
-        }
-        let (timeline, tracks) = tracker.finish();
-        let tracks = TrackStitching::new(self.threshold)
-            .stitch(tracks)
-            .into_tracks();
-        let candidates = CandidateRanking::new(self.threshold).rank(tracks, self.sampling_rate);
-        Cast::new(info, self.sampling_rate, timeline, candidates).map_err(|error| match error {
-            CastError::NoCandidate => ExtractionError::NoDancerFound,
-            other => ExtractionError::InvalidCast(other),
-        })
+        CastAssembly::new(self.threshold, self.sampling_rate).assemble(info, frames)
     }
+}
+
+/// Whether a frame at `timestamp` may follow the frame `last` in a video described by `info`:
+/// after it, and within the video.
+fn in_order(
+    last: Option<&ObservedFrame>,
+    timestamp: Timestamp,
+    info: VideoInfo,
+) -> Result<(), ChoreographyError> {
+    if let Some(previous) = last.map(ObservedFrame::timestamp)
+        && timestamp <= previous
+    {
+        return Err(ChoreographyError::NotIncreasing {
+            previous,
+            next: timestamp,
+        });
+    }
+    if !info.contains(timestamp) {
+        return Err(ChoreographyError::BeyondVideo {
+            timestamp,
+            duration: info.duration(),
+        });
+    }
+    Ok(())
 }
 
 /// [`DEFAULT_SAMPLING_FPS`] as a frame rate.
@@ -244,8 +282,10 @@ fn default_sampling_rate() -> FrameRate {
 mod tests {
     use super::*;
     use crate::test_support::{pose_at, rate, threshold};
-    use crate::{DecodedFrame, PoseSample, TrackId, VideoInfo};
-    use body::{Frame, Pose};
+    use crate::{
+        ClothingColour, ClothingSample, DecodedFrame, FrameHistogram, PoseSample, TrackId,
+    };
+    use body::{Confidence, Frame, Pose};
     use std::cell::Cell;
 
     /// What the fake estimator finds in a frame, encoded in the frame's single pixel.
@@ -389,6 +429,70 @@ mod tests {
         );
         assert_eq!(choreography.video().duration(), Duration::from_secs(1));
         assert_eq!(run.estimations, 4);
+    }
+
+    /// A fake appearance sampler: the first `shot_length` frames it sees are one shot, the
+    /// rest another; each person's clothes are told by where they stand.
+    struct FakeAppearance {
+        shot_length: usize,
+        seen: Cell<usize>,
+    }
+
+    impl AppearanceSampler for FakeAppearance {
+        fn frame_histogram(&self, _frame: &Frame) -> Option<FrameHistogram> {
+            let index = self.seen.get();
+            self.seen.set(index + 1);
+            let mut counts = [0; FrameHistogram::BINS];
+            counts[usize::from(index >= self.shot_length)] = 1;
+            FrameHistogram::from_counts(&counts).ok()
+        }
+
+        fn clothing_sample(
+            &self,
+            _frame: &Frame,
+            pose: &Pose,
+            threshold: Confidence,
+        ) -> Option<ClothingSample> {
+            let x = pose.reliable_position(body::Landmark::Nose, threshold)?.x();
+            let colour = ClothingColour::new(x.min(1.0), 0.0, 0.0).ok();
+            ClothingSample::new(colour, colour)
+        }
+    }
+
+    #[test]
+    fn splits_tracks_at_a_camera_cut_and_re_links_them_by_their_clothes() {
+        let decoder = FakeDecoder::dancing(60);
+        let appearance = FakeAppearance {
+            shot_length: 30,
+            seen: Cell::new(0),
+        };
+        let mut estimator = FakeEstimator::default();
+        let cast = ChoreographyExtractor::new(&decoder, &mut estimator, threshold())
+            .with_appearance(&appearance)
+            .extract(&(), &mut |_| {}, &Cancellation::new())
+            .unwrap();
+        assert_eq!(appearance.seen.get(), 60, "one histogram per frame");
+        assert_eq!(
+            cast.camera_cuts().timestamps(),
+            &[Timestamp::from_millis(3000)]
+        );
+        assert_eq!(cast.candidates().len(), 2);
+        assert_eq!(cast.joins().len(), 2, "each person joined across the cut");
+        for join in cast.joins() {
+            assert!(join.is_automatic());
+            assert_eq!(join.parts().len(), 2);
+        }
+        assert_eq!(cast.choreography().pose_count(), 60);
+        assert_eq!(cast.clothing_signatures().len(), 4);
+    }
+
+    #[test]
+    fn finds_no_camera_cut_and_no_clothes_without_an_appearance_sampler() {
+        let cast = run(&FakeDecoder::dancing(60)).result.unwrap();
+        assert!(cast.camera_cuts().is_empty());
+        assert_eq!(cast.clothing_signatures(), &[]);
+        assert_eq!(cast.joins(), &[]);
+        assert_eq!(cast.candidates().len(), 2);
     }
 
     #[test]

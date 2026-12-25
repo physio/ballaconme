@@ -243,6 +243,7 @@ fn candidate(
             })
             .collect(),
         parts: vec![],
+        automatic_join: false,
         stage_position: shifts.first().map(|shift| 0.875 + shift),
     }
 }

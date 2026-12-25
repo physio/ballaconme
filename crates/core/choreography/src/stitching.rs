@@ -7,8 +7,8 @@ use body::{Confidence, Pose};
 
 use crate::pose_distance::{Located, pose_distance};
 use crate::{
-    CandidateJoining, CandidateRanking, Cast, DuplicatePoses, PersonTrack, RepairedSwap,
-    SwapLimits, SwapRepair, Timestamp, TrackId,
+    CameraCuts, CandidateJoining, CandidateRanking, Cast, ClothingSignature, DuplicatePoses,
+    PersonTrack, RepairedSwap, SwapLimits, SwapRepair, Timestamp, TrackId,
 };
 
 /// How far apart the two poses of a hand-over may be for track stitching to join their tracks.
@@ -21,8 +21,9 @@ use crate::{
 ///   (2 by default): poses of one person change size with their arms and legs, but not twofold.
 /// - The **ghost limit**: how long a ghost part of a track may last at most (1 s by default).
 ///
-/// The defaults suit one camera that does not cut: camera cuts (#22) will need their own
-/// limits, wider in place and size but at one instant.
+/// The limits are for one camera: no hand-over across a camera cut is ever plausible, since the
+/// same person may then appear anywhere and someone else where they stood. Re-linking joins
+/// tracks across camera cuts, by their clothes.
 #[derive(Debug, Clone, Copy, PartialEq)]
 pub struct StitchingLimits {
     max_gap: Duration,
@@ -278,13 +279,26 @@ impl TrackStitching {
         self.swap_limits
     }
 
-    /// Joins those of `tracks` that are the same person. Track ids are expected distinct.
+    /// Joins those of `tracks` that are the same person, in a video without camera cuts. Track
+    /// ids are expected distinct.
     #[must_use]
     pub fn stitch(&self, tracks: Vec<PersonTrack>) -> StitchedTracks {
+        self.stitch_between_cuts(tracks, &CameraCuts::none())
+    }
+
+    /// Joins those of `tracks` that are the same person, never two tracks with one of `cuts`
+    /// between them: no hand-over across a camera cut is plausible. Track ids are expected
+    /// distinct.
+    #[must_use]
+    pub fn stitch_between_cuts(
+        &self,
+        tracks: Vec<PersonTrack>,
+        cuts: &CameraCuts,
+    ) -> StitchedTracks {
         let (tracks, swaps) =
             SwapRepair::new(self.threshold, self.limits, self.swap_limits).repair(tracks);
         let mut slots: Vec<Option<PersonTrack>> = self
-            .without_blocking_ghosts(tracks)
+            .without_blocking_ghosts(tracks, cuts)
             .into_iter()
             .map(Some)
             .collect();
@@ -293,7 +307,7 @@ impl TrackStitching {
         for first in 0..slots.len() {
             for second in first + 1..slots.len() {
                 if let (Some(a), Some(b)) = (&slots[first], &slots[second])
-                    && let Some(cost) = self.join_cost(a, b)
+                    && let Some(cost) = self.join_cost(a, b, cuts)
                 {
                     pairs.push((cost, first, second));
                 }
@@ -318,7 +332,7 @@ impl TrackStitching {
                     continue;
                 }
                 if let (Some(joined), Some(track)) = (&slots[kept], &slots[other])
-                    && let Some(cost) = self.join_cost(joined, track)
+                    && let Some(cost) = self.join_cost(joined, track, cuts)
                 {
                     pairs.push((cost, kept.min(other), kept.max(other)));
                 }
@@ -338,18 +352,37 @@ impl TrackStitching {
     /// line-up becomes the joined track they are part of too, the reference dancer when it is no
     /// longer a candidate; everything else is kept.
     ///
-    /// The teacher's candidate joins are taken apart first, so that stitching sees the tracks
-    /// as they were, and made again afterwards, on the tracks their parts are now part of.
+    /// The candidate joins, the teacher's and the automatic ones, are taken apart first, so
+    /// that stitching sees the tracks as they were, and made again afterwards, on the tracks
+    /// their parts are now part of. Stitching never joins across the cast's camera cuts. The
+    /// clothing signatures of joined tracks are merged, and the tracks kept apart followed into
+    /// the tracks they are now part of.
     #[must_use]
     pub fn stitch_cast(&self, cast: &Cast) -> Option<Cast> {
-        let stitched = self.stitch(cast.separated_tracks());
+        let stitched = self.stitch_between_cuts(cast.separated_tracks(), cast.camera_cuts());
         if !stitched.changed_any() {
             return None;
         }
-        let groups: Vec<Vec<TrackId>> = cast
+        let groups: Vec<(Vec<TrackId>, bool)> = cast
             .joins()
             .iter()
-            .map(|join| join.part_ids().map(|id| stitched.stitched_id(id)).collect())
+            .map(|join| {
+                let ids = join.part_ids().map(|id| stitched.stitched_id(id)).collect();
+                (ids, join.is_automatic())
+            })
+            .collect();
+        let mut signatures: Vec<(TrackId, ClothingSignature)> = Vec::new();
+        for &(id, signature) in cast.clothing_signatures() {
+            let into = stitched.stitched_id(id);
+            match signatures.iter_mut().find(|(own, _)| *own == into) {
+                Some((_, merged)) => *merged = merged.merged(signature),
+                None => signatures.push((into, signature)),
+            }
+        }
+        let kept_apart: Vec<(TrackId, TrackId)> = cast
+            .kept_apart()
+            .iter()
+            .map(|&(a, b)| (stitched.stitched_id(a), stitched.stitched_id(b)))
             .collect();
         let reference_dancer = stitched.stitched_id(cast.reference_dancer());
         let lineup = cast
@@ -377,17 +410,27 @@ impl TrackStitching {
             .ok()?
             .with_reference_mirroring(cast.reference_mirroring())
             .with_video_title(cast.video_title().cloned())
-            .with_extraction_time(cast.extraction_time());
+            .with_extraction_time(cast.extraction_time())
+            .with_camera_cuts(cast.camera_cuts().clone());
         // The joins carry the line-up over to the joined candidates.
         let restitched = restitched.with_lineup_followed(lineup.as_ref(), Some);
-        Some(CandidateJoining::new(self.threshold).join_groups(restitched, &groups))
+        let joined = CandidateJoining::new(self.threshold).remake_joins(restitched, &groups);
+        Some(
+            joined
+                .with_clothing_signatures(signatures)
+                .with_kept_apart(kept_apart),
+        )
     }
 
     /// `tracks`, in track id order, with the ghost parts that keep two of them from being joined
     /// split off as tracks of their own, after them, with new track ids after all others. A
     /// ghost part is kept when its track could be joined with another track with it but not
     /// without it.
-    fn without_blocking_ghosts(&self, mut tracks: Vec<PersonTrack>) -> Vec<PersonTrack> {
+    fn without_blocking_ghosts(
+        &self,
+        mut tracks: Vec<PersonTrack>,
+        cuts: &CameraCuts,
+    ) -> Vec<PersonTrack> {
         tracks.sort_by_key(PersonTrack::id);
         let ghostless: Vec<Option<Ghostless>> =
             tracks.iter().map(|track| self.ghostless(track)).collect();
@@ -405,11 +448,14 @@ impl TrackStitching {
                 if ghostless[first].is_none() && ghostless[second].is_none() {
                     continue;
                 }
-                if self.join_cost(&tracks[first], &tracks[second]).is_some() {
+                if self
+                    .join_cost(&tracks[first], &tracks[second], cuts)
+                    .is_some()
+                {
                     // A join their ghost parts take part in: keep those that it needs.
                     for (index, other) in [(first, second), (second, first)] {
                         if let Some(trimmed) = core(index, true)
-                            && self.join_cost(trimmed, &tracks[other]).is_none()
+                            && self.join_cost(trimmed, &tracks[other], cuts).is_none()
                         {
                             keep[index] = true;
                         }
@@ -418,7 +464,7 @@ impl TrackStitching {
                 }
                 for (trim_first, trim_second) in [(true, false), (false, true), (true, true)] {
                     if let (Some(a), Some(b)) = (core(first, trim_first), core(second, trim_second))
-                        && self.join_cost(a, b).is_some()
+                        && self.join_cost(a, b, cuts).is_some()
                     {
                         trim[first] |= trim_first;
                         trim[second] |= trim_second;
@@ -509,8 +555,9 @@ impl TrackStitching {
     }
 
     /// How far apart `a` and `b` are at their farthest hand-over, in shares of the allowed
-    /// shift (0 without a hand-over), or `None` when they cannot be the same person.
-    fn join_cost(&self, a: &PersonTrack, b: &PersonTrack) -> Option<f32> {
+    /// shift (0 without a hand-over), or `None` when they cannot be the same person: a
+    /// hand-over across one of `cuts` never can.
+    fn join_cost(&self, a: &PersonTrack, b: &PersonTrack, cuts: &CameraCuts) -> Option<f32> {
         let (first, second) = if a.first_seen() <= b.first_seen() {
             (a, b)
         } else {
@@ -542,6 +589,9 @@ impl TrackStitching {
             if let Some((then, Some(previous_side), previous_pose)) = previous
                 && previous_side != side
             {
+                if cuts.between(then, timestamp) {
+                    return None;
+                }
                 cost = cost.max(self.hand_over_cost(then, previous_pose, timestamp, pose)?);
             }
             previous = Some((timestamp, Some(side), pose));
@@ -1171,6 +1221,97 @@ mod tests {
         .with_reference_mirroring(ReferenceMirroring::AsIs)
         .with_video_title(Some(VideoTitle::new("Solo").unwrap()))
         .with_extraction_time(Some(ExtractionTime::from_unix_secs(1_798_000_000)))
+    }
+
+    #[test]
+    fn never_joins_tracks_across_a_camera_cut() {
+        let before = track(0, 0..30, standing(0.5));
+        let after = track(1, 31..60, standing(0.5));
+        let tracks = vec![before, after];
+        assert_eq!(ids(&stitching().stitch(tracks.clone())), [0]);
+        let cut = CameraCuts::new(vec![at(31)]).unwrap();
+        let stitched = stitching().stitch_between_cuts(tracks.clone(), &cut);
+        assert_eq!(ids(&stitched), [0, 1]);
+        assert!(!stitched.changed_any());
+        let elsewhere = CameraCuts::new(vec![at(10), at(70)]).unwrap();
+        assert_eq!(
+            ids(&stitching().stitch_between_cuts(tracks, &elsewhere)),
+            [0],
+            "cuts away from the hand-over change nothing"
+        );
+    }
+
+    #[test]
+    fn does_not_stitch_a_cast_split_at_one_of_its_camera_cuts() {
+        let cast = split_cast().with_camera_cuts(CameraCuts::new(vec![at(97)]).unwrap());
+        assert_eq!(stitching().stitch_cast(&cast), None);
+    }
+
+    fn signature(luma: f32) -> ClothingSignature {
+        let colour = crate::ClothingColour::new(luma, 0.0, 0.0).unwrap();
+        ClothingSignature::new(crate::SignaturePart::new(colour, 10), None).unwrap()
+    }
+
+    /// A 30 s cast at 10 fps cut at 9.7 s: a dancer seen in both shots (1 and 4) joined by
+    /// re-linking, someone at 1.5 split by a hidden moment (2 and 6) and someone at 1.0 (5),
+    /// kept apart from 6; with the clothing signatures of all five.
+    fn relinked_cast() -> Cast {
+        let cast = split_cast();
+        let mut candidates = cast.candidates().to_vec();
+        candidates.retain(|track| track.id() != TrackId::new(2));
+        candidates.extend([
+            track(2, 0..140, standing(1.5)),
+            track(6, 145..300, standing(1.5)),
+            track(5, 0..300, standing(1.0)),
+        ]);
+        let cast = Cast::with_reference_dancer(
+            cast.video(),
+            cast.sampling_rate(),
+            cast.timeline().to_vec(),
+            candidates,
+            TrackId::new(5),
+        )
+        .unwrap()
+        .with_camera_cuts(CameraCuts::new(vec![at(97)]).unwrap());
+        CandidateJoining::new(threshold())
+            .remake_joins(cast, &[(vec![TrackId::new(1), TrackId::new(4)], true)])
+            .with_clothing_signatures(
+                [(1, 0.8), (4, 0.8), (2, 0.3), (6, 0.5), (5, 0.1)]
+                    .map(|(id, luma)| (TrackId::new(id), signature(luma)))
+                    .to_vec(),
+            )
+            .with_kept_apart(vec![(TrackId::new(6), TrackId::new(5))])
+    }
+
+    #[test]
+    fn stitches_a_cast_and_keeps_its_cuts_automatic_joins_signatures_and_tracks_kept_apart() {
+        let cast = relinked_cast();
+        assert_eq!(cast.candidates().len(), 4);
+        let stitched = stitching().stitch_cast(&cast).unwrap();
+        let ids: Vec<u32> = stitched
+            .candidates()
+            .iter()
+            .map(|track| track.id().value())
+            .collect();
+        assert_eq!(ids, [1, 5, 2]);
+        assert_eq!(stitched.camera_cuts(), cast.camera_cuts());
+        let join = stitched.join_of(TrackId::new(1)).unwrap();
+        assert!(join.is_automatic(), "still re-linking's, not the teacher's");
+        assert_eq!(
+            join.part_ids().map(TrackId::value).collect::<Vec<_>>(),
+            [1, 4]
+        );
+        let merged = stitched.clothing_signature(TrackId::new(2)).unwrap();
+        assert!((merged.torso().unwrap().colour().luma() - 0.4).abs() < 1e-6);
+        assert_eq!(merged.torso().unwrap().samples(), 20);
+        assert_eq!(stitched.clothing_signatures().len(), 4);
+        assert_eq!(
+            stitched.kept_apart(),
+            &[(TrackId::new(2), TrackId::new(5))],
+            "6 is part of 2 now"
+        );
+        assert_eq!(stitched.reference_dancer(), TrackId::new(5));
+        assert_eq!(stitching().stitch_cast(&stitched), None, "already stitched");
     }
 
     #[test]
