@@ -1900,6 +1900,43 @@ fn every_player_dances_the_whole_trim_when_no_dancer_dances_inside_it() {
     );
 }
 
+#[test]
+fn rests_a_player_until_their_dancer_enters_and_after_they_leave_the_trim() {
+    use Judgement::{Miss, Perfect};
+    // Player 2's dancer enters 2 s after the trim's start and leaves 1 s before its end.
+    let mut round = trimmed_round_of_parts(
+        part(arms_up_all_along(), &[(0, 9_000)]),
+        part(arms_up_all_along(), &[(3_000, 6_000)]),
+        trim(1_000, 7_000),
+    );
+    assert_eq!(round.segments(), &segments(&[(1_000, 7_000)]));
+    assert_eq!(round.parts().resting_players().count(), 0);
+    let up = always(arms_up);
+    let wrong = always(opposite_of_arms_up);
+    // Player 2 copies the wrong pose all along: only the moves of their dancer count.
+    let events = dance_together(
+        &mut round,
+        0,
+        8_000,
+        &[(player(0), &up), (player(1), &wrong)],
+    );
+    let of_player_two: Vec<(u64, Judgement)> = judged(&events)
+        .into_iter()
+        .filter(|&(_, number, _)| number == 2)
+        .map(|(start, _, judgement)| (start, judgement))
+        .collect();
+    assert_eq!(of_player_two, [(3, Miss), (4, Miss), (5, Miss)]);
+    assert_eq!(
+        judged(&events)
+            .iter()
+            .filter(|&&(_, number, judgement)| number == 1 && judgement == Perfect)
+            .count(),
+        6
+    );
+    let card = round.scorecard(player(1)).unwrap();
+    assert_eq!((card.judged_moves(), card.unseen_moves()), (3, 0));
+}
+
 // Best moments.
 
 /// The best moments the round handed over with its results among `events`.

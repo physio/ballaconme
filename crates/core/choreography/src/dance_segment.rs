@@ -236,14 +236,15 @@ impl DanceSegments {
         })
     }
 
-    /// The dance segments inside the teacher's `trim`, which overrides the start and end of
-    /// dancing.
+    /// The dance segments inside the teacher's `trim`, as detected: a dancer's own dancing
+    /// there.
     ///
     /// Segments that end at or before the trim's start, or begin at or after its end, are
-    /// dropped. The first remaining segment then begins exactly at the start, even when it was
-    /// detected later, and the last one ends exactly at the end. When no segment remains, there
-    /// is none: the dancer does not dance inside the trim. A trim without a start or an end
-    /// leaves the segments as they are.
+    /// dropped, and a segment that lies partly outside the trim is cut at its bound. The
+    /// remaining segments keep their detected starts and ends otherwise: a dancer who enters
+    /// after the trim's start still begins then, and one who leaves before its end still stops
+    /// then. When no segment remains, there is none: the dancer does not dance inside the trim.
+    /// Without a trim, the segments stay as they are.
     ///
     /// # Errors
     ///
@@ -254,17 +255,25 @@ impl DanceSegments {
         let segments = self
             .segments
             .iter()
-            .copied()
             .filter(|segment| segment.end > start && segment.start < end)
+            .map(|segment| DanceSegment {
+                start: segment.start.max(start),
+                end: segment.end.min(end),
+            })
             .collect();
-        Ok(self.stretched_to(trim, segments))
+        Ok(Self {
+            video_duration: self.video_duration,
+            segments,
+        })
     }
 
     /// The dance segments once the teacher's `trim` overrides the start and end of dancing:
-    /// those [`inside`](Self::inside) it, or, when none is, the whole trim as one segment,
-    /// from its start, or the start of the video, to its end, or the end of the video. The
-    /// teacher's trim then says where dancing is, where detection found none. Without a trim,
-    /// nothing detected stays nothing.
+    /// those [`inside`](Self::inside) it, the first one beginning exactly at the trim's start,
+    /// even when it was detected later, and the last one ending exactly at its end; or, when
+    /// none is inside, the whole trim as one segment, from its start, or the start of the
+    /// video, to its end, or the end of the video. The teacher's trim then says where dancing
+    /// is, over detection. A trim without a start or an end leaves that side as detected, and
+    /// without a trim, nothing detected stays nothing.
     ///
     /// # Errors
     ///
@@ -272,11 +281,16 @@ impl DanceSegments {
     /// video, or ends after it.
     pub fn trimmed(&self, trim: DanceTrim) -> Result<Self, DanceTrimError> {
         let inside = self.inside(trim)?;
-        if !inside.is_empty() || trim == DanceTrim::NONE {
+        if trim == DanceTrim::NONE {
             return Ok(inside);
         }
-        let (start, end) = self.trim_bounds(trim)?;
-        Ok(self.stretched_to(trim, vec![DanceSegment { start, end }]))
+        let segments = if inside.is_empty() {
+            let (start, end) = self.trim_bounds(trim)?;
+            vec![DanceSegment { start, end }]
+        } else {
+            inside.segments
+        };
+        Ok(self.stretched_to(trim, segments))
     }
 
     /// Where `trim` starts and ends in the video: its start, or the start of the video, and its
@@ -648,11 +662,11 @@ mod tests {
     }
 
     #[test]
-    fn keeps_only_the_segments_inside_the_trim_stretched_to_its_bounds() {
+    fn keeps_only_the_segments_inside_the_trim_as_detected() {
         let detected = segments(120, &[(0, 8), (10, 50), (60, 100), (110, 120)]);
         assert_eq!(
             spans(&detected.inside(trim(Some(8), Some(110))).unwrap()),
-            vec![(8, 50), (60, 110)]
+            vec![(10, 50), (60, 100)]
         );
         assert_eq!(
             spans(&detected.inside(trim(Some(70), None)).unwrap()),
@@ -703,12 +717,38 @@ mod tests {
             spans(&detected.inside(trim(Some(30), Some(60))).unwrap()),
             vec![(30, 31), (59, 60)]
         );
-        let one = segments(120, &[(40, 45)]);
+        let across = segments(120, &[(10, 80)]);
         assert_eq!(
-            spans(&one.inside(trim(Some(30), Some(60))).unwrap()),
+            spans(&across.inside(trim(Some(30), Some(60))).unwrap()),
             vec![(30, 60)],
-            "a single segment inside spans the trim"
+            "a segment across the whole trim is cut at both bounds"
         );
+    }
+
+    #[test]
+    fn a_dancer_entering_late_or_leaving_early_dances_inside_the_trim_only_as_detected() {
+        // Enters 20 s after the trim's start and leaves 10 s before its end.
+        let detected = segments(120, &[(40, 60), (70, 100)]);
+        assert_eq!(
+            spans(&detected.inside(trim(Some(20), Some(110))).unwrap()),
+            vec![(40, 60), (70, 100)]
+        );
+        // The dance trim alone stretches them to its bounds.
+        assert_eq!(
+            spans(&detected.trimmed(trim(Some(20), Some(110))).unwrap()),
+            vec![(20, 60), (70, 110)]
+        );
+    }
+
+    #[test]
+    fn a_segment_touching_the_trim_from_inside_keeps_its_bounds() {
+        let detected = segments(120, &[(30, 40), (50, 60)]);
+        assert_eq!(
+            spans(&detected.inside(trim(Some(30), Some(60))).unwrap()),
+            vec![(30, 40), (50, 60)]
+        );
+        let exact = segments(120, &[(30, 60)]);
+        assert_eq!(exact.inside(trim(Some(30), Some(60))).unwrap(), exact);
     }
 
     #[test]

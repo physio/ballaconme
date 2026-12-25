@@ -99,6 +99,10 @@ pub enum Dancer {
     /// video, then, after a camera cut, far to the right: person tracking and track stitching
     /// see two people, each on screen for half of the video.
     CutAway,
+    /// Swings their arms in every sampled frame at the centre, while a second dancer, on the
+    /// left, enters halfway through the video and swings theirs from then on: a duo whose
+    /// second dancer enters late.
+    WithLateEntry,
 }
 
 /// How the fake camera behaves.
@@ -528,6 +532,10 @@ pub fn person(raised: bool) -> Pose {
 /// The last frame before the camera cut of [`Dancer::CutAway`]: half of the fake video.
 pub const CUT_AWAY_FRAME: u64 = 50;
 
+/// The last frame before the second dancer of [`Dancer::WithLateEntry`] enters: half of the
+/// fake video.
+pub const LATE_ENTRY_FRAME: u64 = 50;
+
 /// `pose` moved `dx` to the right.
 pub fn shifted(pose: &Pose, dx: f32) -> Pose {
     Pose::from_fn(|landmark| {
@@ -588,6 +596,15 @@ impl PoseEstimator for FakeEstimator {
                             vec![pose]
                         } else {
                             vec![shifted(&pose, 1.0)]
+                        }
+                    }
+                    Dancer::WithLateEntry => {
+                        let pose = person(*frames % 2 == 0);
+                        if *frames <= LATE_ENTRY_FRAME {
+                            vec![pose]
+                        } else {
+                            let late = shifted(&pose, -0.4);
+                            vec![pose, late]
                         }
                     }
                 })
