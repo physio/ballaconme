@@ -76,7 +76,14 @@ one playback, one countdown, one ranking.
   sets it up with one switch in the usual case.
 - Players who follow different dancers may dance a different number of moves; the ranking stays
   one, and the results say that the parts were different.
-- With a dance trim, each part keeps only its dancer's dance segments inside the trim. A player
+- With a dance trim and players following different dancers, each part keeps only its dancer's
+  dance segments inside the trim, **as detected**: cut at the trim where they cross it, but not
+  stretched to it. A part starts at its dancer's first dance segment inside the trim and ends at
+  their last one, so a player whose dancer enters late, or leaves early, rests before their dancer
+  enters and after they leave, with resting moves, instead of being judged from the trim's start
+  against poses their dancer never made (#123). The ready screen says nothing about such a partial
+  rest: it is one more stretch of the part where their dancer is off stage, as in any duo with
+  different parts, and the results already show who danced fewer moves. A player
   whose dancer has none there (or never dances at all) is a **resting player**: every move of the
   round is a resting move for them, so they get no outcome, no event, no points and no emoji, as
   when their dancer is off stage, instead of being judged on moves their dancer never makes
@@ -85,6 +92,17 @@ one playback, one countdown, one ranking.
   ready screen warns the teacher beforehand, from each candidate's own dance segments
   (`Candidate.danceSegments`): one line in the lobby, and a note with an attention badge to check
   on the "Inizio e fine" settings tab (ADR 0022), badged again whenever the resting players change.
+- When **every player follows the same dancer** (a single dancer, the reference dancer by
+  default), the teacher's trim still overrides detection, as it always did: the first dance
+  segment inside the trim begins at its start and the last ends at its end, and with none inside,
+  the part dances the whole trim. There is nobody else to dance then, so detection that starts
+  late is more likely to miss the dancer than to show them entering, and the teacher who set the
+  trim knows where the dance starts. With several dancers, a dancer on stage at the trim's start
+  starts their part there anyway, while stretching every part would make a late dancer's player
+  dance moves their dancer never made. The price: a dancer whose dancing is detected a moment
+  after the trim's start loses the first move or so. Stretching only the round segments, and not
+  the parts, was rejected: the moves it adds would be resting moves for everyone. The rule
+  follows the parts: players who follow the same dancer have the same part.
 - Only when **no** part has a dance segment inside the trim does the trim alone say where dancing
   is: every part, not just the reference dancer's, dances the whole trim, as the single reference
   dancer always did. Detection then found nobody dancing where the teacher said dancing is, so

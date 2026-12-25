@@ -94,9 +94,11 @@ impl<V> Prepared<V> {
     /// The part of each of `players`: the choreography of their player's dancer (their own in
     /// `lineup`, or the reference dancer), with its detected dance segments, keypoints being
     /// reliable from `threshold` up, and `trim` applied to them as [`PlayerParts::trimmed`]
-    /// does: a player whose dancer does not dance inside the trim rests for the whole round,
-    /// unless no dancer does, and then everyone dances the whole trim. Players who follow the
-    /// same dancer share the part, which is detected once.
+    /// does: when the players follow different dancers, a player rests until their dancer
+    /// enters the trim and after they leave it, and for the whole round when their dancer does
+    /// not dance inside it, unless no dancer does, and then everyone dances the whole trim; when
+    /// everyone follows one dancer, the trim overrides detection as it always did. Players who
+    /// follow the same dancer share the part, which is detected once.
     ///
     /// # Errors
     ///

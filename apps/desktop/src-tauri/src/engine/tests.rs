@@ -1950,6 +1950,86 @@ fn every_player_dances_the_whole_trim_when_no_dancer_dances_inside_it() {
 }
 
 #[test]
+fn rests_a_player_until_their_dancer_enters_the_trim() {
+    let ports = FakePorts::new();
+    *ports.dancer.lock().unwrap() = Dancer::WithLateEntry;
+    let engine = engine_with(ports);
+    let prepared = prepare(&engine).unwrap();
+    // Track 0 dances all along; track 1 enters halfway through the 10 s video.
+    assert_eq!(prepared.reference_dancer, 0);
+    let entry = prepared
+        .candidates
+        .iter()
+        .find(|candidate| candidate.track_id == 1)
+        .and_then(|candidate| candidate.dance_segments.first())
+        .map(|segment| segment.start_secs)
+        .unwrap();
+    assert!((5.0..6.0).contains(&entry), "enters at {entry} s");
+    let (started, events) = start(
+        &engine,
+        StartRoundRequest {
+            players: Some(3),
+            dancers: Some(vec![0, 1, 1]),
+            trim: Some(trim_request(1.0, 9.0)),
+            ..no_countdown()
+        },
+    );
+    let started = started.unwrap();
+    assert_eq!(started.resting_players, Vec::<u8>::new());
+    assert_eq!(
+        started.dance_segments,
+        [DanceSegmentDto {
+            start_secs: 1.0,
+            end_secs: 9.0
+        }],
+        "the first dancer is on stage at the trim's start"
+    );
+    assert!(eventually(PATIENCE, || events
+        .events()
+        .contains(&RoundEventDto::CountdownFinished)));
+    engine
+        .report_playback(PlaybackReport::Playing { position_secs: 0.0 })
+        .unwrap();
+    engine
+        .report_playback(PlaybackReport::Ended {
+            position_secs: 10.0,
+        })
+        .unwrap();
+    assert!(eventually(PATIENCE, || events
+        .events()
+        .last()
+        .is_some_and(RoundEventDto::ends_the_round)));
+    let all = events.events();
+    let moves_of = |player: u8| -> Vec<f64> {
+        all.iter()
+            .filter_map(|event| match event {
+                RoundEventDto::MoveJudged {
+                    dance_move,
+                    scorecard,
+                    ..
+                }
+                | RoundEventDto::MoveUnseen {
+                    dance_move,
+                    scorecard,
+                    ..
+                } if scorecard.player == player => Some(dance_move.start_secs),
+                _ => None,
+            })
+            .collect()
+    };
+    assert_eq!(moves_of(0).len(), started.moves.len());
+    let late = moves_of(1);
+    assert_ne!(late, Vec::<f64>::new());
+    assert!(
+        late.iter().all(|&start| start + 0.5 >= entry),
+        "player 2 rests until their dancer enters at {entry} s: {late:?}"
+    );
+    assert!(late.len() < started.moves.len());
+    assert_eq!(moves_of(2), late, "player 3 follows the same late dancer");
+    engine.stop_round();
+}
+
+#[test]
 fn tells_each_candidates_own_dance_segments() {
     let engine = engine_with_poster();
     let prepared = prepare(&engine).unwrap();

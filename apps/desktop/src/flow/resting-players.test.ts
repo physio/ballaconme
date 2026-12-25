@@ -76,6 +76,41 @@ describe("restingPlayers", () => {
     expect(restingPlayers(duo, request([1, 2], { startSecs: 20, endSecs: 50.5 }))).toEqual([]);
   });
 
+  describe("with a dancer who enters late or leaves early", () => {
+    // The engine's cases (`PlayerParts::trimmed`): a 60 s video trimmed from 5 to 55 s, dancer 1
+    // on stage all along, dancer 2 entering 20 s after the trim's start, dancer 3 leaving at 40 s.
+    const late: RestingCheckPrepared = {
+      durationSecs: 60,
+      referenceDancer: 1,
+      candidates: [candidate(1, [[0, 60]]), candidate(2, [[25, 60]]), candidate(3, [[0, 40]])],
+    };
+    const trim = { startSecs: 5, endSecs: 55 };
+
+    it("does not rest a player for the whole round when their dancer enters late", () => {
+      expect(restingPlayers(late, request([1, 2], trim))).toEqual([]);
+    });
+
+    it("does not rest a player for the whole round when their dancer leaves early", () => {
+      expect(restingPlayers(late, request([1, 3], trim))).toEqual([]);
+    });
+
+    it("rests nobody when every player follows the late dancer", () => {
+      expect(restingPlayers(late, request([2, 2, 2], trim))).toEqual([]);
+    });
+
+    it("rests neither of two players on the same late dancer", () => {
+      expect(restingPlayers(late, request([2, 1, 2], trim))).toEqual([]);
+    });
+
+    it("rests a player whose dancer enters exactly where the trim ends", () => {
+      expect(restingPlayers(late, request([1, 2], { startSecs: 5, endSecs: 25 }))).toEqual([1]);
+    });
+
+    it("lets a player whose dancer enters exactly at the trim's start dance", () => {
+      expect(restingPlayers(late, request([1, 2], { startSecs: 25, endSecs: 55 }))).toEqual([]);
+    });
+  });
+
   it("follows the reference dancer for every player without a line-up", () => {
     expect(restingPlayers(duo, { players: 3, trim: { startSecs: 50 } })).toEqual([]);
     expect(restingPlayers(duo, {})).toEqual([]);

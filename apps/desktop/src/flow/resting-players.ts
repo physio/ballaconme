@@ -8,6 +8,11 @@
  * unless no player's dancer has any, and then everyone dances the whole trim. The engine says
  * which players rest once the round has started (`RoundStarted.restingPlayers`): this only
  * foresees it from the candidates' own dance segments.
+ *
+ * A player whose dancer enters after the trim's start, or leaves before its end, rests only for
+ * a while (#123): their part starts when their dancer enters and ends when they leave, like any
+ * other stretch where their dancer is off stage. They are no resting player, and the ready screen
+ * does not warn about them.
  */
 
 import type { DanceSegment, PreparedChoreography, StartRoundRequest } from "../ipc/contract";
