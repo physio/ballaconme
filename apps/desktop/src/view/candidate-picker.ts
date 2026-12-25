@@ -18,6 +18,7 @@ import {
   type Bounds,
 } from "../overlay/thumbnail";
 import { button, el, setMessage } from "./dom";
+import { onBack } from "./navigator";
 
 /**
  * Calls `tick` every `ms` milliseconds until it returns `false`, like `setInterval`.
@@ -272,6 +273,8 @@ export class CandidatePicker {
   private snapshots: ReadonlyMap<number, ShownSnapshot | null> = new Map();
   private step = 0;
   private attached = false;
+  /** Whether the selection was on the picker last, even if a disabled card lost it since. */
+  private selectionHere = false;
 
   constructor(
     private readonly strings: Strings,
@@ -287,18 +290,31 @@ export class CandidatePicker {
     this.samePerson = button("secondary small candidate-same", strings.samePerson, () => {
       this.picked = new Set();
       this.refresh();
+      // Picking cards: the selection goes to the first card.
+      this.cards.find((card) => card.shown)?.button.focus();
     });
     this.samePerson.title = strings.samePersonHint;
     this.joinConfirm = button("secondary small candidate-join", "", () => this.join());
-    this.joinCancel = button("secondary small candidate-join-cancel", strings.cancelJoin, () => {
-      this.picked = null;
-      this.refresh();
-    });
+    this.joinCancel = button("secondary small candidate-join-cancel", strings.cancelJoin, () =>
+      this.cancelPicking(),
+    );
     this.joinBar.append(
       el("p", "candidate-join-hint", strings.joinHint),
       this.joinConfirm,
       this.joinCancel,
     );
+    this.row.dataset.navWrap = "";
+    this.root.addEventListener("focusin", () => {
+      this.selectionHere = true;
+    });
+    this.root.addEventListener("focusout", (event) => {
+      const next = event.relatedTarget;
+      if (next instanceof Node && !this.root.contains(next)) {
+        this.selectionHere = false;
+      }
+    });
+    // Back while picking the cards to join cancels the picking.
+    onBack(this.root, () => this.cancelPicking());
     const actionsRow = el("div", "candidate-actions");
     actionsRow.append(this.samePerson, this.toggle);
     this.root.append(
@@ -324,6 +340,8 @@ export class CandidatePicker {
    */
   update(prepared: PreparedChoreography, selecting: number | null, regrouping = false): void {
     const rebuilt = prepared.candidates !== this.shownCandidates;
+    // The cards are drawn afresh: the selection, if it was on the picker, goes to the chosen one.
+    const hadSelection = rebuilt && this.holdsSelection();
     if (rebuilt) {
       this.shownCandidates = prepared.candidates;
       // Candidates joined or separated keep everyone shown; another preparation hides them.
@@ -350,6 +368,10 @@ export class CandidatePicker {
     if (rebuilt) {
       this.draw();
     }
+    if (hadSelection && !this.root.contains(document.activeElement)) {
+      const chosen = this.cards.find((card) => card.candidate.trackId === this.referenceDancer);
+      (chosen?.button ?? this.samePerson).focus();
+    }
     setMessage(
       this.status,
       regrouping ? this.strings.regroupingCandidates : selecting === null ? "" : this.strings.selectingCandidate,
@@ -373,6 +395,29 @@ export class CandidatePicker {
     this.refresh();
   }
 
+  /** Whether the selection is on the picker, or was until a card was disabled or drawn afresh. */
+  private holdsSelection(): boolean {
+    const active = document.activeElement;
+    if (active !== null && active !== document.body) {
+      return this.root.contains(active);
+    }
+    return this.selectionHere;
+  }
+
+  /**
+   * Stops picking the cards to join, back on "È la stessa persona". Returns whether the teacher
+   * was picking.
+   */
+  private cancelPicking(): boolean {
+    if (this.picked === null) {
+      return false;
+    }
+    this.picked = null;
+    this.refresh();
+    this.samePerson.focus();
+    return true;
+  }
+
   /** Joins the cards picked, when there are two or more. */
   private join(): void {
     if (this.picked === null || this.picked.size < 2 || this.busy) {
@@ -383,6 +428,7 @@ export class CandidatePicker {
       .filter((trackId) => this.picked?.has(trackId));
     this.picked = null;
     this.refresh();
+    this.samePerson.focus();
     this.actions.join(trackIds);
   }
 

@@ -1,8 +1,9 @@
 /**
  * The pause menu, drawn over the video when the teacher pauses a round: big enough to read from
- * the back of a gym, and used with the mouse, touch or the keyboard. "Riprendi" has the focus;
- * "Esci" asks first, in the menu itself, since the round's points are lost. Then the resume
- * countdown (3, 2, 1) before the video plays again.
+ * the back of a gym, and used with the mouse, touch or the keyboard. "Riprendi" is selected; the
+ * arrow keys move through the menu, wrapping around, and the selection stays in it (ADR 0021).
+ * "Esci" asks first, in the menu itself, since the round's points are lost; saying no goes back
+ * to the menu on "Esci". Then the resume countdown (3, 2, 1) before the video plays again.
  */
 
 import type { PauseMenu } from "../flow/pause-menu";
@@ -63,8 +64,10 @@ export class PauseMenuView {
     this.resumeButton = button("pause-choice primary", strings.resume, () => actions.resume());
     this.restartButton = button("pause-choice secondary", strings.restart, () => actions.restart());
     this.quitButton = button("pause-choice secondary", strings.quit, () => actions.askToQuit());
-    this.quitNo = button("pause-choice primary", strings.quitNo, () => actions.cancelQuit());
+    this.quitNo = button("pause-choice secondary", strings.quitNo, () => actions.cancelQuit());
     this.quitYes = button("pause-choice danger", strings.quitYes, () => actions.quit());
+    this.resumeButton.dataset.navDefault = "";
+    this.quitNo.dataset.navDefault = "";
 
     const title = el("h2", "pause-title", strings.roundPaused);
     title.id = "pause-title";
@@ -82,8 +85,9 @@ export class PauseMenuView {
 
     this.root.setAttribute("role", "dialog");
     this.root.setAttribute("aria-modal", "true");
+    // The selection stays in the menu while it is open, Tab included.
+    this.root.dataset.navScope = "";
     this.root.append(this.menu, this.confirm, this.countdown);
-    this.root.addEventListener("keydown", (event) => this.trapFocus(event));
     this.root.hidden = true;
     this.menu.hidden = true;
     this.confirm.hidden = true;
@@ -94,6 +98,7 @@ export class PauseMenuView {
   update(state: PauseMenuState): void {
     const part = shownPart(state.pause);
     const changed = part !== this.shown;
+    const previous = this.shown;
     this.shown = part;
     this.root.hidden = part === "none";
     this.root.classList.toggle("counting", part === "resuming");
@@ -118,39 +123,19 @@ export class PauseMenuView {
       this.shownSeconds = null;
     }
     if (changed) {
-      this.focusDefault(part);
+      this.focusDefault(part, previous);
     }
   }
 
-  /** "Riprendi" on the menu, "No" on the quit confirmation: the safe choice has the focus. */
-  private focusDefault(part: Shown): void {
+  /**
+   * "Riprendi" on the menu, "No" on the quit confirmation: the safe choice is selected. Back from
+   * the quit confirmation, "Esci" is selected again, where the teacher was.
+   */
+  private focusDefault(part: Shown, previous: Shown): void {
     if (part === "menu") {
-      this.resumeButton.focus();
+      (previous === "confirm" ? this.quitButton : this.resumeButton).focus();
     } else if (part === "confirm") {
       this.quitNo.focus();
-    }
-  }
-
-  /** Keeps Tab and Shift+Tab inside the menu while it is open. */
-  private trapFocus(event: KeyboardEvent): void {
-    if (event.key !== "Tab") {
-      return;
-    }
-    const buttons = [...this.root.querySelectorAll<HTMLButtonElement>("button")].filter(
-      (candidate) => !candidate.disabled && !candidate.closest("[hidden]"),
-    );
-    const first = buttons[0];
-    const last = buttons.at(-1);
-    if (first === undefined || last === undefined) {
-      return;
-    }
-    const active = document.activeElement;
-    if (event.shiftKey && (active === first || !buttons.includes(active as HTMLButtonElement))) {
-      event.preventDefault();
-      last.focus();
-    } else if (!event.shiftKey && (active === last || !buttons.includes(active as HTMLButtonElement))) {
-      event.preventDefault();
-      first.focus();
     }
   }
 }

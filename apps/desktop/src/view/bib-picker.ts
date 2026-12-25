@@ -2,7 +2,8 @@
  * The bib colour of one player on the ready screen: the five colours as big round swatches, the
  * player's own one ringed and ticked. A colour another player wears carries that player's
  * number; choosing it swaps the two players' colours, so that no two players ever share one.
- * The swatches are radio buttons: Tab reaches the group, the arrow keys move through it.
+ * The swatches are radio buttons: the arrow keys move the selection through them (wrapping
+ * around), Enter or Space chooses the selected one.
  */
 
 import { BIB_COLOURS, type BibColour } from "../ipc/contract";
@@ -32,6 +33,7 @@ export class BibPicker {
     choose: (colour: BibColour) => void,
   ) {
     this.root.setAttribute("role", "radiogroup");
+    this.root.dataset.navWrap = "";
     this.root.setAttribute("aria-label", strings.bibLabel(index + 1));
     this.inputs = [];
     this.owners = [];

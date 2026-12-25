@@ -65,12 +65,12 @@ function judgementSizes(): Record<JudgementSize, number> {
 }
 
 describe("the stylesheet", () => {
-  it("animates only transform and opacity, so that integrated graphics keep up", () => {
+  it("animates only transform (or its `scale` part) and opacity, so that integrated graphics keep up", () => {
     const animations = keyframes();
     expect(animations.size).toBeGreaterThan(0);
     for (const [name, properties] of animations) {
       for (const property of properties) {
-        expect(["transform", "opacity"], `@keyframes ${name}`).toContain(property);
+        expect(["transform", "scale", "opacity"], `@keyframes ${name}`).toContain(property);
       }
     }
   });
@@ -158,17 +158,53 @@ describe("the stylesheet", () => {
     expect(css).not.toContain(".stop-button");
   });
 
-  it("gives every control the same focus ring", () => {
-    expect(css).toMatch(/--focus-ring:\s*3px solid var\(--warning\)/);
+  it("draws one selection highlight on every control: a thick outline, a glow and a scale", () => {
+    const highlight = rule(".switch-input:focus + .switch-track");
+    expect(highlight).toMatch(/outline:\s*var\(--select-width\) solid var\(--select-color\)/);
+    expect(highlight).toMatch(/box-shadow:\s*var\(--select-glow\)/);
+    const at = css.search(/button:focus,\s*summary:focus,\s*select:focus,\s*input:focus,/);
+    expect(at).toBeGreaterThan(-1);
     for (const selector of [
-      "button:focus-visible",
-      ".identification-mode input:focus-visible + span",
-      ".switch-input:focus-visible + .switch-track",
-      ".bib-input:focus-visible + .bib-dot",
-      ".more-settings-summary:focus-visible",
+      ".player-count input:focus + span",
+      ".identification-mode input:focus + span",
+      ".bib-input:focus + .bib-dot",
     ]) {
-      expect(rule(selector), selector).toMatch(/outline:\s*var\(--focus-ring\)/);
+      expect(css.slice(at, css.indexOf("{", at)), selector).toContain(selector);
     }
+    // 4–6 px, growing with the window: readable on a washed-out projector.
+    expect(css).toMatch(/--select-width:\s*clamp\(4px, [\d.]+vh, 6px\)/);
+    expect(rule("@keyframes select-pulse")).toMatch(/scale/);
+  });
+
+  it("shows the selection on :focus, so that it stays after a click and follows the mouse", () => {
+    const rules = css.replace(/\/\*[\s\S]*?\*\//g, "");
+    const selectors = [...rules.matchAll(/([^{}]+)\{/g)].map((match) => match[1]!);
+    expect(selectors.some((selector) => selector.includes(":focus-visible"))).toBe(false);
+    expect(css).not.toContain("--focus-ring");
+  });
+
+  it("never fills a button like the cursor: primary and danger buttons have a neutral fill", () => {
+    for (const selector of [".primary", ".danger", ".candidate-join", ".tap-to-play"]) {
+      expect(rule(selector), selector).not.toMatch(/gradient/);
+    }
+    expect(rule(".danger")).toMatch(/color:\s*var\(--danger\)/);
+  });
+
+  it("marks chosen values with a ✓ badge, a different language from the cursor", () => {
+    expect(rule(".identification-mode input:checked + span::after")).toMatch(/content:\s*"✓"/);
+    expect(rule(".candidate.selected .candidate-check")).toMatch(/display:\s*block/);
+    expect(rule(".switch-input:checked + .switch-track::after")).toMatch(/content:\s*"✓"/);
+    // The chosen bib no longer grows like the cursor.
+    expect(rule(".bib-swatch.selected .bib-dot")).not.toMatch(/scale/);
+  });
+
+  it("stops the selection's pulse when the system asks for less motion", () => {
+    expect(reducedMotion()).toMatch(/\.switch-input:focus \+ \.switch-track \{\s*animation: none/);
+    expect(reducedMotion()).toContain("button:focus");
+  });
+
+  it("scrolls the selection into view above the ready screen's action bar", () => {
+    expect(rule(".ready-screen")).toMatch(/scroll-padding:/);
   });
 
   it("makes the bib swatches big, and marks the chosen one and those of other players", () => {

@@ -241,6 +241,8 @@ export class RoundView {
     icon.setAttribute("aria-hidden", "true");
     this.pauseButton.append(icon, el("span", "", strings.pauseButton));
     this.pauseButton.setAttribute("aria-keyshortcuts", "Space Escape");
+    // Space and Escape press it: the arrow keys never select it over the dancing video.
+    this.pauseButton.dataset.navSkip = "";
     this.controls.append(this.pauseButton, el("span", "pause-hint", strings.pauseHint));
     this.pauseMenu = new PauseMenuView(strings, actions);
     this.skeletonPanel.append(this.canvas, this.developerOverlay);
@@ -308,7 +310,12 @@ export class RoundView {
     if (round.camera !== previous?.camera) {
       this.updateBanner(round);
     }
+    const tapShown = this.tapButton.hidden && screen.needsTap;
     this.tapButton.hidden = !screen.needsTap;
+    if (tapShown) {
+      // The video waits for a click: Enter gives it.
+      this.tapButton.focus();
+    }
     this.controls.hidden = screen.pause !== null || isRoundOver(round);
     this.pauseButton.disabled = screen.stopping;
     this.pauseMenu.update(screen);

@@ -74,6 +74,11 @@ export interface Strings {
   readonly extractedOf: (reached: string, duration: string) => string;
   readonly cancel: string;
   readonly cancelling: string;
+  /** The in-app question before cancelling a preparation, with the safe answer first. */
+  readonly cancelPreparationQuestion: string;
+  readonly cancelPreparationWarning: string;
+  readonly cancelPreparationNo: string;
+  readonly cancelPreparationYes: string;
 
   readonly readyTitle: string;
   readonly videoLength: (duration: string) => string;
@@ -279,6 +284,10 @@ const italian: Strings = {
   extractedOf: (reached, duration) => `${reached} di ${duration}`,
   cancel: "Annulla",
   cancelling: "Annullo…",
+  cancelPreparationQuestion: "Annullare la preparazione?",
+  cancelPreparationWarning: "Per ballare questo video bisognerà prepararlo di nuovo da capo.",
+  cancelPreparationNo: "No, continua",
+  cancelPreparationYes: "Sì, annulla",
 
   readyTitle: "Pronti a ballare!",
   videoLength: (duration) => `Durata del video: ${duration}`,
@@ -518,6 +527,10 @@ const english: Strings = {
   extractedOf: (reached, duration) => `${reached} of ${duration}`,
   cancel: "Cancel",
   cancelling: "Cancelling…",
+  cancelPreparationQuestion: "Cancel the preparation?",
+  cancelPreparationWarning: "To dance this video it will have to be prepared again from the start.",
+  cancelPreparationNo: "No, keep going",
+  cancelPreparationYes: "Yes, cancel",
 
   readyTitle: "Ready to dance!",
   videoLength: (duration) => `Video length: ${duration}`,

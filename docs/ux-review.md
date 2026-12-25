@@ -10,21 +10,28 @@ Each section lists what was found, what this change does about it, and what is l
 or a follow-up issue. The changes are in the pull request that closes #75; the pause model is
 [ADR 0019](adr/0019-pause-menu.md).
 
+The game UX audit (#103) since went through every screen again with the keyboard only. Its
+foundations, the navigation model (#104) and the selection highlight (#113), are
+[ADR 0021](adr/0021-game-navigation-model.md): see "Navigation and selection" below.
+
 ## Principles
 
 The whole app now follows the same few rules:
 
-1. **One obvious next step per screen.** One primary (pink) button: Prepara, Si balla!, Riprendi,
-   Balla ancora. Everything else is secondary, quieter, or folded away.
+1. **One obvious next step per screen.** One primary action: Prepara, Si balla!, Riprendi,
+   Balla ancora, told by its size, its place and by being selected when the screen opens.
+   Everything else is secondary, quieter, or folded away.
 2. **Defaults that work.** A video from the library starts with one click on "Si balla!": the
    players, names, bibs, camera and line-up of the last round are kept, and the rarely changed
    settings are folded.
 3. **Readable from the back of the gym.** One type scale (`--text-s` to `--text-xl`) that grows
    with the window height, high contrast on the dark background, and the round screen sized in
    `vh` for the projector.
-4. **Mouse, touch and keyboard.** Every control is a real button or input; touch targets are at
-   least `--touch` (2.75–3.75 rem) tall; one focus ring (`--focus-ring`, yellow) everywhere; the
-   primary button takes the focus so that Enter does the obvious thing.
+4. **Mouse, touch and keyboard, like a game.** Every control is a real button or input; touch
+   targets are at least `--touch` (2.75–3.75 rem) tall; one selection, moved by the arrow keys
+   and the mouse, drawn with one selection highlight (`--select-*`) everywhere; Enter or Space
+   confirms, Escape or Backspace goes back (ADR 0021). Each screen selects its primary action, so
+   that Enter does the obvious thing.
 5. **Nothing is lost by one click.** Deleting a library entry, analysing it again and quitting a
    round all ask first, in the app.
 6. **Calm when asked.** `prefers-reduced-motion` turns every animation into a fade, the
@@ -38,11 +45,12 @@ heights, and fieldsets with their own copy of the same reset.
 
 **Done.**
 
-- Design tokens in `styles.css`: colours (`--surface`, `--line`, `--selected`, `--focus-ring`),
+- Design tokens in `styles.css`: colours (`--surface`, `--line`, `--selected`, the selection
+  highlight `--select-*`, which replaced the focus ring `--focus-ring` in #113),
   the type scale (`--text-s/m/l/xl`), spacing (`--space-1/2/3`), corners (`--radius-s/m/l`), the
   touch size (`--touch`) and the content width. The teacher screens use them throughout.
-- One selected state for every toggle (pink border on a pink tint), one focus ring, one hint
-  style (`.hint`), one section style (`.setting`).
+- One chosen state for every toggle (pink border on a pink tint, and since #113 a ✓ badge), one
+  selection highlight, one hint style (`.hint`), one section style (`.setting`).
 - Buttons and inputs share a minimum height, so rows line up and are easy to hit.
 - The library's quieter actions ("Analizza di nuovo", "Elimina") are outlined and muted, so that
   "Balla" stands out on each entry.
@@ -165,6 +173,46 @@ is otherwise unchanged here: the end-of-round replay (#89) adds its own section.
 
 **Proposed.** "Cambia giocatori" opens the whole ready screen, not only the players: "Impostazioni"
 would be more honest, or the ready screen could scroll to the players.
+
+## Navigation and selection
+
+**Found** (#103, keyboard only, in the demo at 1280×720, 1520×783 and 1920×1080). The arrow keys
+did nothing outside native radio groups; Escape and Backspace never went back; the preparation
+screen had no focus; the home screen put the focus in the URL field, where the arrows and
+Backspace edit text; Tab followed the page's order ("Copia link" before "Balla") and stopped on
+the scrolling screen itself; hovering did not move the focus, and the thin focus ring disappeared
+after a click. In the pause menu "Riprendi" (pink) looked selected while Enter pressed the
+focused "Ricomincia"; in the quit question "No" and "Sì, esci" were two warm fills.
+
+**Done** (#104, #113, [ADR 0021](adr/0021-game-navigation-model.md)).
+
+- **One selection, one navigation model** (`view/navigation.ts`, `view/navigator.ts`): the arrows
+  move the selection to the nearest element in that direction, wrapping around in menus, rows and
+  grids; Enter or Space confirm; Escape or Backspace go back; PageUp/PageDown are reserved for pages
+  and tabs; Tab follows the reading order. Hovering selects; a click on the background keeps the
+  selection.
+- **Default selection and return**: home selects the address field (without typing in it), or
+  the video danced last when coming back to the library; the preparation selects "Annulla"; the
+  ready screen "Si balla!"; the results "Balla ancora"; the pause menu "Riprendi", and "Esci" again
+  after saying no to quitting; questions select the safe answer; a closed library question selects
+  the button that asked.
+- **Back everywhere**: preparation → asks to cancel, in the app ("No, continua" selected); ready →
+  library; results → library; pause menu → resume; quit question, library questions → close; join
+  mode → cancel; inside the folded settings → fold them. Home has no back: Escape still leaves full
+  screen there, until #114.
+- **Text fields do not trap the keys**: selected without a caret, Enter or typing starts typing,
+  ↑ ↓ leave, Escape stops typing and keeps the text, Backspace only ever deletes.
+- **One selection highlight** (`--select-*`): a thick bright yellow outline, a glow and a slight
+  scale with a slow pulse (none with reduced motion), on `:focus`. Primary buttons lost their pink
+  gradient and "Sì, esci" its salmon fill: unselected buttons share one neutral fill, danger keeps
+  a red label. Chosen values (players, how they are told apart, bibs, the reference dancer, a
+  switch that is on) carry a ✓ badge.
+- The ready screen keeps the selection above its action bar (`scroll-padding`), and the action bar
+  is reached last by the arrows.
+
+**Left to the rest of the audit**: no scrolling (#105), the prompt bar (#106), the title screen
+(#107), grids (#108, #111), the lobby (#109), tabbed settings (#110), game dialogs (#116), full
+screen and Escape (#114), gamepads (#118).
 
 ## Readability on a projector
 
