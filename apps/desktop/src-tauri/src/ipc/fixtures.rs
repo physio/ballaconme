@@ -471,6 +471,7 @@ fn choreography_libraries() -> Vec<ChoreographyLibraryDto> {
                     mirroring: MirroringDto::Mirrored,
                     dance_segment_count: 2,
                     extracted_at: Some(1_798_027_200_000),
+                    last_danced_at: Some(1_798_113_600_000),
                 },
                 LibraryEntryDto {
                     video_source_id: "url:https://example.org/dance.mp4".into(),
@@ -484,6 +485,7 @@ fn choreography_libraries() -> Vec<ChoreographyLibraryDto> {
                     mirroring: MirroringDto::AsIs,
                     dance_segment_count: 0,
                     extracted_at: None,
+                    last_danced_at: None,
                 },
             ],
             store_problems: vec![],

@@ -88,6 +88,10 @@ describe("stringsFor", () => {
     expect(en.libraryMirror(false)).toBe("Mirror off");
     expect(it_.libraryDuration("3:00")).toBe("Durata 3:00");
     expect(en.libraryPreparedOn("23 December 2026")).toBe("Prepared on 23 December 2026");
+    expect(it_.libraryDancedToday).toBe("Ballato oggi");
+    expect(en.libraryDancedYesterday).toBe("Danced yesterday");
+    expect(it_.libraryDancedDaysAgo(3)).toBe("Ballato 3 giorni fa");
+    expect(en.libraryDancedOn("23 December 2026")).toBe("Danced on 23 December 2026");
     expect(it_.libraryConfirmDelete("Waka")).toContain("«Waka»");
     expect(en.libraryConfirmDelete("Waka")).toContain("“Waka”");
   });

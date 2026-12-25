@@ -1,6 +1,7 @@
 /**
  * The choreography library on the home screen as a **library grid** (ADR 0024): the videos
- * prepared before, the most recent first, as large **tiles** (the video thumbnail, or the skeleton
+ * prepared before, in the library order (the last danced first, then the most recently prepared),
+ * as large **tiles** (the video thumbnail, or the skeleton
  * of the signature pose, the length and the title), four columns of two rows a page. The arrow
  * keys move the selection across tiles and pages (`library-grid.ts`), PageUp and PageDown flip
  * pages, ◀ ▶ do it for the mouse and touch, and the page on show is named ("Pagina 1 di 3"). The
@@ -20,7 +21,7 @@
 
 import type { LibraryEntry } from "../ipc/contract";
 import { showsSearch, visibleEntries, type LibraryState } from "../flow/library";
-import { formatClock, formatDate } from "../i18n/format";
+import { formatClock, formatDate, formatLastDanced } from "../i18n/format";
 import type { Strings } from "../i18n/strings";
 import { button, el, setMessage } from "./dom";
 import {
@@ -95,14 +96,22 @@ export function entryName(entry: LibraryEntry): string {
   return entry.title ?? entry.videoUrl;
 }
 
-/** The facts of an entry, in the order the teacher reads them. */
-export function entryDetails(entry: LibraryEntry, strings: Strings): string[] {
+/**
+ * The facts of an entry, in the order the teacher reads them, at `nowMs`. A video danced says when
+ * it was last danced, in place of when it was prepared, so that the line stays as short.
+ */
+export function entryDetails(entry: LibraryEntry, strings: Strings, nowMs: number = Date.now()): string[] {
   const details = [
     strings.libraryDuration(formatClock(entry.durationSecs)),
     strings.libraryPeople(entry.candidateCount, entry.referenceDancerRank),
     strings.libraryMirror(entry.mirroring === "mirrored"),
     strings.libraryParts(entry.danceSegmentCount),
   ];
+  const danced = entry.lastDancedAt === null ? "" : formatLastDanced(entry.lastDancedAt, nowMs, strings);
+  if (danced !== "") {
+    details.push(danced);
+    return details;
+  }
   const date = entry.extractedAt === null ? "" : formatDate(entry.extractedAt, strings);
   if (date !== "") {
     details.push(strings.libraryPreparedOn(date));
@@ -283,9 +292,10 @@ export class LibraryView {
   }
 
   /**
-   * Selects the tile of `videoSourceId` (the video danced last, coming back from it), or the first
-   * tile for `null`: at once when the grid shows it, else as soon as it does, unless the teacher
-   * did something on the screen in the meantime.
+   * Selects the tile of `videoSourceId` (the video danced last, coming back from it, on the first
+   * page since the library lists it first), or the first tile for `null`, or when it is not in the
+   * grid: once the library is loaded (at once when it is not loading), unless the teacher did
+   * something on the screen in the meantime.
    */
   selectEntry(videoSourceId: string | null): void {
     this.wanted = videoSourceId ?? "";
@@ -695,13 +705,15 @@ export class LibraryView {
       this.wanted = null;
       return;
     }
+    // Once the library is loaded: a round just danced moves its video to the first page, so the
+    // order shown before loading again is stale.
+    if (this.state.loading || this.state.entries === null) {
+      return;
+    }
     const entries = visibleEntries(this.state);
     let index = this.wanted === "" ? -1 : this.indexOf(this.wanted);
     if (index < 0) {
-      // Not (yet) in the grid: the first tile, once the library is loaded.
-      if (this.state.loading || this.state.entries === null) {
-        return;
-      }
+      // Not in the grid: the first tile.
       index = entries.length > 0 ? 0 : -1;
     }
     this.wanted = null;

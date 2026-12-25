@@ -133,8 +133,10 @@ it is domain logic. The UI owns playback and the screens; the engine owns everyt
   the cast and saves it the same way; `start_round` takes the round's reference mirroring from
   the cast, so the UI never sends it with a round. `start_round` with a dancer line-up builds each
   player's part from the cast (the dancer's choreography and dance segments, derived once per dancer)
-  and, once the round has started, keeps the line-up with the cast and saves it, outside the lock,
-  only when it changed. Each command
+  and, once the round has started, keeps the line-up with the cast, dates the cast as last danced
+  (the wall clock through the `now` port, in whole seconds) and saves it, outside the lock, when
+  either changed; a store failure goes into `RoundStarted.storeProblems` and never stops the round.
+  Each command
   takes the engine's lock only to check and change that state, never while working, so a
   preparation or the setup of a round never blocks `report_playback` or `cancel_preparation`.
 - **Ports.** The engine reaches the outside world only through the `EnginePorts` trait: video
@@ -310,7 +312,8 @@ picture and sound.
   goes to the fresh candidate whose body boxes overlap its poses (IoU ≥ 0.5) at the most timestamps, when that
   is at least half of them; the reference dancer and the teacher's candidate joins follow (automatic joins are
   made anew, and one that joins tracks the teacher kept apart is separated), the mirroring is kept, and
-  what could not be carried over is reported (`CarriedOver`) for the UI to tell the teacher.
+  what could not be carried over is reported (`CarriedOver`) for the UI to tell the teacher. The fresh
+  cast keeps when the video was last danced.
 - The `storage` adapter crate writes one JSON file per video source id. It is separate from `media`, which wraps
   external tools and devices, because it only needs the file system and serde, and keeps serde out of the core
   crates: the JSON shape lives in DTOs in the adapter. The file carries a `format_version` (2: the cast, with
@@ -326,14 +329,17 @@ picture and sound.
   somebody who is no candidate makes the file corrupted. So did `camera_cuts` (timeline indices), `clothing`
   (each track's clothing signature, a few numbers), `kept_apart` (pairs of track ids) and `automatic` on a
   join ([ADR 0018](adr/0018-camera-cuts.md)), each written only when there is one: a file without them has
-  no cuts, no signatures and no automatic joins, and loads as before. A file of an older version is treated as missing,
+  no cuts, no signatures and no automatic joins, and loads as before. So did `last_danced_at` (unix
+  seconds, when the last round started, for the library order), written once the video is danced: a
+  file without it is a video never danced, and a value after the year 9999 makes the file corrupted.
+  A file of an older version is treated as missing,
   so the video is extracted again and the file replaced; a file of a newer version, or that breaks the cast's
   invariants, is rejected with a clear error and also replaced. Cast files hold pose data only.
 - **The choreography library** ([ADR 0008](adr/0008-choreography-library.md)) lists the store:
   `ChoreographyStore::list` reads every `.json` file of the folder, leaves out (and reports) the
   damaged ones, the ones of another format version and a file whose name is not its video source
-  id's; `choreography_library` turns each cast into a library entry, the most recently extracted
-  first. Its address is derived from the video source id. Picking an entry prepares that address:
+  id's; `choreography_library` turns each cast into a library entry, in the library order: the
+  last danced first, then the videos never danced, the most recently extracted first. Its address is derived from the video source id. Picking an entry prepares that address:
   the cast comes from the store, so only the video is downloaded again. A download the site refuses
   (`VideoSourceError::Refused`, from yt-dlp's HTTP 403/429 and bot-check messages) leaves the store
   untouched. `ChoreographyStore::delete` removes the cast file and its video thumbnail; a missing

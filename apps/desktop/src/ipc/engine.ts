@@ -117,7 +117,7 @@ export interface Engine {
   /** Forgets the prepared choreography and deletes its local video. */
   discardChoreography(): Promise<void>;
   /**
-   * The choreography library: the choreographies prepared before, the most recent first. Pick
+   * The choreography library: the choreographies prepared before, the last danced first. Pick
    * one by preparing its `videoUrl`: only the video is downloaded again.
    */
   listChoreographies(): Promise<ChoreographyLibrary>;

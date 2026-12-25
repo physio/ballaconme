@@ -411,6 +411,7 @@ impl TrackStitching {
             .with_reference_mirroring(cast.reference_mirroring())
             .with_video_title(cast.video_title().cloned())
             .with_extraction_time(cast.extraction_time())
+            .with_last_danced(cast.last_danced())
             .with_camera_cuts(cast.camera_cuts().clone());
         // The joins carry the line-up over to the joined candidates.
         let restitched = restitched.with_lineup_followed(lineup.as_ref(), Some);
@@ -715,7 +716,7 @@ impl<'t> Iterator for Merged<'t> {
 mod tests {
     use super::*;
     use crate::test_support::{pose_at, rate, threshold, video_of_secs, weak_copy};
-    use crate::{ExtractionTime, ReferenceMirroring, VideoTitle};
+    use crate::{ExtractionTime, LastDanced, ReferenceMirroring, VideoTitle};
     use body::{BodyBox, Keypoint};
 
     fn stitching() -> TrackStitching {
@@ -1221,6 +1222,7 @@ mod tests {
         .with_reference_mirroring(ReferenceMirroring::AsIs)
         .with_video_title(Some(VideoTitle::new("Solo").unwrap()))
         .with_extraction_time(Some(ExtractionTime::from_unix_secs(1_798_000_000)))
+        .with_last_danced(Some(LastDanced::from_unix_secs(1_799_000_000).unwrap()))
     }
 
     #[test]
@@ -1329,6 +1331,7 @@ mod tests {
         assert_eq!(stitched.reference_mirroring(), ReferenceMirroring::AsIs);
         assert_eq!(stitched.video_title(), cast.video_title());
         assert_eq!(stitched.extraction_time(), cast.extraction_time());
+        assert_eq!(stitched.last_danced(), cast.last_danced());
         assert_eq!(stitched.timeline(), cast.timeline());
         assert_eq!(stitched.video(), cast.video());
         assert_eq!(stitched.choreography().pose_count(), 295);

@@ -13,6 +13,7 @@
 //!   "reference_mirroring": "mirrored",
 //!   "video_title": "Kids group dance",
 //!   "extracted_at": 1798000000,
+//!   "last_danced_at": 1798600000,
 //!   "candidates": [
 //!     {
 //!       "track_id": 3,
@@ -47,7 +48,11 @@
 //! default reference mirroring instead of being extracted again. `video_title` (the title the
 //! video source reported) and `extracted_at` (when the extraction finished, in whole seconds since
 //! 1970-01-01 UTC) are what the choreography library shows; they came later too, so either may be
-//! missing or `null`, and a title that is not a valid video title is read as none. Each keypoint
+//! missing or `null`, and a title that is not a valid video title is read as none.
+//! `last_danced_at` is when the last round of the video started, in whole seconds since
+//! 1970-01-01 UTC, at most the end of the year 9999; it came later too, and is left out until the
+//! video is danced, so a file without it (or with `null`) is a video never danced. It is a date
+//! per video only: nothing about the players. Each keypoint
 //! is `[x, y, confidence]` in normalized image coordinates, in COCO landmark order. Times are
 //! whole nanoseconds, so they round-trip exactly. The file holds pose data only: never frames,
 //! pictures or sound.
@@ -82,8 +87,8 @@ use core::time::Duration;
 use body::{Keypoint, Landmark, Pose};
 use choreography::{
     CameraCuts, CandidateJoin, Cast, ChoreographyStoreError, ClothingColour, ClothingSignature,
-    DancerLineup, ExtractionTime, FrameRate, PersonTrack, ReferenceMirroring, SignaturePart,
-    Timestamp, TrackId, VideoInfo, VideoSourceId, VideoTitle,
+    DancerLineup, ExtractionTime, FrameRate, LastDanced, PersonTrack, ReferenceMirroring,
+    SignaturePart, Timestamp, TrackId, VideoInfo, VideoSourceId, VideoTitle,
 };
 use serde::{Deserialize, Serialize};
 
@@ -113,6 +118,9 @@ struct CastFile {
     /// Left out by the files written before the choreography library.
     #[serde(default)]
     extracted_at: Option<u64>,
+    /// Left out by the files written before the library order, and until the video is danced.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    last_danced_at: Option<u64>,
     candidates: Vec<TrackDto>,
     /// Left out by the files written before the teacher could join candidates, and when there
     /// is no join.
@@ -281,6 +289,7 @@ pub fn encode(source: &VideoSourceId, cast: &Cast) -> Result<Vec<u8>, Choreograp
         reference_mirroring: Some(cast.reference_mirroring().into()),
         video_title: cast.video_title().map(|title| title.as_str().to_owned()),
         extracted_at: cast.extraction_time().map(ExtractionTime::unix_secs),
+        last_danced_at: cast.last_danced().map(LastDanced::unix_secs),
         candidates,
         joins,
         dancer_lineup: cast
@@ -443,6 +452,11 @@ fn cast_of(file: &CastFile) -> Result<Cast, ChoreographyStoreError> {
         .iter()
         .map(decode_signature)
         .collect::<Result<Vec<_>, _>>()?;
+    let last_danced = file
+        .last_danced_at
+        .map(LastDanced::from_unix_secs)
+        .transpose()
+        .map_err(corrupted)?;
     let kept_apart = file
         .kept_apart
         .iter()
@@ -469,6 +483,7 @@ fn cast_of(file: &CastFile) -> Result<Cast, ChoreographyStoreError> {
         .with_reference_mirroring(mirroring)
         .with_video_title(title)
         .with_extraction_time(file.extracted_at.map(ExtractionTime::from_unix_secs))
+        .with_last_danced(last_danced)
         .with_camera_cuts(camera_cuts)
         .with_clothing_signatures(clothing)
         .with_kept_apart(kept_apart))
@@ -680,6 +695,65 @@ mod tests {
             let mut value = sample();
             value[field] = wrong.clone();
             assert_corrupted(&value, &format!("{field}: {wrong}"));
+        }
+    }
+
+    fn danced_cast(secs: u64) -> Cast {
+        described_cast().with_last_danced(Some(LastDanced::from_unix_secs(secs).unwrap()))
+    }
+
+    #[test]
+    fn round_trips_when_the_video_was_last_danced() {
+        for secs in [1_798_600_000, 0, LastDanced::LATEST.unix_secs()] {
+            let danced = danced_cast(secs);
+            assert_eq!(encoded_value(&danced)["last_danced_at"], json!(secs));
+            let json = encode(&source(), &danced).unwrap();
+            assert_eq!(decode(&source(), &json), Ok(Some(danced)), "{secs}");
+        }
+    }
+
+    #[test]
+    fn adds_only_a_date_when_a_video_is_danced_and_nothing_about_the_players() {
+        let never = encoded_value(&described_cast());
+        let danced = encoded_value(&danced_cast(1_798_600_000));
+        let added: Vec<_> = danced
+            .as_object()
+            .unwrap()
+            .iter()
+            .filter(|(key, _)| never.get(key.as_str()).is_none())
+            .collect();
+        assert_eq!(
+            added,
+            [(&"last_danced_at".to_owned(), &json!(1_798_600_000))]
+        );
+    }
+
+    #[test]
+    fn writes_no_last_danced_date_for_a_video_never_danced() {
+        assert_eq!(encoded_value(&described_cast()).get("last_danced_at"), None);
+    }
+
+    #[test]
+    fn reads_a_file_without_a_last_danced_date_or_with_none_as_never_danced() {
+        let mut value = encoded_value(&danced_cast(1_798_600_000));
+        value.as_object_mut().unwrap().remove("last_danced_at");
+        assert_eq!(decode_value(&value), Ok(Some(described_cast())));
+        value["last_danced_at"] = Value::Null;
+        assert_eq!(decode_value(&value), Ok(Some(described_cast())));
+    }
+
+    #[test]
+    fn rejects_a_last_danced_date_out_of_range_or_of_the_wrong_type() {
+        for wrong in [
+            json!(LastDanced::LATEST.unix_secs() + 1),
+            json!(u64::MAX),
+            json!(-1),
+            json!(1.5),
+            json!("yesterday"),
+        ] {
+            let mut value = sample();
+            value["last_danced_at"] = wrong.clone();
+            assert_corrupted(&value, &format!("last_danced_at: {wrong}"));
         }
     }
 

@@ -23,14 +23,14 @@ mod tests;
 use core::time::Duration;
 use std::path::Path;
 use std::sync::{Arc, Mutex, MutexGuard, PoisonError, TryLockError};
-use std::time::{Instant, SystemTime};
+use std::time::{Instant, SystemTime, UNIX_EPOCH};
 
 use body::{Confidence, MostProminentPerson, PoseEstimator, PoseEstimatorError};
 use choreography::{
     BriefCandidates, Cancellation, CandidateJoinError, CandidateJoining, Cast, ChoreographyStore,
-    DanceSegmentDetector, DownloadProgress, FrameDecoder, ScreenTimeThreshold, SnapshotError,
-    SnapshotTaker, TrackStitching, VideoSourceError, VideoSourceId, VideoThumbnail, VideoUrl,
-    choreography_library, take_candidate_snapshot,
+    DanceSegmentDetector, DownloadProgress, FrameDecoder, LastDanced, ScreenTimeThreshold,
+    SnapshotError, SnapshotTaker, TrackStitching, VideoSourceError, VideoSourceId, VideoThumbnail,
+    VideoUrl, choreography_library, take_candidate_snapshot,
 };
 use media::{CaptureFormat, LivePosePipeline, LiveSettings, SharedPlaybackClock, ThumbnailError};
 use scoring::PoseComparison;
@@ -90,7 +90,7 @@ pub trait EnginePorts: Send + Sync + 'static {
         cancellation: &Cancellation,
     ) -> Result<VideoThumbnail, ThumbnailError>;
 
-    /// The wall-clock time now, to date the casts extracted.
+    /// The wall-clock time now, to date the casts extracted and the rounds started.
     fn now(&self) -> SystemTime;
 
     /// The frame decoder of local reference videos.
@@ -126,6 +126,17 @@ pub trait EnginePorts: Send + Sync + 'static {
     ///
     /// Returns a [`CameraError`] when there is no such camera or it cannot be opened.
     fn open_camera(&self, index: u32) -> Result<(Self::Camera, CaptureFormat), CameraError>;
+}
+
+/// The last danced date of a round started at `now`: the whole seconds since the epoch, the
+/// epoch itself for a clock set before it, and the latest date for one set too far ahead, so that
+/// a wrong clock never stops a round.
+#[must_use]
+pub fn last_danced(now: SystemTime) -> LastDanced {
+    LastDanced::saturating_from_unix_secs(
+        now.duration_since(UNIX_EPOCH)
+            .map_or(0, |since| since.as_secs()),
+    )
 }
 
 /// How the engine runs.
@@ -562,9 +573,10 @@ impl<P: EnginePorts> Engine<P> {
         Ok(())
     }
 
-    /// `list_choreographies`: the choreography library, the most recently extracted first,
-    /// each entry counting its offered candidates only. Entries that cannot be read are left out and reported as store problems. It reads the
-    /// store only, so it may run at any time, even during a preparation or a round.
+    /// `list_choreographies`: the choreography library, in the library order (the most recently
+    /// danced first, then the most recently extracted), each entry counting its offered
+    /// candidates only. Entries that cannot be read are left out and reported as store problems.
+    /// It reads the store only, so it may run at any time, even during a preparation or a round.
     pub fn list_choreographies(&self) -> ChoreographyLibraryDto {
         let threshold = self.settings.confidence_threshold;
         ChoreographyLibraryDto::from(&choreography_library(
@@ -703,8 +715,10 @@ impl<P: EnginePorts> Engine<P> {
     /// dancer, the request's or the reference dancer, compared with the reference mirroring of
     /// the cast. Round events go to `events`, possibly before this returns. Once the round has
     /// started, the request's dancer line-up is kept with the cast (none when every player
-    /// follows the reference dancer) and saved in the choreography store when it changed, so
-    /// that the next preparation of the video starts with it.
+    /// follows the reference dancer), so that the next preparation of the video starts with it,
+    /// and so is the time it started, as when the video was last danced, for the library order;
+    /// the cast is saved in the choreography store when either changed. A store failure is
+    /// reported in the answer's store problems and never stops the round.
     ///
     /// # Errors
     ///
@@ -755,6 +769,7 @@ impl<P: EnginePorts> Engine<P> {
 
         let segments = round.segments().clone();
         let started = self.open_round(round, slots, request.camera_index(), events);
+        let danced = last_danced(self.ports.now());
         let (mut answer, to_save) = {
             let mut state = self.lock_state();
             match started {
@@ -773,12 +788,18 @@ impl<P: EnginePorts> Engine<P> {
                         let kept = lineup.filter(|lineup| {
                             lineup.dancers().iter().any(|&dancer| dancer != reference)
                         });
-                        if prepared.cast.dancer_lineup() == kept.as_ref() {
-                            return None;
+                        let lineup_changed = prepared.cast.dancer_lineup() != kept.as_ref();
+                        if lineup_changed {
+                            let chosen = prepared.cast.choose_dancer_lineup(kept);
+                            debug_assert!(
+                                chosen.is_ok(),
+                                "every dancer is a candidate: the round was set up with them"
+                            );
                         }
-                        // Every dancer is a candidate: the round was set up with them.
-                        prepared.cast.choose_dancer_lineup(kept).ok()?;
-                        Some((prepared.source.clone(), prepared.cast.clone()))
+                        let date_changed = prepared.cast.last_danced() != Some(danced);
+                        prepared.cast.mark_danced(danced);
+                        (lineup_changed || date_changed)
+                            .then(|| (prepared.source.clone(), prepared.cast.clone()))
                     });
                     (answer, to_save)
                 }

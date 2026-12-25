@@ -326,6 +326,29 @@ describe("DemoEngine", () => {
     expect((await engine.listChoreographies()).entries).toHaveLength(1);
   });
 
+  it("dates the video of a round started and lists it first, as the engine does", async () => {
+    const engine = new DemoEngine(() => 0, new ManualTimers(), () => 1_798_200_000_000);
+    const before = await engine.listChoreographies();
+    const danced = before.entries[0]!.videoSourceId;
+    // The sample library lists the danced video first: delete it, so that the other comes first.
+    const other = before.entries[1]!;
+    await engine.deleteChoreography({ videoSourceId: danced });
+    await engine.startRound({}, () => undefined);
+    const after = await engine.listChoreographies();
+    expect(after.entries).toEqual([other]);
+    await engine.stopRound();
+
+    const fresh = new DemoEngine(() => 0, new ManualTimers(), () => 1_798_200_000_000);
+    const library = await fresh.listChoreographies();
+    fresh["library"] = { ...library, entries: [library.entries[1]!, library.entries[0]!] };
+    await fresh.startRound({}, () => undefined);
+    const dated = await fresh.listChoreographies();
+    expect(dated.entries.map((entry) => entry.videoSourceId)).toEqual([danced, other.videoSourceId]);
+    expect(dated.entries[0]!.lastDancedAt).toBe(1_798_200_000_000);
+    expect(dated.entries[1]!.lastDancedAt).toBe(other.lastDancedAt);
+    await fresh.stopRound();
+  });
+
   it("has no video thumbnails, so that the library draws the signature poses", async () => {
     const engine = new DemoEngine(() => 0, new ManualTimers());
     const library = await engine.listChoreographies();

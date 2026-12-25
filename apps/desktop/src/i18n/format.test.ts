@@ -2,8 +2,11 @@ import { describe, expect, it } from "vitest";
 
 import { preparationProgressSamples } from "../ipc/contract.fixtures";
 import {
+  DANCED_DAYS_AGO_MAX,
+  calendarDaysAgo,
   formatClock,
   formatDate,
+  formatLastDanced,
   formatMegabytes,
   formatRemainingClock,
   formatSegments,
@@ -104,6 +107,67 @@ describe("formatDate", () => {
   it("is empty for a time that is not a date", () => {
     for (const time of [Number.NaN, Number.POSITIVE_INFINITY, 9e15]) {
       expect(formatDate(time, stringsFor("it"))).toBe("");
+    }
+  });
+});
+
+/** Milliseconds since the epoch of a local time, so that the tests hold in every time zone. */
+function local(year: number, month: number, day: number, hours = 12, minutes = 0): number {
+  return new Date(year, month - 1, day, hours, minutes).getTime();
+}
+
+describe("calendarDaysAgo", () => {
+  it("counts the calendar days between two local times", () => {
+    expect(calendarDaysAgo(local(2026, 12, 20), local(2026, 12, 25))).toBe(5);
+    expect(calendarDaysAgo(local(2025, 12, 25), local(2026, 12, 25))).toBe(365);
+  });
+
+  it("counts the same day as 0 and just past midnight as the next one", () => {
+    expect(calendarDaysAgo(local(2026, 12, 25, 0, 0), local(2026, 12, 25, 23, 59))).toBe(0);
+    expect(calendarDaysAgo(local(2026, 12, 24, 23, 59), local(2026, 12, 25, 0, 1))).toBe(1);
+  });
+
+  it("counts whole days across a change of summer time", () => {
+    expect(calendarDaysAgo(local(2026, 3, 28), local(2026, 3, 30))).toBe(2);
+    expect(calendarDaysAgo(local(2026, 10, 24, 0, 30), local(2026, 10, 26, 0, 30))).toBe(2);
+  });
+
+  it("is negative for a later day, when the clock was set back", () => {
+    expect(calendarDaysAgo(local(2026, 12, 26), local(2026, 12, 25))).toBe(-1);
+  });
+
+  it("is null for a time that is not a date", () => {
+    expect(calendarDaysAgo(Number.NaN, local(2026, 12, 25))).toBeNull();
+    expect(calendarDaysAgo(local(2026, 12, 25), Number.POSITIVE_INFINITY)).toBeNull();
+    expect(calendarDaysAgo(9e15, local(2026, 12, 25))).toBeNull();
+  });
+});
+
+describe("formatLastDanced", () => {
+  const now = local(2026, 12, 25, 9, 30);
+
+  it("says today and yesterday in words", () => {
+    expect(formatLastDanced(local(2026, 12, 25, 8, 0), now, it_)).toBe("Ballato oggi");
+    expect(formatLastDanced(local(2026, 12, 24, 23, 0), now, it_)).toBe("Ballato ieri");
+    expect(formatLastDanced(local(2026, 12, 25, 8, 0), now, en)).toBe("Danced today");
+    expect(formatLastDanced(local(2026, 12, 24, 8, 0), now, en)).toBe("Danced yesterday");
+  });
+
+  it("counts the days of the last week, then gives the date", () => {
+    expect(formatLastDanced(local(2026, 12, 23), now, it_)).toBe("Ballato 2 giorni fa");
+    expect(DANCED_DAYS_AGO_MAX).toBe(6);
+    expect(formatLastDanced(local(2026, 12, 19), now, en)).toBe("Danced 6 days ago");
+    expect(formatLastDanced(local(2026, 12, 18), now, it_)).toBe("Ballato il 18 dicembre 2026");
+    expect(formatLastDanced(local(2026, 12, 18), now, en)).toBe("Danced on 18 December 2026");
+  });
+
+  it("gives the date of a dance after now, when the clock was set back", () => {
+    expect(formatLastDanced(local(2027, 1, 2), now, it_)).toBe("Ballato il 2 gennaio 2027");
+  });
+
+  it("is empty for a time that is not a date", () => {
+    for (const time of [Number.NaN, Number.POSITIVE_INFINITY, 9e15]) {
+      expect(formatLastDanced(time, now, it_)).toBe("");
     }
   });
 });

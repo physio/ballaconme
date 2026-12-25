@@ -2,7 +2,7 @@
 
 import { beforeEach, describe, expect, it } from "vitest";
 
-import type { Judgement, RoundEvent } from "../ipc/contract";
+import type { Judgement, LibraryEntry, RoundEvent } from "../ipc/contract";
 import { roundEventSamples } from "../ipc/contract.fixtures";
 import {
   FakeEngine,
@@ -408,8 +408,26 @@ describe("the library grid on the home screen", () => {
       expect(visibleText(".library-status")).toBe("");
     });
 
-    it("show the selected tile's facts in large type under the grid, whole", async () => {
+    /** Milliseconds since the epoch, `days` calendar days before today, in local time. */
+    function daysAgo(days: number): number {
+      const date = new Date();
+      date.setDate(date.getDate() - days);
+      return date.getTime();
+    }
+
+    /** Shows the sample library again, its entries changed by `change`. */
+    async function sampleLibraryWith(
+      change: (entry: LibraryEntry, index: number) => LibraryEntry,
+      language: Language = "it",
+    ): Promise<void> {
+      engine.library = { ...engine.library, entries: engine.library.entries.map(change) };
+      view.setLanguage(language);
       await settle();
+    }
+
+    it("show the selected tile's facts in large type under the grid, whole", async () => {
+      // Never danced: when it was prepared.
+      await sampleLibraryWith((entry) => ({ ...entry, lastDancedAt: null }));
       expect(selectedTile()).toBe("youtube:abcdefghijk");
       expect($(".library-details-title").textContent).toBe("Kids group dance — Level 2");
       expect($(".library-details-facts").textContent).toBe(
@@ -422,6 +440,28 @@ describe("the library grid on the home screen", () => {
       // The selection leaves the grid: the facts go.
       $("#video-url").focus();
       expect($(".library-details-facts").textContent).toBe("");
+    });
+
+    it("say when a video was last danced in place of when it was prepared, in words for the last days", async () => {
+      // Noon UTC on 20 December 2026, the same day in every time zone of the school year.
+      const prepared = 1_797_768_000_000;
+      await sampleLibraryWith((entry, index) =>
+        index === 0
+          ? { ...entry, lastDancedAt: Date.now() }
+          : { ...entry, extractedAt: prepared, lastDancedAt: null },
+      );
+      expect($(".library-details-facts").textContent).toBe(
+        "Durata 3:00 · Segue la Persona 1 di 3 · Specchio acceso · 2 parti da ballare · Ballato oggi",
+      );
+      play("url:https://example.org/dance.mp4").focus();
+      expect($(".library-details-facts").textContent).toBe(
+        "Durata 1:05 · 1 persona · Specchio spento · Nessuna parte da ballare trovata · Preparato il 20 dicembre 2026",
+      );
+      await sampleLibraryWith((entry) => ({ ...entry, lastDancedAt: daysAgo(3) }), "en");
+      expect(selectedTile()).toBe("youtube:abcdefghijk");
+      expect($(".library-details-facts").textContent).toBe(
+        "Length 3:00 · Follows Person 1 of 3 · Mirror on · 2 parts to dance · Danced 3 days ago",
+      );
     });
 
     it("show the video thumbnail once loaded, and an empty frame meanwhile", async () => {
@@ -541,12 +581,12 @@ describe("the library grid on the home screen", () => {
 
     it("speak English too", async () => {
       create("en");
-      await settle();
+      await sampleLibraryWith((entry) => ({ ...entry, lastDancedAt: daysAgo(1) }), "en");
       expect($(".library-title").textContent).toBe(en.libraryTitle);
       expect(play("youtube:abcdefghijk").getAttribute("aria-label")).toBe(
         `${en.libraryDance}: Kids group dance — Level 2`,
       );
-      expect($(".library-details-facts").textContent).toContain("Prepared on 23 December 2026");
+      expect($(".library-details-facts").textContent).toContain(" · Danced yesterday");
       expect(visibleText(".library-keys")).toBe(`${en.libraryKeyDance} · ${en.libraryKeyOptions}`);
     });
   });
@@ -666,6 +706,48 @@ describe("the library grid on the home screen", () => {
       await settle();
       expect(selectedTile()).toBe("youtube:entry-12");
       expect(visibleText(".library-page")).toBe(it_.libraryPage(2, 4));
+    });
+
+    it("comes back from a round on its video's tile, on the first page where the library now lists it", async () => {
+      await library(30);
+      press("PageDown");
+      expect(visibleText(".library-page")).toBe(it_.libraryPage(2, 4));
+      play("youtube:entry-12").click();
+      engine.finishPreparation({ ...samplePreparedChoreography(), videoSourceId: "youtube:entry-12" });
+      await settle();
+      expect(root.dataset.screen).toBe("ready");
+      choosePlayers(1);
+      click("button.primary", it_.start);
+      await settle();
+      engine.emitRoundEvent({ type: "countdownFinished" });
+      finish(roundEventSamples.finished[0]!);
+      // The engine dated the video when the round started: it comes first.
+      const entries = engine.library.entries;
+      const danced = { ...entries[12]!, lastDancedAt: Date.now() };
+      engine.library = { ...engine.library, entries: [danced, ...entries.filter((entry) => entry !== entries[12])] };
+      click("button.secondary", it_.otherDance);
+      expect(selectedTile()).not.toBe("youtube:entry-12");
+      await settle();
+      expect(root.dataset.screen).toBe("home");
+      expect(selectedTile()).toBe("youtube:entry-12");
+      expect(visibleText(".library-page")).toBe(it_.libraryPage(1, 4));
+      expect(texts(".library-tile-title").slice(0, 2)).toEqual(["Dance 13", "Dance 1"]);
+    });
+
+    it("comes back on the first tile when the video danced is not in the library any more", async () => {
+      await library(30);
+      play("youtube:entry-3").click();
+      engine.finishPreparation({ ...samplePreparedChoreography(), videoSourceId: "youtube:entry-3" });
+      await settle();
+      engine.library = {
+        ...engine.library,
+        entries: engine.library.entries.filter((entry) => entry.videoSourceId !== "youtube:entry-3"),
+      };
+      await leaveLobby();
+      await settle();
+      expect(root.dataset.screen).toBe("home");
+      expect(selectedTile()).toBe("youtube:entry-0");
+      expect(visibleText(".library-page")).toBe(it_.libraryPage(1, 4));
     });
 
     it("searches by title, from the first page", async () => {

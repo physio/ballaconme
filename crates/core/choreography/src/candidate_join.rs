@@ -379,6 +379,7 @@ impl CandidateJoining {
             .with_reference_mirroring(cast.reference_mirroring())
             .with_video_title(cast.video_title().cloned())
             .with_extraction_time(cast.extraction_time())
+            .with_last_danced(cast.last_danced())
             .with_camera_cuts(cast.camera_cuts().clone())
             .with_clothing_signatures(cast.clothing_signatures().to_vec())
             .with_kept_apart(
@@ -399,7 +400,7 @@ mod tests {
         pose_at, pose_with_confidence, rate, threshold, video_of_secs, weak_copy,
     };
     use crate::{
-        BriefCandidates, DanceSegmentDetector, ExtractionTime, ReferenceMirroring,
+        BriefCandidates, DanceSegmentDetector, ExtractionTime, LastDanced, ReferenceMirroring,
         ScreenTimeThreshold, VideoTitle,
     };
     use body::{Keypoint, Landmark};
@@ -635,11 +636,13 @@ mod tests {
         let cast = cut_cast()
             .with_reference_mirroring(ReferenceMirroring::AsIs)
             .with_video_title(Some(VideoTitle::new("Final").unwrap()))
-            .with_extraction_time(Some(ExtractionTime::from_unix_secs(1_798_000_000)));
+            .with_extraction_time(Some(ExtractionTime::from_unix_secs(1_798_000_000)))
+            .with_last_danced(Some(LastDanced::from_unix_secs(1_799_000_000).unwrap()));
         let joined = joining().join(&cast, &[id(2), id(5)]).unwrap();
         assert_eq!(joined.reference_mirroring(), ReferenceMirroring::AsIs);
         assert_eq!(joined.video_title(), cast.video_title());
         assert_eq!(joined.extraction_time(), cast.extraction_time());
+        assert_eq!(joined.last_danced(), cast.last_danced());
         let separated = joining().separate(&joined, id(2)).unwrap();
         assert_eq!(separated, cast);
         assert_eq!(separated.joins(), &[]);

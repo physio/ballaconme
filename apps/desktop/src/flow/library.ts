@@ -33,7 +33,10 @@ export const clipboardCopy: CopyText = async (text) => {
 
 /** What the library shows. */
 export interface LibraryState {
-  /** The entries, the most recently prepared first, or `null` until they are first loaded. */
+  /**
+   * The entries in the library order (the last danced first, then the most recently prepared), or
+   * `null` until they are first loaded.
+   */
   readonly entries: readonly LibraryEntry[] | null;
   /**
    * The video thumbnails of the entries, as data URLs by `videoSourceId`: `null` for an entry

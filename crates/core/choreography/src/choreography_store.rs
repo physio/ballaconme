@@ -279,7 +279,8 @@ impl ReanalysedCast {
 /// teacher saw it last); it replaces `previous` in `store`.
 ///
 /// The fresh cast keeps the title `extract` gives it (the title the video source reported while
-/// downloading the video again), or, without one, the title `previous` had.
+/// downloading the video again), or, without one, the title `previous` had. It keeps when
+/// `previous` was last danced: the class danced the video then, whatever its poses are now.
 ///
 /// A failure to save is listed in the store problems: the fresh cast is still returned.
 ///
@@ -308,7 +309,9 @@ where
         .or_else(|| previous.video_title())
         .cloned();
     let (cast, carried_over) = carry_over.carry_over(&previous, fresh);
-    let cast = cast.with_video_title(title);
+    let cast = cast
+        .with_video_title(title)
+        .with_last_danced(previous.last_danced());
     let store_problems = store.save(source, &cast).err().into_iter().collect();
     Ok(ReanalysedCast {
         obtained: ObtainedCast {
@@ -325,7 +328,9 @@ mod tests {
     use super::*;
     use crate::jpeg::test_support::jpeg_of;
     use crate::test_support::{pose_at, rate, threshold, video_of_secs};
-    use crate::{CarriedOver, PersonTrack, ReferenceMirroring, Timestamp, TrackId, VideoUrl};
+    use crate::{
+        CarriedOver, LastDanced, PersonTrack, ReferenceMirroring, Timestamp, TrackId, VideoUrl,
+    };
     use std::cell::{Cell, RefCell};
     use std::collections::HashMap;
 
@@ -507,6 +512,36 @@ mod tests {
         );
         assert_eq!(store.entries.borrow().get(&id), Some(cast), "replaced");
         assert_eq!(reanalysed.into_obtained().store_problems(), &[]);
+    }
+
+    #[test]
+    fn keeps_when_the_reanalysed_video_was_last_danced() {
+        let store = FakeStore::default();
+        let id = source("https://youtu.be/cK-nxKOJUY8");
+        let danced = LastDanced::from_unix_secs(1_799_000_000).unwrap();
+        let previous = two_people(3, 8).with_last_danced(Some(danced));
+        let reanalysed =
+            reanalyse(&store, &id, &previous, Ok(two_people(0, 1)), &Cell::new(0)).unwrap();
+        assert_eq!(reanalysed.obtained().cast().last_danced(), Some(danced));
+        assert_eq!(
+            store.entries.borrow().get(&id).map(Cast::last_danced),
+            Some(Some(danced)),
+            "stored with the fresh cast"
+        );
+
+        let never = reanalyse(
+            &store,
+            &id,
+            &two_people(3, 8),
+            Ok(two_people(0, 1)),
+            &Cell::new(0),
+        )
+        .unwrap();
+        assert_eq!(
+            never.obtained().cast().last_danced(),
+            None,
+            "a video never danced stays so"
+        );
     }
 
     #[test]
