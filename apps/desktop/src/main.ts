@@ -17,6 +17,7 @@ import { attachPlaybackReporter } from "./playback/playback-reporter";
 import { AppView } from "./view/app-view";
 import { HtmlVideoPort, type VideoElement } from "./view/video-port";
 import "./styles.css";
+import "./results/results.css";
 import "./replay/replay.css";
 
 const LANGUAGE_KEY = "ballaconme.language";

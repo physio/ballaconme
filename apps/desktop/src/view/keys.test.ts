@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
 
-import { roundKeyCommand } from "./keys";
+import { roundKeyCommand, skipsFinish } from "./keys";
 
 function key(key: string, modifiers: Partial<KeyboardEvent> = {}) {
   return { key, altKey: false, ctrlKey: false, metaKey: false, repeat: false, ...modifiers };
@@ -37,5 +37,26 @@ describe("roundKeyCommand", () => {
     expect(roundKeyCommand(key(" ", { repeat: true }))).toBeUndefined();
     expect(roundKeyCommand(key("Escape", { repeat: true }))).toBeUndefined();
     expect(roundKeyCommand(key("Escape", { metaKey: true }))).toBeUndefined();
+  });
+});
+
+describe("skipsFinish", () => {
+  it("skips Fine! with Enter, Space or Escape", () => {
+    for (const name of ["Enter", " ", "Spacebar", "Escape", "Esc"]) {
+      expect(skipsFinish(key(name)), name).toBe(true);
+    }
+  });
+
+  it("ignores a held key's repeats and keys with a modifier", () => {
+    expect(skipsFinish(key("Enter", { repeat: true }))).toBe(false);
+    expect(skipsFinish(key(" ", { ctrlKey: true }))).toBe(false);
+    expect(skipsFinish(key("Escape", { altKey: true }))).toBe(false);
+    expect(skipsFinish(key("Enter", { metaKey: true }))).toBe(false);
+  });
+
+  it("ignores every other key, F3 and the arrows included", () => {
+    for (const name of ["F3", "ArrowDown", "Backspace", "p", ""]) {
+      expect(skipsFinish(key(name)), name).toBe(false);
+    }
   });
 });

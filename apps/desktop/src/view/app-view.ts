@@ -6,8 +6,8 @@
  * keys and the mouse, confirmed with Enter or Space; Escape and Backspace go back. Each screen
  * opens with its default selection, and going back has a destination on every screen: the
  * preparation asks to cancel, the lobby asks before going back to the library and its dance
- * settings go back to it, the results go back to the library (on the video danced last), the
- * pause menu resumes, dialogs close.
+ * settings go back to it, the results skip their sequence to its end and then go back to the
+ * library (on the video danced last), the pause menu resumes, dialogs close.
  */
 
 import type { AppFlow, Screen } from "../flow/app-flow";
@@ -15,14 +15,15 @@ import { otherLanguage, stringsFor, type Language, type Strings } from "../i18n/
 import { el } from "./dom";
 import type { Repeat } from "./candidate-picker";
 import type { ProgressSource } from "../playback/follow-playback";
-import { roundKeyCommand } from "./keys";
+import { roundKeyCommand, skipsFinish } from "./keys";
 import { Navigator, onBack, type Measure } from "./navigator";
 import { RoundView, type FrameScheduler } from "./round-view";
 import { LibraryView } from "./library-view";
-import { HomeView, PreparingView, ResultsView } from "./setup-views";
+import { HomeView, PreparingView } from "./setup-views";
 import { ReadyView, type LobbySelection, type VideoFacts } from "./ready-view";
 import { entryPicture } from "./library-view";
-import { replayForResults } from "../replay/replay-view";
+import { hasReplay, prefersReducedMotion, replayForResults } from "../replay/replay-view";
+import { ResultsView } from "../results/results-view";
 
 /** A screen on show: its name, its root element and how to update it. */
 interface ShownScreen {
@@ -124,6 +125,13 @@ export class AppView {
    * developer overlay; everywhere else, and in the pause menu, the keys navigate (ADR 0021).
    */
   handleKey(event: KeyboardEvent): boolean {
+    const { screen } = this.flow;
+    if (screen.name === "round" && screen.finish !== null && skipsFinish(event)) {
+      // "Fine!" at the end of the round: Enter, Space and Escape skip it to the results.
+      event.preventDefault();
+      this.flow.skipFinish();
+      return true;
+    }
     const roundCommand = this.flow.screen.name === "round" ? roundKeyCommand(event) : undefined;
     if (roundCommand === "toggleDeveloperOverlay") {
       event.preventDefault();
@@ -289,6 +297,7 @@ export class AppView {
             cancelQuit: () => flow.backToPauseMenu(),
             quit: () => void flow.quitRound(),
             tapToPlay: () => flow.tapToPlay(),
+            skipFinish: () => void flow.skipFinish(),
           },
           this.scheduleFrame,
           this.playback,
@@ -304,27 +313,40 @@ export class AppView {
         };
       }
       case "results": {
-        const view = new ResultsView(strings, screen, {
-          playAgain: () => void flow.playAgain(),
-          changePlayers: () => {
-            // The lobby opens on the first player card, to change the players.
-            this.lobbySelection = "players";
-            flow.openSettings();
+        // The results sequence (ADR 0023), then the replay of the players' best moves: poses
+        // only, forgotten with the screen.
+        const reducedMotion = this.reducedMotion?.() ?? prefersReducedMotion();
+        const view = new ResultsView(
+          strings,
+          screen,
+          {
+            playAgain: () => void flow.playAgain(),
+            changePlayers: () => {
+              // The lobby opens on the first player card, to change the players.
+              this.lobbySelection = "players";
+              flow.openSettings();
+            },
+            otherDance: () => void flow.newVideo(),
           },
-          newVideo: () => void flow.newVideo(),
-        });
-        // The replay of the players' best moves: poses only, forgotten with the screen.
-        const replay = replayForResults(strings, screen, {
-          scheduleFrame: this.scheduleFrame,
-          now: this.now,
-          onSkip: () => view.focus(),
-          reducedMotion: this.reducedMotion?.(),
-        });
-        if (replay !== null) {
-          view.replaySlot.append(replay.root);
-        }
+          {
+            scheduleFrame: this.scheduleFrame,
+            now: this.now,
+            reducedMotion,
+            hasReplay: hasReplay(screen),
+            replay: (onSkip) =>
+              replayForResults(strings, screen, {
+                scheduleFrame: this.scheduleFrame,
+                now: this.now,
+                onSkip,
+                reducedMotion,
+              }),
+          },
+        );
+        // Back skips the sequence to its end first, then goes to the library.
         onBack(view.root, () => {
-          void flow.newVideo();
+          if (!view.skip()) {
+            void flow.newVideo();
+          }
           return true;
         });
         return {
@@ -332,7 +354,7 @@ export class AppView {
           root: view.root,
           update: () => undefined,
           focus: () => view.focus(),
-          dispose: () => replay?.dispose(),
+          dispose: () => view.dispose(),
         };
       }
     }

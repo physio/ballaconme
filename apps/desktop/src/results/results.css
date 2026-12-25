@@ -1,0 +1,446 @@
+/* ---------------------------------------------------------------------------------------- */
+/* The end of a round and the results sequence (ADR 0023).
+   Its own stylesheet, loaded after styles.css and before replay/replay.css. The results are one
+   16:9 stage that never scrolls, from 1280×720 to 1920×1080: four bands (the headline, one row of
+   cards, the replay, the keys or the menu) of which only the replay's takes what is left. Sizes
+   are in `vh`, for the projector. Each step of the sequence is a `data-step` of the screen; its
+   animations move only transform and opacity, and none plays when the system asks for less
+   motion. It uses the design tokens of styles.css. */
+
+/* "Fine!" over the last frame of a finished round, the HUDs staying; a click skips it. */
+.round-finish {
+  position: absolute;
+  inset: 0;
+  z-index: 4;
+  display: grid;
+  place-items: center;
+  pointer-events: auto;
+  cursor: pointer;
+  background: radial-gradient(ellipse at center, rgba(12, 7, 18, 0.6), transparent 65%);
+}
+
+.round-finish-text {
+  font-size: 24vh;
+  line-height: 1;
+  font-weight: 900;
+  color: var(--warning);
+  text-shadow:
+    0 0 6vh rgba(255, 79, 163, 0.8),
+    0 1.2vh 0 rgba(0, 0, 0, 0.5);
+  animation: finish-in 600ms cubic-bezier(0.2, 1.4, 0.4, 1) both;
+}
+
+/* ---------------------------------------------------------------------------------------- */
+/* The stage: it never scrolls, and the replay's band takes what the others leave. */
+
+.results-screen {
+  position: relative;
+  height: 100%;
+  overflow: hidden;
+  padding: 2.5vh 3vw;
+  display: grid;
+  grid-template-rows: auto auto minmax(0, 1fr) auto;
+  justify-items: center;
+  gap: 1.8vh;
+  text-align: center;
+}
+
+/* During the sequence, and when nobody has a replay, the bands sit together in the middle. */
+.results-screen:not([data-step="end"]),
+.results-screen:not(.with-replay) {
+  grid-template-rows: auto auto 0 auto;
+  align-content: center;
+}
+
+.results-headline {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 0.6vh;
+  max-width: 100%;
+}
+
+.results-title {
+  font-size: 5vh;
+  line-height: 1.1;
+}
+
+/* Without a winner to announce, the title is the headline. */
+.results-headline.no-winner .results-title {
+  font-size: 8vh;
+}
+
+.winner {
+  position: relative;
+  margin: 0;
+  max-width: 94vw;
+  font-size: 6.5vh;
+  line-height: 1.15;
+  font-weight: 900;
+  color: var(--warning);
+  overflow-wrap: anywhere;
+  text-wrap: balance;
+}
+
+/* A long announcement (a tie, long names) keeps to one line where it can. */
+.winner[data-length="long"] {
+  font-size: 5vh;
+}
+
+.winner[data-length="veryLong"] {
+  font-size: 4vh;
+}
+
+.different-parts {
+  margin: 0;
+  font-size: 2.6vh;
+  font-weight: 700;
+  color: var(--muted);
+}
+
+/* One row of cards, in zone order from the left, whatever the number of players. */
+.result-cards {
+  --cards: 1;
+  display: grid;
+  grid-template-columns: repeat(var(--cards), minmax(0, 1fr));
+  gap: 2vw;
+  width: min(100%, calc(var(--cards) * 52vh));
+  align-items: stretch;
+}
+
+.result-card {
+  position: relative;
+  min-width: 0;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 0.5vh;
+  padding: 1.6vh 1.5vh 1.8vh;
+  border-radius: 2.5vh;
+  background: var(--panel);
+  border-top: 1vh solid var(--player-color, var(--accent));
+}
+
+/* The winner's card glows in their colour. */
+.result-card.first-place::after {
+  content: "";
+  position: absolute;
+  inset: 0;
+  border-radius: inherit;
+  box-shadow: 0 0 4vh 0.6vh color-mix(in srgb, var(--player-color, var(--accent)) 60%, transparent);
+  pointer-events: none;
+}
+
+.player-name {
+  margin: 0;
+  max-width: 100%;
+  display: flex;
+  gap: 1.2vh;
+  justify-content: center;
+  align-items: center;
+  font-size: 3.6vh;
+  line-height: 1.15;
+  color: var(--player-color, var(--accent));
+}
+
+/* With three or four players the cards are narrower: smaller names, wrapping less. */
+.result-cards[data-players="3"] .player-name,
+.result-cards[data-players="4"] .player-name {
+  font-size: 3vh;
+}
+
+/* A long name wraps rather than being cut: the results are where it is read. */
+.player-label {
+  min-width: 0;
+  overflow-wrap: anywhere;
+}
+
+.place {
+  flex: none;
+  font-family: var(--emoji);
+  font-size: 4.4vh;
+  line-height: 1;
+  font-weight: 900;
+  color: var(--text);
+}
+
+.followed-dancer {
+  margin: 0;
+  font-size: 2.2vh;
+  color: var(--muted);
+}
+
+.fun-title {
+  margin: 0;
+  font-size: 2.6vh;
+  font-weight: 800;
+  color: var(--text);
+}
+
+.final-score {
+  font-size: 9vh;
+  line-height: 1;
+  font-weight: 900;
+  font-variant-numeric: tabular-nums;
+}
+
+/* The score and "punti" on one line. */
+.score-line {
+  display: flex;
+  align-items: baseline;
+  justify-content: center;
+  gap: 1vh;
+}
+
+.final-score-label {
+  font-size: 2.2vh;
+  color: var(--muted);
+  text-transform: uppercase;
+  letter-spacing: 0.1em;
+}
+
+.result-details {
+  display: flex;
+  flex-wrap: wrap;
+  justify-content: center;
+  align-items: center;
+  gap: 0.6vh 2vh;
+}
+
+.best-streak {
+  font-size: 2.6vh;
+  font-weight: 800;
+  color: var(--accent-2);
+}
+
+.judgement-counts {
+  list-style: none;
+  margin: 0;
+  padding: 0;
+  display: flex;
+  gap: 1.6vh;
+  justify-content: center;
+}
+
+.count {
+  display: flex;
+  align-items: center;
+  gap: 0.4vh;
+}
+
+.count-emoji {
+  font-family: var(--emoji);
+  font-size: 3.2vh;
+  line-height: 1;
+}
+
+.count-number {
+  font-size: 2.8vh;
+  font-weight: 900;
+  font-variant-numeric: tabular-nums;
+}
+
+.seen-moves {
+  margin: 0;
+  font-size: 2.2vh;
+  color: var(--muted);
+}
+
+/* A player who did not play, absent or resting: no place, no score, just a kind word. */
+.result-card.absent {
+  opacity: 0.6;
+  justify-content: center;
+}
+
+.did-not-play,
+.rested-throughout {
+  margin: 1vh 0;
+  font-size: 3vh;
+  font-weight: 800;
+  color: var(--muted);
+}
+
+/* The keys of the sequence and the menu share one band, so that nothing moves when they swap. */
+.results-bottom {
+  display: grid;
+  place-items: center;
+  width: 100%;
+}
+
+.results-bottom > .button-row {
+  grid-area: 1 / 1;
+}
+
+.results-screen .primary.big {
+  font-size: 4vh;
+  padding: 0.8rem 2.6rem;
+}
+
+/* ---------------------------------------------------------------------------------------- */
+/* The steps. Scores: the cards rise one after the other from the left, the scores count up (in
+   the view), and the streak and the moves per level follow the count-up. What the places reveal
+   stays hidden meanwhile. */
+
+.results-screen[data-step="scores"] .results-title {
+  animation: results-rise 500ms ease-out both;
+}
+
+.results-screen[data-step="scores"] .result-card {
+  animation: results-rise 500ms var(--stagger, 0ms) ease-out both;
+}
+
+.results-screen[data-step="scores"] .result-details,
+.results-screen[data-step="scores"] .seen-moves {
+  animation: results-fade 400ms 1900ms ease-out both;
+}
+
+.results-screen[data-step="scores"] .place,
+.results-screen[data-step="scores"] .fun-title,
+.results-screen[data-step="scores"] .winner,
+.results-screen[data-step="scores"] .result-card.first-place::after {
+  opacity: 0;
+}
+
+/* Places: the medals land from the last place to the first (`--reveal`, 550 ms apart), each with
+   its fun title; then the winner, with a ring and confetti, and the winner's card glows. */
+
+.results-screen[data-step="places"] .place {
+  animation: medal-land 500ms calc(var(--reveal, 0) * 550ms) cubic-bezier(0.2, 1.5, 0.4, 1) both;
+}
+
+.results-screen[data-step="places"] .fun-title {
+  animation: results-fade 500ms calc(var(--reveal, 0) * 550ms) ease-out both;
+}
+
+.results-screen[data-step="places"] .winner {
+  animation: winner-in 700ms var(--winner-delay, 0ms) cubic-bezier(0.2, 1.4, 0.4, 1) both;
+}
+
+.results-screen[data-step="places"] .result-card.first-place::after {
+  animation: results-fade 600ms var(--winner-delay, 0ms) ease-out both;
+}
+
+.winner-burst {
+  position: absolute;
+  inset: 0;
+  pointer-events: none;
+}
+
+.winner-burst::before {
+  content: "";
+  position: absolute;
+  left: 50%;
+  top: 50%;
+  width: 24vh;
+  height: 24vh;
+  margin: -12vh 0 0 -12vh;
+  border-radius: 50%;
+  border: 0.8vh solid var(--warning);
+  opacity: 0;
+}
+
+.confetti {
+  --angle: calc(var(--piece, 0) * 36deg);
+  position: absolute;
+  left: 50%;
+  top: 50%;
+  width: 1.2vh;
+  height: 2.4vh;
+  margin: -1.2vh 0 0 -0.6vh;
+  border-radius: 0.3vh;
+  background: hsl(calc(var(--piece, 0) * 67deg) 90% 62%);
+  opacity: 0;
+}
+
+.results-screen[data-step="places"] .winner-burst::before {
+  animation: winner-ring 900ms var(--winner-delay, 0ms) ease-out both;
+}
+
+.results-screen[data-step="places"] .confetti {
+  animation: confetti-fly 1100ms var(--winner-delay, 0ms) ease-out both;
+}
+
+@keyframes finish-in {
+  from {
+    transform: scale(0.4) rotate(-6deg);
+    opacity: 0;
+  }
+}
+
+@keyframes results-rise {
+  from {
+    transform: translateY(4vh);
+    opacity: 0;
+  }
+}
+
+@keyframes results-fade {
+  from {
+    opacity: 0;
+  }
+}
+
+@keyframes medal-land {
+  from {
+    transform: translateY(-8vh) scale(1.8);
+    opacity: 0;
+  }
+  70% {
+    transform: translateY(0) scale(0.9);
+    opacity: 1;
+  }
+}
+
+@keyframes winner-in {
+  from {
+    transform: scale(0.5);
+    opacity: 0;
+  }
+  60% {
+    transform: scale(1.08);
+    opacity: 1;
+  }
+}
+
+@keyframes winner-ring {
+  from {
+    transform: scale(0.2);
+    opacity: 0.9;
+  }
+  to {
+    transform: scale(2.4);
+    opacity: 0;
+  }
+}
+
+@keyframes confetti-fly {
+  from {
+    transform: rotate(var(--angle)) translateY(0) rotate(0deg);
+    opacity: 1;
+  }
+  to {
+    transform: rotate(var(--angle)) translateY(-22vh) rotate(220deg);
+    opacity: 0;
+  }
+}
+
+/* Less motion: the results open at their end (in the view), and nothing here moves. */
+@media (prefers-reduced-motion: reduce) {
+  .round-finish-text,
+  .results-title,
+  .result-card,
+  .result-details,
+  .seen-moves,
+  .place,
+  .fun-title,
+  .winner,
+  .result-card.first-place::after,
+  .winner-burst::before,
+  .confetti {
+    animation: none !important;
+  }
+
+  .winner-burst {
+    display: none;
+  }
+}

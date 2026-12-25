@@ -31,3 +31,17 @@ export function roundKeyCommand(
       return undefined;
   }
 }
+
+/**
+ * Whether a key press skips "Fine!" at the end of a round (ADR 0023): Enter, Space or Escape,
+ * without a modifier. A held key's repeats do not, so that a key held at the end of the dance
+ * does not race through the results.
+ */
+export function skipsFinish(
+  event: Pick<KeyboardEvent, "key" | "altKey" | "ctrlKey" | "metaKey" | "repeat">,
+): boolean {
+  if (event.altKey || event.ctrlKey || event.metaKey || event.repeat) {
+    return false;
+  }
+  return ["Enter", " ", "Spacebar", "Escape", "Esc"].includes(event.key);
+}

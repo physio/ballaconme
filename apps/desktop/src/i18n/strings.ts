@@ -241,6 +241,14 @@ export interface Strings {
   readonly differentParts: string;
   /** The dancer a player followed, by the ready screen's numbering. */
   readonly followedDancer: (dancer: string) => string;
+  /** Over the last frame of a finished round, before the results (ADR 0023). */
+  readonly roundFinished: string;
+  /** Moves the results sequence on to its next step. */
+  readonly resultsNext: string;
+  /** Skips the rest of the results sequence, to the menu. */
+  readonly resultsSkip: string;
+  /** On the results menu: back to the library, to dance another video. */
+  readonly otherDance: string;
   /** The replay of each player's best move on the results. */
   readonly replay: ReplayStrings;
   readonly levels: Readonly<Record<Judgement, string>>;
@@ -493,6 +501,10 @@ const italian: Strings = {
   tie: (names) => `Pari merito: ${listOf(names, "it-IT")}!`,
   differentParts: "Avete ballato parti diverse",
   followedDancer: (dancer) => `Ha seguito: ${dancer}`,
+  roundFinished: "Fine!",
+  resultsNext: "Avanti ▶",
+  resultsSkip: "Salta ▶▶",
+  otherDance: "Altro ballo",
   replay: {
     title: "Le mosse migliori",
     named: (name) => `Ecco la mossa migliore di ${name}!`,
@@ -769,6 +781,10 @@ const english: Strings = {
   tie: (names) => `A tie: ${listOf(names, "en-GB")}!`,
   differentParts: "You danced different parts",
   followedDancer: (dancer) => `Followed: ${dancer}`,
+  roundFinished: "Finish!",
+  resultsNext: "Next ▶",
+  resultsSkip: "Skip ▶▶",
+  otherDance: "Another dance",
   replay: {
     title: "Best moves",
     named: (name) => `Here's ${name}'s best move!`,

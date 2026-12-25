@@ -100,6 +100,12 @@ it is domain logic. The UI owns playback and the screens; the engine owns everyt
   with values chosen by cyclers and time steppers (`view/cycler.ts`, `view/time-stepper.ts`) and a
   description band (`view/description-band.ts`); neither scrolls (ADR 0022). The view keeps what
   the teacher chooses until the round starts; the flow and the engine are unchanged.
+- **End of a round and results.** On `finished` the flow keeps the round screen for the **round
+  finish** ("Fine!" over the last frame, `finish` on the round screen, a 1.5 s flow timer), then
+  shows the results. `results/results-view.ts` plays the **results sequence** (scores counting up,
+  places, the results menu) on one stage that never scrolls, its timings pure functions in
+  `results/results-sequence.ts`, its styles in `results/results.css`; the replay
+  (`replay/`, ADR 0020) is made when the menu shows and forgotten with the screen (ADR 0023).
 
 ### The engine behind the commands
 

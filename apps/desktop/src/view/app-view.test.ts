@@ -249,6 +249,26 @@ function texts(selector: string): string[] {
   return [...root.querySelectorAll<HTMLElement>(selector)].map((element) => element.textContent ?? "");
 }
 
+/**
+ * The engine finishes the round with `event`; "Fine!" has had its moment, and the teacher skips
+ * the results sequence to its end, where the menu waits.
+ */
+function finish(event: RoundEvent): void {
+  showResults(event);
+  const skip = root.querySelector<HTMLButtonElement>(".results-skip");
+  if (skip !== null && !skip.closest("[hidden]")) {
+    skip.click();
+  }
+}
+
+/** The engine finishes the round with `event`, and "Fine!" has had its moment: the results show. */
+function showResults(event: RoundEvent): void {
+  engine.emitRoundEvent(event);
+  for (const timeout of timeouts.splice(0)) {
+    timeout();
+  }
+}
+
 let move = 0;
 function judged(judgement: Judgement, score: number, streak = 0, player = 0): RoundEvent {
   const index = move++;
@@ -694,7 +714,7 @@ describe("the ready screen", () => {
     choosePlayers(2);
     click("button.primary", it_.start);
     await settle();
-    engine.emitRoundEvent(roundEventSamples.finished[0]!);
+    finish(roundEventSamples.finished[0]!);
     click("button.secondary", it_.changePlayers);
     expect(activeCards()).toHaveLength(2);
   });
@@ -777,7 +797,7 @@ describe("the ready screen", () => {
     chooseBib(1, "orange");
     click("button.primary", it_.start);
     await settle();
-    engine.emitRoundEvent(roundEventSamples.finished[0]!);
+    finish(roundEventSamples.finished[0]!);
     click("button.secondary", it_.changePlayers);
     expect($(".identification-cycler").dataset.value).toBe("bibs");
     expect(bibChoices()).toEqual(["red", "orange", "yellow", "green"]);
@@ -1071,7 +1091,7 @@ describe("the mirror", () => {
     await settle();
     const started = engine.calls.at(-1);
     expect(started?.command === "start_round" && started.request.settings).toBeUndefined();
-    engine.emitRoundEvent(roundEventSamples.finished[0]!);
+    finish(roundEventSamples.finished[0]!);
     click("button.secondary", it_.changePlayers);
     expect(mirror().dataset.value).toBe("asIs");
   });
@@ -1283,7 +1303,7 @@ describe("choosing the reference dancer", () => {
     click("button.primary", it_.start);
     await settle();
     expect(root.dataset.screen).toBe("round");
-    engine.emitRoundEvent(roundEventSamples.finished[0]!);
+    finish(roundEventSamples.finished[0]!);
     click("button.secondary", it_.changePlayers);
     await settle();
     expect(root.dataset.screen).toBe("ready");
@@ -1421,7 +1441,7 @@ describe("the round screen", () => {
       BIB_COLORS.green,
       BIB_COLORS.blue,
     ]);
-    engine.emitRoundEvent(roundEventSamples.finished[1]!);
+    finish(roundEventSamples.finished[1]!);
     const cards = [...root.querySelectorAll<HTMLElement>(".result-card")];
     expect(cards.map((card) => card.style.getPropertyValue("--player-color")).sort()).toEqual(
       [BIB_COLORS.green, BIB_COLORS.blue].sort(),
@@ -1547,7 +1567,7 @@ describe("the round screen", () => {
 
   it("stops following the video once the round screen is gone", async () => {
     await toRound();
-    engine.emitRoundEvent(roundEventSamples.finished[0]!);
+    finish(roundEventSamples.finished[0]!);
     expect(root.dataset.screen).toBe("results");
     const requested = frames.length;
     playback.fire("playing", { paused: false });
@@ -1666,8 +1686,8 @@ describe("the results screen", () => {
     engine.emitRoundEvents([
       { type: "countdownFinished" },
       ...roundEventSamples.moveJudged.filter((event) => event.scorecard.player === 0),
-      roundEventSamples.finished[0]!,
     ]);
+    finish(roundEventSamples.finished[0]!);
     expect(root.dataset.screen).toBe("results");
     expect(root.querySelectorAll(".result-card")).toHaveLength(1);
     expect(root.querySelectorAll(".player-name")).toHaveLength(0);
@@ -1677,31 +1697,33 @@ describe("the results screen", () => {
     expect($(".count-miss").textContent).toBe(`${LEVEL_EMOJI.miss}1`);
   });
 
-  it("ranks several players by score, best first", async () => {
+  it("shows the cards in zone order, from the left, with the ranking told by medals", async () => {
     await toRound(2);
     engine.emitRoundEvents([
       { type: "countdownFinished" },
       ...roundEventSamples.moveJudged,
-      roundEventSamples.finished[1]!,
     ]);
-    expect(texts(".final-score")).toEqual(["340", "210"]);
-    expect(texts(".player-name")).toEqual([`🥇${it_.player(2)}`, `🥈${it_.player(1)}`]);
+    finish(roundEventSamples.finished[1]!);
+    expect(texts(".final-score")).toEqual(["210", "340"]);
+    expect(texts(".player-name")).toEqual([`🥈${it_.player(1)}`, `🥇${it_.player(2)}`]);
     expect([...root.querySelectorAll(".place")].map((place) => place.getAttribute("aria-label"))).toEqual([
-      it_.place(1),
       it_.place(2),
+      it_.place(1),
     ]);
-    expect($(".result-card").classList.contains("first-place")).toBe(true);
+    const cards = [...root.querySelectorAll<HTMLElement>(".result-card")];
+    expect(cards.map((card) => card.classList.contains("first-place"))).toEqual([false, true]);
+    expect(cards.map((card) => card.dataset.player)).toEqual(["0", "1"]);
   });
 
   it("puts the focus on dancing again, so that Enter starts the next round", async () => {
     await toRound();
-    engine.emitRoundEvent(roundEventSamples.finished[0]!);
+    finish(roundEventSamples.finished[0]!);
     expect(document.activeElement?.textContent).toBe(it_.playAgain);
   });
 
   it("dances again", async () => {
     await toRound();
-    engine.emitRoundEvent(roundEventSamples.finished[0]!);
+    finish(roundEventSamples.finished[0]!);
     click("button.primary", it_.playAgain);
     await settle();
     expect(root.dataset.screen).toBe("round");
@@ -1709,31 +1731,150 @@ describe("the results screen", () => {
 
   it("goes back to the lobby, on the first player card, or to a new video", async () => {
     await toRound();
-    engine.emitRoundEvent(roundEventSamples.finished[0]!);
+    finish(roundEventSamples.finished[0]!);
     click("button.secondary", it_.changePlayers);
     expect(root.dataset.screen).toBe("ready");
     expect(document.activeElement).toBe(nameInputs()[0]);
     await leaveLobby();
     expect(root.dataset.screen).toBe("home");
     await toRound();
-    engine.emitRoundEvent(roundEventSamples.finished[0]!);
-    click("button.secondary", it_.newVideo);
+    finish(roundEventSamples.finished[0]!);
+    click("button.secondary", it_.otherDance);
     await settle();
     expect(root.dataset.screen).toBe("home");
   });
 
   it("opens the lobby on Si balla! again after changing the players once", async () => {
     await toRound();
-    engine.emitRoundEvent(roundEventSamples.finished[0]!);
+    finish(roundEventSamples.finished[0]!);
     click("button.secondary", it_.changePlayers);
     click("button.primary", it_.start);
     await settle();
-    engine.emitRoundEvent(roundEventSamples.finished[0]!);
+    finish(roundEventSamples.finished[0]!);
     press("Escape");
     await settle();
     expect(root.dataset.screen).toBe("home");
     await toReady();
     expect(document.activeElement).toBe($("button.primary"));
+  });
+});
+
+describe("the end of the round and the results sequence", () => {
+  it("shows Fine! over the last frame, the players' scores staying, then the results", async () => {
+    await toRound(2);
+    engine.emitRoundEvents([{ type: "countdownFinished" }, ...roundEventSamples.moveJudged]);
+    engine.emitRoundEvent(roundEventSamples.finished[1]!);
+    expect(root.dataset.screen).toBe("round");
+    expect(visibleText(".round-finish")).toBe(it_.roundFinished);
+    expect(texts(".player-hud .score")).toEqual(["210", "340"]);
+    expect($(".round-controls").hidden).toBe(true);
+    expect(timeouts).toHaveLength(1);
+    timeouts.splice(0)[0]!();
+    expect(root.dataset.screen).toBe("results");
+  });
+
+  it("skips Fine! with Enter, Space, Escape or a click, never pausing", async () => {
+    for (const skip of [
+      () => press("Enter"),
+      () => press(" "),
+      () => press("Escape"),
+      () => $(".round-finish").click(),
+    ]) {
+      create();
+      await toRound();
+      engine.emitRoundEvent(roundEventSamples.finished[0]!);
+      skip();
+      expect(root.dataset.screen).toBe("results");
+      expect(root.querySelector(".pause-overlay:not([hidden])")).toBeNull();
+    }
+  });
+
+  it("opens the results on their title and scores, with Avanti selected", async () => {
+    await toRound(2);
+    showResults(roundEventSamples.finished[1]!);
+    expect($(".results-screen").dataset.step).toBe("scores");
+    expect(visibleText(".results-title")).toBe(it_.resultsTitle);
+    expect(selected()).toBe(it_.resultsNext);
+    expect($(".results-menu").hidden).toBe(true);
+    expect(root.querySelector(".replay")).toBeNull();
+  });
+
+  it("moves on one step at a time with Enter, to the menu on Balla ancora", async () => {
+    await toRound(2);
+    showResults(roundEventSamples.finished[1]!);
+    press("Enter");
+    expect($(".results-screen").dataset.step).toBe("places");
+    expect(texts(".final-score")).toEqual(["210", "340"]);
+    press("Enter");
+    expect($(".results-screen").dataset.step).toBe("end");
+    expect(selected()).toBe(it_.playAgain);
+    expect(root.querySelector(".replay")).not.toBeNull();
+    expect(root.dataset.screen).toBe("results");
+  });
+
+  it("skips to the menu with Escape or Backspace, and only then goes back to the library", async () => {
+    for (const key of ["Escape", "Backspace"]) {
+      create();
+      await toRound(2);
+      showResults(roundEventSamples.finished[1]!);
+      press(key);
+      expect($(".results-screen").dataset.step).toBe("end");
+      expect(selected()).toBe(it_.playAgain);
+      expect(visibleText(".winner")).toBe(`${WINNER_EMOJI} ${it_.winner(it_.player(2))}`);
+      press(key);
+      await settle();
+      expect(root.dataset.screen).toBe("home");
+    }
+  });
+
+  it("moves the selection between the menu and Salta il replay with the arrows", async () => {
+    await toRound(2);
+    finish(roundEventSamples.finished[1]!);
+    expect(selected()).toBe(it_.playAgain);
+    // The test's layout is one column in the page's order: the replay above the menu.
+    press("ArrowDown");
+    expect(selected()).toBe(it_.changePlayers);
+    press("ArrowDown");
+    expect(selected()).toBe(it_.otherDance);
+    press("ArrowUp");
+    press("ArrowUp");
+    expect(selected()).toBe(it_.playAgain);
+    press("ArrowUp");
+    expect(selected()).toBe(it_.replay.skip);
+    press("Enter");
+    expect($(".replay").hidden).toBe(true);
+    expect(selected()).toBe(it_.playAgain);
+  });
+
+  it("forgets the replay's poses when the teacher dances again during the sequence", async () => {
+    await toRound(2);
+    showResults(roundEventSamples.finished[1]!);
+    press("Escape");
+    expect(root.querySelector(".replay")).not.toBeNull();
+    click("button.primary", it_.playAgain);
+    await settle();
+    expect(root.dataset.screen).toBe("round");
+    expect(root.querySelector(".replay")).toBeNull();
+    expect(JSON.stringify(flow.screen)).not.toContain("playerPoses");
+  });
+
+  it("opens the results at their end when the system asks for less motion", async () => {
+    view = new AppView({
+      root,
+      flow,
+      video: document.createElement("video"),
+      playback,
+      language: "it",
+      scheduleFrame: (draw) => frames.push(draw),
+      measure: listLayout,
+      reducedMotion: () => true,
+    });
+    await toRound(2);
+    showResults(roundEventSamples.finished[1]!);
+    expect($(".results-screen").dataset.step).toBe("end");
+    expect(texts(".final-score")).toEqual(["210", "340"]);
+    expect(selected()).toBe(it_.playAgain);
+    expect($(".replay").classList.contains("still")).toBe(true);
   });
 });
 
@@ -1812,7 +1953,7 @@ describe("player names", () => {
     await settle();
     expect($(".hud-name").textContent).toBe("Leo 🦁");
     expect($(".player-hud").classList.contains("named")).toBe(true);
-    engine.emitRoundEvent(finishedWith([120]));
+    finish(finishedWith([120]));
     expect(texts(".player-label")).toEqual(["Leo 🦁"]);
   });
 
@@ -1823,8 +1964,8 @@ describe("player names", () => {
     typeName(1, "Luca");
     click("button.primary", it_.start);
     await settle();
-    engine.emitRoundEvent(finishedWith([210, 340]));
-    expect(texts(".player-label")).toEqual(["Luca", "Anna"]);
+    finish(finishedWith([210, 340]));
+    expect(texts(".player-label")).toEqual(["Anna", "Luca"]);
     click("button.secondary", it_.changePlayers);
     expect(nameInputs().slice(0, 2).map((input) => input.value)).toEqual(["Anna", "Luca"]);
   });
@@ -1846,7 +1987,7 @@ describe("player names", () => {
     typeName(1, "Luca");
     click("button.primary", it_.start);
     await settle();
-    engine.emitRoundEvent(finishedWith([10, 20]));
+    finish(finishedWith([10, 20]));
     expect(JSON.stringify(engine.calls)).not.toMatch(/Anna|Luca/);
     expect(localStorage.length).toBe(0);
   });
@@ -1939,34 +2080,34 @@ describe("the winner and fun titles", () => {
     typeName(1, "Luca");
     click("button.primary", it_.start);
     await settle();
-    engine.emitRoundEvent(finishedWith([100, 500, 300]));
+    finish(finishedWith([100, 500, 300]));
     expect(visibleText(".winner")).toBe(`${WINNER_EMOJI} ${it_.winner("Luca")}`);
     const cards = [...root.querySelectorAll(".result-card")];
-    expect(cards.map((card) => card.classList.contains("first-place"))).toEqual([true, false, false]);
+    expect(cards.map((card) => card.classList.contains("first-place"))).toEqual([false, true, false]);
   });
 
   it("announces a tie with every player who shares the win", async () => {
     await toRound(3);
-    engine.emitRoundEvent(finishedWith([400, 100, 400]));
+    finish(finishedWith([400, 100, 400]));
     expect(visibleText(".winner")).toBe(
       `${WINNER_EMOJI} ${it_.tie([it_.player(1), it_.player(3)])}`,
     );
     const cards = [...root.querySelectorAll(".result-card")];
-    expect(cards.map((card) => card.classList.contains("first-place"))).toEqual([true, true, false]);
+    expect(cards.map((card) => card.classList.contains("first-place"))).toEqual([true, false, true]);
     // Two players share the first place, so the next one is third.
-    expect(texts(".place")).toEqual(["🥇", "🥇", "🥉"]);
+    expect(texts(".place")).toEqual(["🥇", "🥉", "🥇"]);
   });
 
   it("announces no winner for a single player", async () => {
     await toRound();
-    engine.emitRoundEvent(finishedWith([300]));
+    finish(finishedWith([300]));
     expect(root.querySelector(".winner")).toBeNull();
     expect(root.querySelector(".first-place")).toBeNull();
   });
 
   it("gives four players a place each, with a number instead of a medal for the fourth", async () => {
     await toRound(4);
-    engine.emitRoundEvent(finishedWith([400, 300, 200, 100]));
+    finish(finishedWith([400, 300, 200, 100]));
     expect(texts(".place")).toEqual(["🥇", "🥈", "🥉", it_.place(4)]);
     expect($(".result-cards").dataset.players).toBe("4");
   });
@@ -1978,28 +2119,29 @@ describe("the winner and fun titles", () => {
       judged("perfect", 100, 1),
       judged("perfect", 200, 2),
       judged("miss", 200, 0),
-      finishedWith([200], 2),
     ]);
+    finish(finishedWith([200], 2));
     expect(visibleText(".fun-title")).toBe(`${FUN_TITLE_EMOJI.rhythmStar} ${it_.funTitles.rhythmStar}`);
   });
 
-  it("shows a player the camera never saw as not played, after the ranking and without a place", async () => {
+  it("shows a player the camera never saw as not played, in their zone and without a place", async () => {
     await toRound(4);
-    engine.emitRoundEvent(finishedWith([0, 300, 0, 100], 0, [0, 2]));
+    finish(finishedWith([0, 300, 0, 100], 0, [0, 2]));
     const cards = [...root.querySelectorAll<HTMLElement>(".result-card")];
-    expect(cards.map((card) => card.classList.contains("absent"))).toEqual([false, false, true, true]);
+    expect(cards.map((card) => card.classList.contains("absent"))).toEqual([true, false, true, false]);
     expect(texts(".place")).toEqual(["🥇", "🥈"]);
     expect(texts(".final-score")).toEqual(["300", "100"]);
     expect(texts(".did-not-play")).toEqual([`👀 ${it_.didNotPlay}`, `👀 ${it_.didNotPlay}`]);
-    expect(cards[2]!.querySelector(".fun-title")).toBeNull();
-    expect(texts(".player-label").slice(2)).toEqual([it_.player(1), it_.player(3)]);
+    expect(cards[0]!.querySelector(".fun-title")).toBeNull();
+    expect(cards[0]!.querySelector(".final-score")).toBeNull();
+    expect(texts(".player-label")).toEqual([1, 2, 3, 4].map((number) => it_.player(number)));
     expect(visibleText(".winner")).toBe(`${WINNER_EMOJI} ${it_.winner(it_.player(2))}`);
   });
 
   it("shows a player who rested all round kindly, apart from the ranking and without a replay", async () => {
     engine.roundStarted = { ...engine.roundStarted, restingPlayers: [1] };
     await toRound(3);
-    engine.emitRoundEvent({
+    finish({
       type: "finished",
       scorecards: [
         { player: 0, score: 300, streak: 3, bestStreak: 3, judgedMoves: 3, unseenMoves: 0 },
@@ -2009,26 +2151,26 @@ describe("the winner and fun titles", () => {
       bestMoments: roundEventSamples.finished[1]!.bestMoments.map((moment) => ({ ...moment, player: 1 })),
     });
     const cards = [...root.querySelectorAll<HTMLElement>(".result-card")];
-    expect(texts(".player-label")).toEqual([it_.player(1), it_.player(3), it_.player(2)]);
-    expect(cards.map((card) => card.classList.contains("rested"))).toEqual([false, false, true]);
+    expect(texts(".player-label")).toEqual([it_.player(1), it_.player(2), it_.player(3)]);
+    expect(cards.map((card) => card.classList.contains("rested"))).toEqual([false, true, false]);
     expect(texts(".place")).toEqual(["🥇", "🥈"]);
     expect(texts(".rested-throughout")).toEqual([it_.restedThroughout]);
-    expect(cards[2]!.querySelector(".final-score")).toBeNull();
-    expect(cards[2]!.querySelector(".did-not-play")).toBeNull();
+    expect(cards[1]!.querySelector(".final-score")).toBeNull();
+    expect(cards[1]!.querySelector(".did-not-play")).toBeNull();
     expect(visibleText(".winner")).toBe(`${WINNER_EMOJI} ${it_.winner(it_.player(1))}`);
     expect(root.querySelector(".replay")).toBeNull();
   });
 
   it("announces no winner when only one player of several played", async () => {
     await toRound(4);
-    engine.emitRoundEvent(finishedWith([400, 0, 0, 0], 0, [1, 2, 3]));
+    finish(finishedWith([400, 0, 0, 0], 0, [1, 2, 3]));
     expect(root.querySelector(".winner")).toBeNull();
     expect(root.querySelector(".first-place")).toBeNull();
   });
 
   it("says how many moves the camera saw a player in when it lost them for a while", async () => {
     await toRound();
-    engine.emitRoundEvent({
+    finish({
       type: "finished",
       scorecards: [{ player: 0, score: 900, streak: 0, bestStreak: 4, judgedMoves: 18, unseenMoves: 6 }],
       bestMoments: [],
@@ -2036,19 +2178,19 @@ describe("the winner and fun titles", () => {
     expect(visibleText(".seen-moves")).toBe(it_.seenMoves(18, 24));
     create();
     await toRound();
-    engine.emitRoundEvent(finishedWith([300]));
+    finish(finishedWith([300]));
     expect(root.querySelector(".seen-moves")).toBeNull();
   });
 
   it("praises a player who was never judged for warming up", async () => {
     await toRound();
-    engine.emitRoundEvent(finishedWith([0]));
+    finish(finishedWith([0]));
     expect($(".fun-title").classList.contains("fun-title-warmedUp")).toBe(true);
   });
 
   it("names each level of the breakdown in the teacher's language", async () => {
     await toRound();
-    engine.emitRoundEvent(finishedWith([0]));
+    finish(finishedWith([0]));
     expect($(".count-miss").title).toBe(it_.levels.miss);
     expect($(".count-miss .count-emoji").getAttribute("aria-label")).toBe(it_.levels.miss);
   });
@@ -2218,7 +2360,7 @@ describe("each player following their own dancer", () => {
     expect($(".own-dancers-cycler").dataset.value).toBe("true");
     expect(shownDancers()).toEqual(["3", "3", "0"]);
     await start();
-    engine.emitRoundEvent(roundEventSamples.finished[1]!);
+    finish(roundEventSamples.finished[1]!);
     click("button.secondary", it_.changePlayers);
     expect(shownDancers()).toEqual(["3", "3", "0"]);
   });
@@ -2252,13 +2394,14 @@ describe("each player following their own dancer", () => {
     choosePlayers(2);
     switchOwnDancers(true);
     await start();
-    engine.emitRoundEvents([{ type: "countdownFinished" }, roundEventSamples.finished[1]!]);
+    engine.emitRoundEvent({ type: "countdownFinished" });
+    finish(roundEventSamples.finished[1]!);
     expect(root.dataset.screen).toBe("results");
     expect(visibleText(".different-parts")).toBe(it_.differentParts);
-    // Player 2 wins: they followed person 1 (track 3); player 1 followed person 2 (track 0).
+    // In zone order: player 1 followed person 2 (track 0), player 2 person 1 (track 3).
     expect(texts(".followed-dancer")).toEqual([
-      it_.followedDancer(it_.candidate(1)),
       it_.followedDancer(it_.candidate(2)),
+      it_.followedDancer(it_.candidate(1)),
     ]);
   });
 
@@ -2269,7 +2412,8 @@ describe("each player following their own dancer", () => {
     chooseDancer(0, 0);
     chooseDancer(1, 0);
     await start();
-    engine.emitRoundEvents([{ type: "countdownFinished" }, roundEventSamples.finished[1]!]);
+    engine.emitRoundEvent({ type: "countdownFinished" });
+    finish(roundEventSamples.finished[1]!);
     expect(root.querySelector(".different-parts")).toBeNull();
     expect(root.querySelector(".followed-dancer")).toBeNull();
   });
@@ -2278,15 +2422,16 @@ describe("each player following their own dancer", () => {
 describe("the replay on the results screen", () => {
   async function toResults(): Promise<void> {
     await toRound(2);
-    engine.emitRoundEvents([{ type: "countdownFinished" }, roundEventSamples.finished[1]!]);
+    engine.emitRoundEvent({ type: "countdownFinished" });
+    finish(roundEventSamples.finished[1]!);
     expect(root.dataset.screen).toBe("results");
   }
 
-  it("replays the players' best moves between the cards and the buttons", async () => {
+  it("replays the players' best moves between the cards and the menu", async () => {
     await toResults();
     const screen = $(".results-screen");
     const order = [...screen.children].map((child) => child.className);
-    expect(order).toEqual(["results-headline", "result-cards", "replay-slot", "button-row"]);
+    expect(order).toEqual(["results-headline", "result-cards", "replay-slot", "results-bottom"]);
     expect(root.querySelector(".replay")).not.toBeNull();
     for (const frame of frames.splice(0)) {
       frame();
@@ -2302,7 +2447,8 @@ describe("the replay on the results screen", () => {
     typeName(0, "Anna");
     click("button.primary", it_.start);
     await settle();
-    engine.emitRoundEvents([{ type: "countdownFinished" }, roundEventSamples.finished[1]!]);
+    engine.emitRoundEvent({ type: "countdownFinished" });
+    finish(roundEventSamples.finished[1]!);
     for (const frame of frames.splice(0)) {
       frame();
     }
@@ -2332,7 +2478,8 @@ describe("the replay on the results screen", () => {
 
   it("shows no replay when nobody has a best move", async () => {
     await toRound(2);
-    engine.emitRoundEvents([{ type: "countdownFinished" }, finishedWith([0, 0], 0, [0, 1])]);
+    engine.emitRoundEvent({ type: "countdownFinished" });
+    finish(finishedWith([0, 0], 0, [0, 1]));
     expect(root.querySelector(".replay")).toBeNull();
     expect($(".replay-slot").children).toHaveLength(0);
   });
@@ -2356,7 +2503,8 @@ describe("the game's navigation", () => {
 
   async function toResults(): Promise<void> {
     await toRound();
-    engine.emitRoundEvents([{ type: "countdownFinished" }, roundEventSamples.finished[0]!]);
+    engine.emitRoundEvent({ type: "countdownFinished" });
+    finish(roundEventSamples.finished[0]!);
     expect(root.dataset.screen).toBe("results");
   }
 
@@ -2663,11 +2811,11 @@ describe("the game's navigation", () => {
 
     it("selects what the mouse hovers, so that mouse and keys share one selection", async () => {
       await toResults();
-      const newVideo = [...root.querySelectorAll<HTMLButtonElement>(".button-row button")].find(
-        (candidate) => candidate.textContent === it_.newVideo,
+      const otherDance = [...root.querySelectorAll<HTMLButtonElement>(".button-row button")].find(
+        (candidate) => candidate.textContent === it_.otherDance,
       )!;
-      newVideo.dispatchEvent(new PointerEvent("pointermove", { bubbles: true, pointerType: "mouse" }));
-      expect(document.activeElement).toBe(newVideo);
+      otherDance.dispatchEvent(new PointerEvent("pointermove", { bubbles: true, pointerType: "mouse" }));
+      expect(document.activeElement).toBe(otherDance);
     });
   });
 });

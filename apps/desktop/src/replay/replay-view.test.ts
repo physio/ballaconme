@@ -10,6 +10,7 @@ import { replayClips, type ReplayClip } from "./replay-clips";
 import { passMs, REPLAY_PASSES } from "./replay-schedule";
 import {
   ReplayView,
+  hasReplay,
   replayCaption,
   replayForResults,
   replayLabel,
@@ -272,5 +273,20 @@ describe("replayForResults", () => {
     );
     expect(replay?.root.classList.contains("still")).toBe(true);
     expect(replay?.animating).toBe(false);
+  });
+});
+
+describe("hasReplay", () => {
+  it("has a replay when a player who danced has a best move", () => {
+    expect(hasReplay({ bestMoments: [moment(1)], players: [absent, played] })).toBe(true);
+  });
+
+  it("has none when nobody has a best move, or only players who never danced", () => {
+    expect(hasReplay({ bestMoments: [], players: [played, played] })).toBe(false);
+    expect(hasReplay({ bestMoments: [moment(0)], players: [absent] })).toBe(false);
+  });
+
+  it("has none for a best move of a player the round does not have", () => {
+    expect(hasReplay({ bestMoments: [moment(3)], players: [played] })).toBe(false);
   });
 });

@@ -14,7 +14,9 @@ The game UX audit (#103) since went through every screen again with the keyboard
 foundations, the navigation model (#104) and the selection highlight (#113), are
 [ADR 0021](adr/0021-game-navigation-model.md): see "Navigation and selection" below. The ready
 screen then became a lobby with a tabbed settings screen (#109, #110, part of #105,
-[ADR 0022](adr/0022-lobby-and-settings-screen.md)): see "Ready screen" below.
+[ADR 0022](adr/0022-lobby-and-settings-screen.md)): see "Ready screen" below. The end of a round
+and the results became a game sequence on one screen (#112, part of #105,
+[ADR 0023](adr/0023-results-sequence.md)): see "Results" below.
 
 ## Principles
 
@@ -203,6 +205,25 @@ is otherwise unchanged here: the end-of-round replay (#89) adds its own section.
 
 **Done** (#109). "Cambia giocatori" opens the lobby with the first player's name selected.
 
+**Then, as a game** (#112, part of #105, [ADR 0023](adr/0023-results-sequence.md)). The audit
+found the results a long page (1337 px at 1520×783 with two players, 1439 px at 1280×720 with
+four) that opened scrolled to the bottom, so the class never saw the winner; no "finish" moment;
+four cards wrapping 3 + 1; no count-up; arrows and Escape doing nothing.
+
+- **Round finish**: "Fine!" over the last frame for 1.5 s, the HUDs staying; Enter, Space,
+  Escape or a click skip it.
+- **Results sequence** on one 16:9 stage that never scrolls (measured at 1280×720, 1520×783 and
+  1920×1080 with one to four players, long names, a long tie, absent players and players
+  following their own dancers): the cards rise in one row, in zone order, and their scores count
+  up; the medals land from the last place to the first with the fun titles; the winner (or the
+  tie) is announced with a burst; then the replay below the cards and the **results menu**.
+  "Avanti" (Enter, Space, a click) moves on a step, "Salta" (Escape, Backspace) jumps to the menu.
+- **Results menu**: "Balla ancora" selected, "Cambia giocatori" (lobby, first player card), "Altro
+  ballo" (library, the video danced last selected); the arrows move between them and "Salta il
+  replay"; Escape and Backspace go back to the library.
+- **Less motion**: the results open at the menu, still, the replay as still frames.
+- Left to their issues: the sounds of the finish and of the reveal (#117), the prompt bar (#106).
+
 ## Navigation and selection
 
 **Found** (#103, keyboard only, in the demo at 1280×720, 1520×783 and 1920×1080). The arrow keys
@@ -222,12 +243,12 @@ focused "Ricomincia"; in the quit question "No" and "Sì, esci" were two warm fi
   selection.
 - **Default selection and return**: home selects the address field (without typing in it), or
   the video danced last when coming back to the library; the preparation selects "Annulla"; the
-  lobby "Si balla!"; the results "Balla ancora"; the pause menu "Riprendi", and "Esci" again
+  lobby "Si balla!"; the results "Avanti", then "Balla ancora" (#112); the pause menu "Riprendi", and "Esci" again
   after saying no to quitting; questions select the safe answer; a closed library question selects
   the button that asked.
 - **Back everywhere**: preparation → asks to cancel, in the app ("No, continua" selected); lobby →
   asks to go back to the library ("No, resta" selected, #109); settings screen → lobby (#110);
-  results → library; pause menu → resume; quit question, library questions → close; join mode →
+  results → the results menu, then the library (#112); pause menu → resume; quit question, library questions → close; join mode →
   cancel. Home has no back: Escape still leaves full
   screen there, until #114.
 - **Text fields do not trap the keys**: selected without a caret, Enter or typing starts typing,
@@ -240,6 +261,9 @@ focused "Ricomincia"; in the quit question "No" and "Sì, esci" were two warm fi
 - The lobby and the settings screen (#109, #110) never scroll: their action bar and its
   `scroll-padding` are gone. On a cycler, a time stepper or the tab bar, ← → change the value
   (`navigation-adjust`, ADR 0022) instead of moving.
+
+- The results (#112) never scroll either: the end of the round and the results are a sequence of
+  steps on one 16:9 stage (ADR 0023).
 
 **Left to the rest of the audit**: no scrolling on the other screens (#105), the prompt bar (#106),
 the title screen (#107), grids (#108, #111), game dialogs (#116), full screen and Escape (#114),
