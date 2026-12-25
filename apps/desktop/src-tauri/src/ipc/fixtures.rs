@@ -278,6 +278,14 @@ fn candidate(
         parts: vec![],
         automatic_join: false,
         stage_position: shifts.first().map(|shift| 0.875 + shift),
+        dance_segments: if proposed {
+            dance_segments()
+        } else {
+            vec![DanceSegmentDto {
+                start_secs: 30.0,
+                end_secs: 60.0,
+            }]
+        },
     }
 }
 
@@ -579,9 +587,15 @@ fn rounds_started() -> Vec<RoundStarted> {
             frames_per_second: 30,
         },
         store_problems: vec![],
+        resting_players: vec![],
     };
     let two_players = RoundStarted {
         players: 2,
+        ..one_player.clone()
+    };
+    let one_resting = RoundStarted {
+        players: 2,
+        resting_players: vec![1],
         ..one_player.clone()
     };
     let two_bibs = RoundStarted {
@@ -590,7 +604,7 @@ fn rounds_started() -> Vec<RoundStarted> {
         store_problems: vec!["the choreography storage is not available: disk full".into()],
         ..one_player.clone()
     };
-    vec![one_player, two_players, two_bibs]
+    vec![one_player, two_players, two_bibs, one_resting]
 }
 
 fn preparation_progress() -> Vec<PreparationProgress> {

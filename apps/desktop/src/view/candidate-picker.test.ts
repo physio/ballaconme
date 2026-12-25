@@ -54,6 +54,7 @@ function candidate(
     parts,
     automaticJoin,
     stagePosition: null,
+    danceSegments: [],
   };
 }
 

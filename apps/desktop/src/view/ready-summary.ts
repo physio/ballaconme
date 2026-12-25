@@ -9,6 +9,7 @@
 import type { CameraInfo, Mirroring, PreparedChoreography } from "../ipc/contract";
 import type { Identification } from "../flow/round-choice";
 import type { DanceSettingsTabName, Strings, UiErrorCode } from "../i18n/strings";
+import { parsePlayerName } from "../round/player-name";
 
 /** A tab of the dance settings screen. */
 export type DanceSettingsTab = DanceSettingsTabName;
@@ -74,12 +75,16 @@ export type Attention = "check" | "fix";
  * - whom to follow, to check: a video prepared for the first time that shows several people, or
  *   choices a re-analysis could not carry over;
  * - the dance trim, to fix: no dance segment found, or an error only the trim fixes;
+ * - the dance trim, to check: `resting` players, at those indices from 0 (see
+ *   `restingPlayers`), whose dancer does not dance inside the trim, so that they would rest for
+ *   the whole round;
  * - the webcam, to fix: no webcam found, or an error only the webcam fixes.
  */
 export function tabsNeedingAttention(
   prepared: PreparedChoreography,
   cameras: readonly CameraInfo[] | null,
   error: UiErrorCode | null,
+  resting: readonly number[] = [],
 ): ReadonlyMap<DanceSettingsTab, Attention> {
   const attention = new Map<DanceSettingsTab, Attention>();
   const carried = prepared.carriedOver;
@@ -95,6 +100,8 @@ export function tabsNeedingAttention(
   }
   if (prepared.danceSegments.length === 0 || (error !== null && TRIM_ERRORS.has(error))) {
     attention.set("trim", "fix");
+  } else if (resting.length > 0) {
+    attention.set("trim", "check");
   }
   return attention;
 }
@@ -110,4 +117,26 @@ export function badgedTabs(
   return new Set(
     [...attention].filter(([tab, why]) => why === "fix" || !seen.has(tab)).map(([tab]) => tab),
   );
+}
+
+/**
+ * The warning for the teacher when the round would have resting players (the players at the
+ * `resting` indices, from 0, see `restingPlayers`), each called by the name typed for them in
+ * `typedNames` or else "Player n": in full for the note on the trim tab, or in one `short` line
+ * for the lobby. `""` when there are none.
+ */
+export function restingWarning(
+  strings: Strings,
+  resting: readonly number[],
+  typedNames: readonly string[],
+  short = false,
+): string {
+  if (resting.length === 0) {
+    return "";
+  }
+  const names = resting.map((index) => {
+    const typed = parsePlayerName(typedNames[index] ?? "");
+    return typed.ok ? typed.name : strings.player(index + 1);
+  });
+  return short ? strings.restingPlayersShort(names) : strings.restingPlayersWarning(names);
 }

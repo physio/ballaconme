@@ -892,6 +892,7 @@ button:disabled {
 .lobby-bottom .error,
 .lobby-bottom .notice,
 .lobby-bottom .camera-message,
+.lobby-bottom .resting-warning,
 .settings-error {
   margin: 0;
 }

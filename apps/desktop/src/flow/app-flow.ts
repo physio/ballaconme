@@ -128,6 +128,11 @@ export type Screen =
        */
       readonly dancers: readonly number[] | null;
       /**
+       * The resting players, by player index: their dancer did not dance in the round, so they
+       * rested all round and are not ranked (`RoundStarted.restingPlayers`).
+       */
+      readonly resting: readonly number[];
+      /**
        * Each player's best moment, for the replay: poses only, held for this screen alone and
        * forgotten with it.
        */
@@ -663,6 +668,7 @@ export class AppFlow {
           bibs: round.bibs,
           names: screen.names,
           dancers: screen.dancers,
+          resting: screen.started?.restingPlayers ?? [],
           bestMoments: event.bestMoments,
         });
         return;

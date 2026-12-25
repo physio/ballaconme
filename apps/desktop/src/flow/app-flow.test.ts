@@ -1432,6 +1432,21 @@ describe("each player following their own dancer", () => {
     expect(screen("results").dancers).toEqual([0, 3]);
   });
 
+  it("tells the results which players rested all round, as the engine said", async () => {
+    await preparedWithLineup(null);
+    engine.roundStarted = { ...engine.roundStarted, restingPlayers: [1] };
+    await flow.startRound({ ...DEFAULT_ROUND_CHOICE, players: 2, dancers: [0, 3], trimStart: "1:00" });
+    engine.emitRoundEvent(roundEventSamples.finished[1]!);
+    expect(screen("results").resting).toEqual([1]);
+  });
+
+  it("has no resting players on the results when everyone danced", async () => {
+    await preparedWithLineup(null);
+    await flow.startRound({ ...DEFAULT_ROUND_CHOICE, players: 2, dancers: [0, 3] });
+    engine.emitRoundEvent(roundEventSamples.finished[1]!);
+    expect(screen("results").resting).toEqual([]);
+  });
+
   it("lets everyone follow the reference dancer when the line-up gives them all the reference dancer", async () => {
     await preparedWithLineup(null);
     await flow.startRound({ ...DEFAULT_ROUND_CHOICE, players: 2, dancers: [3, 3] });

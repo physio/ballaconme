@@ -272,6 +272,7 @@ impl From<RoundError> for IpcError {
     fn from(error: RoundError) -> Self {
         let code = match error {
             RoundError::NoDanceSegment => ErrorCode::NoDanceSegment,
+            RoundError::Trim(_) => ErrorCode::InvalidTrim,
             // The engine pairs a choreography with its own dance segments, and takes every
             // player's part from one cast: this is a bug.
             RoundError::SegmentsOfAnotherVideo { .. } | RoundError::PartsOfAnotherVideo { .. } => {
@@ -514,6 +515,11 @@ mod tests {
             other: Duration::from_secs(2),
         };
         assert_eq!(code_of(parts), ErrorCode::Internal);
+        let trim = RoundError::Trim(DanceTrimError::EndNotAfterStart {
+            start: Timestamp::from_millis(2_000),
+            end: Timestamp::from_millis(1_000),
+        });
+        assert_eq!(code_of(trim), ErrorCode::InvalidTrim);
     }
 
     #[test]

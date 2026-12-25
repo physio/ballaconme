@@ -72,6 +72,11 @@ describe("replayClips", () => {
     expect(replayClips([moment(0), moment(1)], [absent, played]).map((clip) => clip.player)).toEqual([1]);
   });
 
+  it("gives a player who rested all round no replay: they were judged on no move", () => {
+    const rested = { judgedMoves: 0 };
+    expect(replayClips([moment(0), moment(1)], [played, rested]).map((clip) => clip.player)).toEqual([0]);
+  });
+
   it("gives no replay to a player outside the results or with a bad index", () => {
     const strange = [moment(4), moment(-1), moment(0.5), moment(Number.NaN)];
     expect(replayClips(strange, [played, played])).toEqual([]);

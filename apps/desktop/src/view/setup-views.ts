@@ -201,9 +201,10 @@ export function dancerName(
  * players who share the win), then a card for each player, ranked by score, with their name,
  * fun title, score, best streak, moves per level and, when the camera lost them for a while,
  * how many moves it saw them in. A player the camera never saw is not ranked: their card comes
- * last, dimmed, and only says they did not play. When the players followed different dancers,
- * the results say that they danced different parts, and each card whom the player followed: the
- * ranking stays one.
+ * last, dimmed, and only says they did not play. Nor is a resting player, whose dancer did not
+ * dance in the round: their card comes last, dimmed, and kindly says so. When the players
+ * followed different dancers, the results say that they danced different parts, and each card
+ * whom the player followed: the ranking stays one.
  */
 export class ResultsView {
   readonly root = el("section", "screen results-screen");
@@ -222,7 +223,7 @@ export class ResultsView {
     const several = screen.players.length > 1;
     const { dancers } = screen;
     const differentParts = dancers !== null && dancers.some((dancer) => dancer !== dancers[0]);
-    const ranking = rankPlayers(screen.players);
+    const ranking = rankPlayers(screen.players, screen.resting);
     // Places and medals only mean something between two players who played, or more.
     const contest = ranking.filter((ranked) => ranked.place !== null).length > 1;
     cards.dataset.players = String(screen.players.length);
@@ -251,6 +252,13 @@ export class ResultsView {
         if (name !== "") {
           card.append(el("p", "followed-dancer", strings.followedDancer(name)));
         }
+      }
+      if (place === null && screen.resting.includes(index)) {
+        // Their dancer did not dance in the round: nothing to judge, nothing to replay.
+        card.classList.add("absent", "rested");
+        card.append(el("p", "rested-throughout", strings.restedThroughout));
+        cards.append(card);
+        continue;
       }
       if (place === null) {
         card.classList.add("absent");
@@ -282,7 +290,7 @@ export class ResultsView {
       }
       cards.append(card);
     }
-    const winning = winners(screen.players).map(label);
+    const winning = winners(screen.players, screen.resting).map(label);
     const headline = el("div", "results-headline");
     headline.append(el("h2", "screen-title results-title", strings.resultsTitle));
     if (winning.length > 0) {

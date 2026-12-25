@@ -87,6 +87,33 @@ describe("rankPlayers", () => {
     expect(ranked.map((entry) => entry.place)).toEqual([1, null]);
   });
 
+  it("leaves resting players out of the ranking, never last with nothing danced", () => {
+    // Player 2 rested all round: no move, no points, but no MISS either.
+    const ranked = rankPlayers(withScores([300, 0, 100]), [1]);
+    expect(ranked.map((entry) => [entry.place, entry.index + 1])).toEqual([
+      [1, 1],
+      [2, 3],
+      [null, 2],
+    ]);
+  });
+
+  it("lists resting and absent players after the ranking, in player order", () => {
+    const ranked = rankPlayers(withAbsent([0, 300, 0, 100], [2]), [0]);
+    expect(ranked.map((entry) => [entry.place, entry.index + 1])).toEqual([
+      [1, 2],
+      [2, 4],
+      [null, 1],
+      [null, 3],
+    ]);
+  });
+
+  it("ranks nobody when every player rested, and ignores indices of nobody", () => {
+    expect(rankPlayers(withScores([0, 0]), [0, 1]).map((entry) => entry.place)).toEqual([null, null]);
+    expect(summary([50, 20])).toEqual(
+      rankPlayers(withScores([50, 20]), [5, -1]).map((ranked) => [ranked.place, ranked.index + 1]),
+    );
+  });
+
   it("keeps each player's own view", () => {
     const players = withScores([10, 20]);
     const ranked = rankPlayers(players);
@@ -115,6 +142,11 @@ describe("winners", () => {
 
   it("is among the players who played only", () => {
     expect(winners(withAbsent([0, 100, 300], [2]))).toEqual([1]);
+  });
+
+  it("is among the players who did not rest only", () => {
+    expect(winners(withScores([0, 0, 0]), [1])).toEqual([0, 2]);
+    expect(winners(withScores([0, 900]), [1]), "one player left in the ranking").toEqual([]);
   });
 
   it("is nobody with a single player or none", () => {

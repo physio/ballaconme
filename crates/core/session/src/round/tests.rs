@@ -1,5 +1,5 @@
 use body::{Confidence, Keypoint, Landmark, Pose};
-use choreography::{DanceSegment, FrameRate, PoseSample, VideoInfo};
+use choreography::{DanceSegment, DanceTrim, FrameRate, PoseSample, VideoInfo};
 use scoring::{Judgement, PoseComparison, ReferenceMirroring, Score, Streak};
 
 use super::*;
@@ -1807,6 +1807,97 @@ fn explains_parts_of_another_video() {
         other: Duration::from_secs(20),
     };
     assert!(error.to_string().contains("one video"), "{error}");
+}
+
+// Players resting for the whole round.
+
+/// A dance trim from `start_ms` to `end_ms`.
+fn trim(start_ms: u64, end_ms: u64) -> DanceTrim {
+    DanceTrim::new(Some(at(start_ms)), Some(at(end_ms))).unwrap()
+}
+
+/// A playing round of two players, `first` and `second` with their detected dance segments,
+/// once `trim` is applied to them.
+fn trimmed_round_of_parts(first: Part, second: Part, trim: DanceTrim) -> Round {
+    let mut parts = [first, second].into_iter();
+    let parts = PlayerParts::trimmed(players(2), trim, |_| parts.next().unwrap()).unwrap();
+    let mut round = Round::with_parts(parts, settings()).unwrap();
+    round.advance_countdown(Duration::ZERO);
+    round
+}
+
+#[test]
+fn rests_a_player_whose_dancer_has_no_segment_inside_the_trim() {
+    use Judgement::Perfect;
+    // Player 2's dancer dances from 6 s to 9 s only, after the trim.
+    let mut round = trimmed_round_of_parts(
+        part(arms_up_all_along(), &[(1_000, 5_000)]),
+        part(arms_up_all_along(), &[(6_000, 9_000)]),
+        trim(2_000, 4_000),
+    );
+    assert!(round.parts().rests_throughout(player(1)));
+    assert_eq!(round.segments(), &segments(&[(2_000, 4_000)]));
+    let up = always(arms_up);
+    let events = dance_together(&mut round, 0, 6_000, &[(player(0), &up), (player(1), &up)]);
+    assert_eq!(
+        outcomes_by_player(&events),
+        [
+            (2, 1, MoveOutcome::Judged(Perfect)),
+            (3, 1, MoveOutcome::Judged(Perfect)),
+        ],
+        "no event for player 2, not even unseen"
+    );
+    let card = round.scorecard(player(1)).unwrap();
+    assert_eq!((card.judged_moves(), card.unseen_moves()), (0, 0));
+    assert_eq!(card.score().points(), 0);
+    assert_eq!(card.streak().moves(), 0);
+    assert_eq!(card.best_streak().moves(), 0);
+    let moments = best_moments_of(&events);
+    assert!(moments.get(player(1)).is_none(), "no replay for a rest");
+    assert!(moments.get(player(0)).is_some());
+}
+
+#[test]
+fn rests_a_player_following_the_reference_dancer_when_only_another_dancer_dances_in_the_trim() {
+    use Judgement::Perfect;
+    // Player 1 follows the reference dancer, who dances only before the trim.
+    let mut round = trimmed_round_of_parts(
+        part(arms_up_all_along(), &[(0, 2_000)]),
+        part(arms_up_all_along(), &[(3_000, 8_000)]),
+        trim(4_000, 6_000),
+    );
+    assert_eq!(
+        round.parts().resting_players().collect::<Vec<_>>(),
+        [player(0)]
+    );
+    let up = always(arms_up);
+    // Player 1 dances along anyway: nothing counts for them.
+    let events = dance_together(&mut round, 0, 7_000, &[(player(0), &up), (player(1), &up)]);
+    assert_eq!(judged(&events), [(4, 2, Perfect), (5, 2, Perfect)]);
+    assert_eq!(round.scorecard(player(0)).unwrap().score().points(), 0);
+    assert_eq!(finished_count(&events), 1);
+}
+
+#[test]
+fn every_player_dances_the_whole_trim_when_no_dancer_dances_inside_it() {
+    use Judgement::Perfect;
+    let mut round = trimmed_round_of_parts(
+        part(arms_up_all_along(), &[(0, 1_000)]),
+        part(arms_up_all_along(), &[]),
+        trim(2_000, 4_000),
+    );
+    assert_eq!(round.parts().resting_players().count(), 0);
+    let up = always(arms_up);
+    let events = dance_together(&mut round, 0, 5_000, &[(player(0), &up), (player(1), &up)]);
+    assert_eq!(
+        judged(&events),
+        [
+            (2, 1, Perfect),
+            (2, 2, Perfect),
+            (3, 1, Perfect),
+            (3, 2, Perfect)
+        ]
+    );
 }
 
 // Best moments.

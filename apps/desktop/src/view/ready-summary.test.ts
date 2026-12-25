@@ -5,6 +5,7 @@ import { samplePreparedChoreography, sampleReanalysedChoreography } from "../ipc
 import { stringsFor } from "../i18n/strings";
 import {
   badgedTabs,
+  restingWarning,
   settingsSummary,
   tabsNeedingAttention,
   type Attention,
@@ -123,6 +124,15 @@ describe("tabsNeedingAttention", () => {
     expect(tabs(tabsNeedingAttention(fromStore({ danceSegments: [] }), null, null))).toEqual([["trim", "fix"]]);
   });
 
+  it("asks to check the trim when it leaves a player's dancer without any dancing", () => {
+    expect(tabs(tabsNeedingAttention(fromStore(), null, null, [1]))).toEqual([["trim", "check"]]);
+    expect(tabs(tabsNeedingAttention(fromStore(), null, null, []))).toEqual([]);
+  });
+
+  it("asks to fix the trim rather than check it when nothing to dance was found", () => {
+    expect(tabs(tabsNeedingAttention(fromStore({ danceSegments: [] }), null, null, [0]))).toEqual([["trim", "fix"]]);
+  });
+
   it("asks to fix the webcam when none is found", () => {
     expect(tabs(tabsNeedingAttention(fromStore(), [], null))).toEqual([["webcam", "fix"]]);
   });
@@ -165,5 +175,39 @@ describe("badgedTabs", () => {
 
   it("badges nothing when nothing needs attention", () => {
     expect(badgedTabs(new Map(), new Set<DanceSettingsTab>(["mirror"])).size).toBe(0);
+  });
+});
+
+describe("restingWarning", () => {
+  it("says nothing when every player dances", () => {
+    expect(restingWarning(it_, [], ["Anna", "Luca"])).toBe("");
+  });
+
+  it("names the resting player by the name typed for them", () => {
+    expect(restingWarning(it_, [1], ["Anna", "Luca"])).toBe(
+      "La persona seguita da Luca non balla in questa parte del video: Luca starà a guardare. " +
+        "Cambia la persona da seguire o dove iniziare e finire.",
+    );
+    expect(restingWarning(en, [0], ["Anna"])).toBe(
+      "The dancer Anna follows does not dance in this part of the video: Anna will watch. " +
+        "Change whom to follow or where to start and end.",
+    );
+  });
+
+  it("calls a player without a name by their number, and lists several players", () => {
+    expect(restingWarning(it_, [0, 2], ["", "Luca", "  "])).toBe(
+      "Le persone seguite da Giocatore 1 e Giocatore 3 non ballano in questa parte del video: " +
+        "staranno a guardare. Cambia le persone da seguire o dove iniziare e finire.",
+    );
+    expect(restingWarning(en, [1, 3], [])).toContain("Player 2 and Player 4 follow do not dance");
+  });
+
+  it("says it in one short line for the lobby", () => {
+    expect(restingWarning(it_, [1], ["Anna", "Luca"], true)).toBe("Luca starà a guardare: controlla «Inizio e fine»");
+    expect(restingWarning(it_, [0, 1], [], true)).toBe(
+      "Giocatore 1 e Giocatore 2 staranno a guardare: controlla «Inizio e fine»",
+    );
+    expect(restingWarning(en, [0], ["Anna"], true)).toBe('Anna will watch: check "Start and end"');
+    expect(restingWarning(en, [], ["Anna"], true)).toBe("");
   });
 });

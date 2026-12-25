@@ -489,7 +489,10 @@ tests read the events directly.
   segments of every part taken together, are split into moves when the round is set up, so every player shares
   the moves, the playback clock and the lag tolerance. A round with no round segment refuses to start: the
   teacher sets a dance trim instead. A move whose middle lies outside a player's part is a **resting move** for
-  them: they get no outcome, no event, and their score and streak stay as they are. Each player has their own pose buffer and scorecard.
+  them: they get no outcome, no event, and their score and streak stay as they are. The dance trim is applied
+  per part (`PlayerParts::trimmed`): a part keeps its dancer's segments inside the trim, so a player whose dancer
+  has none there is a **resting player** for the whole round (`RoundStarted.restingPlayers`), unless no part has
+  any, and then every part dances the whole trim. Each player has their own pose buffer and scorecard.
   Player poses are buffered while their move may still be judged; each move is judged once the playback passes
   the end of its lag-tolerance window, or reaches the end of the video, and so does the pose watermark (or the
   playback passed the window by the maximum judging delay), for every player in turn, from player 1,

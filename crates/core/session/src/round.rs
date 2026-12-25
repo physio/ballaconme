@@ -3,7 +3,7 @@
 use core::fmt;
 use core::time::Duration;
 
-use choreography::{Choreography, DanceSegments, Move, PoseSample, Timestamp};
+use choreography::{Choreography, DanceSegments, DanceTrimError, Move, PoseSample, Timestamp};
 use scoring::{MoveAssessment, MoveOutcome, PlayerPose, Scorecard};
 
 use crate::{
@@ -111,6 +111,8 @@ pub enum RoundError {
         /// How long the video of another player's part lasts.
         other: Duration,
     },
+    /// The dance trim cannot be applied to the players' parts: it does not fit their video.
+    Trim(DanceTrimError),
 }
 
 impl fmt::Display for RoundError {
@@ -132,6 +134,7 @@ impl fmt::Display for RoundError {
                 "the players' parts belong to videos of {first:?} and {other:?}: they must \
                  belong to one video"
             ),
+            Self::Trim(error) => error.fmt(f),
         }
     }
 }

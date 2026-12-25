@@ -1996,6 +1996,29 @@ describe("the winner and fun titles", () => {
     expect(visibleText(".winner")).toBe(`${WINNER_EMOJI} ${it_.winner(it_.player(2))}`);
   });
 
+  it("shows a player who rested all round kindly, apart from the ranking and without a replay", async () => {
+    engine.roundStarted = { ...engine.roundStarted, restingPlayers: [1] };
+    await toRound(3);
+    engine.emitRoundEvent({
+      type: "finished",
+      scorecards: [
+        { player: 0, score: 300, streak: 3, bestStreak: 3, judgedMoves: 3, unseenMoves: 0 },
+        { player: 1, score: 0, streak: 0, bestStreak: 0, judgedMoves: 0, unseenMoves: 0 },
+        { player: 2, score: 100, streak: 1, bestStreak: 1, judgedMoves: 3, unseenMoves: 0 },
+      ],
+      bestMoments: roundEventSamples.finished[1]!.bestMoments.map((moment) => ({ ...moment, player: 1 })),
+    });
+    const cards = [...root.querySelectorAll<HTMLElement>(".result-card")];
+    expect(texts(".player-label")).toEqual([it_.player(1), it_.player(3), it_.player(2)]);
+    expect(cards.map((card) => card.classList.contains("rested"))).toEqual([false, false, true]);
+    expect(texts(".place")).toEqual(["🥇", "🥈"]);
+    expect(texts(".rested-throughout")).toEqual([it_.restedThroughout]);
+    expect(cards[2]!.querySelector(".final-score")).toBeNull();
+    expect(cards[2]!.querySelector(".did-not-play")).toBeNull();
+    expect(visibleText(".winner")).toBe(`${WINNER_EMOJI} ${it_.winner(it_.player(1))}`);
+    expect(root.querySelector(".replay")).toBeNull();
+  });
+
   it("announces no winner when only one player of several played", async () => {
     await toRound(4);
     engine.emitRoundEvent(finishedWith([400, 0, 0, 0], 0, [1, 2, 3]));
@@ -2108,6 +2131,46 @@ describe("each player following their own dancer", () => {
       command: "start_round",
       request: { cameraIndex: 0, players: 2, dancers: [0, 3] },
     });
+  });
+
+  it("warns the teacher when the trim leaves a player's dancer without any dancing", async () => {
+    // A video of the library: nothing else to check.
+    ($("#video-url") as HTMLInputElement).value = "https://example.org/x";
+    $("form").dispatchEvent(new Event("submit", { cancelable: true }));
+    engine.finishPreparation({ ...samplePreparedChoreography(), fromStore: true });
+    await settle();
+    choosePlayers(2);
+    switchOwnDancers(true);
+    expect(shownDancers()).toEqual(["0", "3"]);
+    expect($(".resting-warning").hidden).toBe(true);
+    expect($('[data-tab="trim"] .attention-badge').hidden).toBe(true);
+    // Person 2 (track 0) dances from 30 to 60 s only: nothing from 1:35 on.
+    const trimStart = $("#trim-start") as HTMLInputElement;
+    trimStart.value = "1:35";
+    trimStart.dispatchEvent(new Event("input"));
+    // A short line in the lobby, a note and a badge to check on the trim tab.
+    expect(visibleText(".resting-warning")).toBe(it_.restingPlayersShort([it_.player(1)]));
+    expect($(".resting-note").textContent).toBe(it_.restingPlayersWarning([it_.player(1)]));
+    expect(visibleText(".settings-entry-check")).toBe(it_.settingsToCheck([it_.settingsTabs.trim]));
+    typeName(0, "Anna");
+    expect(visibleText(".resting-warning")).toBe(it_.restingPlayersShort(["Anna"]));
+    expect($(".resting-note").textContent).toBe(it_.restingPlayersWarning(["Anna"]));
+    openSettings();
+    expect($(".dance-settings .settings-tab.current").dataset.tab).toBe("trim");
+    expect($('[data-tab="trim"] .settings-notes').textContent).toContain(it_.restingPlayersWarning(["Anna"]));
+    press("Escape");
+    // Seen: the badge goes, the lobby line stays while the player would rest.
+    expect($(".settings-entry .attention-badge").hidden).toBe(true);
+    expect($(".resting-warning").hidden).toBe(false);
+    chooseDancer(0, 3);
+    expect($(".resting-warning").hidden).toBe(true);
+    expect($('[data-tab="trim"] .settings-notes').textContent).not.toContain(it_.restingPlayersWarning(["Anna"]));
+    // Resting again is new: the badge comes back.
+    chooseDancer(0, 0);
+    expect($(".settings-entry .attention-badge").hidden).toBe(false);
+    trimStart.value = "";
+    trimStart.dispatchEvent(new Event("input"));
+    expect($(".resting-warning").hidden).toBe(true);
   });
 
   it("follows the proposal as the players change, until the teacher changes a dancer", async () => {

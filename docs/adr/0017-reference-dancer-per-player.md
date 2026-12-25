@@ -76,7 +76,21 @@ one playback, one countdown, one ranking.
   sets it up with one switch in the usual case.
 - Players who follow different dancers may dance a different number of moves; the ranking stays
   one, and the results say that the parts were different.
-- With a dance trim, a dancer with no dance segment inside it gets the whole trim as their segment,
-  as the reference dancer already did.
+- With a dance trim, each part keeps only its dancer's dance segments inside the trim. A player
+  whose dancer has none there (or never dances at all) is a **resting player**: every move of the
+  round is a resting move for them, so they get no outcome, no event, no points and no emoji, as
+  when their dancer is off stage, instead of being judged on moves their dancer never makes
+  (#120). `RoundStarted.restingPlayers` names them; the results list them apart from the ranking,
+  kindly ("Your dancer does not dance in this part of the video"), without a replay, and the
+  ready screen warns the teacher beforehand, from each candidate's own dance segments
+  (`Candidate.danceSegments`): one line in the lobby, and a note with an attention badge to check
+  on the "Inizio e fine" settings tab (ADR 0022), badged again whenever the resting players change.
+- Only when **no** part has a dance segment inside the trim does the trim alone say where dancing
+  is: every part, not just the reference dancer's, dances the whole trim, as the single reference
+  dancer always did. Detection then found nobody dancing where the teacher said dancing is, so
+  the teacher's trim wins over it, the round is never empty, and no player is favoured over
+  another. Refusing the round was rejected: it would stop a class for a detection miss the
+  teacher already worked around, and a round of one dancer would lose the trim override it has
+  always had.
 - The engine derives one choreography and its dance segments per dancer of the line-up when the
   round starts: a few milliseconds each.

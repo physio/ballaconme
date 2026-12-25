@@ -237,6 +237,12 @@ export interface Candidate {
    * the line-up proposal. `null` when their body boxes never have an area.
    */
   stagePosition: number | null;
+  /**
+   * The candidate's own detected dance segments, before any dance trim, as they would be if the
+   * candidate were the reference dancer or a player's dancer. Empty when nothing was detected.
+   * The ready screen tells from them which players would rest for the whole round.
+   */
+  danceSegments: DanceSegment[];
 }
 
 /** `prepare_choreography`: the reference video is ready to be played and danced. */
@@ -426,6 +432,12 @@ export interface RoundStarted {
    * Informational.
    */
   storeProblems: string[];
+  /**
+   * The resting players, by player index from 0, in increasing order: those whose dancer does not
+   * dance in the round (not inside the dance trim, or never), who rest for the whole round with no
+   * move outcome. Empty when every player dances.
+   */
+  restingPlayers: number[];
 }
 
 // ---------------------------------------------------------------------------------------------

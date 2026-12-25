@@ -40,10 +40,12 @@ import {
   bibColours,
   freeBibs,
   playerCount,
+  startRoundRequest,
   withBib,
   type Identification,
   type RoundChoice,
 } from "../flow/round-choice";
+import { restingPlayers } from "../flow/resting-players";
 import { personColor } from "../overlay/skeleton";
 import { CandidatePicker, pickerOrder, snapshotPicture, type Repeat } from "./candidate-picker";
 import { Cycler } from "./cycler";
@@ -54,6 +56,7 @@ import { PlayerCard } from "./player-card";
 import {
   DANCE_SETTINGS_TABS,
   badgedTabs,
+  restingWarning,
   settingsSummary,
   tabsNeedingAttention,
   type DanceSettingsTab,
@@ -139,6 +142,12 @@ export class ReadyView {
   private readonly trimStart: TimeStepper;
   private readonly trimEnd: TimeStepper;
   private readonly segmentsNote = el("li", "segments-note");
+  /** On the trim tab: which players would rest all round with the trim and dancers chosen. */
+  private readonly restingNote = el("li", "resting-note warning");
+  /** The same, in one line among the lobby's messages. */
+  private readonly restingMessage = el("p", "warning resting-warning");
+  /** The resting players foreseen last, to badge the trim tab again when they change. */
+  private shownResting = "";
   private readonly leave = el("div", "dialog-backdrop leave-lobby");
   private readonly stay: HTMLButtonElement;
   /** What was selected before the question to leave, to select again when the teacher stays. */
@@ -224,6 +233,7 @@ export class ReadyView {
         },
         chooseDancer: (at, trackId) => this.chooseDancer(at, trackId),
       });
+      card.name.addEventListener("input", () => this.showResting());
       this.cards.push(card);
       row.append(card.root);
     }
@@ -233,7 +243,7 @@ export class ReadyView {
     const bottom = el("footer", "lobby-bottom");
     this.lobbyDescription = new DescriptionBand(this.lobby);
     const messages = el("div", "lobby-messages");
-    messages.append(this.cameraMessage, this.notice, this.error);
+    messages.append(this.cameraMessage, this.notice, this.restingMessage, this.error);
     bottom.append(this.lobbyDescription.root, messages, this.start);
     this.lobby.append(top, row, bottom);
     this.describeLobby();
@@ -536,10 +546,37 @@ export class ReadyView {
     this.showAttention();
   }
 
+  /** The players who would rest for the whole round with the choices as they stand. */
+  private foreseenResting(): number[] {
+    const request = startRoundRequest(this.choice(), this.lineupPrepared.referenceDancer);
+    return request === undefined ? [] : restingPlayers(this.lineupPrepared, request);
+  }
+
+  /**
+   * Warns the teacher about the players who would rest all round: a note on the trim tab and a
+   * line in the lobby. Returns them.
+   */
+  private showResting(): number[] {
+    const resting = this.foreseenResting();
+    const names = this.cards.map((card) => card.name.value);
+    const warning = restingWarning(this.strings, resting, names);
+    this.restingNote.textContent = warning;
+    this.settings.setNotes("trim", warning === "" ? [this.segmentsNote] : [this.segmentsNote, this.restingNote]);
+    setMessage(this.restingMessage, restingWarning(this.strings, resting, names, true));
+    return resting;
+  }
+
   /** Marks the settings entry and the tabs that need the teacher's eye. */
   private showAttention(): void {
     const screen = this.lastScreen;
-    const attention = tabsNeedingAttention(screen.setup.prepared, screen.setup.cameras, screen.error);
+    const resting = this.showResting();
+    // Other players resting is something new to check, even on a trim tab seen before.
+    const restingKey = resting.join(",");
+    if (restingKey !== this.shownResting) {
+      this.shownResting = restingKey;
+      this.seenTabs.delete("trim");
+    }
+    const attention = tabsNeedingAttention(screen.setup.prepared, screen.setup.cameras, screen.error, resting);
     this.settings.setAttention(badgedTabs(attention, this.seenTabs));
     const tabs = this.settings.needingAttention;
     this.settingsBadge.hidden = tabs.length === 0;
@@ -584,7 +621,7 @@ export class ReadyView {
     this.settings.setNotes("follow", warnings);
     this.segmentsNote.textContent = segmentsText;
     this.segmentsNote.className = segments ? "segments-note" : "segments-note warning";
-    this.settings.setNotes("trim", [this.segmentsNote]);
+    this.showResting();
   }
 
   /** Shows the candidate snapshots loaded so far, instead of the candidates' skeletons. */
