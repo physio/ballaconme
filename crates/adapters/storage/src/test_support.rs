@@ -6,7 +6,8 @@ use std::sync::atomic::{AtomicU64, Ordering};
 
 use body::{Confidence, Keypoint, Pose};
 use choreography::{
-    CandidateJoining, Cast, ExtractionTime, FrameRate, PersonTrack, Timestamp, TrackId, VideoInfo,
+    CameraCuts, CandidateJoin, CandidateJoining, Cast, ClothingColour, ClothingSignature,
+    ExtractionTime, FrameRate, PersonTrack, SignaturePart, Timestamp, TrackId, VideoInfo,
     VideoSourceId, VideoTitle, VideoUrl,
 };
 
@@ -90,6 +91,55 @@ pub fn joined_cast() -> Cast {
             &[TrackId::new(5), TrackId::new(2)],
         )
         .unwrap()
+}
+
+/// The clothing signature of a torso of luma `luma`, seen in 12 samples, with legs seen in 3
+/// when `legs` is true.
+pub fn signature(luma: f32, legs: bool) -> ClothingSignature {
+    let part = |samples| {
+        SignaturePart::new(
+            ClothingColour::new(luma, -0.123_456_79, 0.25).unwrap(),
+            samples,
+        )
+    };
+    ClothingSignature::new(part(12), if legs { part(3) } else { None }).unwrap()
+}
+
+/// [`cast_with_two_candidates`] with camera cuts at its second and fourth timestamps, the
+/// clothing signatures of both candidates, kept apart by the teacher.
+pub fn cast_with_cuts() -> Cast {
+    let cast = cast_with_two_candidates();
+    let timeline = cast.timeline().to_vec();
+    cast.with_camera_cuts(CameraCuts::new(vec![timeline[1], timeline[3]]).unwrap())
+        .with_clothing_signatures(vec![
+            (TrackId::new(5), signature(0.75, true)),
+            (TrackId::new(2), signature(0.5, false)),
+        ])
+        .with_kept_apart(vec![(TrackId::new(5), TrackId::new(2))])
+}
+
+/// [`cast_with_two_candidates`] with its two candidates joined by re-linking into one, track 2,
+/// with their clothing signatures and camera cuts.
+pub fn relinked_cast() -> Cast {
+    let parts = cast_with_two_candidates().candidates().to_vec();
+    let join = CandidateJoin::automatic(parts).unwrap();
+    let joined = join.joined_track(Confidence::new(0.3).unwrap());
+    let cast = cast_with_two_candidates();
+    let timeline = cast.timeline().to_vec();
+    Cast::new(
+        cast.video(),
+        cast.sampling_rate(),
+        timeline.clone(),
+        vec![joined],
+    )
+    .unwrap()
+    .with_joins(vec![join])
+    .unwrap()
+    .with_camera_cuts(CameraCuts::new(vec![timeline[1]]).unwrap())
+    .with_clothing_signatures(vec![
+        (TrackId::new(5), signature(0.75, true)),
+        (TrackId::new(2), signature(0.75, false)),
+    ])
 }
 
 /// A one-second cast with a single candidate seen once, told apart by `shift`.

@@ -4,24 +4,29 @@
 //! with its reference dancer and reference mirroring, choreographies, dance segments and moves,
 //! and the choreography library of stored casts, with their video thumbnails and signature poses,
 //! the candidate snapshots the teacher recognises the candidates by, the candidate joins the
-//! teacher makes of candidates that are one person, and the dancer line-up that gives each player
-//! their own dancer.
+//! teacher makes of candidates that are one person, the camera cuts and the clothing signatures
+//! that re-link the person tracks of one person across them, and the dancer line-up that gives
+//! each player their own dancer.
 //! See `docs/domain.md`.
 //!
 //! This crate is pure. Downloading and decoding videos, estimating poses and
 //! storing choreographies are reached through ports implemented in
 //! `crates/adapters`.
 
+mod appearance;
 mod assignment;
 mod brief_candidates;
+mod camera_cut;
 mod cancellation;
 mod candidate_join;
 mod candidate_snapshot;
 mod candidates;
 mod cast;
+mod cast_assembly;
 mod choice_carry_over;
 mod choreography;
 mod choreography_store;
+mod clothing;
 mod dance_detection;
 mod dance_move;
 mod dance_segment;
@@ -35,6 +40,7 @@ mod library;
 mod merged_pose;
 mod pose_distance;
 mod reference_mirroring;
+mod relinking;
 mod signature_pose;
 mod snapshot_plan;
 mod stage_position;
@@ -50,8 +56,13 @@ mod video_thumbnail;
 mod video_title;
 mod video_url;
 
+pub use appearance::AppearanceSampler;
 pub use brief_candidates::{
     BriefCandidates, ScreenTimeThreshold, ScreenTimeThresholdError, dance_time,
+};
+pub use camera_cut::{
+    CameraCuts, CameraCutsError, CutDetection, CutLimits, CutLimitsError, EmptyFrameHistogram,
+    FrameHistogram,
 };
 pub use cancellation::Cancellation;
 pub use candidate_join::{CandidateJoin, CandidateJoinError, CandidateJoining};
@@ -61,11 +72,15 @@ pub use candidate_snapshot::{
 };
 pub use candidates::{CandidateAssessment, CandidateRanking};
 pub use cast::{Cast, CastError, PersonTrack, TrackId};
+pub use cast_assembly::{CastAssembly, ObservedFrame, ObservedPerson};
 pub use choice_carry_over::{CarriedOver, CarryOverLimits, CarryOverLimitsError, ChoiceCarryOver};
 pub use choreography::{Choreography, ChoreographyError, PoseSample};
 pub use choreography_store::{
     ChoreographyStore, ChoreographyStoreError, ObtainedCast, ReanalysedCast, StoredCasts,
     obtain_cast, reanalyse_cast,
+};
+pub use clothing::{
+    ClothingColour, ClothingColourError, ClothingSample, ClothingSignature, SignaturePart,
 };
 pub use dance_detection::{DanceDetectionError, DanceSegmentDetector, MotionEnergy};
 pub use dance_move::{Move, MoveLength, MoveLengthError};
@@ -82,6 +97,7 @@ pub use frame_decoder::{DecodedFrame, FrameDecoder, FrameDecoderError, VideoInfo
 pub use library::{ChoreographyLibrary, LibraryEntry, choreography_library};
 pub use merged_pose::{MergedPoseLimits, MergedPoseLimitsError, MergedPoses};
 pub use reference_mirroring::ReferenceMirroring;
+pub use relinking::{RelinkLimits, RelinkLimitsError, TrackRelinking};
 pub use signature_pose::{SIGNATURE_MAX_REACH, SIGNATURE_MIN_RELIABLE_KEYPOINTS, signature_pose};
 pub use snapshot_plan::{
     FrameSize, FrameSizeError, SNAPSHOT_ASPECT, SNAPSHOT_EDGE_MARGIN, SNAPSHOT_HIGHLIGHT_PAD,

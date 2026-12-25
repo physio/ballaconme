@@ -205,8 +205,12 @@ picture and sound.
 ## Choreography extraction and storage
 
 - `ChoreographyExtractor` (application service in `choreography`) probes the reference video, decodes it at the
-  sampling rate (10 fps by default), runs the pose estimator on each frame and follows **everyone** with person
-  tracking. It reports extraction progress and stops at the first failure or when cancelled. The result is the
+  sampling rate (10 fps by default), runs the pose estimator on each frame and keeps an **observed frame**: the
+  poses, and, through the `AppearanceSampler` port (`media::FrameAppearance`), the frame histogram and each
+  person's clothing sample, a few numbers read while the frame is in memory, never a pixel. Once decoding ends,
+  **cast assembly** (`CastAssembly`, pure) follows **everyone**: cut detection, person tracking, track
+  stitching, clothing signatures, re-linking and candidate ranking. It reports extraction progress and stops at
+  the first failure or when cancelled. The result is the
   **cast**: the timeline of sampled frames, the ranked candidates (person tracks) and the reference dancer. The
   choreography is derived from the cast: the reference dancer's pose at each sampled frame, a gap elsewhere.
   See [ADR 0004](adr/0004-track-everyone-select-later.md).
@@ -239,6 +243,16 @@ picture and sound.
   never joined. A short, weak end of a track across a track jump (a ghost part, at most 1 s) that keeps it from
   being joined is split off first as a track of its own. See [ADR 0009](adr/0009-track-stitching.md) and
   [ADR 0014](adr/0014-identity-when-dancers-come-close.md).
+- **Cut detection** (`CutDetection`, pure) finds the camera cuts from the picture changes of consecutive frame
+  histograms (`CutLimits`: a hard cut changes the picture by at least 0.3 and lasts; a soft transition is a
+  run of changes of at least 0.12 each, at most 2 s long, and gives a cut at each end). Person tracking ends
+  every track at a cut, and track stitching never joins across one, also on load.
+- **Re-linking** (`TrackRelinking`, pure) then joins the tracks of one person that cuts split, by their
+  clothing signatures (median torso and legs colour, `ClothingSignature`): groups that share no shot, at a
+  signature distance of at most 0.1, with no other group on screen with one of them within 0.05 more of the
+  other (`RelinkLimits`). People dressed alike stay apart. The joins it makes are automatic candidate joins:
+  the teacher sees and can separate them, after which their parts are kept apart. See
+  [ADR 0018](adr/0018-camera-cuts.md).
 - **Candidate ranking** (`CandidateRanking`, pure) keeps the tracks on screen at least 2 s with a median body
   size of at least 0.08 (keeping the best one when none qualifies), scores each by screen time × median body
   size × activity, where activity grows with the pose variety (how much the keypoints move around the body
@@ -271,7 +285,8 @@ picture and sound.
 - `reanalyse_cast` (use case) extracts the cast of a library entry again and replaces the stored one only once
   the extraction succeeded, carrying the teacher's choices over (`ChoiceCarryOver`, pure): each stored track
   goes to the fresh candidate whose body boxes overlap its poses (IoU ≥ 0.5) at the most timestamps, when that
-  is at least half of them; the reference dancer and the candidate joins follow, the mirroring is kept, and
+  is at least half of them; the reference dancer and the teacher's candidate joins follow (automatic joins are
+  made anew, and one that joins tracks the teacher kept apart is separated), the mirroring is kept, and
   what could not be carried over is reported (`CarriedOver`) for the UI to tell the teacher.
 - The `storage` adapter crate writes one JSON file per video source id. It is separate from `media`, which wraps
   external tools and devices, because it only needs the file system and serde, and keeps serde out of the core
@@ -285,7 +300,10 @@ picture and sound.
   joins, each with its parts' tracks), written only when there is one; the joined candidate is also among
   the candidates. And so did `dancer_lineup` (the track id each player followed in the last round started,
   [ADR 0017](adr/0017-reference-dancer-per-player.md)), written only when there is one; a line-up with
-  somebody who is no candidate makes the file corrupted. A file of an older version is treated as missing,
+  somebody who is no candidate makes the file corrupted. So did `camera_cuts` (timeline indices), `clothing`
+  (each track's clothing signature, a few numbers), `kept_apart` (pairs of track ids) and `automatic` on a
+  join ([ADR 0018](adr/0018-camera-cuts.md)), each written only when there is one: a file without them has
+  no cuts, no signatures and no automatic joins, and loads as before. A file of an older version is treated as missing,
   so the video is extracted again and the file replaced; a file of a newer version, or that breaks the cast's
   invariants, is rejected with a clear error and also replaced. Cast files hold pose data only.
 - **The choreography library** ([ADR 0008](adr/0008-choreography-library.md)) lists the store:

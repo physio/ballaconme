@@ -284,7 +284,8 @@ fn extract<P: EnginePorts + ?Sized>(
     }
     let decoder = ports.frame_decoder();
     let mut extractor = ChoreographyExtractor::new(&*decoder, &mut estimator, threshold)
-        .with_sampling_rate(sampling_rate);
+        .with_sampling_rate(sampling_rate)
+        .with_appearance(&media::FrameAppearance);
     let cast = extractor.extract(
         video.path(),
         &mut |extracted| send(extracted.into()),

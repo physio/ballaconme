@@ -119,8 +119,12 @@ and detects its dance segments.
     time, at least 5 s; see `domain.md`), never for the proposed candidate nor the reference
     dancer. The picker hides those until the teacher asks to show everyone, and numbers the others
     first, as the library does. `parts` lists, in increasing order, the track ids of the candidates
-    the teacher joined into this one with `join_candidates` (its own `trackId` is the smallest);
-    it is empty for a candidate nobody joined. `stagePosition` is where the candidate stands
+    joined into this one (its own `trackId` is the smallest), by the teacher with
+    `join_candidates` or by **re-linking** across camera cuts during extraction; it is empty for a
+    candidate nobody joined. `automaticJoin` is true when re-linking made the join (see
+    *Automatic join* in `domain.md`): the picker says so, and `separate_candidate` takes it apart
+    like the teacher's own, after which the parts are **kept apart**, also through a re-analysis.
+    `stagePosition` is where the candidate stands
     across the video, from left to right as the video shows it: the median x of the centre of
     their body box, in the normalized image coordinates of the video (see *Stage position* in
     `domain.md`), or `null` when their body boxes never have an area. The UI makes the line-up

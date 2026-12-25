@@ -100,6 +100,7 @@ export interface Strings {
   readonly joinCandidates: (count: number) => string;
   readonly cancelJoin: string;
   readonly joinedCandidate: (parts: number) => string;
+  readonly autoJoinedCandidate: (parts: number) => string;
   readonly separateCandidate: string;
   readonly separateCandidateHint: string;
   readonly regroupingCandidates: string;
@@ -266,6 +267,7 @@ const italian: Strings = {
   joinCandidates: (count) => `Unisci (${count})`,
   cancelJoin: "Annulla",
   joinedCandidate: (parts) => `🔗 ${parts} parti unite`,
+  autoJoinedCandidate: (parts) => `🔗 ${parts} inquadrature unite in automatico`,
   separateCandidate: "Separa",
   separateCandidateHint: "Non è la stessa persona: rimetti le carte separate",
   regroupingCandidates: "Aggiorno le persone…",
@@ -476,6 +478,7 @@ const english: Strings = {
   joinCandidates: (count) => `Join (${count})`,
   cancelJoin: "Cancel",
   joinedCandidate: (parts) => `🔗 ${parts} parts joined`,
+  autoJoinedCandidate: (parts) => `🔗 ${parts} shots joined automatically`,
   separateCandidate: "Separate",
   separateCandidateHint: "Not the same person: split the card again",
   regroupingCandidates: "Updating the people…",

@@ -8,8 +8,8 @@ use body::Pose;
 
 use crate::choreography::ChoreographyBuilder;
 use crate::{
-    CandidateJoin, Choreography, ChoreographyError, DancerLineup, ExtractionTime, FrameRate,
-    PoseSample, ReferenceMirroring, Timestamp, VideoInfo, VideoTitle,
+    CameraCuts, CandidateJoin, Choreography, ChoreographyError, ClothingSignature, DancerLineup,
+    ExtractionTime, FrameRate, PoseSample, ReferenceMirroring, Timestamp, VideoInfo, VideoTitle,
 };
 
 /// Identifies a person track within the cast of one reference video.
@@ -190,8 +190,11 @@ impl PersonTrack {
 /// The cast of a reference video: the person tracks of the candidates, ranked best first, the
 /// timeline of sampled timestamps they lie on, the reference dancer chosen among them, and the
 /// reference mirroring. It also holds, when known, the video title and the extraction time,
-/// which the choreography library shows, and the candidate joins the teacher made: which
-/// candidates are parts of one person, with the parts as they were.
+/// which the choreography library shows, and the candidate joins, the teacher's and the
+/// automatic ones: which candidates are parts of one person, with the parts as they were. Casts
+/// extracted since camera cuts are detected also hold the camera cuts, the clothing signature of
+/// each person track (each candidate that joins nothing, and each part), and the tracks the
+/// teacher keeps apart.
 ///
 /// It is what choreography extraction produces and what the choreography store keeps, so that
 /// choosing another reference dancer never needs the video again, and the teacher's choices
@@ -218,6 +221,9 @@ pub struct Cast {
     extraction_time: Option<ExtractionTime>,
     joins: Vec<CandidateJoin>,
     dancer_lineup: Option<DancerLineup>,
+    camera_cuts: CameraCuts,
+    clothing_signatures: Vec<(TrackId, ClothingSignature)>,
+    kept_apart: Vec<(TrackId, TrackId)>,
 }
 
 impl Cast {
@@ -293,6 +299,9 @@ impl Cast {
             extraction_time: None,
             joins: Vec::new(),
             dancer_lineup: None,
+            camera_cuts: CameraCuts::none(),
+            clothing_signatures: Vec::new(),
+            kept_apart: Vec::new(),
         };
         cast.choose_reference_dancer(reference_dancer)?;
         Ok(cast)
@@ -507,11 +516,12 @@ impl Cast {
                 return Err(CastError::JoinMismatch(join.id()));
             }
         }
-        Ok(Self { joins, ..self })
+        let kept_apart = self.kept_apart.clone();
+        Ok(Self { joins, ..self }.with_kept_apart(kept_apart))
     }
 
-    /// The candidate joins the teacher made, in track id order: which candidates are several
-    /// parts of one person, taken together.
+    /// The candidate joins, the teacher's and the automatic ones, in track id order: which
+    /// candidates are several parts of one person, taken together.
     #[must_use]
     pub fn joins(&self) -> &[CandidateJoin] {
         &self.joins
@@ -545,6 +555,98 @@ impl Cast {
                 None => vec![track.clone()],
             })
             .collect()
+    }
+
+    /// Whether the track `id` is a person track of the cast as it was before any join: a
+    /// candidate that joins nothing, or a part of a joined candidate.
+    fn is_separated_track(&self, id: TrackId) -> bool {
+        self.joins.iter().any(|join| join.contains(id))
+            || (self.candidate(id).is_some() && self.join_of(id).is_none())
+    }
+
+    /// The same cast with `camera_cuts`, the camera cuts of its video.
+    #[must_use]
+    pub fn with_camera_cuts(self, camera_cuts: CameraCuts) -> Self {
+        Self {
+            camera_cuts,
+            ..self
+        }
+    }
+
+    /// The camera cuts of the video, none for a cast stored before they were detected.
+    #[must_use]
+    pub const fn camera_cuts(&self) -> &CameraCuts {
+        &self.camera_cuts
+    }
+
+    /// The same cast with `signatures`, the clothing signatures of its person tracks, replacing
+    /// any it had. Only those of its person tracks as they were before any join (each candidate
+    /// that joins nothing, and each part) are kept, the first one given for each.
+    #[must_use]
+    pub fn with_clothing_signatures(
+        mut self,
+        mut signatures: Vec<(TrackId, ClothingSignature)>,
+    ) -> Self {
+        signatures.retain(|(id, _)| self.is_separated_track(*id));
+        // A stable sort keeps the first signature given for a track first.
+        signatures.sort_by_key(|(id, _)| *id);
+        signatures.dedup_by_key(|(id, _)| *id);
+        self.clothing_signatures = signatures;
+        self
+    }
+
+    /// The clothing signatures of the person tracks as they were before any join, in track id
+    /// order; none for a cast stored before they were recorded.
+    #[must_use]
+    pub fn clothing_signatures(&self) -> &[(TrackId, ClothingSignature)] {
+        &self.clothing_signatures
+    }
+
+    /// The clothing signature of the person track `id` (a candidate that joins nothing, or a
+    /// part), or, for a joined candidate, its parts' merged; `None` when none is known.
+    #[must_use]
+    pub fn clothing_signature(&self, id: TrackId) -> Option<ClothingSignature> {
+        let own = |id: TrackId| {
+            self.clothing_signatures
+                .binary_search_by_key(&id, |(own, _)| *own)
+                .ok()
+                .map(|index| self.clothing_signatures[index].1)
+        };
+        match self.join_of(id) {
+            Some(join) => join
+                .part_ids()
+                .filter_map(own)
+                .reduce(ClothingSignature::merged),
+            None => own(id),
+        }
+    }
+
+    /// The same cast with the tracks `pairs` kept apart, replacing those it kept apart: two
+    /// person tracks the teacher said are different people. Only pairs of two person tracks as
+    /// they were before any join (each candidate that joins nothing, and each part) that are
+    /// now in different candidates are kept, each once, the smaller track id first.
+    #[must_use]
+    pub fn with_kept_apart(mut self, pairs: Vec<(TrackId, TrackId)>) -> Self {
+        let mut kept: Vec<(TrackId, TrackId)> = pairs
+            .into_iter()
+            .map(|(a, b)| (a.min(b), a.max(b)))
+            .filter(|&(a, b)| {
+                self.is_separated_track(a)
+                    && self.is_separated_track(b)
+                    && self.candidate_with(a) != self.candidate_with(b)
+            })
+            .collect();
+        kept.sort_unstable();
+        kept.dedup();
+        self.kept_apart = kept;
+        self
+    }
+
+    /// The pairs of person tracks the teacher keeps apart, each with the smaller track id
+    /// first, in order.
+    #[must_use]
+    pub fn kept_apart(&self) -> &[(TrackId, TrackId)] {
+        &self.kept_apart
     }
 
     /// The choreography of the reference dancer: a pose sample at every sampled timestamp,
@@ -926,6 +1028,86 @@ mod tests {
         chosen.choose_reference_mirroring(ReferenceMirroring::AsIs);
         assert_eq!(chosen.joins(), cast.joins(), "choices keep the joins");
         assert_eq!(cast.clone().with_joins(Vec::new()).unwrap().joins(), &[]);
+    }
+
+    fn signature(luma: f32) -> ClothingSignature {
+        let colour = crate::ClothingColour::new(luma, 0.0, 0.0).unwrap();
+        ClothingSignature::new(crate::SignaturePart::new(colour, 10), None).unwrap()
+    }
+
+    #[test]
+    fn has_no_camera_cuts_signatures_or_tracks_kept_apart_until_told() {
+        let cast = joined_cast(joined_parts()).unwrap();
+        assert!(cast.camera_cuts().is_empty());
+        assert_eq!(cast.clothing_signatures(), &[]);
+        assert_eq!(cast.clothing_signature(TrackId::new(0)), None);
+        assert_eq!(cast.kept_apart(), &[]);
+        let cuts = CameraCuts::new(vec![at(200)]).unwrap();
+        let cut = cast.clone().with_camera_cuts(cuts.clone());
+        assert_eq!(cut.camera_cuts(), &cuts);
+        assert_ne!(cut, cast);
+    }
+
+    #[test]
+    fn keeps_the_clothing_signature_of_each_track_as_it_was_before_any_join() {
+        let cast = joined_cast(joined_parts())
+            .unwrap()
+            .with_clothing_signatures(vec![
+                (TrackId::new(3), signature(0.8)),
+                (TrackId::new(0), signature(0.2)),
+                (TrackId::new(1), signature(0.4)),
+                (TrackId::new(0), signature(0.9)),
+                (TrackId::new(7), signature(0.5)),
+            ]);
+        let ids: Vec<u32> = cast
+            .clothing_signatures()
+            .iter()
+            .map(|(id, _)| id.value())
+            .collect();
+        assert_eq!(
+            ids,
+            [0, 1, 3],
+            "in order, once each, none of an unknown track"
+        );
+        assert_eq!(
+            cast.clothing_signature(TrackId::new(0)),
+            Some(signature(0.2)),
+            "the first one given"
+        );
+        assert_eq!(
+            cast.clothing_signature(TrackId::new(3)),
+            Some(signature(0.8))
+        );
+        let joined = cast.clothing_signature(TrackId::new(1)).unwrap();
+        let luma = joined.torso().unwrap().colour().luma();
+        assert!((luma - 0.6).abs() < 1e-6, "the parts merged: {luma}");
+        assert_eq!(joined.torso().unwrap().samples(), 20);
+        assert_eq!(cast.clothing_signature(TrackId::new(7)), None);
+    }
+
+    #[test]
+    fn keeps_apart_only_tracks_now_in_different_candidates_each_pair_once() {
+        let cast = joined_cast(joined_parts()).unwrap().with_kept_apart(vec![
+            (TrackId::new(3), TrackId::new(0)),
+            (TrackId::new(0), TrackId::new(3)),
+            (TrackId::new(1), TrackId::new(3)),
+            (TrackId::new(0), TrackId::new(0)),
+            (TrackId::new(0), TrackId::new(9)),
+            (TrackId::new(1), TrackId::new(0)),
+        ]);
+        assert_eq!(
+            cast.kept_apart(),
+            &[
+                (TrackId::new(0), TrackId::new(1)),
+                (TrackId::new(0), TrackId::new(3))
+            ]
+        );
+        let unjoined = cast.with_joins(Vec::new()).unwrap();
+        assert_eq!(
+            unjoined.kept_apart(),
+            &[(TrackId::new(0), TrackId::new(1))],
+            "track 3 is no person track of the cast any more"
+        );
     }
 
     #[test]

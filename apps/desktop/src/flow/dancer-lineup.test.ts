@@ -17,7 +17,16 @@ function candidate(
   hidden = false,
   parts: number[] = [],
 ): Candidate {
-  return { trackId, screenTimeSecs: 60, proposed: false, hidden, poses: [], parts, stagePosition };
+  return {
+    trackId,
+    screenTimeSecs: 60,
+    proposed: false,
+    hidden,
+    poses: [],
+    parts,
+    automaticJoin: false,
+    stagePosition,
+  };
 }
 
 /** Three dancers, ranked 7 (middle), 2 (left), 9 (right), and a brief poster, 4, on the far left. */

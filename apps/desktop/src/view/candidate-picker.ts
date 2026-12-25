@@ -113,7 +113,13 @@ class CandidateCard {
     }
     if (candidate.parts.length > 0) {
       this.button.append(
-        el("span", "candidate-joined", strings.joinedCandidate(candidate.parts.length)),
+        el(
+          "span",
+          "candidate-joined",
+          candidate.automaticJoin
+            ? strings.autoJoinedCandidate(candidate.parts.length)
+            : strings.joinedCandidate(candidate.parts.length),
+        ),
       );
     }
     this.button.append(

@@ -120,10 +120,13 @@ pub struct CandidateDto {
     pub hidden: bool,
     /// A few poses spread over the track, in timestamp order, for an animated thumbnail.
     pub poses: Vec<CandidatePoseDto>,
-    /// The track ids of the parts the teacher joined into this candidate, in increasing order,
-    /// its own among them: what `separate_candidate` gives back. Empty for a candidate that
-    /// joins nothing.
+    /// The track ids of the parts joined into this candidate, by the teacher or by re-linking,
+    /// in increasing order, its own among them: what `separate_candidate` gives back. Empty for
+    /// a candidate that joins nothing.
     pub parts: Vec<u32>,
+    /// Whether re-linking joined the parts, across camera cuts, rather than the teacher. False
+    /// for a candidate that joins nothing.
+    pub automatic_join: bool,
     /// Where the candidate stands across the video, from left to right as the video shows it:
     /// the median x of the centre of their body box, in normalized image coordinates of the
     /// video (from 0 to its width over its height), to propose a dancer line-up. `None` when
@@ -155,6 +158,9 @@ impl CandidateDto {
                 parts: cast.join_of(track.id()).map_or_else(Vec::new, |join| {
                     join.part_ids().map(TrackId::value).collect()
                 }),
+                automatic_join: cast
+                    .join_of(track.id())
+                    .is_some_and(choreography::CandidateJoin::is_automatic),
                 stage_position: StagePosition::of(track, threshold).map(StagePosition::x),
             })
             .collect()
@@ -1191,6 +1197,7 @@ mod tests {
                 "hidden": true,
                 "poses": [{ "keypoints": vec![json!({ "x": 1.5, "y": 0.5, "confidence": 0.9_f32 }); 17] }],
                 "parts": [],
+                "automaticJoin": false,
                 "stagePosition": null
             })
         );
@@ -1211,6 +1218,7 @@ mod tests {
         assert_eq!(changed.candidates.len(), 1);
         assert_eq!(changed.candidates[0].track_id, 1);
         assert_eq!(changed.candidates[0].parts, vec![1, 4]);
+        assert!(!changed.candidates[0].automatic_join, "the teacher's");
         assert!((changed.candidates[0].screen_time_secs - 1.3).abs() < 1e-9);
         assert_eq!(changed.reference_dancer, 1);
         assert_eq!(changed.dance_segments.len(), 1);

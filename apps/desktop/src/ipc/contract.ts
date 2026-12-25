@@ -221,10 +221,16 @@ export interface Candidate {
   /** A few poses spread over the video, in order, for an animated thumbnail. */
   poses: CandidatePose[];
   /**
-   * The `trackId`s of the parts the teacher joined into this candidate, in increasing order, its
-   * own among them: what `separate_candidate` gives back. Empty for a candidate that joins nothing.
+   * The `trackId`s of the parts joined into this candidate, by the teacher or by re-linking, in
+   * increasing order, its own among them: what `separate_candidate` gives back. Empty for a
+   * candidate that joins nothing.
    */
   parts: number[];
+  /**
+   * Whether re-linking joined the parts, across camera cuts, rather than the teacher. False for a
+   * candidate that joins nothing.
+   */
+  automaticJoin: boolean;
   /**
    * Where the candidate stands across the video, from left to right as the video shows it: the
    * median x of the centre of their body box, in normalized image coordinates of the video. For

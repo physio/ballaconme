@@ -73,6 +73,7 @@ export class SimulatedJoins {
       hidden: joined.every((candidate) => candidate.hidden),
       poses: joined.flatMap((candidate) => candidate.poses),
       parts: originals.map((candidate) => candidate.trackId).sort((a, b) => a - b),
+      automaticJoin: false,
     };
     return {
       candidates: this.ranked([...candidates.filter((candidate) => !ids.includes(candidate.trackId)), merged]),

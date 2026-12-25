@@ -1,12 +1,14 @@
 //! Infrastructure adapters.
 //!
 //! Implements the ports of the core crates: video download (yt-dlp), frame
-//! decoding, video thumbnails and candidate snapshots (ffmpeg), camera capture and pose
-//! estimation (ONNX Runtime).
+//! decoding, video thumbnails and candidate snapshots (ffmpeg), the frame histograms and
+//! clothing samples of reference video frames, camera capture and pose estimation (ONNX
+//! Runtime).
 //!
 //! Webcam frames handled here must never be written to disk or sent over the
 //! network.
 
+mod appearance;
 mod cache;
 mod ffmpeg;
 mod live;
@@ -19,6 +21,7 @@ mod thumbnail;
 mod webcam;
 mod yt_dlp;
 
+pub use appearance::FrameAppearance;
 pub use cache::{CachedVideo, DownloadFolder, VideoCache};
 pub use ffmpeg::FfmpegFrameDecoder;
 pub use live::{

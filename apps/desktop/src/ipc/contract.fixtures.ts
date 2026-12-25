@@ -71,6 +71,7 @@ export const commandSamples = {
       {
         "candidates": [
           {
+            "automaticJoin": false,
             "hidden": false,
             "parts": [
               3,
@@ -351,6 +352,7 @@ export const commandSamples = {
             "trackId": 3
           },
           {
+            "automaticJoin": false,
             "hidden": false,
             "parts": [],
             "poses": [
@@ -555,6 +557,7 @@ export const commandSamples = {
       {
         "candidates": [
           {
+            "automaticJoin": false,
             "hidden": false,
             "parts": [],
             "poses": [
@@ -832,6 +835,7 @@ export const commandSamples = {
             "trackId": 3
           },
           {
+            "automaticJoin": false,
             "hidden": false,
             "parts": [],
             "poses": [
@@ -1020,6 +1024,7 @@ export const commandSamples = {
             "trackId": 0
           },
           {
+            "automaticJoin": false,
             "hidden": true,
             "parts": [],
             "poses": [
@@ -1340,6 +1345,7 @@ export const commandSamples = {
       {
         "candidates": [
           {
+            "automaticJoin": false,
             "hidden": false,
             "parts": [],
             "poses": [
@@ -1617,6 +1623,7 @@ export const commandSamples = {
             "trackId": 3
           },
           {
+            "automaticJoin": false,
             "hidden": false,
             "parts": [],
             "poses": [
@@ -1805,6 +1812,7 @@ export const commandSamples = {
             "trackId": 0
           },
           {
+            "automaticJoin": false,
             "hidden": true,
             "parts": [],
             "poses": [
@@ -1927,6 +1935,7 @@ export const commandSamples = {
       {
         "candidates": [
           {
+            "automaticJoin": false,
             "hidden": false,
             "parts": [],
             "poses": [
@@ -2042,6 +2051,7 @@ export const commandSamples = {
       {
         "candidates": [
           {
+            "automaticJoin": false,
             "hidden": false,
             "parts": [],
             "poses": [
@@ -2319,6 +2329,7 @@ export const commandSamples = {
             "trackId": 3
           },
           {
+            "automaticJoin": false,
             "hidden": false,
             "parts": [],
             "poses": [
@@ -2507,6 +2518,7 @@ export const commandSamples = {
             "trackId": 0
           },
           {
+            "automaticJoin": false,
             "hidden": true,
             "parts": [],
             "poses": [
@@ -2643,6 +2655,7 @@ export const commandSamples = {
       {
         "candidates": [
           {
+            "automaticJoin": false,
             "hidden": false,
             "parts": [],
             "poses": [
@@ -2920,6 +2933,7 @@ export const commandSamples = {
             "trackId": 3
           },
           {
+            "automaticJoin": false,
             "hidden": false,
             "parts": [],
             "poses": [
@@ -3108,6 +3122,7 @@ export const commandSamples = {
             "trackId": 0
           },
           {
+            "automaticJoin": false,
             "hidden": true,
             "parts": [],
             "poses": [
@@ -3238,6 +3253,7 @@ export const commandSamples = {
       {
         "candidates": [
           {
+            "automaticJoin": false,
             "hidden": false,
             "parts": [],
             "poses": [
@@ -3468,6 +3484,7 @@ export const commandSamples = {
       {
         "candidates": [
           {
+            "automaticJoin": false,
             "hidden": false,
             "parts": [],
             "poses": [
@@ -3745,6 +3762,7 @@ export const commandSamples = {
             "trackId": 3
           },
           {
+            "automaticJoin": false,
             "hidden": false,
             "parts": [],
             "poses": [
@@ -3933,6 +3951,7 @@ export const commandSamples = {
             "trackId": 0
           },
           {
+            "automaticJoin": false,
             "hidden": true,
             "parts": [],
             "poses": [
@@ -4041,6 +4060,7 @@ export const commandSamples = {
       {
         "candidates": [
           {
+            "automaticJoin": false,
             "hidden": false,
             "parts": [
               3,
@@ -4321,6 +4341,7 @@ export const commandSamples = {
             "trackId": 3
           },
           {
+            "automaticJoin": false,
             "hidden": false,
             "parts": [],
             "poses": [

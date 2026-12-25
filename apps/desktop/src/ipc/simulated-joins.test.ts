@@ -5,7 +5,16 @@ import { SimulatedJoins } from "./simulated-joins";
 
 /** A candidate `trackId` on screen for `screenTimeSecs`, brief when `hidden`. */
 function candidate(trackId: number, screenTimeSecs: number, hidden = false): Candidate {
-  return { trackId, screenTimeSecs, proposed: false, hidden, poses: [], parts: [], stagePosition: null };
+  return {
+    trackId,
+    screenTimeSecs,
+    proposed: false,
+    hidden,
+    poses: [],
+    parts: [],
+    automaticJoin: false,
+    stagePosition: null,
+  };
 }
 
 /** Candidates 3 (60 s), 0 (40 s), 5 (4 s, brief) and 7 (2 s, brief), ranked. */
@@ -58,6 +67,13 @@ describe("SimulatedJoins", () => {
     expect(second.candidates[0]).toMatchObject({ trackId: 3, parts: [3, 5, 7], screenTimeSecs: 66 });
     const separated = joins.separate(second.candidates, 3, second.referenceDancer)!;
     expect(separated.candidates.map((c) => c.trackId)).toEqual([3, 0, 5, 7]);
+  });
+
+  it("makes the teacher's join of a candidate re-linking joined", () => {
+    const joins = new SimulatedJoins();
+    const relinked = [{ ...candidate(3, 60), proposed: true, parts: [3, 9], automaticJoin: true }, candidate(0, 40)];
+    const joined = joins.join(relinked, [3, 0], 3)!;
+    expect(joined.candidates[0]).toMatchObject({ trackId: 0, automaticJoin: false });
   });
 
   it("refuses fewer than two candidates and unknown ones", () => {
