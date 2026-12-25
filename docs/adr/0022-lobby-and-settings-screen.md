@@ -84,3 +84,26 @@ here.
   cycler: colours are told by a big dot and their name, the wearer by the card's colour.
 - Text that does not fit is clamped (summary, description band: two lines); the candidate picker
   pages instead of wrapping. A projector in 4:3 would get narrower cards, not a scroll.
+
+## Note (2026-12-25, #127): the "Chi seguiamo" tab fills its place and no more
+
+A hands-on test at about 1600×900 found the "Chi seguiamo" tab taller than the stage with three
+candidates, two of them joined: narrow cards wrapped "Persona 1" and the join badge, "Separa" and
+"È la stessa persona" stacked under the row, and the "Ognuno segue una persona diversa" switch,
+last in the tab, was cut off. The demo measured for the no-scroll rule had skeletons and no joins.
+The tab is now laid out from the top down, with one part that gives way:
+
+- **The switch has a fixed place**: the tab's first row, above the cards, whatever they hold.
+- **The row of cards takes what is left** of the tab's height, and only that: every box from the
+  panels to the row has `min-height: 0`, and the pictures (3:4) are sized from the row's height
+  with container query units, less the caption, "Separa" and room for the selection's 1.06 scale
+  and outline. More notes, join mode or "Separa" make the pictures smaller, never the tab taller.
+- **Cards keep their width** (10 em), so that their name, join badge and screen time stay on one
+  line each (a longer text ends with "…"). "Consigliata" moved onto the picture, the badge of a
+  card joined across camera cuts reads "🔗 N inquadrature unite", and "Separa" is a compact button
+  under a joined card. The page shows as many cards as the row's width holds (`cardsPerPage`, at
+  most six): five at 1280×720, 1520×783 and 1600×900, six at 1920×1080. The page arrows keep
+  their place on a single page (as in the library, ADR 0024).
+- **One line of actions** under the row: "È la stessa persona" (or "Unisci" and "Annulla" while
+  picking), "Mostra tutti", the page and the status. The joining hint moved to the description
+  band, which says it while the teacher picks the cards.

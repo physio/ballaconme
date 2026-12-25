@@ -1543,7 +1543,8 @@ describe("choosing the reference dancer", () => {
   it("joins the cards the teacher picks as the same person, and separates them again", async () => {
     await toReady();
     click(".candidate-same", it_.samePerson);
-    expect(visibleText(".candidate-join-hint")).toBe(it_.joinHint);
+    // The selection goes to the first card, and the description band says how to join.
+    expect(visibleText(".dance-settings .description-band")).toBe(it_.joinHint);
     expect(($(".candidate-join") as HTMLButtonElement).disabled).toBe(true);
     click(".candidate-toggle");
     cards()[1]!.click();
@@ -2590,6 +2591,44 @@ describe("each player following their own dancer", () => {
     expect($(".own-dancers-cycler").dataset.value).toBe("false");
     expect(visibleText(".own-dancers .cycler-text")).toBe(it_.no);
     expect(shownDancers()).toEqual([]);
+  });
+
+  it("keeps the per-player switch above the cards, in a place that never moves", async () => {
+    await toReady();
+    choosePlayers(2);
+    const panel = $('.dance-settings .settings-panel[data-tab="follow"] .settings-panel-body');
+    const switchRow = $(".own-dancers");
+    const row = $(".candidate-row");
+    expect(switchRow.hidden).toBe(false);
+    expect(switchRow.parentElement, "a row of the tab, not inside the picker").toBe(panel);
+    expect(panel.firstElementChild, "the tab's first row").toBe(switchRow);
+    expect(switchRow.compareDocumentPosition(row) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
+    expect(switchRow.compareDocumentPosition($(".candidate-actions")) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
+  });
+
+  it("keeps the per-player switch visible with six joined candidates on the page", async () => {
+    ($("#video-url") as HTMLInputElement).value = "https://www.youtube.com/watch?v=abcdefghijk";
+    $("form").dispatchEvent(new Event("submit", { cancelable: true }));
+    const prepared = samplePreparedChoreography();
+    const base = prepared.candidates[0]!;
+    const candidates = Array.from({ length: 6 }, (_, at) => ({
+      ...base,
+      trackId: 20 + at,
+      proposed: at === 0,
+      hidden: false,
+      parts: [20 + at, 40 + at],
+      automaticJoin: at % 2 === 1,
+    }));
+    engine.finishPreparation({ ...prepared, candidates, referenceDancer: 20 });
+    await settle();
+    choosePlayers(2);
+    expect($(".own-dancers").hidden).toBe(false);
+    expect(root.querySelectorAll(".candidate-separate")).toHaveLength(6);
+    expect($(".candidate-track").classList.contains("has-joined")).toBe(true);
+    // Whatever the cards hold, the switch comes first and the cards after it.
+    expect($(".own-dancers").compareDocumentPosition($(".candidate-row")) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
+    click(".candidate-same", it_.samePerson);
+    expect($(".own-dancers").hidden, "joining keeps the switch").toBe(false);
   });
 
   it("offers nothing when the video shows a single person", async () => {

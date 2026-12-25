@@ -10,6 +10,7 @@ import {
   CANDIDATES_PER_PAGE,
   CandidatePicker,
   browserRepeat,
+  cardsPerPage,
   pageCount,
   pageOfCard,
   pickerOrder,
@@ -98,6 +99,36 @@ describe("pageCount", () => {
   });
 });
 
+describe("cardsPerPage", () => {
+  it("fits as many cards as the row's width holds, gaps included", () => {
+    // Six 200 px cards and five 16 px gaps take 1280 px.
+    expect(cardsPerPage(1280, 200, 16)).toBe(6);
+    expect(cardsPerPage(1279, 200, 16)).toBe(5);
+    expect(cardsPerPage(900, 187, 16)).toBe(4);
+  });
+
+  it("never shows more than a row of six, however wide the window", () => {
+    expect(cardsPerPage(5000, 200, 16)).toBe(CANDIDATES_PER_PAGE);
+  });
+
+  it("keeps one card a page when even one does not fit", () => {
+    expect(cardsPerPage(120, 200, 16)).toBe(1);
+    expect(cardsPerPage(200, 200, 16)).toBe(1);
+  });
+
+  it("treats a missing or nonsensical gap as none", () => {
+    expect(cardsPerPage(600, 200, Number.NaN)).toBe(3);
+    expect(cardsPerPage(600, 200, -10)).toBe(3);
+  });
+
+  it("gives the most for sizes not measured yet: a hidden tab measures zero", () => {
+    expect(cardsPerPage(0, 200, 16)).toBe(CANDIDATES_PER_PAGE);
+    expect(cardsPerPage(1280, 0, 16)).toBe(CANDIDATES_PER_PAGE);
+    expect(cardsPerPage(Number.NaN, 200, 16)).toBe(CANDIDATES_PER_PAGE);
+    expect(cardsPerPage(1280, Number.POSITIVE_INFINITY, 16)).toBe(CANDIDATES_PER_PAGE);
+  });
+});
+
 describe("pageOfCard", () => {
   it("puts each card on its page", () => {
     expect(pageOfCard(0, 6)).toBe(0);
@@ -161,11 +192,15 @@ describe("CandidatePicker", () => {
       expect(same.title).toBe(strings.samePersonHint);
       expect(bar.hidden).toBe(true);
 
+      expect(shown.picking).toBe(false);
       same.click();
       expect(same.hidden).toBe(true);
       expect(bar.hidden).toBe(false);
-      expect(bar.textContent).toContain(strings.joinHint);
+      expect(shown.picking).toBe(true);
       const confirm = control(shown, ".candidate-join");
+      expect(confirm.title, "the hint is the description band's, and the button's tooltip").toBe(
+        strings.joinHint,
+      );
       expect(confirm.textContent).toBe(strings.joinCandidates(0));
       expect(confirm.disabled).toBe(true);
       expect(card(shown, 1).getAttribute("aria-pressed")).toBe("false");
@@ -246,6 +281,30 @@ describe("CandidatePicker", () => {
       expect(separate[0]!.hidden, "no separating while picking").toBe(true);
     });
 
+    it("keeps one line per caption text, the join badge and the name on lines of their own", () => {
+      const { picker: shown } = picker();
+      shown.update(preparedWith([candidate(1, false, true, [1, 4], true), candidate(2, false)]), null);
+      const caption = card(shown, 1).querySelector(".candidate-caption")!;
+      expect([...caption.children].map((line) => line.className)).toEqual([
+        "candidate-name",
+        "candidate-joined",
+        "candidate-time",
+      ]);
+      // "Consigliata" sits on the picture, not in the caption.
+      expect(card(shown, 1).querySelector(".candidate-picture .candidate-badge")!.textContent).toBe(
+        strings.proposedCandidate,
+      );
+    });
+
+    it("keeps room for the join badge and Separa under every card once any card is joined", () => {
+      const { picker: shown } = picker();
+      shown.update(preparedWith([candidate(1, false, true), candidate(2, false)]), null);
+      const track = shown.root.querySelector(".candidate-track")!;
+      expect(track.classList.contains("has-joined")).toBe(false);
+      shown.update(preparedWith([candidate(1, false, true), candidate(2, false, false, [2, 3])]), null);
+      expect(track.classList.contains("has-joined")).toBe(true);
+    });
+
     it("tells a card re-linking joined across camera cuts, and separates it like any other", () => {
       const { picker: shown, separated } = picker();
       shown.update(
@@ -315,7 +374,8 @@ describe("CandidatePicker", () => {
       shown.update(many(CANDIDATES_PER_PAGE + 2), null);
       expect(shown.trackIds).toHaveLength(CANDIDATES_PER_PAGE + 2);
       expect(shown.trackIdsOnPage).toEqual([0, 1, 2, 3, 4, 5]);
-      expect(control(shown, ".candidate-page-arrow.next").hidden).toBe(false);
+      expect(control(shown, ".candidate-page-arrow.next").disabled).toBe(false);
+      expect(control(shown, ".candidate-page-arrow.next").classList.contains("inactive")).toBe(false);
       expect(control(shown, ".candidate-page").textContent).toBe(strings.candidatesPage(1, 2));
       control(shown, ".candidate-page-arrow.next").click();
       expect(shown.trackIdsOnPage).toEqual([6, 7]);
@@ -327,12 +387,74 @@ describe("CandidatePicker", () => {
       expect(shown.trackIdsOnPage).toEqual([6, 7]);
     });
 
-    it("shows no arrows and no page when the cards fit one row", () => {
+    it("keeps the arrows' place but makes them unreachable when the cards fit one row", () => {
       const { picker: shown } = picker();
       shown.update(many(CANDIDATES_PER_PAGE), null);
-      expect(control(shown, ".candidate-page-arrow.previous").hidden).toBe(true);
-      expect(control(shown, ".candidate-page-arrow.next").hidden).toBe(true);
+      for (const selector of [".candidate-page-arrow.previous", ".candidate-page-arrow.next"]) {
+        const arrow = control(shown, selector);
+        expect(arrow.hidden, selector).toBe(false);
+        expect(arrow.classList.contains("inactive"), selector).toBe(true);
+        expect(arrow.disabled, selector).toBe(true);
+        expect(arrow.getAttribute("aria-hidden"), selector).toBe("true");
+      }
       expect(control(shown, ".candidate-page").hidden).toBe(true);
+    });
+
+    /** Pretends the row is `rowWidth` pixels wide and each card `cardWidth`, as the browser lays them out. */
+    function measured(shown: CandidatePicker, rowWidth: number, cardWidth: number): void {
+      const track = shown.root.querySelector<HTMLElement>(".candidate-track")!;
+      Object.defineProperty(track, "clientWidth", { configurable: true, get: () => rowWidth });
+      track.style.columnGap = "16px";
+      for (const slot of shown.root.querySelectorAll<HTMLElement>(".candidate-slot")) {
+        Object.defineProperty(slot, "offsetWidth", {
+          configurable: true,
+          get: () => (slot.hidden ? 0 : cardWidth),
+        });
+      }
+    }
+
+    it("shows fewer cards a page when the row is too narrow for six, rather than squeezing them", () => {
+      const { picker: shown } = picker();
+      shown.update(many(CANDIDATES_PER_PAGE), null);
+      measured(shown, 900, 187);
+      shown.fitToRow();
+      expect(shown.trackIdsOnPage).toEqual([0, 1, 2, 3]);
+      expect(control(shown, ".candidate-page").textContent).toBe(strings.candidatesPage(1, 2));
+      expect(control(shown, ".candidate-page-arrow.next").disabled).toBe(false);
+      control(shown, ".candidate-page-arrow.next").click();
+      expect(shown.trackIdsOnPage).toEqual([4, 5]);
+      // Wide again: one page of six.
+      measured(shown, 1400, 187);
+      shown.fitToRow();
+      expect(shown.trackIdsOnPage).toEqual([0, 1, 2, 3, 4, 5]);
+      expect(control(shown, ".candidate-page").hidden).toBe(true);
+    });
+
+    it("keeps the reference dancer on show when the cards a page change", () => {
+      const { picker: shown } = picker();
+      shown.update(many(CANDIDATES_PER_PAGE, 5), null);
+      measured(shown, 600, 187);
+      shown.fitToRow();
+      expect(shown.trackIdsOnPage).toEqual([3, 4, 5]);
+    });
+
+    it("keeps the selected card on show when the cards a page change", () => {
+      const { picker: shown } = picker();
+      document.body.append(shown.root);
+      shown.update(many(CANDIDATES_PER_PAGE), null);
+      card(shown, 4).focus();
+      measured(shown, 400, 187);
+      shown.fitToRow();
+      expect(shown.trackIdsOnPage).toEqual([4, 5]);
+      shown.root.remove();
+    });
+
+    it("changes nothing while the row is not on show, and measures zero", () => {
+      const { picker: shown } = picker();
+      shown.update(many(CANDIDATES_PER_PAGE + 1), null);
+      measured(shown, 0, 0);
+      shown.fitToRow();
+      expect(shown.trackIdsOnPage).toEqual([0, 1, 2, 3, 4, 5]);
     });
 
     it("opens on the page of the reference dancer", () => {
@@ -348,7 +470,7 @@ describe("CandidatePicker", () => {
         ...Array.from({ length: 5 }, (_, at) => candidate(10 + at, true)),
       ];
       shown.update(preparedWith(candidates), null);
-      expect(control(shown, ".candidate-page-arrow.next").hidden).toBe(true);
+      expect(control(shown, ".candidate-page-arrow.next").disabled).toBe(true);
       control(shown, ".candidate-toggle").click();
       expect(shown.trackIdsOnPage).toEqual([0, 1, 2, 3, 10, 11]);
       control(shown, ".candidate-page-arrow.next").click();
@@ -357,6 +479,23 @@ describe("CandidatePicker", () => {
       control(shown, ".candidate-toggle").click();
       expect(shown.trackIdsOnPage).toEqual([0, 1, 2, 3]);
     });
+  });
+
+  it("puts every action on one line under the row of cards, and nothing between them", () => {
+    const { picker: shown } = picker();
+    shown.update(samplePreparedChoreography(), null);
+    const parts = [...shown.root.children].map((child) => child.className);
+    expect(parts).toEqual(["candidates-legend", "candidate-row", "candidate-actions"]);
+    const actions = shown.root.querySelector(".candidate-actions")!;
+    for (const selector of [".candidate-same", ".candidate-join-bar", ".candidate-toggle", ".candidate-page", ".candidate-status"]) {
+      expect(actions.querySelector(selector), selector).not.toBeNull();
+    }
+    const row = shown.root.querySelector(".candidate-row")!;
+    const [previous, track, next] = [...row.children];
+    expect(row.children).toHaveLength(3);
+    expect(previous!.classList.contains("previous")).toBe(true);
+    expect(track!.className).toBe("candidate-track");
+    expect(next!.classList.contains("next")).toBe(true);
   });
 
   it("lists the candidates in the engine's order and reports clicks", () => {

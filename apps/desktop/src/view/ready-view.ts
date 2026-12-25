@@ -278,7 +278,8 @@ export class ReadyView {
     });
     this.ownDancersRow = settingRow(strings.ownDancers, this.ownDancers.root);
     this.ownDancersRow.classList.add("own-dancers");
-    this.settings.panel("follow").append(this.candidates.root, this.ownDancersRow);
+    // The switch has a fixed place above the cards, whatever their number and state (#127).
+    this.settings.panel("follow").append(this.ownDancersRow, this.candidates.root);
 
     this.mirror = new Cycler<Mirroring>({
       className: "mirror-cycler",
@@ -411,7 +412,9 @@ export class ReadyView {
       trim: () => strings.trimHint,
     };
     band.otherwise(() => byTab[this.settings.current]());
-    band.describe(this.candidates.root, () => strings.candidatesHint);
+    band.describe(this.candidates.root, () =>
+      this.candidates.picking ? strings.joinHint : strings.candidatesHint,
+    );
     band.describe(this.ownDancersRow, () => strings.ownDancersHint);
     band.describe(this.mirror.root, mirror);
     band.describe(this.identification.root, identification);

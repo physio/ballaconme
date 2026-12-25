@@ -1144,11 +1144,14 @@ button:disabled {
   right: -0.45em;
 }
 
+/* Every element down to the candidate row has `min-height: 0`: a tab is never taller than this. */
 .settings-panels {
   min-height: 0;
   overflow: hidden;
   display: flex;
   flex-direction: column;
+  /* Room for the selection's outline and scale on the rows at the top and the bottom. */
+  padding-block: calc(var(--select-width) + var(--select-offset));
 }
 
 .settings-panel {
@@ -1178,6 +1181,8 @@ button:disabled {
 }
 
 .settings-panel-body {
+  flex: 1 1 auto;
+  min-height: 0;
   width: 100%;
   display: flex;
   flex-direction: column;
@@ -1186,6 +1191,7 @@ button:disabled {
 }
 
 .setting-row {
+  flex: none;
   display: grid;
   grid-template-columns: minmax(0, 1fr) minmax(0, 1.3fr) auto;
   align-items: center;
@@ -1261,30 +1267,69 @@ button:disabled {
   font-size: var(--text-m);
 }
 
-/* The choice of the reference dancer: one card per candidate, with their snapshot or skeleton. */
+/*
+ * The choice of the reference dancer: one card per candidate, with their snapshot or skeleton.
+ * The picker fills what its tab leaves under the per-player switch and never more (#127): the row
+ * of cards takes the height left by one line of actions, and the pictures are sized from that
+ * height (container query units), so that no number of cards, joins, mode or picture can push the
+ * tab past the stage. The cards keep a width that holds their texts on one line; a narrow window
+ * shows fewer cards a page (`cardsPerPage`).
+ */
 
 .candidates {
+  flex: 1 1 0;
+  min-height: 0;
+  min-inline-size: 0;
   width: 100%;
   margin: 0;
   padding: 0;
   border: none;
-}
-
-.candidates legend {
-  width: 100%;
-  padding: 0;
-}
-
-/* One row of cards a page, with arrows to the other pages when they do not fit. */
-.candidate-row {
   display: flex;
+  flex-direction: column;
+  gap: var(--space-1);
+}
+
+/* The tab already says it: the legend is for screen readers only. */
+.candidates-legend {
+  position: absolute;
+  width: 1px;
+  height: 1px;
+  overflow: hidden;
+  clip-path: inset(50%);
+  white-space: nowrap;
+}
+
+/* One row of cards a page, between the arrows to the other pages, which keep their place. */
+.candidate-row {
+  flex: 1 1 0;
+  min-height: 0;
+  container-type: size;
+  display: flex;
+  align-items: center;
   gap: 1rem;
+  /* Room for the selection's outline and scale on the arrows, at the panel's edges. */
+  padding-inline: 1rem;
+}
+
+.candidate-track {
+  /* What a card slot holds besides its picture: border, padding, gap and the caption's lines. */
+  --candidate-chrome: calc(3.45em + 6px);
+  flex: 1 1 0;
+  min-width: 0;
+  display: flex;
   justify-content: center;
   align-items: flex-start;
-  flex-wrap: nowrap;
+  gap: 1rem;
+  font-size: var(--text-m);
+}
+
+/* With a joined card listed, every card keeps room for the join badge and "Separa". */
+.candidate-track.has-joined {
+  --candidate-chrome: calc(6.35em + 14px + var(--select-width) + var(--select-offset));
 }
 
 .candidate-page-arrow {
+  flex: none;
   align-self: center;
   min-height: 0;
   padding: 0.8rem 0.9rem;
@@ -1293,22 +1338,40 @@ button:disabled {
   border: 2px solid var(--line-strong);
 }
 
+.candidate-page-arrow.inactive {
+  visibility: hidden;
+}
+
 .candidate-page {
   color: var(--muted);
   font-size: var(--text-s);
   font-weight: 700;
 }
 
-.candidate {
+/* A card and, for a joined candidate, its "Separa" under it. Wide enough for one-line texts. */
+.candidate-slot {
+  flex: none;
+  width: 10em;
   display: flex;
   flex-direction: column;
   align-items: center;
-  gap: 0.3rem;
-  width: clamp(6.5rem, 15vh, 11rem);
-  padding: 0.6rem 0.6rem 0.8rem;
+  /* "Separa" stays clear of the card's selection, which grows over the gap. */
+  gap: calc(0.5em + var(--select-width) + var(--select-offset));
+}
+
+.candidate {
+  position: relative;
+  width: 100%;
+  min-height: 0;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 0.25em;
+  padding: 0.4em 0.3em 0.5em;
   background: rgba(255, 255, 255, 0.08);
   border: 3px solid rgba(255, 255, 255, 0.2);
   color: var(--text);
+  font-size: inherit;
   cursor: pointer;
 }
 
@@ -1330,7 +1393,19 @@ button:disabled {
   border-color: var(--accent-2);
 }
 
+/*
+ * The picture: 3:4, as wide as the card at most, and as tall as the row leaves once the caption,
+ * "Separa" and room for the selection (its 1.06 scale and outline) are taken out.
+ */
+.candidate-picture {
+  position: relative;
+  flex: none;
+  width: min(100%, calc((92cqh - 24px - var(--candidate-chrome)) * 0.75));
+  aspect-ratio: 3 / 4;
+}
+
 .candidate-skeleton {
+  display: block;
   width: 100%;
   aspect-ratio: 3 / 4;
   border-radius: 0.5rem;
@@ -1364,13 +1439,43 @@ button:disabled {
   pointer-events: none;
 }
 
+/* The caption: one line each, never wrapped; a text too long for the card ends with "…". */
+.candidate-caption {
+  width: 100%;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 0.15em;
+  line-height: 1.2;
+}
+
+.candidate-caption > *,
+.candidate-badge {
+  max-width: 100%;
+  overflow: hidden;
+  white-space: nowrap;
+  text-overflow: ellipsis;
+}
+
 .candidate-name {
   font-weight: 700;
 }
 
+/* With a joined card listed, every caption has room for a join badge: the cards line up. */
+.candidate-track.has-joined .candidate-caption {
+  min-height: calc(3.45em + 4px);
+}
+
+/* "Consigliata", on the picture's bottom edge. */
 .candidate-badge {
-  font-size: 0.75em;
+  position: absolute;
+  z-index: 1;
+  left: 50%;
+  bottom: 0.3em;
+  translate: -50% 0;
+  font-size: 0.72em;
   font-weight: 700;
+  line-height: 1.2;
   padding: 0.1em 0.6em;
   border-radius: 999px;
   background: linear-gradient(135deg, var(--accent), var(--accent-2));
@@ -1381,33 +1486,31 @@ button:disabled {
   color: var(--muted);
 }
 
-/* A joined candidate: how many parts it joins, and the button that separates them again. */
-.candidate-slot {
-  display: flex;
-  flex-direction: column;
-  align-items: center;
-  gap: 0.4rem;
-}
-
+/* A joined candidate: how many parts it joins, and the compact button that separates them. */
 .candidate-joined {
-  font-size: 0.75em;
+  font-size: 0.72em;
   font-weight: 700;
-  padding: 0.1em 0.6em;
+  padding: 0.1em 0.5em;
   border-radius: 999px;
   border: 2px solid var(--accent-2);
 }
 
-/* Picking the cards of the same person: each card is a big check box. */
-.candidate {
-  position: relative;
+.candidate-separate {
+  min-height: 0;
+  max-width: 100%;
+  padding: 0.25em 0.9em;
+  font-size: 0.72em;
+  line-height: 1.2;
+  white-space: nowrap;
 }
 
+/* Picking the cards of the same person: each card is a big check box. */
 .candidate-check {
   display: none;
   position: absolute;
   top: 0.3rem;
   right: 0.3rem;
-  z-index: 1;
+  z-index: 2;
   width: 2rem;
   height: 2rem;
   line-height: 2rem;
@@ -1439,34 +1542,27 @@ button:disabled {
   border-color: var(--accent-2);
 }
 
-.candidate-join-bar {
+/* One line under the row: "È la stessa persona" (or "Unisci", "Annulla"), "Mostra tutti", the page. */
+.candidate-actions {
+  flex: none;
   display: flex;
-  flex-wrap: wrap;
-  gap: 0.8rem;
+  flex-wrap: nowrap;
+  gap: 1rem;
   align-items: center;
   justify-content: center;
-  margin: 1.5vh 0 0;
+  /* Room for the selection's outline above the description band. */
+  padding-block: calc(var(--select-width) + var(--select-offset));
+}
+
+.candidate-join-bar {
+  display: flex;
+  gap: 1rem;
+  align-items: center;
 }
 
 /* The button that joins the cards picked: a primary action, by its weight. */
 .candidate-join {
   font-weight: 900;
-}
-
-.candidate-join-hint {
-  flex-basis: 100%;
-  margin: 0;
-  text-align: center;
-  font-weight: 700;
-}
-
-.candidate-actions {
-  display: flex;
-  flex-wrap: wrap;
-  gap: 1rem;
-  align-items: center;
-  justify-content: center;
-  margin: 1vh 0 0;
 }
 
 .candidate-toggle {
@@ -1476,11 +1572,13 @@ button:disabled {
   text-decoration: underline;
   padding: 0.3rem 0.6rem;
   font-weight: 600;
+  white-space: nowrap;
 }
 
 .candidate-status {
-  margin: 1vh 0 0;
+  margin: 0;
   color: var(--muted);
+  font-size: var(--text-s);
 }
 
 /* ---------------------------------------------------------------------------------------- */
