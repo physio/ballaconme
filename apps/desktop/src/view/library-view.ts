@@ -1,14 +1,21 @@
 /**
- * The choreography library on the home screen: the videos prepared before, the most recent
- * first, each as a card with what the teacher needs to recognise it (its video thumbnail, or the
- * skeleton of its signature pose, its title and its key facts), a button to dance it again, one
- * to analyse it again and one to delete it, the last two confirmed in place (never with a
- * browser dialog). The address is not shown:
- * a small button copies it. A search field shows when the list is long.
+ * The choreography library on the home screen as a **library grid** (ADR 0024): the videos
+ * prepared before, the most recent first, as large **tiles** (the video thumbnail, or the skeleton
+ * of the signature pose, the length and the title), four columns of two rows a page. The arrow
+ * keys move the selection across tiles and pages (`library-grid.ts`), PageUp and PageDown flip
+ * pages, ◀ ▶ do it for the mouse and touch, and the page on show is named ("Pagina 1 di 3"). The
+ * selected tile's facts show in large type under the grid.
  *
- * The list is drawn afresh at each change (a thumbnail loaded, a confirmation): the selection
- * stays on the same button of the same entry, and goes back to the button that asked once a
- * confirmation closes.
+ * Enter, Space or a click on a tile dances it. The rare actions live in the tile's **options
+ * menu**, opened with O or the context-menu key, the "⋯" button of the tile, a right click or a
+ * long press: copy the link, analyse again, delete. Analysing again and deleting ask first, in a
+ * game dialog with the safe answer selected (never a browser dialog); closing the menu or saying
+ * no selects the tile again, and a deleted tile's place goes to the one after it. The address is
+ * never shown, except to copy it by hand when the clipboard refuses it. A search field shows when
+ * the library is long.
+ *
+ * The grid is drawn afresh at each change (a thumbnail loaded, a deletion): the selection stays on
+ * the same tile.
  */
 
 import type { LibraryEntry } from "../ipc/contract";
@@ -16,7 +23,18 @@ import { showsSearch, visibleEntries, type LibraryState } from "../flow/library"
 import { formatClock, formatDate } from "../i18n/format";
 import type { Strings } from "../i18n/strings";
 import { button, el, setMessage } from "./dom";
-import { onBack } from "./navigator";
+import {
+  LIBRARY_GRID,
+  indexAfterRemoval,
+  moveInGrid,
+  pageCount,
+  pageOf,
+  pageRange,
+  pageAfterTurn,
+  turnPageFrom,
+} from "./library-grid";
+import type { Direction } from "./navigation";
+import { onBack, onMove, onOptions } from "./navigator";
 import { skeletonFigure } from "./skeleton-figure";
 
 /** What the library asks of the flow. */
@@ -30,6 +48,17 @@ export interface LibraryActions {
   confirmReanalyse(): void;
   cancelReanalyse(): void;
   copyLink(videoSourceId: string): void;
+}
+
+/** What the library asks of the screen around it. */
+export interface LibraryHost {
+  /**
+   * Whether the library may still take the selection by itself, to select a tile once the
+   * entries are loaded: only while the teacher has not done anything on the screen.
+   */
+  mayTakeSelection(): boolean;
+  /** Selects something outside the grid: the library has no tile left to select. */
+  selectOutside(): void;
 }
 
 /**
@@ -81,52 +110,140 @@ export function entryDetails(entry: LibraryEntry, strings: Strings): string[] {
   return details;
 }
 
-/** What the buttons of an entry do, to find the same one in the list drawn afresh. */
-type EntryAction = "dance" | "reanalyse" | "delete" | "copyLink" | "linkByHand" | "confirm" | "keep";
+/** The game dialog of the library on show: a tile's options menu, or one of its questions. */
+type LibraryDialog =
+  | { readonly kind: "options"; readonly entry: LibraryEntry }
+  | { readonly kind: "delete"; readonly entry: LibraryEntry; readonly deleting: boolean }
+  | { readonly kind: "reanalyse"; readonly entry: LibraryEntry };
 
-/** Marks `element` as the `action` of its entry. */
-function marked<E extends HTMLElement>(element: E, action: EntryAction): E {
-  element.dataset.action = action;
-  return element;
+/** What tells one dialog on show from the next, so that it is drawn afresh only when it changes. */
+function dialogKey(dialog: LibraryDialog | null, state: LibraryState): string {
+  if (dialog === null) {
+    return "";
+  }
+  const id = dialog.entry.videoSourceId;
+  switch (dialog.kind) {
+    case "options": {
+      const link = state.link?.videoSourceId === id ? String(state.link.copied) : "";
+      return `options:${id}:${link}`;
+    }
+    case "delete":
+      return `delete:${id}:${dialog.deleting}`;
+    case "reanalyse":
+      return `reanalyse:${id}`;
+  }
 }
 
-/** A button of the list: the entry it belongs to, and what it does. */
-interface ListSelection {
-  readonly videoSourceId: string;
-  readonly action: string;
-}
-
-/** The library section. */
+/** The library section of the home screen. */
 export class LibraryView {
   readonly root = el("section", "library");
   private readonly heading = el("h2", "library-title");
+  private readonly pageLabel = el("span", "library-page");
   private readonly search = el("input", "library-search");
   private readonly status = el("p", "library-status");
   private readonly error = el("p", "error");
-  private readonly list = el("ul", "library-list");
+  private readonly grid = el("ul", "library-grid");
+  private readonly previousPage: HTMLButtonElement;
+  private readonly nextPage: HTMLButtonElement;
+  private readonly detailsTitle = el("strong", "library-details-title");
+  private readonly detailsFacts = el("p", "library-details-facts");
+  private readonly keys = el("p", "library-keys");
+  private readonly dialog = el("div", "dialog-backdrop library-dialog");
   private readonly actions: LibraryActions;
-  /** The entry whose confirmation was on show, to focus it only when it appears. */
-  private shownConfirming: string | null = null;
-  /** The entry whose link was on show to copy by hand, to focus it only when it appears. */
-  private shownLink: string | null = null;
-  /** The button that asked for the confirmation on show, to select again once it closes. */
-  private askedFrom: ListSelection | null = null;
-  /** The entry to select once the list shows it, coming back from it, or `null`. */
+  private readonly host: LibraryHost;
+  private strings: Strings;
+  private state: LibraryState;
+  /** The page of the grid on show, from 0. */
+  private page = 0;
+  /** The search the grid was drawn for, to start a new one on the first page. */
+  private shownQuery = "";
+  /** The entry whose options menu is open, or `null`: the questions are the flow's. */
+  private optionsFor: string | null = null;
+  /** What the dialog on show is, to draw it afresh only when it changes. */
+  private shownDialog = "";
+  /** The tile that opened the dialog on show, and where it was, to select again once it closes. */
+  private dialogFrom: { readonly videoSourceId: string; readonly index: number } | null = null;
+  /** The entry to select once the grid shows it, `""` for the first tile, or `null`. */
   private wanted: string | null = null;
 
-  constructor(strings: Strings, state: LibraryState, actions: LibraryActions) {
+  constructor(strings: Strings, state: LibraryState, actions: LibraryActions, host: LibraryHost) {
+    this.strings = strings;
+    this.state = state;
     this.actions = actions;
+    this.host = host;
     this.search.type = "search";
     this.search.autocomplete = "off";
     this.search.spellcheck = false;
     this.search.addEventListener("input", () => actions.setQuery(this.search.value));
-    // The list scrolls, but is never an invisible stop of the Tab key.
-    this.list.tabIndex = -1;
-    this.root.append(this.heading, this.search, this.status, this.error, this.list);
+    // Back in the search field empties it first.
+    onBack(this.search, () => {
+      if (this.search.value === "") {
+        return false;
+      }
+      this.search.value = "";
+      actions.setQuery("");
+      return true;
+    });
+
+    this.previousPage = this.pageArrow("library-page-arrow previous", "◀", -1);
+    this.nextPage = this.pageArrow("library-page-arrow next", "▶", 1);
+    // The grid is never an invisible stop of the Tab key.
+    this.grid.tabIndex = -1;
+    onMove(this.grid, (direction) => this.move(direction));
+    onOptions(this.grid, () => {
+      const tile = this.selectedTile();
+      return tile !== null && this.openOptions(tile);
+    });
+    // A right click, a long press, Shift+F10 or the context-menu key on a tile: its options.
+    this.root.addEventListener("contextmenu", (event) => {
+      const target = event.target instanceof Element ? event.target : null;
+      if (target?.closest("input") != null) {
+        // A text field keeps its own menu, to paste.
+        return;
+      }
+      event.preventDefault();
+      const id = target?.closest<HTMLElement>(".library-tile")?.dataset.videoSourceId;
+      if (id !== undefined && this.dialog.hidden) {
+        this.tileButton(id)?.focus({ preventScroll: true });
+        this.openOptions(id);
+      }
+    });
+    // The facts follow the selection.
+    this.root.addEventListener("focusin", () => this.showDetails());
+    this.root.addEventListener("focusout", (event) => {
+      if (!this.root.contains(event.relatedTarget as Node | null) && event.relatedTarget !== null) {
+        this.clearDetails();
+      }
+    });
+
+    const header = el("div", "library-header");
+    header.append(this.heading, this.pageLabel, this.search);
+    const board = el("div", "library-board");
+    const middle = el("div", "library-middle");
+    middle.append(this.grid, this.status);
+    board.append(this.previousPage, middle, this.nextPage);
+    const details = el("div", "library-details");
+    details.setAttribute("aria-live", "polite");
+    details.append(this.detailsTitle, this.detailsFacts);
+    const bottom = el("div", "library-bottom");
+    bottom.append(details, this.keys);
+
+    this.dialog.dataset.navScope = "";
+    this.dialog.hidden = true;
+    onBack(this.dialog, () => this.dismissDialog());
+    this.dialog.addEventListener("click", (event) => {
+      // A click or a tap beside the dialog closes it, saying no.
+      if (event.target === this.dialog) {
+        this.dismissDialog();
+      }
+    });
+    this.root.append(header, this.error, board, bottom, this.dialog);
     this.update(strings, state);
   }
 
   update(strings: Strings, state: LibraryState): void {
+    this.strings = strings;
+    this.state = state;
     this.heading.textContent = strings.libraryTitle;
     this.search.placeholder = strings.librarySearch;
     this.search.setAttribute("aria-label", strings.librarySearch);
@@ -135,104 +252,143 @@ export class LibraryView {
       this.search.value = state.query;
     }
     setMessage(this.error, state.error === null ? "" : strings.errors[state.error]);
+    this.root.setAttribute("aria-busy", String(state.loading));
+    this.previousPage.setAttribute("aria-label", strings.libraryPreviousPage);
+    this.nextPage.setAttribute("aria-label", strings.libraryNextPage);
+    if (this.optionsFor !== null && this.indexOf(this.optionsFor) < 0) {
+      this.optionsFor = null;
+    }
 
     const entries = visibleEntries(state);
-    setMessage(this.status, this.statusText(strings, state, entries.length));
-    const selected = this.listSelection();
-    this.list.replaceChildren(...entries.map((entry) => this.entry(strings, state, entry)));
-    this.list.hidden = entries.length === 0;
-    this.root.setAttribute("aria-busy", String(state.loading));
-    if (selected !== null) {
-      this.reselect(selected);
+    if (state.query !== this.shownQuery) {
+      // A new search starts on the first page.
+      this.shownQuery = state.query;
+      this.page = 0;
     }
-
-    const confirming = state.confirming ?? state.confirmingReanalysis;
-    if (confirming !== this.shownConfirming) {
-      const closed = this.shownConfirming !== null;
-      this.shownConfirming = confirming;
-      if (confirming !== null) {
-        this.askedFrom = selected;
-        this.list.querySelector<HTMLButtonElement>(".library-keep")?.focus();
-      } else if (closed && this.askedFrom !== null) {
-        // Back on the button that asked; on its entry's "Balla" when it is gone.
-        const asked = this.askedFrom;
-        this.askedFrom = null;
-        this.reselect(asked);
-        if (!this.list.contains(document.activeElement)) {
-          // The entry was deleted: the first one left.
-          this.list.querySelector<HTMLElement>('[data-action="dance"]:not(:disabled)')?.focus({ preventScroll: true });
-        }
-      }
+    const hadFocus = this.selectedTile();
+    const selectedAt = hadFocus === null ? -1 : this.indexOf(hadFocus);
+    if (selectedAt >= 0) {
+      // The selected tile may have moved (a deletion before it): follow it to its page.
+      this.page = pageOf(selectedAt, LIBRARY_GRID);
     }
+    this.page = Math.min(this.page, pageCount(entries.length, LIBRARY_GRID) - 1);
+    this.drawGrid();
+    if (hadFocus !== null) {
+      this.tileButton(hadFocus)?.focus({ preventScroll: true });
+    }
+    setMessage(this.status, this.statusText(entries.length));
+    this.drawDialog();
     this.takeWanted();
-    const byHand = state.link?.copied === false ? state.link.videoSourceId : null;
-    if (byHand !== this.shownLink) {
-      this.shownLink = byHand;
-      this.list.querySelector<HTMLInputElement>(".library-entry-url")?.focus();
-    }
+    this.showDetails();
   }
 
   /**
-   * Selects the "Balla" button of the entry `videoSourceId` (the video danced last, coming back
-   * from it): at once when the list shows it, else as soon as it does, unless the teacher moved
-   * the selection in the meantime.
+   * Selects the tile of `videoSourceId` (the video danced last, coming back from it), or the first
+   * tile for `null`: at once when the grid shows it, else as soon as it does, unless the teacher
+   * did something on the screen in the meantime.
    */
-  selectEntry(videoSourceId: string): void {
-    this.wanted = videoSourceId;
+  selectEntry(videoSourceId: string | null): void {
+    this.wanted = videoSourceId ?? "";
     this.takeWanted();
   }
 
-  private takeWanted(): void {
-    if (this.wanted === null) {
-      return;
+  /**
+   * Flips to the previous (`-1`) or next (`1`) page, wrapping around, keeping the selected tile's
+   * row and column. Returns whether there was another page to show.
+   */
+  turnPage(step: -1 | 1): boolean {
+    const count = visibleEntries(this.state).length;
+    if (!this.dialog.hidden || pageCount(count, LIBRARY_GRID) < 2) {
+      return false;
     }
-    const active = document.activeElement;
-    const untouched =
-      active === null ||
-      active === document.body ||
-      (active instanceof HTMLElement && active.dataset.navDefault !== undefined && !active.classList.contains("editing"));
-    if (!untouched) {
-      this.wanted = null;
-      return;
+    const selected = this.selectedTile();
+    const index = selected === null ? -1 : this.indexOf(selected);
+    const target = index < 0 ? null : turnPageFrom(count, index, step, LIBRARY_GRID);
+    if (target !== null) {
+      this.selectIndex(target, step);
+      return true;
     }
-    const dance = this.button(this.wanted, "dance");
-    if (dance !== null) {
-      this.wanted = null;
-      dance.focus({ preventScroll: true });
-      dance.scrollIntoView?.({ block: "nearest" });
-    }
+    this.showPage(pageAfterTurn(count, this.page, step, LIBRARY_GRID), step);
+    return true;
   }
 
-  /** The button of the list that has the focus, as an entry and an action, or `null`. */
-  private listSelection(): ListSelection | null {
+  /** The `videoSourceId` of the tile that has the focus, or `null`. */
+  private selectedTile(): string | null {
     const active = document.activeElement;
-    if (!(active instanceof HTMLElement) || !this.list.contains(active)) {
+    if (!(active instanceof HTMLElement) || !this.grid.contains(active)) {
       return null;
     }
-    const entry = active.closest<HTMLElement>(".library-entry");
-    const videoSourceId = entry?.dataset.videoSourceId;
-    const action = active.dataset.action;
-    return videoSourceId === undefined || action === undefined ? null : { videoSourceId, action };
+    return active.closest<HTMLElement>(".library-tile")?.dataset.videoSourceId ?? null;
   }
 
-  /** The button `action` of the entry `videoSourceId`, if it is on show. */
-  private button(videoSourceId: string, action: string): HTMLElement | null {
-    const entry = [...this.list.querySelectorAll<HTMLElement>(".library-entry")].find(
+  /** Where the entry `videoSourceId` is among the entries shown, or -1. */
+  private indexOf(videoSourceId: string): number {
+    return visibleEntries(this.state).findIndex((entry) => entry.videoSourceId === videoSourceId);
+  }
+
+  /** The button of the tile of `videoSourceId`, if it is on the page shown. */
+  private tileButton(videoSourceId: string): HTMLButtonElement | null {
+    const tile = [...this.grid.querySelectorAll<HTMLElement>(".library-tile")].find(
       (item) => item.dataset.videoSourceId === videoSourceId,
     );
-    return entry?.querySelector<HTMLElement>(`[data-action="${action}"]`) ?? null;
+    return tile?.querySelector<HTMLButtonElement>(".library-tile-button") ?? null;
   }
 
-  /** Selects `selection` again in the list drawn afresh: its entry's "Balla" if the button is gone. */
-  private reselect(selection: ListSelection): void {
-    const target =
-      this.button(selection.videoSourceId, selection.action) ?? this.button(selection.videoSourceId, "dance");
-    if (target !== null && !(target as HTMLButtonElement).disabled) {
-      target.focus({ preventScroll: true });
+  /** Moves the selection from the selected tile in `direction`; `false` when it leaves the grid. */
+  private move(direction: Direction): boolean {
+    const selected = this.selectedTile();
+    const index = selected === null ? -1 : this.indexOf(selected);
+    const count = visibleEntries(this.state).length;
+    const next = moveInGrid(count, index, direction, LIBRARY_GRID);
+    if (next.kind === "leave") {
+      return false;
     }
+    const from = pageOf(index, LIBRARY_GRID);
+    const to = pageOf(next.index, LIBRARY_GRID);
+    const forward = direction === "right" || direction === "down";
+    this.selectIndex(next.index, to === from ? undefined : forward ? 1 : -1);
+    return true;
   }
 
-  private statusText(strings: Strings, state: LibraryState, shown: number): string {
+  /** Selects the tile at `index` of the entries shown, flipping to its page (sliding `step`). */
+  private selectIndex(index: number, step?: -1 | 1): void {
+    const entry = visibleEntries(this.state)[index];
+    if (entry === undefined) {
+      return;
+    }
+    const page = pageOf(index, LIBRARY_GRID);
+    if (page !== this.page) {
+      this.showPage(page, step ?? (page > this.page ? 1 : -1));
+    }
+    this.tileButton(entry.videoSourceId)?.focus({ preventScroll: true });
+  }
+
+  /** Shows `page`, the tiles sliding in from the side of `step`. */
+  private showPage(page: number, step: -1 | 1): void {
+    if (page === this.page) {
+      return;
+    }
+    this.page = page;
+    this.drawGrid();
+    this.grid.classList.remove("turn-next", "turn-previous");
+    // Reading the layout restarts the slide when the class comes back.
+    void this.grid.offsetWidth;
+    this.grid.classList.add(step === 1 ? "turn-next" : "turn-previous");
+    this.showDetails();
+  }
+
+  /** A ◀ or ▶ arrow for the mouse and touch: the keys flip pages without it. */
+  private pageArrow(className: string, text: string, step: -1 | 1): HTMLButtonElement {
+    const arrow = button(className, text, () => void this.turnPage(step));
+    arrow.tabIndex = -1;
+    arrow.dataset.navSkip = "";
+    // A click keeps the selection on the tile, which follows to the new page.
+    arrow.addEventListener("mousedown", (event) => event.preventDefault());
+    return arrow;
+  }
+
+  private statusText(shown: number): string {
+    const { state, strings } = this;
     if (state.entries === null) {
       return state.loading ? strings.libraryLoading : "";
     }
@@ -242,161 +398,315 @@ export class LibraryView {
     return shown === 0 ? strings.libraryNoMatch : "";
   }
 
-  private entry(strings: Strings, state: LibraryState, entry: LibraryEntry): HTMLLIElement {
-    const item = el("li", "library-entry");
-    item.dataset.videoSourceId = entry.videoSourceId;
-    const text = el("div", "library-entry-text");
-    const title = el("strong", "library-entry-title", entryName(entry));
-    title.title = entryName(entry);
-    text.append(
-      title,
-      el("span", "library-entry-details", entryDetails(entry, strings).join(" · ")),
-      this.link(strings, state, entry),
-    );
-    item.append(entryPicture(entry, state.thumbnails[entry.videoSourceId]), text);
+  /** Draws the tiles of the page on show, the page's name, the arrows and the keys. */
+  private drawGrid(): void {
+    const strings = this.strings;
+    const entries = visibleEntries(this.state);
+    const { start, end } = pageRange(entries.length, this.page, LIBRARY_GRID);
+    this.grid.replaceChildren(...entries.slice(start, end).map((entry) => this.tile(entry)));
+    this.grid.hidden = entries.length === 0;
+    const pages = pageCount(entries.length, LIBRARY_GRID);
+    const several = pages > 1;
+    this.grid.dataset.page = String(this.page);
+    setMessage(this.pageLabel, several ? strings.libraryPage(this.page + 1, pages) : "");
+    this.previousPage.classList.toggle("inactive", !several);
+    this.nextPage.classList.toggle("inactive", !several);
+    this.previousPage.disabled = !several;
+    this.nextPage.disabled = !several;
+    const keys = [strings.libraryKeyDance, strings.libraryKeyOptions];
+    if (several) {
+      keys.push(strings.libraryKeyPages);
+    }
+    setMessage(this.keys, entries.length === 0 ? "" : keys.join(" · "));
+  }
 
-    const busy = state.deleting !== null;
-    if (state.confirming === entry.videoSourceId) {
-      item.classList.add("confirming");
-      item.append(this.confirmation(strings, state, entry));
-      return item;
-    }
-    if (state.confirmingReanalysis === entry.videoSourceId) {
-      item.classList.add("confirming");
-      item.append(this.reanalysisConfirmation(strings, entry));
-      return item;
-    }
-    const pick = marked(
-      button("primary library-dance", strings.libraryDance, () => this.actions.pick(entry)),
-      "dance",
-    );
-    pick.disabled = busy;
-    pick.setAttribute("aria-label", `${strings.libraryDance}: ${entryName(entry)}`);
-    const remove = marked(
-      button("secondary small library-delete", strings.libraryDelete, () =>
-        this.actions.askToDelete(entry.videoSourceId),
-      ),
-      "delete",
-    );
-    remove.disabled = busy;
-    remove.setAttribute("aria-label", `${strings.libraryDelete}: ${entryName(entry)}`);
-    const reanalyse = marked(
-      button("secondary small library-reanalyse", strings.libraryReanalyse, () =>
-        this.actions.askToReanalyse(entry.videoSourceId),
-      ),
-      "reanalyse",
-    );
-    reanalyse.disabled = busy;
-    reanalyse.setAttribute("aria-label", `${strings.libraryReanalyse}: ${entryName(entry)}`);
-    const row = el("div", "library-entry-actions");
-    row.dataset.navWrap = "";
-    row.append(pick, reanalyse, remove);
-    item.append(row);
+  /** One tile: a button that dances the entry, and its "⋯" button for the mouse and touch. */
+  private tile(entry: LibraryEntry): HTMLLIElement {
+    const strings = this.strings;
+    const name = entryName(entry);
+    const item = el("li", "library-tile");
+    item.dataset.videoSourceId = entry.videoSourceId;
+    const busy = this.state.deleting !== null;
+    const play = button("library-tile-button", "", () => this.actions.pick(entry));
+    play.dataset.action = "dance";
+    play.disabled = busy;
+    play.setAttribute("aria-label", `${strings.libraryDance}: ${name}`);
+    const picture = entryPicture(entry, this.state.thumbnails[entry.videoSourceId]);
+    picture.append(el("span", "library-tile-length", formatClock(entry.durationSecs)));
+    const title = el("strong", "library-tile-title", name);
+    title.title = name;
+    play.append(picture, title);
+    const options = button("library-tile-options", "⋯", () => {
+      play.focus({ preventScroll: true });
+      this.openOptions(entry.videoSourceId);
+    });
+    options.dataset.action = "options";
+    options.dataset.navSkip = "";
+    options.tabIndex = -1;
+    options.disabled = busy;
+    options.setAttribute("aria-label", `${strings.libraryOptions}: ${name}`);
+    options.addEventListener("mousedown", (event) => event.preventDefault());
+    item.append(play, options);
     return item;
   }
 
+
+  /** The facts of the selected tile, under the grid; nothing while the selection is elsewhere. */
+  private showDetails(): void {
+    const id = this.selectedTile() ?? (this.dialog.hidden ? null : this.dialogFrom?.videoSourceId ?? null);
+    const entry = id === null ? undefined : visibleEntries(this.state).find((shown) => shown.videoSourceId === id);
+    if (entry === undefined) {
+      // A tile drawn afresh loses the focus for a moment: its facts stay until it is selected again.
+      const active = document.activeElement;
+      const lost = active === null || active === document.body;
+      if (!lost || this.grid.childElementCount === 0) {
+        this.clearDetails();
+      }
+      return;
+    }
+    this.detailsTitle.textContent = entryName(entry);
+    this.detailsFacts.textContent = entryDetails(entry, this.strings).join(" · ");
+  }
+
+  /** Empties the facts under the grid: the selection left it. */
+  private clearDetails(): void {
+    this.detailsTitle.textContent = "";
+    this.detailsFacts.textContent = "";
+  }
+
+  /** Opens the options menu of the tile `videoSourceId`. Returns whether it opened. */
+  private openOptions(videoSourceId: string): boolean {
+    if (!this.dialog.hidden || this.state.deleting !== null || this.indexOf(videoSourceId) < 0) {
+      return false;
+    }
+    this.optionsFor = videoSourceId;
+    this.drawDialog();
+    return true;
+  }
+
+  /** Closes the dialog on show, saying no to a question. Returns whether one was open. */
+  private dismissDialog(): boolean {
+    const { state } = this;
+    if (state.confirming !== null) {
+      if (state.deleting === null) {
+        this.actions.cancelDelete();
+      }
+      return true;
+    }
+    if (state.confirmingReanalysis !== null) {
+      this.actions.cancelReanalyse();
+      return true;
+    }
+    if (this.optionsFor !== null) {
+      this.optionsFor = null;
+      this.drawDialog();
+      return true;
+    }
+    return false;
+  }
+
+  /** The dialog the library shows, from the flow's questions and the options menu. */
+  private currentDialog(): LibraryDialog | null {
+    const { state } = this;
+    const find = (id: string | null): LibraryEntry | undefined =>
+      id === null ? undefined : (state.entries ?? []).find((entry) => entry.videoSourceId === id);
+    const deleting = find(state.confirming);
+    if (deleting !== undefined) {
+      return { kind: "delete", entry: deleting, deleting: state.deleting === deleting.videoSourceId };
+    }
+    const reanalysing = find(state.confirmingReanalysis);
+    if (reanalysing !== undefined) {
+      return { kind: "reanalyse", entry: reanalysing };
+    }
+    const options = find(this.optionsFor);
+    return options === undefined ? null : { kind: "options", entry: options };
+  }
+
+  /** Draws the dialog afresh when it changes, and selects the tile again once it closes. */
+  private drawDialog(): void {
+    const dialog = this.currentDialog();
+    const key = dialogKey(dialog, this.state);
+    if (key === this.shownDialog) {
+      return;
+    }
+    const opening = this.shownDialog === "" && dialog !== null;
+    const active = document.activeElement;
+    const action = active instanceof HTMLElement && this.dialog.contains(active) ? active.dataset.action : undefined;
+    this.shownDialog = key;
+    if (dialog === null) {
+      this.dialog.hidden = true;
+      this.dialog.replaceChildren();
+      this.backToTile();
+      return;
+    }
+    if (opening) {
+      const id = dialog.entry.videoSourceId;
+      this.dialogFrom = { videoSourceId: id, index: Math.max(this.indexOf(id), 0) };
+    }
+    if (dialog.kind !== "options") {
+      // A question replaces the menu: saying no goes back to the tile.
+      this.optionsFor = null;
+    }
+    const box =
+      dialog.kind === "options"
+        ? this.optionsMenu(dialog.entry)
+        : dialog.kind === "delete"
+          ? this.deleteQuestion(dialog.entry, dialog.deleting)
+          : this.reanalyseQuestion(dialog.entry);
+    this.dialog.replaceChildren(box);
+    this.dialog.hidden = false;
+    const byHand = box.querySelector<HTMLInputElement>(".library-entry-url");
+    const same = action === undefined ? null : box.querySelector<HTMLElement>(`[data-action="${action}"]`);
+    const target = byHand ?? (same !== null && !(same as HTMLButtonElement).disabled ? same : null);
+    (target ?? box.querySelector<HTMLElement>("[data-nav-default]"))?.focus({ preventScroll: true });
+  }
+
+  /** Once the dialog closes: the tile that opened it, or the one that took its place. */
+  private backToTile(): void {
+    const from = this.dialogFrom;
+    this.dialogFrom = null;
+    if (from === null) {
+      return;
+    }
+    const at = this.indexOf(from.videoSourceId);
+    const index = at >= 0 ? at : indexAfterRemoval(visibleEntries(this.state).length, from.index);
+    if (index === null) {
+      this.host.selectOutside();
+      return;
+    }
+    this.selectIndex(index);
+  }
+
+  /** A game dialog for `entry`, titled `title`. */
+  private gameDialog(className: string, role: "dialog" | "alertdialog", title: string): HTMLElement {
+    const box = el("div", `game-dialog ${className}`);
+    box.setAttribute("role", role);
+    box.setAttribute("aria-modal", "true");
+    const heading = el("h3", "game-dialog-title", title);
+    heading.id = `library-dialog-title`;
+    box.setAttribute("aria-labelledby", heading.id);
+    box.append(heading);
+    return box;
+  }
+
   /**
-   * The small "copy link" button of an entry, which says so once the link is copied; when it
-   * could not be copied, the link shows, selected, for the teacher to copy by hand.
+   * The options menu of `entry`: copy its link (shown to copy by hand when the clipboard refuses),
+   * analyse it again, delete it, or close. Copying the link is selected: it changes nothing.
    */
-  private link(strings: Strings, state: LibraryState, entry: LibraryEntry): HTMLElement {
-    const row = el("div", "library-entry-link");
-    const outcome = state.link?.videoSourceId === entry.videoSourceId ? state.link : null;
-    const copy = marked(
-      button(
-      "library-copy-link",
+  private optionsMenu(entry: LibraryEntry): HTMLElement {
+    const strings = this.strings;
+    const box = this.gameDialog("library-options", "dialog", entryName(entry));
+    box.append(el("p", "game-dialog-text library-options-facts", entryDetails(entry, strings).join(" · ")));
+    const id = entry.videoSourceId;
+    const outcome = this.state.link?.videoSourceId === id ? this.state.link : null;
+    const choices = el("div", "library-options-choices");
+    choices.dataset.navWrap = "";
+    const copy = button(
+      "secondary library-copy-link",
       outcome?.copied === true ? strings.libraryLinkCopied : strings.libraryCopyLink,
-        () => this.actions.copyLink(entry.videoSourceId),
-      ),
-      "copyLink",
+      () => this.actions.copyLink(id),
     );
-    copy.setAttribute("aria-label", `${strings.libraryCopyLink}: ${entryName(entry)}`);
-    row.append(copy);
+    copy.dataset.action = "copyLink";
+    copy.dataset.navDefault = "";
+    choices.append(copy);
     if (outcome?.copied === false) {
       const label = el("label", "library-entry-url-label", strings.libraryCopyLinkByHand);
-      const url = marked(el("input", "library-entry-url"), "linkByHand");
+      const url = el("input", "library-entry-url");
+      url.dataset.action = "linkByHand";
       url.type = "text";
       url.readOnly = true;
       url.spellcheck = false;
       url.value = entry.videoUrl;
       url.addEventListener("focus", () => url.select());
       label.append(url);
-      row.append(label);
+      choices.append(label);
     }
+    const reanalyse = button("secondary library-reanalyse", strings.libraryReanalyse, () =>
+      this.actions.askToReanalyse(id),
+    );
+    reanalyse.dataset.action = "reanalyse";
+    const remove = button("danger library-delete", strings.libraryDelete, () => this.actions.askToDelete(id));
+    remove.dataset.action = "delete";
+    const close = button("secondary library-options-close", strings.libraryOptionsClose, () => this.dismissDialog());
+    close.dataset.action = "close";
+    choices.append(reanalyse, remove, close);
+    box.append(choices);
+    return box;
+  }
+
+  /** The answers of a question: "No" first and selected, ← → between them. */
+  private answers(no: HTMLButtonElement, yes: HTMLButtonElement): HTMLElement {
+    no.dataset.navDefault = "";
+    no.dataset.action = "keep";
+    yes.dataset.action = "confirm";
+    const row = el("div", "button-row");
+    row.dataset.navWrap = "";
+    row.append(no, yes);
     return row;
   }
 
-  /**
-   * Asks to confirm analysing `entry` again, saying that it takes about as long as the video
-   * and that the teacher's choices are kept where possible.
-   */
-  private reanalysisConfirmation(strings: Strings, entry: LibraryEntry): HTMLElement {
-    const box = el("div", "library-confirm");
-    box.setAttribute("role", "alertdialog");
-    const question = el(
-      "p",
-      "library-confirm-text",
-      strings.libraryConfirmReanalyse(entryName(entry), formatClock(entry.durationSecs)),
+  /** Asks to confirm deleting `entry`; both answers wait while it is being deleted. */
+  private deleteQuestion(entry: LibraryEntry, deleting: boolean): HTMLElement {
+    const strings = this.strings;
+    const box = this.gameDialog("library-confirm", "alertdialog", entryName(entry));
+    box.append(el("p", "game-dialog-text library-confirm-text", strings.libraryConfirmDelete(entryName(entry))));
+    const no = button("secondary library-keep", strings.libraryConfirmNo, () => this.actions.cancelDelete());
+    const yes = button(
+      "danger library-confirm-delete",
+      deleting ? strings.libraryDeleting : strings.libraryConfirmYes,
+      () => this.actions.confirmDelete(),
     );
-    question.id = `library-reanalyse-${entry.videoSourceId.replace(/[^A-Za-z0-9_-]/g, "_")}`;
-    box.setAttribute("aria-labelledby", question.id);
-    const yes = marked(
-      button("primary library-confirm-reanalyse", strings.libraryConfirmReanalyseYes, () =>
-        this.actions.confirmReanalyse(),
-      ),
-      "confirm",
-    );
-    const no = marked(
-      button("secondary library-keep", strings.libraryConfirmReanalyseNo, () => this.actions.cancelReanalyse()),
-      "keep",
-    );
-    no.dataset.navDefault = "";
-    box.dataset.navScope = "";
-    onBack(box, () => {
-      this.actions.cancelReanalyse();
-      return true;
-    });
-    const row = el("div", "button-row");
-    row.dataset.navWrap = "";
-    row.append(yes, no);
-    box.append(question, row);
+    no.disabled = deleting;
+    yes.disabled = deleting;
+    box.append(this.answers(no, yes));
     return box;
   }
 
-  private confirmation(strings: Strings, state: LibraryState, entry: LibraryEntry): HTMLElement {
-    const box = el("div", "library-confirm");
-    box.setAttribute("role", "alertdialog");
-    const question = el("p", "library-confirm-text", strings.libraryConfirmDelete(entryName(entry)));
-    question.id = `library-confirm-${entry.videoSourceId.replace(/[^A-Za-z0-9_-]/g, "_")}`;
-    box.setAttribute("aria-labelledby", question.id);
-    const deleting = state.deleting === entry.videoSourceId;
-    const yes = marked(
-      button(
-        "danger library-confirm-delete",
-        deleting ? strings.libraryDeleting : strings.libraryConfirmYes,
-        () => this.actions.confirmDelete(),
+  /**
+   * Asks to confirm analysing `entry` again, saying that it takes about as long as the video and
+   * that the teacher's choices are kept where possible.
+   */
+  private reanalyseQuestion(entry: LibraryEntry): HTMLElement {
+    const strings = this.strings;
+    const box = this.gameDialog("library-confirm", "alertdialog", entryName(entry));
+    box.append(
+      el(
+        "p",
+        "game-dialog-text library-confirm-text",
+        strings.libraryConfirmReanalyse(entryName(entry), formatClock(entry.durationSecs)),
       ),
-      "confirm",
     );
-    const no = marked(
-      button("secondary library-keep", strings.libraryConfirmNo, () => this.actions.cancelDelete()),
-      "keep",
+    const no = button("secondary library-keep", strings.libraryConfirmReanalyseNo, () =>
+      this.actions.cancelReanalyse(),
     );
-    no.dataset.navDefault = "";
-    yes.disabled = deleting;
-    no.disabled = deleting;
-    box.dataset.navScope = "";
-    onBack(box, () => {
-      if (deleting) {
-        return true;
-      }
-      this.actions.cancelDelete();
-      return true;
-    });
-    const row = el("div", "button-row");
-    row.dataset.navWrap = "";
-    row.append(yes, no);
-    box.append(question, row);
+    const yes = button("danger library-confirm-reanalyse", strings.libraryConfirmReanalyseYes, () =>
+      this.actions.confirmReanalyse(),
+    );
+    box.append(this.answers(no, yes));
     return box;
+  }
+
+  /** Selects the wanted tile once the grid shows it, unless the teacher already did something. */
+  private takeWanted(): void {
+    if (this.wanted === null) {
+      return;
+    }
+    if (!this.host.mayTakeSelection() || !this.dialog.hidden) {
+      this.wanted = null;
+      return;
+    }
+    const entries = visibleEntries(this.state);
+    let index = this.wanted === "" ? -1 : this.indexOf(this.wanted);
+    if (index < 0) {
+      // Not (yet) in the grid: the first tile, once the library is loaded.
+      if (this.state.loading || this.state.entries === null) {
+        return;
+      }
+      index = entries.length > 0 ? 0 : -1;
+    }
+    this.wanted = null;
+    if (index >= 0) {
+      this.selectIndex(index);
+    }
   }
 }

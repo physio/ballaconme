@@ -1,0 +1,140 @@
+/**
+ * The home screen: one 16:9 screen that never scrolls (ADR 0024), with the title and the new
+ * video's address on top, the library grid in the middle and the footer at the bottom.
+ *
+ * It opens on the video danced last when coming back from it, otherwise on the first tile of the
+ * library, and on the address field while the library is empty or when a preparation failed: a
+ * game's home selects what is played most, and a prepared video is danced far more often than a
+ * new one is pasted. Pasting anywhere on the screen pastes into the address field, so that a new
+ * video never needs the field selected first. PageUp and PageDown flip the library's pages from
+ * anywhere on the screen.
+ */
+
+import type { Screen } from "../flow/app-flow";
+import type { LibraryState } from "../flow/library";
+import type { Strings } from "../i18n/strings";
+import { button, el, setMessage } from "./dom";
+import { LibraryView, type LibraryActions } from "./library-view";
+import { EDITING_CLASS, isTextField, onPage } from "./navigator";
+
+type HomeScreen = Extract<Screen, { name: "home" }>;
+
+/** What the home screen asks of the flow. */
+export interface HomeActions {
+  prepare(url: string): void;
+  switchLanguage(): void;
+  readonly library: LibraryActions;
+}
+
+/** The home screen: paste a video URL, or pick a video of the library. */
+export class HomeView {
+  readonly root = el("section", "screen home-screen");
+  readonly library: LibraryView;
+  private readonly input = el("input", "url-input");
+  private readonly error = el("p", "error");
+  /** Whether the teacher did anything on the screen: then the library keeps off the selection. */
+  private touched = false;
+
+  constructor(strings: Strings, screen: HomeScreen, library: LibraryState, actions: HomeActions) {
+    const form = el("form", "url-form");
+    const label = el("label", "field-label", strings.urlLabel);
+    this.input.type = "url";
+    this.input.id = "video-url";
+    this.input.placeholder = strings.urlPlaceholder;
+    this.input.value = screen.url;
+    this.input.autocomplete = "off";
+    this.input.spellcheck = false;
+    this.input.dataset.navDefault = "";
+    label.htmlFor = this.input.id;
+    const submit = el("button", "primary", strings.prepare);
+    submit.type = "submit";
+    form.addEventListener("submit", (event) => {
+      event.preventDefault();
+      actions.prepare(this.input.value);
+    });
+    const row = el("div", "url-row");
+    row.append(this.input, submit);
+    form.append(label, row, this.error);
+
+    const brand = el("div", "home-brand");
+    brand.append(el("h1", "app-title", strings.appName), el("p", "tagline", strings.tagline));
+    const top = el("div", "home-top");
+    top.append(brand, form);
+
+    this.library = new LibraryView(strings, library, actions.library, {
+      mayTakeSelection: () => this.mayTakeSelection(),
+      selectOutside: () => this.focus(),
+    });
+    const librarySlot = el("div", "library-slot");
+    librarySlot.append(this.library.root);
+
+    const footer = el("footer", "screen-footer");
+    footer.append(
+      el("span", "hint", strings.fullscreenHint),
+      button("link-button", strings.otherLanguage, () => actions.switchLanguage()),
+    );
+    this.root.append(top, librarySlot, footer);
+
+    for (const type of ["keydown", "pointerdown", "input"]) {
+      this.root.addEventListener(type, () => {
+        this.touched = true;
+      });
+    }
+    this.root.addEventListener("paste", (event) => this.paste(event));
+    onPage(this.root, (step) => this.library.turnPage(step));
+    this.update(strings, screen);
+  }
+
+  update(strings: Strings, screen: HomeScreen): void {
+    setMessage(this.error, screen.error === null ? "" : strings.errors[screen.error]);
+  }
+
+  /**
+   * Selects the URL field, without typing in it yet: the arrow keys move on, Enter or a paste
+   * starts typing.
+   */
+  focus(): void {
+    this.input.focus();
+  }
+
+  /**
+   * Opens with the default selection: the tile of `lastDanced` when coming back from it, otherwise
+   * the first tile once the library is loaded; the address field meanwhile, while the library is
+   * empty, and after a failed preparation, whose error shows under it.
+   */
+  open(screen: HomeScreen, lastDanced: string | null): void {
+    this.focus();
+    if (screen.error === null) {
+      this.library.selectEntry(lastDanced);
+    }
+  }
+
+  /** Whether the library may still select a tile: the teacher has done nothing on the screen yet. */
+  private mayTakeSelection(): boolean {
+    if (this.touched) {
+      return false;
+    }
+    const active = document.activeElement;
+    return (
+      active === null ||
+      active === document.body ||
+      (active === this.input && !this.input.classList.contains(EDITING_CLASS))
+    );
+  }
+
+  /** A paste anywhere but in a text field goes into the address field, typing in it. */
+  private paste(event: ClipboardEvent): void {
+    if (isTextField(event.target as Element | null)) {
+      return;
+    }
+    const text = event.clipboardData?.getData("text") ?? "";
+    if (text.trim() === "") {
+      return;
+    }
+    event.preventDefault();
+    this.input.value = text.trim();
+    this.input.focus();
+    // Typing, as if pasted in the field: the navigator leaves the arrows to the caret.
+    this.input.dispatchEvent(new Event("input", { bubbles: true }));
+  }
+}

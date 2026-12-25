@@ -67,6 +67,24 @@ describe("navigationCommand", () => {
     expect(navigationCommand(key("PageDown"), ON_CONTROL)).toBe("nextPage");
   });
 
+  it("opens the options of the selection with O and the context-menu key", () => {
+    expect(navigationCommand(key("o"), ON_CONTROL)).toBe("options");
+    expect(navigationCommand(key("O"), ON_CONTROL)).toBe("options");
+    expect(navigationCommand(key("ContextMenu"), ON_CONTROL)).toBe("options");
+  });
+
+  it("opens the options once for a held-down O, and never with Shift or Ctrl", () => {
+    expect(navigationCommand(key("o", { repeat: true }), ON_CONTROL)).toBeNull();
+    expect(navigationCommand(key("O", { shiftKey: true }), ON_CONTROL)).toBeUndefined();
+    expect(navigationCommand(key("o", { ctrlKey: true }), ON_CONTROL)).toBeUndefined();
+  });
+
+  it("types O in a text field, and leaves it the context-menu key to paste", () => {
+    expect(navigationCommand(key("o"), textField(true))).toBeUndefined();
+    expect(navigationCommand(key("o"), textField(false))).toBeUndefined();
+    expect(navigationCommand(key("ContextMenu"), textField(false))).toBeUndefined();
+  });
+
   it("walks the reading order with Tab and Shift+Tab", () => {
     expect(navigationCommand(key("Tab"), ON_CONTROL)).toBe("next");
     expect(navigationCommand(key("Tab", { shiftKey: true }), ON_CONTROL)).toBe("previous");

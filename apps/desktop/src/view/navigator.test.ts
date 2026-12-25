@@ -6,11 +6,15 @@ import type { Box } from "./navigation";
 import {
   BACK_EVENT,
   EDITING_CLASS,
+  MOVE_EVENT,
   Navigator,
+  OPTIONS_EVENT,
   PAGE_EVENT,
   isTextField,
   onAdjust,
   onBack,
+  onMove,
+  onOptions,
   onPage,
 } from "./navigator";
 
@@ -577,6 +581,146 @@ describe("pages", () => {
     const stop = onPage(screen, () => true);
     stop();
     expect(press("PageDown").handled).toBe(false);
+  });
+});
+
+describe("a part that moves the selection itself", () => {
+  it("takes every arrow before the nearest element is looked for", () => {
+    const grid = document.createElement("div");
+    const [a, b, c] = [button("A", 0, 0), button("B", 120, 0), button("C", 240, 0)];
+    grid.append(a, b, c);
+    screen.append(grid);
+    const asked: string[] = [];
+    onMove(grid, (direction) => {
+      asked.push(direction);
+      c.focus();
+      return true;
+    });
+    a.focus();
+    expect(press("ArrowRight").handled).toBe(true);
+    expect(active()).toBe("C");
+    press("ArrowDown");
+    press("ArrowUp");
+    press("ArrowLeft");
+    expect(asked).toEqual(["right", "down", "up", "left"]);
+  });
+
+  it("lets the selection move to the nearest element when the part does not move it", () => {
+    const grid = document.createElement("div");
+    const tile = button("Tile", 0, 100);
+    grid.append(tile);
+    const above = button("Above", 0, 0);
+    screen.append(above, grid);
+    onMove(grid, () => false);
+    tile.focus();
+    expect(press("ArrowUp").handled).toBe(true);
+    expect(active()).toBe("Above");
+  });
+
+  it("is asked after the value the selection is on, which keeps ← and → first", () => {
+    const value = button("Value", 0, 0);
+    screen.append(value, button("Next", 120, 0));
+    const order: string[] = [];
+    onAdjust(value, () => {
+      order.push("adjust");
+      return true;
+    });
+    onMove(screen, () => {
+      order.push("move");
+      return true;
+    });
+    value.focus();
+    press("ArrowRight");
+    press("ArrowDown");
+    expect(order).toEqual(["adjust", "move"]);
+  });
+
+  it("ignores a move event without a direction, and stops listening when asked", () => {
+    let calls = 0;
+    const stop = onMove(screen, () => {
+      calls += 1;
+      return true;
+    });
+    const event = new CustomEvent(MOVE_EVENT, { bubbles: true, cancelable: true, detail: "sideways" });
+    screen.dispatchEvent(event);
+    expect(event.defaultPrevented).toBe(false);
+    stop();
+    const a = button("A", 0, 0);
+    screen.append(a, button("B", 120, 0));
+    a.focus();
+    press("ArrowRight");
+    expect(calls).toBe(0);
+    expect(active()).toBe("B");
+  });
+});
+
+describe("options", () => {
+  it("opens the options of the selection with O and the context-menu key", () => {
+    const tile = button("Tile", 0, 0);
+    screen.append(tile);
+    tile.focus();
+    let opened = 0;
+    onOptions(tile, () => {
+      opened += 1;
+      return true;
+    });
+    expect(press("o").handled).toBe(true);
+    expect(press("ContextMenu").handled).toBe(true);
+    expect(opened).toBe(2);
+  });
+
+  it("asks the innermost part first, then the parts around it", () => {
+    const panel = document.createElement("div");
+    const inside = button("Inside", 0, 0);
+    panel.append(inside);
+    screen.append(panel);
+    inside.focus();
+    const asked: string[] = [];
+    onOptions(screen, () => {
+      asked.push("screen");
+      return true;
+    });
+    onOptions(panel, () => {
+      asked.push("panel");
+      return false;
+    });
+    expect(press("o").handled).toBe(true);
+    expect(asked).toEqual(["panel", "screen"]);
+  });
+
+  it("does nothing where nothing has options, and lets the page have the key", () => {
+    const a = button("A", 0, 0);
+    screen.append(a);
+    a.focus();
+    const { handled, event } = press("o");
+    expect(handled).toBe(false);
+    expect(event.defaultPrevented).toBe(false);
+  });
+
+  it("leaves O to a text field, where it is typed", () => {
+    const field = textInput(0, 0);
+    screen.append(field);
+    let opened = 0;
+    onOptions(screen, () => {
+      opened += 1;
+      return true;
+    });
+    field.focus();
+    expect(press("o").handled).toBe(false);
+    expect(opened).toBe(0);
+  });
+
+  it("is sent from the selection and stops listening when asked", () => {
+    const a = button("A", 0, 0);
+    screen.append(a);
+    a.focus();
+    const targets: EventTarget[] = [];
+    screen.addEventListener(OPTIONS_EVENT, (event) => targets.push(event.target!));
+    const stop = onOptions(screen, () => true);
+    press("o");
+    expect(targets).toEqual([a]);
+    stop();
+    expect(press("o").handled).toBe(false);
   });
 });
 

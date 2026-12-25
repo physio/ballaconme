@@ -16,9 +16,12 @@
  *
  * Going back is an event (`BACK_EVENT`) sent from the selection up to the screen: the innermost
  * part that can go back (a mode, a dialog, the settings screen, then the screen) does, with
- * `onBack`. Pages and tabs work the same way, with `PAGE_EVENT` and `onPage`. A value the
- * selection is on (a cycler, a time stepper, a tab bar) takes ← and → for itself with `onAdjust`
- * (`ADJUST_EVENT`); ↑ and ↓ always move the selection.
+ * `onBack`. Pages and tabs work the same way, with `PAGE_EVENT` and `onPage`, and so do the
+ * options of the selection (O, the context-menu key), with `OPTIONS_EVENT` and `onOptions`. A value
+ * the selection is on (a cycler, a time stepper, a tab bar) takes ← and → for itself with
+ * `onAdjust` (`ADJUST_EVENT`); ↑ and ↓ always move the selection. A part that lays its elements out
+ * in pages (the library grid) moves the selection itself with `onMove` (`MOVE_EVENT`), before the
+ * nearest element in that direction is looked for.
  */
 
 import {
@@ -48,6 +51,16 @@ export const PAGE_EVENT = "navigation-page";
  * →. Sent before ← or → moves the selection; when a part handles it, the selection stays.
  */
 export const ADJUST_EVENT = "navigation-adjust";
+
+/**
+ * The event that asks the part around the selection to move it in a direction itself (`detail`:
+ * `"up"`, `"down"`, `"left"` or `"right"`), such as a grid of pages; sent after `ADJUST_EVENT`.
+ * When no part does, the selection moves to the nearest element in that direction.
+ */
+export const MOVE_EVENT = "navigation-move";
+
+/** The event that asks the selection, or the part around it, to open its options. */
+export const OPTIONS_EVENT = "navigation-options";
 
 /** Where an element is on the screen; `getBoundingClientRect` in the page. */
 export type Measure = (element: Element) => Box;
@@ -96,6 +109,45 @@ export function onPage(element: HTMLElement, handler: (step: -1 | 1) => boolean)
  */
 export function onAdjust(element: HTMLElement, handler: (step: -1 | 1) => boolean): () => void {
   return onStep(element, ADJUST_EVENT, handler);
+}
+
+/**
+ * Calls `handler` with the direction when the selection, inside `element`, is about to move;
+ * `handler` returns whether it moved the selection itself. The innermost handler that does wins;
+ * otherwise the selection moves to the nearest element that way. Returns how to stop listening.
+ */
+export function onMove(element: HTMLElement, handler: (direction: Direction) => boolean): () => void {
+  const listener = (event: Event): void => {
+    const direction = (event as CustomEvent<unknown>).detail;
+    if (event.defaultPrevented || typeof direction !== "string" || !isDirection(direction as Direction)) {
+      return;
+    }
+    if (handler(direction as Direction)) {
+      event.preventDefault();
+      event.stopPropagation();
+    }
+  };
+  element.addEventListener(MOVE_EVENT, listener);
+  return () => element.removeEventListener(MOVE_EVENT, listener);
+}
+
+/**
+ * Calls `handler` when the player asks for the options of the selection inside `element`;
+ * `handler` returns whether it opened them. The innermost handler that does wins. Returns how to
+ * stop listening.
+ */
+export function onOptions(element: HTMLElement, handler: () => boolean): () => void {
+  const listener = (event: Event): void => {
+    if (event.defaultPrevented) {
+      return;
+    }
+    if (handler()) {
+      event.preventDefault();
+      event.stopPropagation();
+    }
+  };
+  element.addEventListener(OPTIONS_EVENT, listener);
+  return () => element.removeEventListener(OPTIONS_EVENT, listener);
 }
 
 /** Listens to the step events `type` (`detail` is `-1` or `1`) inside `element`. */
@@ -220,6 +272,8 @@ export class Navigator {
       case "previousPage":
       case "nextPage":
         return this.page(command === "nextPage" ? 1 : -1);
+      case "options":
+        return this.send(OPTIONS_EVENT, undefined);
       case "next":
       case "previous":
         return this.step(command === "next" ? 1 : -1);
@@ -337,6 +391,10 @@ export class Navigator {
     // ← and → change the value the selection is on, if it has one (a cycler, a stepper).
     const step = adjustStep(direction);
     if (step !== undefined && this.dispatch(current, ADJUST_EVENT, step)) {
+      return true;
+    }
+    // A grid of pages moves the selection itself, across its pages.
+    if (this.dispatch(current, MOVE_EVENT, direction)) {
       return true;
     }
     const others = stops.filter((stop) => stop !== current);
