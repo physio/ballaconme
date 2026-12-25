@@ -277,7 +277,9 @@ focused "Ricomincia"; in the quit question "No" and "Sì, esci" were two warm fi
   asks to go back to the library ("No, resta" selected, #109); settings screen → lobby (#110);
   results → the results menu, then the library (#112); pause menu → resume; quit question, library menu and questions → close; join mode →
   cancel. Home has no back: Escape still leaves full
-  screen there, until #114.
+  screen there, until #114. Since #114 (ADR 0027) back on home opens the game menu (Continua,
+  Schermo intero ◀ Sì ▶, Esci dal gioco), the game starts full screen and Escape never leaves it,
+  and the idle pointer hides.
 - **Text fields do not trap the keys**: selected without a caret, Enter or typing starts typing,
   ↑ ↓ leave, Escape stops typing and keeps the text, Backspace only ever deletes.
 - **One selection highlight** (`--select-*`): a thick bright yellow outline, a glow and a slight

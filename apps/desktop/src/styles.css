@@ -1267,6 +1267,25 @@ button:disabled {
   font-size: var(--text-m);
 }
 
+/* The game menu of the home screen (ADR 0027): one choice a line, full screen as a setting row. */
+.game-menu-choices {
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-1);
+  width: min(80vw, 36rem);
+}
+
+.game-menu-choices > button,
+.game-menu-choices > .setting-row {
+  width: 100%;
+}
+
+/* The idle pointer hides, as in games (ADR 0027): nothing floats over the video. */
+html.pointer-idle,
+html.pointer-idle * {
+  cursor: none !important;
+}
+
 /*
  * The choice of the reference dancer: one card per candidate, with their snapshot or skeleton.
  * The picker fills what its tab leaves under the per-player switch and never more (#127): the row

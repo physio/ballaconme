@@ -60,7 +60,8 @@ mapping**.
    best effort. Buttons are named by their position, never by a brand's letters or symbols.
 3. **One place runs them.** `AppView.runGamepad(command)` turns the command into what the
    keyboard's key would do (`gamepadAction`, pure): in the menus the navigator's `run(command)`
-   (ADR 0021), Start confirming as on a title screen; during a round Start and back act on the
+   (ADR 0021), Start confirming as on a title screen, and back on the home screen opening the game
+   menu as Escape does (ADR 0027); during a round Start and back act on the
    pause as Escape does (pause; resume from the menu; leave the quit question; stop the resume
    countdown) and the rest moves through the pause menu, doing nothing while the round plays; on
    "Fine!" Start, confirm and back skip it. A gamepad never reaches the engine: it drives the menus
@@ -73,12 +74,13 @@ mapping**.
    | PageDown ("next") | As Space: pause; on the pause menu press the selection | Next page or tab where the screen has them (the library grid, the settings tabs; the lobby opens the dance settings); otherwise, on the lobby and the results, confirm the selection |
    | PageUp ("previous") | As Escape: pause; resume from the menu; leave the quit question | Previous page or tab; otherwise, on the lobby and the results, go back |
    | F5, Shift+F5 ("start the slide show") | As Space | Confirm; the page never loads again (Ctrl+F5 still does, for developers) |
-   | Escape ("stop the slide show") | Pause, resume (ADR 0019) | Back (ADR 0021) |
+   | Escape ("stop the slide show") | Pause, resume (ADR 0019) | Back (ADR 0021); the game menu on the home screen (ADR 0027) |
    | B, "." ("blank screen") | As Escape: pause and resume | Nothing; typed in a text field |
    | ← → ↑ ↓ | As the arrow keys | As the arrow keys |
 
    All of them skip "Fine!". The library (home) and the preparation keep PageDown and PageUp for
-   pages only: a stray "next" never starts preparing a video, nor asks to cancel one. In a text
+   pages only: a stray "next" never starts preparing a video, nor asks to cancel one, and
+   "previous" never opens the game menu. F11 stays the full-screen key. In a text
    field PageDown and PageUp never confirm or go back, and B and "." are typed. Held keys' repeats
    are ignored, as for Enter and Escape. So a remote with "next", "previous" and "start" can dance
    a video of the library (F5), start the round from the lobby (F5), pause and resume it

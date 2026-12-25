@@ -1,6 +1,6 @@
 /**
  * Keys of the round screen. F11 (full screen) is in `fullscreen.ts`; during a round Escape
- * pauses instead of leaving full screen, as in classic video games.
+ * pauses, as in classic video games, and it never leaves full screen anywhere (ADR 0027).
  *
  * A presentation remote (a clicker) is a keyboard with a few keys: PageDown and PageUp (or the
  * arrows), often F5 or Shift+F5 and Escape (start and stop the slide show), and B or "." (blank

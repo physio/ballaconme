@@ -39,7 +39,7 @@ rest of the audit (no-scroll screens, prompt bar, tabbed settings, grids, gamepa
    | Escape, Backspace | Back (Backspace only outside text fields, where it still deletes) |
    | PageUp, PageDown | Previous, next page or tab (an event screens can handle; none has pages yet, #108, #110) |
    | Tab, Shift+Tab | Next, previous element in reading order (rows from the top, each from the left), within the open dialog |
-   | F11 | Full screen, as before (#114) |
+   | F11 | Full screen, as before (#114; Escape no longer leaves it, ADR 0027) |
    | Space, Escape during a round | Pause, as in ADR 0019; F3 the developer overlay |
 
 3. **Spatial navigation.** An element lies in a direction when its centre is past the selection's
@@ -62,7 +62,8 @@ rest of the audit (no-scroll screens, prompt bar, tabbed settings, grids, gamepa
    with "No, continua" selected; the ready screen and the results go back to the library, which
    selects the video danced last; the pause menu resumes and its quit question goes back to the
    menu (ADR 0019). The home screen has no back destination: there Escape still leaves full screen,
-   until #114.
+   until #114. Since ADR 0027 back on the home screen opens the game menu, and Escape never leaves
+   full screen.
 6. **Text fields do not trap the keys.** A text field can be selected without being typed in (no
    caret): the arrows move on, Enter or Space starts typing, and typing, pasting or a click start
    it too. While typing, ← → move the caret, ↑ ↓ leave a single-line field, Enter submits the
@@ -90,7 +91,7 @@ rest of the audit (no-scroll screens, prompt bar, tabbed settings, grids, gamepa
   Escape/Backspace; the mouse and touch work as before.
 - Keys are handled in one place: `main.ts` passes every key press to `AppView.handleKey`, which
   handles the round's pause keys first, then the navigation; only what it leaves (F11, Escape where
-  nothing goes back) reaches full screen. The pause menu no longer traps Tab itself: its dialog is
+  nothing goes back) reaches full screen. Since ADR 0027 only F11 does. The pause menu no longer traps Tab itself: its dialog is
   a navigation scope.
 - Escape on the ready screen now goes back to the library: the prepared choreography is kept in
   the library, but the video is downloaded again the next time. A stray Escape costs a download;

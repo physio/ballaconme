@@ -14,6 +14,7 @@ for the pose estimation pipeline, [ADR 0003](adr/0003-desktop-shell-and-ipc.md) 
 [ADR 0014](adr/0014-identity-when-dancers-come-close.md) for keeping each dancer's track when dancers come close,
 [ADR 0015](adr/0015-teacher-joins-candidates.md) for letting the teacher join candidates that are the same person,
 [ADR 0016](adr/0016-identity-swaps-and-reanalysis.md) for holding, repairing and re-analysing identity swaps,
+[ADR 0027](adr/0027-full-screen-and-pointer.md) for full screen, Escape and the idle pointer,
 [ipc.md](ipc.md) for the IPC contract and [domain.md](domain.md) for the domain model.
 
 ## Overview
@@ -89,14 +90,20 @@ it is domain logic. The UI owns playback and the screens; the engine owns everyt
 - **The local video** is played by `<video>` through Tauri's asset protocol, which serves only the
   video cache folder (`$APPCACHE/videos`). The pose models and the choreography store must live
   elsewhere.
-- **Lock-down.** The window may call the commands of the contract and set full screen, nothing
-  else; the CSP allows no remote content. Full screen (F11) fills the projector.
+- **Lock-down.** The window may call the commands of the contract, switch full screen and close
+  itself, nothing else; the CSP allows no remote content.
+- **Full screen.** The window is created full screen and fills the monitor it is on, the
+  projector (ADR 0027). F11 and the game menu's "Schermo intero" row switch it; the teacher's
+  choice is remembered on this computer (`fullscreen.ts`, local storage). Escape never leaves it.
+- **Idle pointer.** `pointer-idle.ts` hides the mouse pointer (`cursor: none` under the root's
+  `pointer-idle` class) after 2.5 s without movement and as each round starts, never while a
+  button is held or the teacher types; movement shows it again.
 - **Keys.** Every key press goes to `AppView.handleKey`: during a round Space and Escape act on the
   pause (ADR 0019); everywhere else, and in the pause menu, the game's navigation model applies
   (ADR 0021): one selection, moved by the arrows (spatial navigation over the elements' bounding
   boxes, `view/navigation.ts`) and by the mouse, confirmed with Enter or Space; Escape and
-  Backspace go back. Only the keys it leaves reach full screen: F11, and Escape where nothing goes
-  back (the home screen).
+  Backspace go back. The home screen has nothing to go back to: there back opens the game menu
+  (full screen, quit the game). Only F11 reaches full screen.
 - **Gamepads and presentation remotes** (ADR 0026). `input/gamepad-input.ts` reads the pads
   through the Gamepad API on animation frames, only while one is connected (`gamepadconnected`
   starts the frames, the last pad gone stops them; without the API it does nothing), and
