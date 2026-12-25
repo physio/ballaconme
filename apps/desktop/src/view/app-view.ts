@@ -7,7 +7,8 @@
  * opens with its default selection, and going back has a destination on every screen: the
  * preparation asks to cancel, the lobby asks before going back to the library and its dance
  * settings go back to it, the results skip their sequence to its end and then go back to the
- * library (on the video danced last), the pause menu resumes, dialogs close.
+ * library (on the video danced last), the pause menu resumes, dialogs close. The home screen has
+ * nothing to go back to: there back opens the game menu (full screen, quit the game; ADR 0027).
  */
 
 import type { AppFlow, Screen } from "../flow/app-flow";
@@ -19,6 +20,7 @@ import { roundKeyCommand, skipsFinish } from "./keys";
 import { Navigator, onBack, type Measure } from "./navigator";
 import { RoundView, type FrameScheduler } from "./round-view";
 import { HomeView } from "./home-view";
+import type { GameMenuActions } from "./game-menu";
 import { PreparingView } from "./setup-views";
 import { ReadyView, type LobbySelection, type VideoFacts } from "./ready-view";
 import { entryPicture } from "./library-view";
@@ -62,7 +64,15 @@ export interface AppViewOptions {
   readonly reducedMotion?: () => boolean;
   /** Where an element is on the screen, for the arrow keys; `getBoundingClientRect` by default. */
   readonly measure?: Measure;
+  /** Full screen and quitting, for the game menu; a window that never changes by default. */
+  readonly game?: GameMenuActions;
 }
+
+/** The game menu's actions when the app is given no window to change, as in the tests. */
+const NO_WINDOW: GameMenuActions = {
+  fullscreen: { fullscreen: false, set: () => undefined, subscribe: () => () => undefined },
+  quit: () => undefined,
+};
 
 /** The whole UI. */
 export class AppView {
@@ -75,6 +85,7 @@ export class AppView {
   private readonly now: () => number;
   private readonly reducedMotion: (() => boolean) | undefined;
   private readonly playback: ProgressSource;
+  private readonly game: GameMenuActions;
   private strings: Strings;
   private shown: ShownScreen | undefined;
   /** Whether the developer overlay is on, across rounds. Off by default. */
@@ -96,6 +107,7 @@ export class AppView {
     this.now = options.now ?? (() => performance.now());
     this.reducedMotion = options.reducedMotion;
     this.playback = options.playback ?? options.video;
+    this.game = options.game ?? NO_WINDOW;
     options.video.classList.add("stage-video");
     this.root.replaceChildren(options.video, this.layer);
     this.navigator = new Navigator({
@@ -149,7 +161,7 @@ export class AppView {
         return true;
       }
       if (roundCommand === "escape") {
-        // During a round Escape never leaves full screen, even when it does nothing.
+        // During a round Escape is the pause key only, even when it does nothing.
         event.preventDefault();
         return true;
       }
@@ -220,6 +232,7 @@ export class AppView {
             cancelReanalyse: () => library.cancelReanalyse(),
             copyLink: (id) => void library.copyLink(id),
           },
+          game: this.game,
         });
         const stopListening = library.subscribe((state) => view.library.update(strings, state));
         void library.refresh();
@@ -230,7 +243,10 @@ export class AppView {
           update: (next) => next.name === "home" && view.update(strings, next),
           // The video danced last, when coming back from it; the first tile otherwise.
           focus: () => view.open(screen, lastDanced),
-          dispose: () => stopListening(),
+          dispose: () => {
+            stopListening();
+            view.dispose();
+          },
         };
       }
       case "preparing": {

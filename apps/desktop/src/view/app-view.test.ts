@@ -73,6 +73,19 @@ let timeouts: (() => void)[];
 /** What the app put on the clipboard, and whether the clipboard refuses. */
 let clipboard: string[];
 let clipboardRefuses: boolean;
+/** The window's full screen as the game menu sees it, its listeners, and how often it quit. */
+let fullscreenOn: boolean;
+let fullscreenListeners: Set<(fullscreen: boolean) => void>;
+let fullscreenChoices: boolean[];
+let quits: number;
+
+/** The window changes full screen (F11, or the game menu): the listeners hear of it. */
+function setWindowFullscreen(fullscreen: boolean): void {
+  fullscreenOn = fullscreen;
+  for (const listener of fullscreenListeners) {
+    listener(fullscreen);
+  }
+}
 
 function create(language: Language = "it"): void {
   engine = new FakeEngine();
@@ -102,6 +115,10 @@ function create(language: Language = "it"): void {
   playback = new FakePlayback();
   frames = [];
   ticks = [];
+  fullscreenOn = true;
+  fullscreenListeners = new Set();
+  fullscreenChoices = [];
+  quits = 0;
   view = new AppView({
     root,
     flow,
@@ -112,6 +129,24 @@ function create(language: Language = "it"): void {
     scheduleFrame: (draw) => frames.push(draw),
     repeat: (_ms, tick) => ticks.push(tick),
     measure: listLayout,
+    game: {
+      fullscreen: {
+        get fullscreen() {
+          return fullscreenOn;
+        },
+        set: (fullscreen) => {
+          fullscreenChoices.push(fullscreen);
+          setWindowFullscreen(fullscreen);
+        },
+        subscribe: (listener) => {
+          fullscreenListeners.add(listener);
+          return () => fullscreenListeners.delete(listener);
+        },
+      },
+      quit: () => {
+        quits += 1;
+      },
+    },
   });
 }
 
@@ -3020,10 +3055,127 @@ describe("the game's navigation", () => {
       expect(document.activeElement).toBe($("#video-url"));
     });
 
-    it("goes nowhere back from a tile, leaving Escape to full screen", async () => {
+    it("opens the game menu with Escape, where there is nothing to go back to, on Continua", async () => {
       await settle();
-      expect(press("Escape").defaultPrevented).toBe(false);
+      const tile = document.activeElement;
+      expect(press("Escape").defaultPrevented).toBe(true);
       expect(root.dataset.screen).toBe("home");
+      expect($(".game-menu").hidden).toBe(false);
+      expect($(".game-menu .game-dialog").getAttribute("role")).toBe("dialog");
+      expect(visibleText(".game-menu .game-dialog-title")).toBe(it_.gameMenuTitle);
+      expect(selected()).toBe(it_.gameMenuResume);
+      // Escape again closes it, back on the tile: never out of full screen.
+      expect(press("Escape").defaultPrevented).toBe(true);
+      expect($(".game-menu").hidden).toBe(true);
+      expect(document.activeElement).toBe(tile);
+      expect(fullscreenChoices).toEqual([]);
+    });
+
+    it("opens the game menu with Backspace too, outside the address field", async () => {
+      await settle();
+      expect(press("Backspace").defaultPrevented).toBe(true);
+      expect($(".game-menu").hidden).toBe(false);
+      expect(press("Backspace").defaultPrevented).toBe(true);
+      expect($(".game-menu").hidden).toBe(true);
+    });
+
+    it("stops typing the address with Escape first, and opens the game menu with a second", async () => {
+      await settle();
+      $("#video-url").focus();
+      press("Enter");
+      expect(editing()).toBe(true);
+      press("Escape");
+      expect(editing()).toBe(false);
+      expect($(".game-menu").hidden).toBe(true);
+      press("Escape");
+      expect($(".game-menu").hidden).toBe(false);
+    });
+
+    it("keeps the selection in the game menu, wrapping around its choices", async () => {
+      await settle();
+      press("Escape");
+      press("ArrowDown");
+      expect(document.activeElement).toBe($(".game-menu-fullscreen"));
+      press("ArrowDown");
+      expect(selected()).toBe(it_.quitGame);
+      press("ArrowDown");
+      expect(selected()).toBe(it_.gameMenuResume);
+      press("ArrowUp");
+      expect(selected()).toBe(it_.quitGame);
+    });
+
+    it("closes the game menu with Continua or a click beside it", async () => {
+      await settle();
+      press("Escape");
+      press("Enter");
+      expect($(".game-menu").hidden).toBe(true);
+      press("Escape");
+      $(".game-menu").click();
+      expect($(".game-menu").hidden).toBe(true);
+      // A click inside the menu is no click beside it.
+      press("Escape");
+      $(".game-menu .game-dialog-title").click();
+      expect($(".game-menu").hidden).toBe(false);
+    });
+
+    it("opens the game menu from the footer, for the mouse", async () => {
+      await settle();
+      click(".game-menu-open");
+      expect($(".game-menu").hidden).toBe(false);
+      expect(selected()).toBe(it_.gameMenuResume);
+    });
+
+    it("shows full screen in the game menu and switches it with the arrows, remembering nothing itself", async () => {
+      await settle();
+      press("Escape");
+      const row = $(".game-menu-fullscreen");
+      expect(row.dataset.value).toBe("true");
+      expect(row.getAttribute("aria-label")).toBe(`${it_.fullscreenSetting}: ${it_.yes}`);
+      press("ArrowDown");
+      expect(press("ArrowRight").defaultPrevented).toBe(true);
+      expect(fullscreenChoices).toEqual([false]);
+      expect(row.dataset.value).toBe("false");
+      expect(document.activeElement).toBe(row);
+      press("Enter");
+      expect(fullscreenChoices).toEqual([false, true]);
+    });
+
+    it("follows full screen switched with F11 while the game menu shows", async () => {
+      await settle();
+      press("Escape");
+      setWindowFullscreen(false);
+      expect($(".game-menu-fullscreen").dataset.value).toBe("false");
+      expect(fullscreenChoices).toEqual([]);
+    });
+
+    it("opens the game menu with the window's full screen, in a window too", async () => {
+      fullscreenOn = false;
+      view.setLanguage("it");
+      await settle();
+      press("Escape");
+      expect($(".game-menu-fullscreen").dataset.value).toBe("false");
+    });
+
+    it("quits the game from the game menu", async () => {
+      await settle();
+      press("Escape");
+      press("ArrowUp");
+      expect(selected()).toBe(it_.quitGame);
+      press("Enter");
+      expect(quits).toBe(1);
+    });
+
+    it("stops following full screen once the home screen is gone", async () => {
+      await settle();
+      expect(fullscreenListeners.size).toBe(1);
+      await toReady();
+      expect(fullscreenListeners.size).toBe(0);
+    });
+
+    it("leaves F11 to the page, for full screen", async () => {
+      await settle();
+      expect(press("F11").defaultPrevented).toBe(false);
+      expect($(".game-menu").hidden).toBe(true);
     });
   });
 

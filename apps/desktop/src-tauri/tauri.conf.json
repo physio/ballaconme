@@ -19,7 +19,7 @@
         "minWidth": 800,
         "minHeight": 600,
         "center": true,
-        "fullscreen": false
+        "fullscreen": true
       }
     ],
     "security": {
