@@ -3,6 +3,7 @@ import { describe, expect, it } from "vitest";
 import {
   DIRECTIONS,
   ON_CONTROL,
+  adjustStep,
   isDirection,
   navigationCommand,
   nearestInDirection,
@@ -144,6 +145,24 @@ describe("isDirection", () => {
     }
     for (const command of ["confirm", "back", "previousPage", "nextPage", "next", "previous"] as const) {
       expect(isDirection(command)).toBe(false);
+    }
+  });
+});
+
+describe("adjustStep", () => {
+  it("steps a value back with the left arrow and on with the right arrow", () => {
+    expect(adjustStep("left")).toBe(-1);
+    expect(adjustStep("right")).toBe(1);
+  });
+
+  it("leaves the up and down arrows to move the selection", () => {
+    expect(adjustStep("up")).toBeUndefined();
+    expect(adjustStep("down")).toBeUndefined();
+  });
+
+  it("gives every direction either a step or nothing, never zero", () => {
+    for (const direction of DIRECTIONS) {
+      expect([-1, 1, undefined]).toContain(adjustStep(direction));
     }
   });
 });

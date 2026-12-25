@@ -179,30 +179,60 @@ async function toRound(players = 1): Promise<void> {
   await settle();
 }
 
+/** The player cards of the lobby whose players dance. */
+function activeCards(): HTMLElement[] {
+  return [...root.querySelectorAll<HTMLElement>(".player-card:not(.empty)")];
+}
+
+/** Makes `players` players dance, with the lobby's "+ Aggiungi" and "− Togli". */
 function choosePlayers(players: number): void {
-  const input = $(`input[name=players][value="${players}"]`) as HTMLInputElement;
-  input.checked = true;
-  input.dispatchEvent(new Event("change"));
+  if (players > activeCards().length) {
+    $(`.player-card[data-player="${players}"] .add-player`).click();
+  }
+  while (activeCards().length > players) {
+    (activeCards().at(-1)!.querySelector(".remove-player") as HTMLButtonElement).click();
+  }
+  expect(activeCards()).toHaveLength(players);
+}
+
+/** Steps the cycler `cycler` on until it shows `value`. */
+function cycleTo(cycler: HTMLElement, value: string): void {
+  for (let step = 0; step < 8 && cycler.dataset.value !== value; step += 1) {
+    cycler.click();
+  }
+  expect(cycler.dataset.value).toBe(value);
 }
 
 function chooseIdentification(mode: "zones" | "bibs"): void {
-  const input = $(`input[name=identification][value="${mode}"]`) as HTMLInputElement;
-  input.checked = true;
-  input.dispatchEvent(new Event("change"));
+  cycleTo($(".identification-cycler"), mode);
 }
 
-/** The bib colour each possible player has on the ready screen. */
+/** The bib colour each possible player has in the lobby. */
 function bibChoices(): (string | undefined)[] {
-  return [1, 2, 3, 4].map(
-    (player) => root.querySelector<HTMLInputElement>(`input[name=bib-${player}]:checked`)?.value,
-  );
+  return [...root.querySelectorAll<HTMLElement>(".bib-cycler")].map((cycler) => cycler.dataset.value);
 }
 
-/** Clicks the swatch of `colour` for the player at index `player`. */
+/** Steps the bib cycler of the player at index `player` to `colour`. */
 function chooseBib(player: number, colour: string): void {
-  const input = $(`input[name=bib-${player + 1}][value="${colour}"]`) as HTMLInputElement;
-  input.checked = true;
-  input.dispatchEvent(new Event("change"));
+  cycleTo(root.querySelectorAll<HTMLElement>(".bib-cycler")[player]!, colour);
+}
+
+/** Opens the dance settings from the lobby's entry. */
+function openSettings(): void {
+  click(".settings-entry");
+  expect($(".dance-settings").hidden).toBe(false);
+}
+
+/** Shows the tab `tab` of the dance settings. */
+function showTab(tab: string): void {
+  $(`.settings-tab[data-tab="${tab}"]`).click();
+}
+
+/** Asks to leave the lobby and says yes: back to the library. */
+async function leaveLobby(): Promise<void> {
+  press("Escape");
+  click(".leave-lobby button.danger");
+  await settle();
 }
 
 function nameInputs(): HTMLInputElement[] {
@@ -573,8 +603,7 @@ describe("the library on the home screen", () => {
   it("loads the library again when the teacher comes back home", async () => {
     await toReady();
     const before = engine.calls.filter((call) => call.command === "list_choreographies").length;
-    click("button", it_.newVideo);
-    await settle();
+    await leaveLobby();
     const after = engine.calls.filter((call) => call.command === "list_choreographies").length;
     expect(after).toBe(before + 1);
     expect(entries()).toHaveLength(2);
@@ -608,8 +637,11 @@ describe("the ready screen", () => {
     const info = $(".video-info").textContent ?? "";
     expect(info).toContain("3:00");
     expect(info).toContain("0:04–1:32, 1:36–2:51");
-    const options = [...root.querySelectorAll("#camera option")].map((option) => option.textContent);
-    expect(options).toEqual(["Integrated Camera", "USB Camera"]);
+    const camera = $("#camera");
+    expect(camera.dataset.value).toBe("0");
+    expect(camera.textContent).toContain("Integrated Camera");
+    camera.click();
+    expect(camera.textContent).toContain("USB Camera");
   });
 
   it("says nothing about carried-over choices after a plain preparation", async () => {
@@ -617,12 +649,13 @@ describe("the ready screen", () => {
     expect(root.querySelector(".carried-over")).toBeNull();
   });
 
-  it("warns when no dance segment was found", async () => {
+  it("warns when no dance segment was found, in the lobby and on the trim tab", async () => {
     ($("#video-url") as HTMLInputElement).value = "https://example.org/x";
     $("form").dispatchEvent(new Event("submit", { cancelable: true }));
     engine.finishPreparation({ ...samplePreparedChoreography(), danceSegments: [] });
     await settle();
-    expect($(".warning").textContent).toBe(it_.noDanceSegments);
+    expect($(".video-info .warning").textContent).toBe(it_.noDanceSegments);
+    expect($('[data-tab="trim"] .settings-notes').textContent).toBe(it_.noDanceSegments);
   });
 
   it("cannot start without a camera", async () => {
@@ -630,11 +663,12 @@ describe("the ready screen", () => {
     await toReady();
     expect(visibleText(".camera-message")).toBe(it_.noCamera);
     expect(($("button.primary") as HTMLButtonElement).disabled).toBe(true);
+    expect($("#camera").hidden).toBe(true);
   });
 
   it("starts the round with what the teacher chose", async () => {
     await toReady();
-    ($("#camera") as HTMLSelectElement).value = "1";
+    $("#camera").click();
     ($("#trim-start") as HTMLInputElement).value = "0:10";
     choosePlayers(3);
     click("button.primary", it_.start);
@@ -650,65 +684,90 @@ describe("the ready screen", () => {
     expect(root.dataset.screen).toBe("round");
   });
 
-  it("offers one to four players, one by default, and keeps the choice for the next round", async () => {
+  it("shows four player cards in one row, one player by default, and keeps the count for the next round", async () => {
     await toReady();
-    const inputs = [...root.querySelectorAll<HTMLInputElement>("input[name=players]")];
-    expect(inputs.map((input) => input.value)).toEqual(["1", "2", "3", "4"]);
-    expect(inputs.filter((input) => input.checked).map((input) => input.value)).toEqual(["1"]);
-    expect(visibleText(".players legend")).toBe(it_.playersLegend);
+    const cards = [...root.querySelectorAll<HTMLElement>(".player-card")];
+    expect(cards.map((card) => card.dataset.player)).toEqual(["1", "2", "3", "4"]);
+    expect(activeCards()).toHaveLength(1);
+    expect(cards.slice(1).every((card) => card.classList.contains("empty"))).toBe(true);
+    expect(cards[1]!.querySelector(".add-player")!.getAttribute("aria-label")).toBe(it_.addPlayerLabel(2));
     choosePlayers(2);
     click("button.primary", it_.start);
     await settle();
     engine.emitRoundEvent(roundEventSamples.finished[0]!);
     click("button.secondary", it_.changePlayers);
-    const checked = root.querySelector<HTMLInputElement>("input[name=players]:checked");
-    expect(checked?.value).toBe("2");
+    expect(activeCards()).toHaveLength(2);
+  });
+
+  it("adds every player up to the card chosen, and removes only the last one", async () => {
+    await toReady();
+    $('.player-card[data-player="4"] .add-player').click();
+    expect(activeCards()).toHaveLength(4);
+    expect(document.activeElement).toBe(nameInputs()[3]);
+    const removable = activeCards().filter((card) => !(card.querySelector(".remove-player") as HTMLElement).hidden);
+    expect(removable.map((card) => card.dataset.player)).toEqual(["4"]);
+    (removable[0]!.querySelector(".remove-player") as HTMLButtonElement).click();
+    expect(activeCards()).toHaveLength(3);
+    // The selection stays where the card was: on its "+ Aggiungi".
+    expect(document.activeElement).toBe($('.player-card[data-player="4"] .add-player'));
+    choosePlayers(1);
+    expect(($(".remove-player") as HTMLElement).hidden).toBe(true);
   });
 
   it("tells the players apart by column unless the teacher picks bibs", async () => {
     await toReady();
-    expect(visibleText(".identification legend")).toBe(it_.identificationLegend);
-    const checked = root.querySelector<HTMLInputElement>("input[name=identification]:checked");
-    expect(checked?.value).toBe("zones");
-    const rows = [...root.querySelectorAll<HTMLElement>(".bib-choice")];
-    expect(rows).toHaveLength(4);
-    expect(rows.every((row) => row.hidden)).toBe(true);
-    expect($(".bibs-hint").hidden).toBe(true);
-    expect(visibleText(".zones-hint")).toBe("");
+    expect($(".identification-cycler").dataset.value).toBe("zones");
+    expect(visibleText(".identification .setting-row-label")).toBe(it_.identificationLegend);
+    const bibs = [...root.querySelectorAll<HTMLElement>(".bib-cycler")];
+    expect(bibs).toHaveLength(4);
+    expect(bibs.every((bib) => bib.hidden)).toBe(true);
     choosePlayers(2);
-    expect(visibleText(".zones-hint")).toBe(it_.playersHint);
+    $("button.primary").focus();
+    expect(visibleText(".lobby .description-band")).toBe(it_.playersHint);
   });
 
   it("offers a bib colour for each player, all different, and starts with them", async () => {
     await toReady();
     choosePlayers(3);
     chooseIdentification("bibs");
-    const rows = [...root.querySelectorAll<HTMLElement>(".bib-choice")];
-    expect(rows.map((row) => row.hidden)).toEqual([false, false, false, true]);
-    expect(visibleText(".bibs-hint")).toBe(it_.bibsHint);
-    expect(bibChoices()).toEqual(["red", "blue", "yellow", "green"]);
-    const swatches = [...rows[0]!.querySelectorAll<HTMLElement>(".bib-swatch")];
-    expect(swatches.map((swatch) => swatch.dataset.colour)).toEqual([
-      "red",
-      "orange",
-      "yellow",
-      "green",
-      "blue",
-    ]);
-    // Player 1 sees whose the other colours are: player 2 wears blue, player 3 yellow.
-    expect(swatches.map((swatch) => swatch.textContent)).toEqual(["✓", "", "3", "", "2"]);
-    // Giving player 3 the red bib gives player 1 the yellow one.
-    chooseBib(2, "red");
-    expect(bibChoices()).toEqual(["yellow", "blue", "red", "green"]);
-    const players = [...root.querySelectorAll<HTMLElement>(".player-row")];
-    expect(players[0]!.style.getPropertyValue("--player-color")).toBe(BIB_COLORS.yellow);
-    expect(root.querySelectorAll(".bib-choice:not([hidden]) .bib-swatch.selected")).toHaveLength(3);
+    const cyclers = [...root.querySelectorAll<HTMLElement>(".bib-cycler")];
+    expect(cyclers.slice(0, 3).map((cycler) => cycler.closest("[hidden]") === null)).toEqual([true, true, true]);
+    expect(cyclers[3]!.closest("[hidden]")).not.toBeNull();
+    expect(bibChoices().slice(0, 3)).toEqual(["red", "blue", "yellow"]);
+    expect(cyclers[0]!.textContent).toContain(it_.bibColours.red);
+    expect(cyclers[0]!.getAttribute("aria-label")).toBe(`${it_.bibLabel(1)}: ${it_.bibColours.red}`);
+    // Player 3 steps through their own colour and those nobody dancing wears: never red or blue.
+    const seen = new Set<string>();
+    for (let step = 0; step < 5; step += 1) {
+      cyclers[2]!.click();
+      seen.add(cyclers[2]!.dataset.value!);
+    }
+    expect([...seen].sort()).toEqual(["green", "orange", "yellow"]);
+    chooseBib(2, "yellow");
+    chooseBib(0, "green");
+    expect(bibChoices().slice(0, 3)).toEqual(["green", "blue", "yellow"]);
+    expect(activeCards()[0]!.style.getPropertyValue("--player-color")).toBe(BIB_COLORS.green);
     click("button.primary", it_.start);
     await settle();
     expect(engine.calls.at(-1)).toEqual({
       command: "start_round",
-      request: { cameraIndex: 0, players: 3, bibs: ["yellow", "blue", "red"] },
+      request: { cameraIndex: 0, players: 3, bibs: ["green", "blue", "yellow"] },
     });
+  });
+
+  it("changes a bib with the arrow keys while the selection stays on it", async () => {
+    await toReady();
+    choosePlayers(2);
+    chooseIdentification("bibs");
+    const cycler = root.querySelectorAll<HTMLElement>(".bib-cycler")[1]!;
+    cycler.focus();
+    // Player 2 wears blue, the last colour; red is player 1's: → wraps around to orange.
+    press("ArrowRight");
+    expect(bibChoices().slice(0, 2)).toEqual(["red", "orange"]);
+    press("ArrowLeft");
+    expect(bibChoices().slice(0, 2)).toEqual(["red", "blue"]);
+    expect(document.activeElement).toBe(cycler);
+    expect(visibleText(".lobby .description-band")).toBe(it_.bibHint);
   });
 
   it("keeps the bib colours for the next round", async () => {
@@ -720,8 +779,7 @@ describe("the ready screen", () => {
     await settle();
     engine.emitRoundEvent(roundEventSamples.finished[0]!);
     click("button.secondary", it_.changePlayers);
-    const checked = root.querySelector<HTMLInputElement>("input[name=identification]:checked");
-    expect(checked?.value).toBe("bibs");
+    expect($(".identification-cycler").dataset.value).toBe("bibs");
     expect(bibChoices()).toEqual(["red", "orange", "yellow", "green"]);
   });
 
@@ -732,12 +790,27 @@ describe("the ready screen", () => {
     click("button.primary", it_.start);
     await settle();
     expect(root.dataset.screen).toBe("ready");
-    expect(visibleText(".error")).toBe(it_.errors.cameraUnavailable);
+    expect(visibleText(".lobby .error")).toBe(it_.errors.cameraUnavailable);
     expect(($("#trim-end") as HTMLInputElement).value).toBe("2:00");
+    expect($(".settings-entry").classList.contains("needs-attention")).toBe(true);
+    expect(visibleText(".settings-entry-check")).toContain(it_.settingsTabs.webcam);
+  });
+
+  it("shows the title and picture of a video of the library", async () => {
+    await settle();
+    const entry = [...root.querySelectorAll<HTMLElement>(".library-entry")].find(
+      (item) => item.dataset.videoSourceId === "youtube:abcdefghijk",
+    )!;
+    (entry.querySelector(".library-dance") as HTMLButtonElement).click();
+    engine.finishPreparation({ ...samplePreparedChoreography(), fromStore: true });
+    await settle();
+    expect(root.dataset.screen).toBe("ready");
+    expect(root.querySelector(".lobby-video .library-entry-picture")).not.toBeNull();
+    expect(visibleText(".lobby-video-title")).not.toBe("");
   });
 });
 
-describe("the folded settings of the ready screen", () => {
+describe("the dance settings", () => {
   async function toReadyWith(changes: Partial<ReturnType<typeof samplePreparedChoreography>>): Promise<void> {
     ($("#video-url") as HTMLInputElement).value = "https://example.org/x";
     $("form").dispatchEvent(new Event("submit", { cancelable: true }));
@@ -745,102 +818,184 @@ describe("the folded settings of the ready screen", () => {
     await settle();
   }
 
-  function folded(): HTMLDetailsElement {
-    return $(".more-settings") as HTMLDetailsElement;
+  function settingsScreen(): HTMLElement {
+    return $(".dance-settings");
   }
 
-  it("keeps the players and the start button out of the fold, the rest inside it", async () => {
+  function shownTab(): string {
+    return $(".settings-tab.current").dataset.tab ?? "";
+  }
+
+  it("live on a screen of their own, with a tab each, out of the lobby", async () => {
     await toReadyWith({ fromStore: true });
+    expect(settingsScreen().hidden).toBe(true);
+    expect($(".lobby").hidden).toBe(false);
     for (const selector of [".candidates", ".mirror", ".identification", "#camera", ".trim"]) {
-      expect(folded().contains($(selector)), selector).toBe(true);
+      expect(settingsScreen().contains($(selector)), selector).toBe(true);
     }
-    for (const selector of [".players", ".lineup", "button.primary"]) {
-      expect(folded().contains($(selector)), selector).toBe(false);
+    for (const selector of [".player-cards", "button.primary"]) {
+      expect(settingsScreen().contains($(selector)), selector).toBe(false);
     }
-    expect($(".action-bar").contains($("button.primary"))).toBe(true);
+    expect(texts(".settings-tab-label")).toEqual(Object.values(it_.settingsTabs));
+    expect(root.querySelector("details, select")).toBeNull();
     expect(document.activeElement).toBe($("button.primary"));
   });
 
-  it("leaves the focus where the teacher put it while the webcams were being listed", async () => {
-    let answer: (cameras: { index: number; name: string }[]) => void = () => undefined;
-    engine.listCameras = () =>
-      new Promise((resolve) => {
-        answer = resolve;
-      });
-    ($("#video-url") as HTMLInputElement).value = "https://example.org/x";
-    $("form").dispatchEvent(new Event("submit", { cancelable: true }));
-    engine.finishPreparation({ ...samplePreparedChoreography(), fromStore: true });
-    await settle();
-    expect(($("button.primary") as HTMLButtonElement).disabled).toBe(true);
-    nameInputs()[0]!.focus();
-    answer([{ index: 0, name: "Cam" }]);
-    await settle();
-    expect(($("button.primary") as HTMLButtonElement).disabled).toBe(false);
-    expect(document.activeElement).toBe(nameInputs()[0]);
+  it("open from the lobby's entry and go back to it with Escape, on the entry", async () => {
+    await toReadyWith({ fromStore: true });
+    openSettings();
+    expect($(".lobby").hidden).toBe(true);
+    expect(shownTab()).toBe("follow");
+    expect(document.activeElement).toBe($(".settings-tab.current"));
+    press("Escape");
+    expect(settingsScreen().hidden).toBe(true);
+    expect($(".lobby").hidden).toBe(false);
+    expect(document.activeElement).toBe($(".settings-entry"));
+    expect(root.dataset.screen).toBe("ready");
   });
 
-  it("starts a round with one click on a video of the library, the settings folded and summed up", async () => {
+  it("open with PageDown from the lobby and switch tabs with PageUp and PageDown", async () => {
     await toReadyWith({ fromStore: true });
-    expect(folded().open).toBe(false);
-    expect(visibleText(".more-settings-title")).toBe(it_.moreSettings);
-    expect(visibleText(".more-settings-overview")).toBe(
+    press("PageDown");
+    expect(settingsScreen().hidden).toBe(false);
+    press("PageDown");
+    expect(shownTab()).toBe("mirror");
+    press("PageUp");
+    press("PageUp");
+    expect(shownTab()).toBe("trim");
+    expect([...root.querySelectorAll<HTMLElement>(".settings-panel")].filter((panel) => !panel.hidden)).toHaveLength(1);
+  });
+
+  it("go back to the lobby with their back button too", async () => {
+    await toReadyWith({ fromStore: true });
+    openSettings();
+    click(".dance-settings .back-button");
+    expect(settingsScreen().hidden).toBe(true);
+    expect(document.activeElement).toBe($(".settings-entry"));
+  });
+
+  it("start a round with one key from a video of the library, summed up on the lobby's entry", async () => {
+    await toReadyWith({ fromStore: true });
+    expect(visibleText(".settings-entry-title")).toBe(`⚙ ${it_.danceSettings}!`);
+    expect($(".settings-entry .attention-badge").hidden).toBe(true);
+    expect(visibleText(".settings-entry-summary")).toBe(
       ["Segue: Persona 1", "Specchio acceso", "Ognuno nella sua colonna", "Tutto il video", "Integrated Camera"].join(
         " · ",
       ),
     );
-    click("button.primary", it_.start);
+    press("Enter");
     await settle();
     expect(engine.calls.at(-1)).toEqual({ command: "start_round", request: { cameraIndex: 0, players: 1 } });
   });
 
-  it("unfolds them for a video prepared for the first time that shows several people", async () => {
+  it("ask to check whom to follow for a video prepared for the first time that shows several people", async () => {
     await toReadyWith({ fromStore: false });
-    expect(folded().open).toBe(true);
+    expect($(".settings-entry .attention-badge").hidden).toBe(false);
+    expect(visibleText(".settings-entry-check")).toBe(it_.settingsToCheck([it_.settingsTabs.follow]));
+    // The lobby still opens on "Si balla!".
+    expect(document.activeElement).toBe($("button.primary"));
+    openSettings();
+    expect(shownTab()).toBe("follow");
+    expect($('.settings-tab[data-tab="follow"] .attention-badge').hidden).toBe(false);
+    press("Escape");
+    // Seen once: no badge any more.
+    expect($(".settings-entry .attention-badge").hidden).toBe(true);
   });
 
-  it("unfolds them when the trim cannot be read, and keeps them open", async () => {
+  it("open on the trim when the trim cannot be read, and keep the badge until it is fixed", async () => {
     await toReadyWith({ fromStore: true });
     ($("#trim-start") as HTMLInputElement).value = "abc";
     click("button.primary", it_.start);
     await settle();
     expect(visibleText(".error")).toBe(it_.errors.trimText);
-    expect(folded().open).toBe(true);
+    expect(visibleText(".settings-entry-check")).toBe(it_.settingsToCheck([it_.settingsTabs.trim]));
+    openSettings();
+    expect(shownTab()).toBe("trim");
+    expect(visibleText(".settings-error")).toBe(it_.errors.trimText);
+    press("Escape");
+    expect($(".settings-entry .attention-badge").hidden).toBe(false);
   });
 
-  it("sums up the teacher's changes as they are made", async () => {
+  it("open on the webcam when there is none", async () => {
+    engine.cameras = [];
+    await toReadyWith({ fromStore: true });
+    openSettings();
+    expect(shownTab()).toBe("webcam");
+    expect($('[data-tab="webcam"] .settings-notes').textContent).toBe(it_.noCamera);
+  });
+
+  it("show the re-analysis warnings on the tab of whom to follow", async () => {
+    const reanalysed = sampleReanalysedChoreography();
+    await toReadyWith({ ...reanalysed, carriedOver: { ...reanalysed.carriedOver!, referenceDancer: false } });
+    expect($(".video-info").textContent).not.toContain(it_.carriedOverReferenceLost);
+    expect($('[data-tab="follow"] .settings-notes').textContent).toBe(it_.carriedOverReferenceLost);
+    expect(visibleText(".settings-entry-check")).toBe(it_.settingsToCheck([it_.settingsTabs.follow]));
+  });
+
+  it("hide the tab of whom to follow when the video shows a single person", async () => {
+    const prepared = samplePreparedChoreography();
+    await toReadyWith({ fromStore: true, candidates: prepared.candidates.slice(0, 1) });
+    expect($('.settings-tab[data-tab="follow"]').hidden).toBe(true);
+    openSettings();
+    expect(shownTab()).toBe("mirror");
+  });
+
+  it("sum up the teacher's changes as they are made", async () => {
     await toReadyWith({ fromStore: true });
     chooseIdentification("bibs");
     const trimEnd = $("#trim-end") as HTMLInputElement;
     trimEnd.value = "2:00";
     trimEnd.dispatchEvent(new Event("input"));
-    const camera = $("#camera") as HTMLSelectElement;
-    camera.value = "1";
-    camera.dispatchEvent(new Event("change"));
-    const overview = visibleText(".more-settings-overview");
+    $("#camera").click();
+    const overview = visibleText(".settings-entry-summary");
     expect(overview).toContain(it_.bibsSummary);
     expect(overview).toContain("Fino a 2:00");
     expect(overview).toContain("USB Camera");
   });
 
-  it("says when each player follows their own dancer instead of naming one", async () => {
+  it("set the trim a second at a time with the arrow keys, empty meaning the whole video", async () => {
+    await toReadyWith({ fromStore: true });
+    openSettings();
+    showTab("trim");
+    const start = $("#trim-start") as HTMLInputElement;
+    const end = $("#trim-end") as HTMLInputElement;
+    expect(start.placeholder).toBe(it_.trimStartPlaceholder);
+    expect(end.placeholder).toBe(it_.trimEndPlaceholder);
+    start.focus();
+    press("ArrowRight");
+    expect(start.value).toBe("0:01");
+    end.focus();
+    press("ArrowLeft");
+    expect(end.value).toBe("2:59");
+    expect(visibleText(".dance-settings .description-band")).toBe(it_.trimHint);
+    expect(visibleText(".settings-entry-summary")).toContain("Da 0:01 a 2:59");
+    press("Escape");
+    click("button.primary", it_.start);
+    await settle();
+    expect(engine.calls.at(-1)).toEqual({
+      command: "start_round",
+      request: { cameraIndex: 0, players: 1, trim: { startSecs: 1, endSecs: 179 } },
+    });
+  });
+
+  it("say when each player follows their own dancer instead of naming one", async () => {
     await toReadyWith({ fromStore: true });
     choosePlayers(2);
-    const own = $("#own-dancers") as HTMLInputElement;
-    own.checked = true;
-    own.dispatchEvent(new Event("change"));
-    expect(visibleText(".more-settings-overview").startsWith(it_.ownDancers)).toBe(true);
+    cycleTo($(".own-dancers-cycler"), "true");
+    expect(visibleText(".settings-entry-summary").startsWith(it_.ownDancers)).toBe(true);
+  });
+
+  it("speak English too", async () => {
+    view.setLanguage("en");
+    await toReadyWith({ fromStore: true });
+    expect(texts(".settings-tab-label")).toEqual(Object.values(en.settingsTabs));
+    expect(visibleText(".settings-entry-title")).toBe(`⚙ ${en.danceSettings}!`);
   });
 });
 
-describe("the mirror switch", () => {
-  function mirrorSwitch(): HTMLInputElement {
-    return $("#mirror") as HTMLInputElement;
-  }
-
-  function toggleMirror(): void {
-    const input = mirrorSwitch();
-    input.checked = !input.checked;
-    input.dispatchEvent(new Event("change"));
+describe("the mirror", () => {
+  function mirror(): HTMLButtonElement {
+    return $(".mirror-cycler") as HTMLButtonElement;
   }
 
   async function toReadyWith(mirroring: "asIs" | "mirrored"): Promise<void> {
@@ -850,42 +1005,47 @@ describe("the mirror switch", () => {
     await settle();
   }
 
+  /** What the settings' description band says with the selection on the mirror. */
+  function mirrorDescription(): string {
+    mirror().focus();
+    return visibleText(".dance-settings .description-band");
+  }
+
   it("is on for a choreography copied like a mirror, and says what it means", async () => {
     await toReadyWith("mirrored");
-    expect(visibleText(".mirror legend")).toBe(it_.mirrorLegend);
-    expect(mirrorSwitch().getAttribute("role")).toBe("switch");
-    expect(mirrorSwitch().checked).toBe(true);
-    expect(visibleText(".mirror .switch-state")).toBe(it_.mirrorOn);
-    expect(visibleText(".mirror .hint")).toBe(it_.mirrorOnHint);
+    expect(visibleText(".mirror .setting-row-label")).toBe(it_.mirrorLegend);
+    expect(mirror().dataset.value).toBe("mirrored");
+    expect(visibleText(".mirror .cycler-text")).toBe(it_.mirrorOn);
+    expect(mirrorDescription()).toBe(it_.mirrorOnHint);
   });
 
   it("is off for a choreography the teacher wants copied as it is", async () => {
     await toReadyWith("asIs");
-    expect(mirrorSwitch().checked).toBe(false);
-    expect(visibleText(".mirror .switch-state")).toBe(it_.mirrorOff);
-    expect(visibleText(".mirror .hint")).toBe(it_.mirrorOffHint);
+    expect(mirror().dataset.value).toBe("asIs");
+    expect(visibleText(".mirror .cycler-text")).toBe(it_.mirrorOff);
+    expect(mirrorDescription()).toBe(it_.mirrorOffHint);
   });
 
   it("asks the engine to keep the new choice, and waits for it before starting", async () => {
     await toReadyWith("mirrored");
     engine.holdSelections = true;
-    toggleMirror();
+    mirror().click();
     await settle();
     expect(engine.calls.at(-1)).toEqual({
       command: "select_reference_mirroring",
       request: { mirroring: "asIs" },
     });
-    expect(mirrorSwitch().checked).toBe(false);
-    expect(mirrorSwitch().disabled).toBe(true);
+    expect(mirror().dataset.value).toBe("asIs");
+    expect(mirror().disabled).toBe(true);
     expect(($("button.primary") as HTMLButtonElement).disabled).toBe(true);
     engine.finishSelection();
     await settle();
-    expect(mirrorSwitch().disabled).toBe(false);
-    expect(mirrorSwitch().checked).toBe(false);
-    expect(visibleText(".mirror .hint")).toBe(it_.mirrorOffHint);
+    expect(mirror().disabled).toBe(false);
+    expect(mirror().dataset.value).toBe("asIs");
+    expect(mirrorDescription()).toBe(it_.mirrorOffHint);
     expect(($("button.primary") as HTMLButtonElement).disabled).toBe(false);
 
-    toggleMirror();
+    mirror().click();
     await settle();
     expect(engine.calls.at(-1)).toEqual({
       command: "select_reference_mirroring",
@@ -896,16 +1056,16 @@ describe("the mirror switch", () => {
   it("goes back to the kept choice and explains why when the engine refuses", async () => {
     await toReadyWith("mirrored");
     engine.failNext("select_reference_mirroring", "busy");
-    toggleMirror();
+    mirror().click();
     await settle();
-    expect(mirrorSwitch().checked).toBe(true);
-    expect(visibleText(".mirror .hint")).toBe(it_.mirrorOnHint);
+    expect(mirror().dataset.value).toBe("mirrored");
+    expect(mirrorDescription()).toBe(it_.mirrorOnHint);
     expect(visibleText(".error")).toBe(it_.errors.busy);
   });
 
   it("keeps the choice after a round, and sends no mirroring with the round", async () => {
     await toReadyWith("mirrored");
-    toggleMirror();
+    mirror().click();
     await settle();
     click("button.primary", it_.start);
     await settle();
@@ -913,15 +1073,15 @@ describe("the mirror switch", () => {
     expect(started?.command === "start_round" && started.request.settings).toBeUndefined();
     engine.emitRoundEvent(roundEventSamples.finished[0]!);
     click("button.secondary", it_.changePlayers);
-    expect(mirrorSwitch().checked).toBe(false);
+    expect(mirror().dataset.value).toBe("asIs");
   });
 
   it("speaks English too", async () => {
     view.setLanguage("en");
     await toReadyWith("asIs");
-    expect(visibleText(".mirror legend")).toBe(en.mirrorLegend);
-    expect(visibleText(".mirror .switch-state")).toBe(en.mirrorOff);
-    expect(visibleText(".mirror .hint")).toBe(en.mirrorOffHint);
+    expect(visibleText(".mirror .setting-row-label")).toBe(en.mirrorLegend);
+    expect(visibleText(".mirror .cycler-text")).toBe(en.mirrorOff);
+    expect(mirrorDescription()).toBe(en.mirrorOffHint);
   });
 });
 
@@ -1109,8 +1269,7 @@ describe("choosing the reference dancer", () => {
     engine.holdSnapshots = true;
     await toReady();
     expect(engine.heldSnapshotCount).toBe(1);
-    click("button.secondary", it_.newVideo);
-    await settle();
+    await leaveLobby();
     engine.finishSnapshot();
     await settle();
     expect(engine.calls.filter((call) => call.command === "load_candidate_snapshot")).toHaveLength(1);
@@ -1137,8 +1296,7 @@ describe("choosing the reference dancer", () => {
     const animate = ticks.at(-1)!;
     expect(animate()).toBe(true);
     expect(animate()).toBe(true);
-    click("button.secondary", it_.newVideo);
-    await settle();
+    await leaveLobby();
     expect(root.dataset.screen).toBe("home");
     expect(animate()).toBe(false);
   });
@@ -1549,14 +1707,33 @@ describe("the results screen", () => {
     expect(root.dataset.screen).toBe("round");
   });
 
-  it("goes back to the settings or to a new video", async () => {
+  it("goes back to the lobby, on the first player card, or to a new video", async () => {
     await toRound();
     engine.emitRoundEvent(roundEventSamples.finished[0]!);
     click("button.secondary", it_.changePlayers);
     expect(root.dataset.screen).toBe("ready");
+    expect(document.activeElement).toBe(nameInputs()[0]);
+    await leaveLobby();
+    expect(root.dataset.screen).toBe("home");
+    await toRound();
+    engine.emitRoundEvent(roundEventSamples.finished[0]!);
     click("button.secondary", it_.newVideo);
     await settle();
     expect(root.dataset.screen).toBe("home");
+  });
+
+  it("opens the lobby on Si balla! again after changing the players once", async () => {
+    await toRound();
+    engine.emitRoundEvent(roundEventSamples.finished[0]!);
+    click("button.secondary", it_.changePlayers);
+    click("button.primary", it_.start);
+    await settle();
+    engine.emitRoundEvent(roundEventSamples.finished[0]!);
+    press("Escape");
+    await settle();
+    expect(root.dataset.screen).toBe("home");
+    await toReady();
+    expect(document.activeElement).toBe($("button.primary"));
   });
 });
 
@@ -1576,35 +1753,34 @@ function finishedWith(scores: readonly number[], bestStreak = 0, absent: readonl
 }
 
 describe("player names", () => {
-  it("offers a name field for each player who dances, in their colour, named after them", async () => {
+  it("offers a name field on each player card, in the player's colour, named after them", async () => {
     await toReady();
-    expect(visibleText(".lineup legend")).toBe(it_.playerNamesLegend);
-    expect(visibleText(".names-hint")).toBe(it_.playerNamesHint);
-    const rows = [...root.querySelectorAll<HTMLElement>(".player-row")];
-    expect(rows.map((row) => row.hidden)).toEqual([false, true, true, true]);
+    const cards = [...root.querySelectorAll<HTMLElement>(".player-card")];
+    expect(cards.map((card) => card.classList.contains("empty"))).toEqual([false, true, true, true]);
     choosePlayers(3);
-    expect(rows.map((row) => row.hidden)).toEqual([false, false, false, true]);
+    expect(cards.map((card) => card.classList.contains("empty"))).toEqual([false, false, false, true]);
     expect(nameInputs().map((input) => input.placeholder)).toEqual([1, 2, 3, 4].map(it_.player));
     expect(nameInputs().map((input) => input.getAttribute("aria-label"))).toEqual(
       [1, 2, 3, 4].map(it_.playerNameLabel),
     );
     expect(nameInputs().every((input) => input.value === "")).toBe(true);
-    expect(rows.map((row) => row.style.getPropertyValue("--player-color"))).toEqual([...PLAYER_COLORS]);
+    expect(cards.map((card) => card.style.getPropertyValue("--player-color"))).toEqual([...PLAYER_COLORS]);
+    nameInputs()[0]!.focus();
+    expect(visibleText(".lobby .description-band")).toBe(it_.playerNamesHint);
   });
 
-  it("colours each name with the player's bib when they are told apart by bib", async () => {
+  it("colours each card with the player's bib when they are told apart by bib", async () => {
     await toReady();
     choosePlayers(2);
     chooseIdentification("bibs");
     chooseBib(0, "green");
-    const rows = [...root.querySelectorAll<HTMLElement>(".player-row")];
-    expect(rows.slice(0, 2).map((row) => row.style.getPropertyValue("--player-color"))).toEqual([
+    const cards = [...root.querySelectorAll<HTMLElement>(".player-card")];
+    expect(cards.slice(0, 2).map((card) => card.style.getPropertyValue("--player-color"))).toEqual([
       BIB_COLORS.green,
       BIB_COLORS.blue,
     ]);
-    expect($(".bib-choice").getAttribute("aria-label")).toBe(it_.bibLabel(1));
     chooseIdentification("zones");
-    expect(rows[0]!.style.getPropertyValue("--player-color")).toBe(PLAYER_COLORS[0]);
+    expect(cards[0]!.style.getPropertyValue("--player-color")).toBe(PLAYER_COLORS[0]);
   });
 
   it("cuts a name that gets too long while it is typed", async () => {
@@ -1880,26 +2056,34 @@ describe("the winner and fun titles", () => {
 
 describe("each player following their own dancer", () => {
   function switchOwnDancers(on: boolean): void {
-    const input = $("#own-dancers") as HTMLInputElement;
-    input.checked = on;
-    input.dispatchEvent(new Event("change"));
+    cycleTo($(".own-dancers-cycler"), String(on));
   }
 
-  function dancerSelects(): HTMLSelectElement[] {
-    return [...root.querySelectorAll<HTMLSelectElement>(".dancer-select")];
+  function dancerCyclers(): HTMLElement[] {
+    return [...root.querySelectorAll<HTMLElement>(".dancer-cycler")];
   }
 
-  /** The dancers chosen for the players whose dancer choice shows. */
+  /** The dancers chosen for the players whose dancer shows on their card. */
   function shownDancers(): string[] {
-    return dancerSelects()
-      .filter((select) => !(select.parentElement as HTMLElement).hidden)
-      .map((select) => select.value);
+    return dancerCyclers()
+      .filter((cycler) => cycler.closest("[hidden]") === null)
+      .map((cycler) => cycler.dataset.value ?? "");
   }
 
   function chooseDancer(player: number, trackId: number): void {
-    const select = dancerSelects()[player]!;
-    select.value = String(trackId);
-    select.dispatchEvent(new Event("change"));
+    cycleTo(dancerCyclers()[player]!, String(trackId));
+  }
+
+  /** The names a player's dancer cycler steps through, from the one it shows. */
+  function dancerNames(player: number): string[] {
+    const cycler = dancerCyclers()[player]!;
+    const start = cycler.dataset.value;
+    const names: string[] = [];
+    do {
+      names.push(cycler.querySelector(".cycler-text")!.textContent ?? "");
+      cycler.click();
+    } while (cycler.dataset.value !== start && names.length < 10);
+    return names;
   }
 
   async function start(): Promise<void> {
@@ -1912,10 +2096,10 @@ describe("each player following their own dancer", () => {
     expect($(".own-dancers").hidden).toBe(true);
     choosePlayers(2);
     expect($(".own-dancers").hidden).toBe(false);
-    expect(visibleText(".own-dancers .switch-state")).toBe(it_.ownDancers);
-    expect(($("#own-dancers") as HTMLInputElement).checked).toBe(false);
+    expect(visibleText(".own-dancers .setting-row-label")).toBe(it_.ownDancers);
+    expect($(".own-dancers-cycler").dataset.value).toBe("false");
+    expect(visibleText(".own-dancers .cycler-text")).toBe(it_.no);
     expect(shownDancers()).toEqual([]);
-    expect($(".own-dancers-hint").hidden).toBe(true);
   });
 
   it("offers nothing when the video shows a single person", async () => {
@@ -1936,13 +2120,12 @@ describe("each player following their own dancer", () => {
     switchOwnDancers(true);
     // Person 2 (track 0) stands on the left of the video, person 1 (track 3) on the right.
     expect(shownDancers()).toEqual(["0", "3"]);
-    expect(visibleText(".own-dancers-hint")).toBe(it_.ownDancersHint);
-    expect([...dancerSelects()[0]!.options].map((option) => option.textContent)).toEqual([
-      it_.candidate(1),
-      it_.candidate(2),
-      it_.candidate(3),
-    ]);
-    expect(dancerSelects()[1]!.getAttribute("aria-label")).toBe(it_.dancerLabel(2));
+    $(".own-dancers-cycler").focus();
+    expect(visibleText(".dance-settings .description-band")).toBe(it_.ownDancersHint);
+    expect(dancerCyclers()[1]!.getAttribute("aria-label")).toBe(`${it_.dancerLabel(2)}: ${it_.candidate(1)}`);
+    expect(dancerNames(0)).toEqual([it_.candidate(2), it_.candidate(3), it_.candidate(1)]);
+    dancerCyclers()[0]!.focus();
+    expect(visibleText(".lobby .description-band")).toBe(it_.dancerHint);
     await start();
     expect(engine.calls.at(-1)).toEqual({
       command: "start_round",
@@ -1951,21 +2134,40 @@ describe("each player following their own dancer", () => {
   });
 
   it("warns the teacher when the trim leaves a player's dancer without any dancing", async () => {
-    await toReady();
+    // A video of the library: nothing else to check.
+    ($("#video-url") as HTMLInputElement).value = "https://example.org/x";
+    $("form").dispatchEvent(new Event("submit", { cancelable: true }));
+    engine.finishPreparation({ ...samplePreparedChoreography(), fromStore: true });
+    await settle();
     choosePlayers(2);
     switchOwnDancers(true);
     expect(shownDancers()).toEqual(["0", "3"]);
     expect($(".resting-warning").hidden).toBe(true);
+    expect($('[data-tab="trim"] .attention-badge').hidden).toBe(true);
     // Person 2 (track 0) dances from 30 to 60 s only: nothing from 1:35 on.
     const trimStart = $("#trim-start") as HTMLInputElement;
     trimStart.value = "1:35";
     trimStart.dispatchEvent(new Event("input"));
-    expect(visibleText(".resting-warning")).toBe(it_.restingPlayersWarning([it_.player(1)]));
+    // A short line in the lobby, a note and a badge to check on the trim tab.
+    expect(visibleText(".resting-warning")).toBe(it_.restingPlayersShort([it_.player(1)]));
+    expect($(".resting-note").textContent).toBe(it_.restingPlayersWarning([it_.player(1)]));
+    expect(visibleText(".settings-entry-check")).toBe(it_.settingsToCheck([it_.settingsTabs.trim]));
     typeName(0, "Anna");
-    expect(visibleText(".resting-warning")).toBe(it_.restingPlayersWarning(["Anna"]));
+    expect(visibleText(".resting-warning")).toBe(it_.restingPlayersShort(["Anna"]));
+    expect($(".resting-note").textContent).toBe(it_.restingPlayersWarning(["Anna"]));
+    openSettings();
+    expect($(".dance-settings .settings-tab.current").dataset.tab).toBe("trim");
+    expect($('[data-tab="trim"] .settings-notes').textContent).toContain(it_.restingPlayersWarning(["Anna"]));
+    press("Escape");
+    // Seen: the badge goes, the lobby line stays while the player would rest.
+    expect($(".settings-entry .attention-badge").hidden).toBe(true);
+    expect($(".resting-warning").hidden).toBe(false);
     chooseDancer(0, 3);
     expect($(".resting-warning").hidden).toBe(true);
+    expect($('[data-tab="trim"] .settings-notes').textContent).not.toContain(it_.restingPlayersWarning(["Anna"]));
+    // Resting again is new: the badge comes back.
     chooseDancer(0, 0);
+    expect($(".settings-entry .attention-badge").hidden).toBe(false);
     trimStart.value = "";
     trimStart.dispatchEvent(new Event("input"));
     expect($(".resting-warning").hidden).toBe(true);
@@ -1991,9 +2193,7 @@ describe("each player following their own dancer", () => {
     await toReady();
     choosePlayers(2);
     switchOwnDancers(true);
-    const mirror = $("#mirror") as HTMLInputElement;
-    mirror.checked = false;
-    mirror.dispatchEvent(new Event("change"));
+    $(".mirror-cycler").click();
     await settle();
     expect(shownDancers()).toEqual(["3", "0"]);
   });
@@ -2015,7 +2215,7 @@ describe("each player following their own dancer", () => {
     engine.finishPreparation({ ...samplePreparedChoreography(), dancerLineup: [3, 3, 0] });
     await settle();
     choosePlayers(3);
-    expect(($("#own-dancers") as HTMLInputElement).checked).toBe(true);
+    expect($(".own-dancers-cycler").dataset.value).toBe("true");
     expect(shownDancers()).toEqual(["3", "3", "0"]);
     await start();
     engine.emitRoundEvent(roundEventSamples.finished[1]!);
@@ -2032,18 +2232,19 @@ describe("each player following their own dancer", () => {
     await flow.joinCandidates([3, 5]);
     await settle();
     expect(shownDancers()).toEqual(["3", "3"]);
-    expect(dancerSelects()[0]!.options).toHaveLength(2);
+    expect(dancerNames(0)).toHaveLength(2);
   });
 
-  it("shows the snapshot of each player's dancer next to their choice", async () => {
+  it("shows the snapshot of each player's dancer on their card", async () => {
     engine.snapshots.set(0, sampleCandidateSnapshot());
     await toReady();
     await settle();
     choosePlayers(2);
     switchOwnDancers(true);
-    const thumbs = [...root.querySelectorAll<HTMLElement>(".dancer-thumb")];
-    expect(thumbs[0]!.querySelector("img")?.getAttribute("src")).toBe(sampleCandidateSnapshot().dataUrl);
-    expect(thumbs[1]!.querySelector("img")).toBeNull();
+    const pictures = dancerCyclers().map((cycler) => cycler.querySelector<HTMLElement>(".cycler-picture")!);
+    expect(pictures[0]!.querySelector("img")?.getAttribute("src")).toBe(sampleCandidateSnapshot().dataUrl);
+    expect(pictures[1]!.querySelector("img")).toBeNull();
+    expect(pictures[1]!.hidden).toBe(true);
   });
 
   it("says in the results that the players danced different parts, and whom each followed", async () => {
@@ -2267,7 +2468,42 @@ describe("the game's navigation", () => {
       expect(root.dataset.screen).toBe("round");
     });
 
-    it("goes back to the library with Escape, on the video danced last", async () => {
+    it("asks before going back to the library with Escape: No is selected, Escape says no", async () => {
+      await toReady();
+      press("Escape");
+      expect($(".leave-lobby").hidden).toBe(false);
+      expect($(".leave-lobby .game-dialog").getAttribute("role")).toBe("alertdialog");
+      expect(visibleText(".game-dialog-title")).toBe(it_.leaveLobbyQuestion);
+      expect(visibleText(".game-dialog-text")).toBe(it_.leaveLobbyWarning);
+      expect(selected()).toBe(it_.leaveLobbyNo);
+      // The arrows stay in the question.
+      press("ArrowDown");
+      expect(selected()).toBe(it_.leaveLobbyYes);
+      press("ArrowDown");
+      expect(selected()).toBe(it_.leaveLobbyNo);
+      press("Escape");
+      expect($(".leave-lobby").hidden).toBe(true);
+      expect(selected()).toBe(it_.start);
+      expect(root.dataset.screen).toBe("ready");
+      expect(engine.calls.some((call) => call.command === "discard_choreography")).toBe(false);
+    });
+
+    it("stays with No, on what was selected before the question", async () => {
+      await toReady();
+      const add = $('.player-card[data-player="3"] .add-player');
+      add.focus();
+      press("Backspace");
+      expect(selected()).toBe(it_.leaveLobbyNo);
+      press("Enter");
+      expect($(".leave-lobby").hidden).toBe(true);
+      expect(document.activeElement).toBe(add);
+      // In a name field, Backspace deletes and never asks.
+      nameInputs()[0]!.focus();
+      expect(press("Backspace").defaultPrevented).toBe(false);
+      expect($(".leave-lobby").hidden).toBe(true);
+    });
+
+    it("goes back to the library once the teacher says yes, on the video danced last", async () => {
       await settle();
       ($("#video-url") as HTMLInputElement).value = "https://example.org/dance.mp4";
       $("form").dispatchEvent(new Event("submit", { cancelable: true }));
@@ -2275,6 +2511,9 @@ describe("the game's navigation", () => {
       await settle();
       expect(root.dataset.screen).toBe("ready");
       press("Escape");
+      press("ArrowDown");
+      expect(selected()).toBe(it_.leaveLobbyYes);
+      press("Enter");
       await settle();
       expect(root.dataset.screen).toBe("home");
       expect(engine.calls.some((call) => call.command === "discard_choreography")).toBe(true);
@@ -2285,27 +2524,33 @@ describe("the game's navigation", () => {
       );
     });
 
-    it("goes back to the library with Backspace too", async () => {
+    it("asks with the back button too, for the mouse", async () => {
+      await toReady();
+      click(".lobby .back-button");
+      expect($(".leave-lobby").hidden).toBe(false);
+      expect(selected()).toBe(it_.leaveLobbyNo);
+    });
+
+    it("asks with Backspace too, outside a text field", async () => {
       await toReady();
       press("Backspace");
-      await settle();
-      expect(root.dataset.screen).toBe("home");
+      expect($(".leave-lobby").hidden).toBe(false);
+      expect(root.dataset.screen).toBe("ready");
     });
 
-    it("moves the selection over the choices without changing them until confirmed", async () => {
+    it("moves between the player cards with the arrows, and adds a player with Enter", async () => {
       await toReady();
-      const three = $('input[name=players][value="3"]') as HTMLInputElement;
-      three.focus();
-      press("ArrowUp");
-      const two = $('input[name=players][value="2"]') as HTMLInputElement;
-      expect(document.activeElement).toBe(two);
-      expect(two.checked).toBe(false);
+      nameInputs()[0]!.focus();
+      press("ArrowDown");
+      // In a page laid out as one column, ↓ walks the page's order: player 2's "+ Aggiungi".
+      expect(document.activeElement).toBe($('.player-card[data-player="2"] .add-player'));
+      expect(activeCards()).toHaveLength(1);
       press("Enter");
-      expect(two.checked).toBe(true);
-      expect(nameInputs().filter((input) => !input.closest("[hidden]"))).toHaveLength(2);
+      expect(activeCards()).toHaveLength(2);
+      expect(document.activeElement).toBe(nameInputs()[1]);
     });
 
-    it("leaves a player's name with Escape, keeping it, and goes back with a second Escape", async () => {
+    it("leaves a player's name with Escape, keeping it, and asks to leave with a second Escape", async () => {
       await toReady();
       const name = nameInputs()[0]!;
       name.focus();
@@ -2316,30 +2561,41 @@ describe("the game's navigation", () => {
       expect(root.dataset.screen).toBe("ready");
       expect(name.value).toBe("Anna");
       expect(document.activeElement).toBe(name);
+      expect($(".leave-lobby").hidden).toBe(true);
       press("Escape");
-      await settle();
-      expect(root.dataset.screen).toBe("home");
+      expect($(".leave-lobby").hidden).toBe(false);
     });
 
-    it("folds the folded settings with Escape, on their line", async () => {
+    it("goes back from the dance settings to the lobby with Backspace, asking nothing", async () => {
       await toReady();
-      const folded = $(".more-settings") as HTMLDetailsElement;
-      folded.open = true;
-      $("#mirror").focus();
-      press("Escape");
-      expect(folded.open).toBe(false);
-      expect(document.activeElement).toBe($(".more-settings-summary"));
-      expect(root.dataset.screen).toBe("ready");
+      openSettings();
+      press("Backspace");
+      expect($(".dance-settings").hidden).toBe(true);
+      expect($(".leave-lobby").hidden).toBe(true);
+      expect(document.activeElement).toBe($(".settings-entry"));
+    });
+
+    it("switches the settings tabs with the arrows on the tab bar", async () => {
+      await toReady();
+      openSettings();
+      press("ArrowRight");
+      expect($(".settings-tab.current").dataset.tab).toBe("mirror");
+      press("ArrowLeft");
+      press("ArrowLeft");
+      expect($(".settings-tab.current").dataset.tab).toBe("trim");
     });
 
     it("cancels picking the cards to join with Escape, on the button that started it", async () => {
       await toReady();
-      ($(".more-settings") as HTMLDetailsElement).open = true;
+      openSettings();
       click(".candidate-same", it_.samePerson);
       expect((document.activeElement as HTMLElement).classList.contains("candidate")).toBe(true);
       press("Escape");
       expect($(".candidate-join-bar").hidden).toBe(true);
       expect(document.activeElement).toBe($(".candidate-same"));
+      expect($(".dance-settings").hidden).toBe(false);
+      press("Escape");
+      expect($(".dance-settings").hidden).toBe(true);
       expect(root.dataset.screen).toBe("ready");
     });
   });

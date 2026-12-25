@@ -83,7 +83,8 @@ one playback, one countdown, one ranking.
   (#120). `RoundStarted.restingPlayers` names them; the results list them apart from the ranking,
   kindly ("Your dancer does not dance in this part of the video"), without a replay, and the
   ready screen warns the teacher beforehand, from each candidate's own dance segments
-  (`Candidate.danceSegments`).
+  (`Candidate.danceSegments`): one line in the lobby, and a note with an attention badge to check
+  on the "Inizio e fine" settings tab (ADR 0022), badged again whenever the resting players change.
 - Only when **no** part has a dance segment inside the trim does the trim alone say where dancing
   is: every part, not just the reference dancer's, dances the whole trim, as the single reference
   dancer always did. Detection then found nobody dancing where the teacher said dancing is, so

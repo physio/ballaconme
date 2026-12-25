@@ -95,6 +95,8 @@ export interface Strings {
    * without any dancing: those players would rest for the whole round.
    */
   readonly restingPlayersWarning: (names: readonly string[]) => string;
+  /** The same warning in one short line, for the lobby. */
+  readonly restingPlayersShort: (names: readonly string[]) => string;
   readonly candidatesLegend: string;
   readonly candidatesHint: string;
   readonly candidate: (number: number) => string;
@@ -104,6 +106,10 @@ export interface Strings {
   readonly showEveryoneCandidates: (count: number) => string;
   readonly showFewerCandidates: string;
   readonly briefCandidatesHint: string;
+  /** The pages of the candidate cards, when they do not fit one row. */
+  readonly previousCandidates: string;
+  readonly nextCandidates: string;
+  readonly candidatesPage: (page: number, pages: number) => string;
   readonly samePerson: string;
   readonly samePersonHint: string;
   readonly joinHint: string;
@@ -117,17 +123,22 @@ export interface Strings {
   readonly trimLegend: string;
   readonly trimStart: string;
   readonly trimEnd: string;
-  readonly trimPlaceholder: string;
+  /** What an empty start or end of the dance trim means. */
+  readonly trimStartPlaceholder: string;
+  readonly trimEndPlaceholder: string;
+  /** How the start and end of the dance trim are set, with the keys or by typing. */
+  readonly trimHint: string;
   readonly cameraLabel: string;
   readonly camerasLoading: string;
   readonly noCamera: string;
   readonly reloadCameras: string;
+  /** What the webcam setting is for. */
+  readonly cameraHint: string;
   readonly mirrorLegend: string;
   readonly mirrorOn: string;
   readonly mirrorOff: string;
   readonly mirrorOnHint: string;
   readonly mirrorOffHint: string;
-  readonly playersLegend: string;
   readonly playerCount: (count: number) => string;
   readonly playersHint: string;
   readonly identificationLegend: string;
@@ -144,10 +155,31 @@ export interface Strings {
   readonly ownDancersHint: string;
   /** The label of the choice of the dancer the player follows. */
   readonly dancerLabel: (number: number) => string;
-  /** A bib colour that another player wears: choosing it swaps the two players' colours. */
-  readonly bibTakenBy: (colour: string, player: number) => string;
-  /** The tucked-away settings of the ready screen, and the line that sums them up. */
-  readonly moreSettings: string;
+  /** The values of a setting that is on or off, such as each player following their own dancer. */
+  readonly yes: string;
+  readonly no: string;
+  /** The lobby's player cards: adding a player, removing the last one. */
+  readonly addPlayer: string;
+  readonly addPlayerLabel: (number: number) => string;
+  readonly removePlayer: string;
+  readonly removePlayerLabel: (number: number) => string;
+  /** What the bib colour of a player's card does. */
+  readonly bibHint: string;
+  /** What the dancer of a player's card does. */
+  readonly dancerHint: string;
+  /** The back button of the lobby and of the settings screen. */
+  readonly back: string;
+  /** The question before leaving the lobby for the library, with the safe answer first. */
+  readonly leaveLobbyQuestion: string;
+  readonly leaveLobbyWarning: string;
+  readonly leaveLobbyNo: string;
+  readonly leaveLobbyYes: string;
+  /** The dance settings: the lobby's entry, the line that sums them up, and their tabs. */
+  readonly danceSettings: string;
+  readonly danceSettingsHint: string;
+  /** On the lobby's settings entry: the tabs that need the teacher's eye. */
+  readonly settingsToCheck: (tabs: readonly string[]) => string;
+  readonly settingsTabs: Readonly<Record<DanceSettingsTabName, string>>;
   readonly followsSummary: (dancer: string) => string;
   readonly zonesSummary: string;
   readonly bibsSummary: string;
@@ -216,6 +248,9 @@ export interface Strings {
 
   readonly errors: Readonly<Record<UiErrorCode, string>>;
 }
+
+/** The tabs of the dance settings screen (`view/ready-summary.ts`). */
+export type DanceSettingsTabName = "follow" | "mirror" | "players" | "webcam" | "trim";
 
 /** The texts of the replay of each player's best move on the results. */
 export interface ReplayStrings {
@@ -316,6 +351,10 @@ const italian: Strings = {
     names.length === 1
       ? `La persona seguita da ${names[0]} non balla in questa parte del video: ${names[0]} starà a guardare. Cambia la persona da seguire o dove iniziare e finire.`
       : `Le persone seguite da ${listOf(names, "it-IT")} non ballano in questa parte del video: staranno a guardare. Cambia le persone da seguire o dove iniziare e finire.`,
+  restingPlayersShort: (names) =>
+    names.length === 1
+      ? `${names[0]} starà a guardare: controlla «Inizio e fine»`
+      : `${listOf(names, "it-IT")} staranno a guardare: controlla «Inizio e fine»`,
   candidatesLegend: "Chi seguiamo?",
   candidatesHint: "Nel video ci sono più persone: scegli quella da imitare.",
   candidate: (number) => `Persona ${number}`,
@@ -325,6 +364,9 @@ const italian: Strings = {
   showEveryoneCandidates: (count) => `Mostra tutti (${count})`,
   showFewerCandidates: "Mostra meno",
   briefCandidatesHint: "Anche le persone che si vedono poco nel video",
+  previousCandidates: "Persone precedenti",
+  nextCandidates: "Altre persone",
+  candidatesPage: (page, pages) => `Pagina ${page} di ${pages}`,
   samePerson: "È la stessa persona",
   samePersonHint: "Unisci le carte che mostrano la stessa persona, per esempio dopo un cambio di inquadratura",
   joinHint: "Tocca le carte della stessa persona, poi premi Unisci.",
@@ -338,11 +380,16 @@ const italian: Strings = {
   trimLegend: "Inizio e fine (facoltativi)",
   trimStart: "Inizio",
   trimEnd: "Fine",
-  trimPlaceholder: "m:ss",
+  trimStartPlaceholder: "Dall'inizio",
+  trimEndPlaceholder: "Fino alla fine",
+  trimHint:
+    "← → spostano di un secondo, più veloce se tieni premuto. Invio per scrivere un tempo, come 1:30. Vuoto: tutto il video.",
   cameraLabel: "Webcam",
   camerasLoading: "Cerco le webcam…",
   noCamera: "Nessuna webcam trovata: collegane una e cerca di nuovo.",
   reloadCameras: "Cerca di nuovo",
+  cameraHint:
+    "La webcam che guarda chi balla. Le sue immagini non vengono mai salvate né mostrate. Hai collegato una webcam? Cerca di nuovo.",
   mirrorLegend: "Specchio",
   mirrorOn: "Acceso",
   mirrorOff: "Spento",
@@ -350,7 +397,6 @@ const italian: Strings = {
     "Copiate il video come davanti a uno specchio: se chi balla alza il braccio sinistro, voi alzate il destro. Va bene per quasi tutti i video dei giochi di ballo.",
   mirrorOffHint:
     "Usate lo stesso braccio di chi balla: se alza il sinistro, alzate il sinistro anche voi. Per i tutorial che lo chiedono.",
-  playersLegend: "Quanti giocatori?",
   playerCount: (count) => (count === 1 ? "1 giocatore" : `${count} giocatori`),
   playersHint:
     "Ognuno balla nella sua colonna, da sinistra a destra guardando lo schermo: il Giocatore 1 è il primo a sinistra.",
@@ -375,9 +421,29 @@ const italian: Strings = {
   ownDancersHint:
     "Per i video in cui più persone ballano parti diverse. Propongo chi segue ogni giocatore in base a dove stanno nel video: puoi cambiarlo.",
   dancerLabel: (number) => `Chi segue il giocatore ${number}`,
-  bibTakenBy: (colour, player) =>
-    `${colour}: ce l'ha il giocatore ${player}. Sceglila per scambiare i colori.`,
-  moreSettings: "Altre impostazioni",
+  yes: "Sì",
+  no: "No",
+  addPlayer: "+ Aggiungi",
+  addPlayerLabel: (number) => `Aggiungi il giocatore ${number}`,
+  removePlayer: "− Togli",
+  removePlayerLabel: (number) => `Togli il giocatore ${number}`,
+  bibHint: "← → cambiano colore, tra quelli che nessun altro giocatore ha.",
+  dancerHint: "← → cambiano la persona che il giocatore imita.",
+  back: "◀ Indietro",
+  leaveLobbyQuestion: "Tornare alla libreria?",
+  leaveLobbyWarning: "Per ballare ancora questo video bisognerà scaricarlo di nuovo.",
+  leaveLobbyNo: "No, resta",
+  leaveLobbyYes: "Sì, torna alla libreria",
+  danceSettings: "Impostazioni del ballo",
+  danceSettingsHint: "Chi seguire, specchio, come riconosco i giocatori, webcam, inizio e fine.",
+  settingsToCheck: (tabs) => `Da controllare: ${tabs.join(", ")}`,
+  settingsTabs: {
+    follow: "Chi seguiamo",
+    mirror: "Specchio",
+    players: "Giocatori",
+    webcam: "Webcam",
+    trim: "Inizio e fine",
+  },
   followsSummary: (dancer) => `Segue: ${dancer}`,
   zonesSummary: "Ognuno nella sua colonna",
   bibsSummary: "Con le pettorine",
@@ -564,6 +630,7 @@ const english: Strings = {
     names.length === 1
       ? `The dancer ${names[0]} follows does not dance in this part of the video: ${names[0]} will watch. Change whom to follow or where to start and end.`
       : `The dancers ${listOf(names, "en-GB")} follow do not dance in this part of the video: they will watch. Change whom to follow or where to start and end.`,
+  restingPlayersShort: (names) => `${listOf(names, "en-GB")} will watch: check "Start and end"`,
   candidatesLegend: "Who do we follow?",
   candidatesHint: "There are several people in the video: pick the one to copy.",
   candidate: (number) => `Person ${number}`,
@@ -573,6 +640,9 @@ const english: Strings = {
   showEveryoneCandidates: (count) => `Show everyone (${count})`,
   showFewerCandidates: "Show fewer",
   briefCandidatesHint: "Also the people seen only briefly in the video",
+  previousCandidates: "Previous people",
+  nextCandidates: "More people",
+  candidatesPage: (page, pages) => `Page ${page} of ${pages}`,
   samePerson: "Same person",
   samePersonHint: "Join the cards that show the same person, for example after a camera cut",
   joinHint: "Tap the cards of the same person, then press Join.",
@@ -586,11 +656,16 @@ const english: Strings = {
   trimLegend: "Start and end (optional)",
   trimStart: "Start",
   trimEnd: "End",
-  trimPlaceholder: "m:ss",
+  trimStartPlaceholder: "From the start",
+  trimEndPlaceholder: "To the end",
+  trimHint:
+    "← → move by a second, faster when held down. Enter to type a time, like 1:30. Empty: the whole video.",
   cameraLabel: "Webcam",
   camerasLoading: "Looking for webcams…",
   noCamera: "No webcam found: plug one in and look again.",
   reloadCameras: "Look again",
+  cameraHint:
+    "The webcam that watches the dancers. Its images are never saved or shown. Just plugged one in? Look again.",
   mirrorLegend: "Mirror",
   mirrorOn: "On",
   mirrorOff: "Off",
@@ -598,7 +673,6 @@ const english: Strings = {
     "Copy the video as if in front of a mirror: when the dancer raises their left arm, you raise your right. Best for almost every dance-game video.",
   mirrorOffHint:
     "Use the same arm as the dancer: when they raise their left arm, you raise your left too. For tutorials that ask for it.",
-  playersLegend: "How many players?",
   playerCount: (count) => (count === 1 ? "1 player" : `${count} players`),
   playersHint:
     "Each one dances in their own column, from left to right as seen on the screen: Player 1 is the first on the left.",
@@ -623,8 +697,29 @@ const english: Strings = {
   ownDancersHint:
     "For videos where several people dance different parts. Whom each player follows is proposed from where they stand in the video: you can change it.",
   dancerLabel: (number) => `Whom player ${number} follows`,
-  bibTakenBy: (colour, player) => `${colour}: player ${player} wears it. Choose it to swap colours.`,
-  moreSettings: "More settings",
+  yes: "Yes",
+  no: "No",
+  addPlayer: "+ Add",
+  addPlayerLabel: (number) => `Add player ${number}`,
+  removePlayer: "− Remove",
+  removePlayerLabel: (number) => `Remove player ${number}`,
+  bibHint: "← → change the colour, among those no other player wears.",
+  dancerHint: "← → change the person the player copies.",
+  back: "◀ Back",
+  leaveLobbyQuestion: "Back to the library?",
+  leaveLobbyWarning: "To dance this video again it will have to be downloaded again.",
+  leaveLobbyNo: "No, stay",
+  leaveLobbyYes: "Yes, back to the library",
+  danceSettings: "Dance settings",
+  danceSettingsHint: "Whom to follow, mirror, how players are told apart, webcam, start and end.",
+  settingsToCheck: (tabs) => `To check: ${tabs.join(", ")}`,
+  settingsTabs: {
+    follow: "Whom to follow",
+    mirror: "Mirror",
+    players: "Players",
+    webcam: "Webcam",
+    trim: "Start and end",
+  },
   followsSummary: (dancer) => `Follows: ${dancer}`,
   zonesSummary: "Each in their own column",
   bibsSummary: "With bibs",

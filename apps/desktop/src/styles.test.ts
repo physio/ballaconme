@@ -128,8 +128,28 @@ describe("the stylesheet", () => {
     expect(rule).not.toMatch(/(justify-content|align-items):\s*center/);
   });
 
-  it("styles every teacher screen with the same scrolling rule", () => {
-    expect(css).toMatch(/\.home-screen,\s*\.preparing-screen,\s*\.ready-screen,\s*\.results-screen \{/);
+  it("styles the teacher screens that still scroll with the same scrolling rule, until their own issues", () => {
+    expect(css).toMatch(/\.home-screen,\s*\.preparing-screen,\s*\.results-screen \{/);
+  });
+
+  it("never scrolls the ready screen: the lobby and the dance settings fit one 16:9 stage", () => {
+    const ready = rule(".ready-screen");
+    expect(ready).toMatch(/overflow:\s*hidden/);
+    expect(ready).toMatch(/height:\s*100%/);
+    expect(ready).not.toMatch(/overflow-y:\s*auto/);
+    // Their bands share the stage: the middle one takes what is left, never more.
+    expect(rule(".lobby")).toMatch(/grid-template-rows:\s*auto minmax\(0, 1fr\) auto/);
+    expect(rule(".settings-screen")).toMatch(/grid-template-rows:[^;]*minmax\(0, 1fr\)/);
+    expect(rule(".settings-panels")).toMatch(/overflow:\s*hidden/);
+    // No part of them scrolls on its own, and no bar is stuck over content.
+    const start = css.indexOf("Ready screen (ADR 0022)");
+    const end = css.indexOf("The choice of the reference dancer");
+    expect(start).toBeGreaterThan(-1);
+    expect(css.slice(start, end)).not.toMatch(/overflow(-y)?:\s*(auto|scroll)|position:\s*sticky/);
+  });
+
+  it("lays four players out as one row of four cards, in zone order", () => {
+    expect(rule(".player-cards")).toMatch(/grid-template-columns:\s*repeat\(4, minmax\(0, 1fr\)\)/);
   });
 
   it("lets the pause menu take clicks and taps over the round screen, which lets them through", () => {
@@ -150,27 +170,17 @@ describe("the stylesheet", () => {
     expect(reducedMotion()).toContain(".resume-number");
   });
 
-  it("keeps the start button of the ready screen in view while the settings scroll", () => {
-    expect(rule(".action-bar")).toMatch(/position:\s*sticky/);
-  });
-
   it("styles no Stop button: a round only pauses", () => {
     expect(css).not.toContain(".stop-button");
   });
 
   it("draws one selection highlight on every control: a thick outline, a glow and a scale", () => {
-    const highlight = rule(".switch-input:focus + .switch-track");
+    // Cyclers and tabs are buttons, steppers text fields: they all draw it the same way.
+    const highlight = rule("input:focus");
+    expect(css).toMatch(/button:focus,\s*summary:focus,\s*select:focus,\s*input:focus \{/);
     expect(highlight).toMatch(/outline:\s*var\(--select-width\) solid var\(--select-color\)/);
     expect(highlight).toMatch(/box-shadow:\s*var\(--select-glow\)/);
-    const at = css.search(/button:focus,\s*summary:focus,\s*select:focus,\s*input:focus,/);
-    expect(at).toBeGreaterThan(-1);
-    for (const selector of [
-      ".player-count input:focus + span",
-      ".identification-mode input:focus + span",
-      ".bib-input:focus + .bib-dot",
-    ]) {
-      expect(css.slice(at, css.indexOf("{", at)), selector).toContain(selector);
-    }
+    expect(rule("button:focus")).toMatch(/scale:\s*var\(--select-scale\)/);
     // 4–6 px, growing with the window: readable on a washed-out projector.
     expect(css).toMatch(/--select-width:\s*clamp\(4px, [\d.]+vh, 6px\)/);
     expect(rule("@keyframes select-pulse")).toMatch(/scale/);
@@ -191,25 +201,23 @@ describe("the stylesheet", () => {
   });
 
   it("marks chosen values with a ✓ badge, a different language from the cursor", () => {
-    expect(rule(".identification-mode input:checked + span::after")).toMatch(/content:\s*"✓"/);
     expect(rule(".candidate.selected .candidate-check")).toMatch(/display:\s*block/);
-    expect(rule(".switch-input:checked + .switch-track::after")).toMatch(/content:\s*"✓"/);
-    // The chosen bib no longer grows like the cursor.
-    expect(rule(".bib-swatch.selected .bib-dot")).not.toMatch(/scale/);
+    // The tab on show is chosen, not selected: a pink tint, never the yellow cursor.
+    expect(rule(".settings-tab.current")).toMatch(/background:\s*var\(--selected\)/);
+    expect(rule(".settings-tab.current")).not.toMatch(/--select-/);
   });
 
   it("stops the selection's pulse when the system asks for less motion", () => {
-    expect(reducedMotion()).toMatch(/\.switch-input:focus \+ \.switch-track \{\s*animation: none/);
-    expect(reducedMotion()).toContain("button:focus");
+    expect(reducedMotion()).toMatch(/button:focus \{\s*animation: none/);
   });
 
-  it("scrolls the selection into view above the ready screen's action bar", () => {
-    expect(rule(".ready-screen")).toMatch(/scroll-padding:/);
+  it("marks what needs the teacher's eye with a warning-coloured badge", () => {
+    expect(rule(".attention-badge")).toMatch(/background:\s*var\(--warning\)/);
+    expect(rule(".settings-entry.needs-attention")).toMatch(/border-color:\s*var\(--warning\)/);
   });
 
-  it("makes the bib swatches big, and marks the chosen one and those of other players", () => {
-    expect(css).toMatch(/--bib-size:\s*clamp\(2\.6rem/);
-    expect(rule(".bib-swatch.selected .bib-dot")).toMatch(/border-color:\s*#fff/);
-    expect(rule(".bib-swatch.taken .bib-dot")).toMatch(/opacity:\s*0\.\d+/);
+  it("asks the question before leaving the lobby over the whole screen", () => {
+    expect(rule(".dialog-backdrop")).toMatch(/position:\s*absolute/);
+    expect(rule(".dialog-backdrop")).toMatch(/inset:\s*0/);
   });
 });

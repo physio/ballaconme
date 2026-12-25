@@ -276,10 +276,32 @@ describe("the texts of the pause menu and the ready screen", () => {
     expect(en.trimSummary("", "90")).toBe("Until 90");
   });
 
-  it("says which player wears a bib colour and that choosing it swaps", () => {
-    expect(stringsFor("it").bibTakenBy("Blu", 2)).toBe(
-      "Blu: ce l'ha il giocatore 2. Sceglila per scambiare i colori.",
-    );
-    expect(stringsFor("en").bibTakenBy("Blue", 4)).toBe("Blue: player 4 wears it. Choose it to swap colours.");
+  it("names the lobby's actions on a player card after the player", () => {
+    expect(stringsFor("it").addPlayerLabel(3)).toBe("Aggiungi il giocatore 3");
+    expect(stringsFor("it").removePlayerLabel(2)).toBe("Togli il giocatore 2");
+    expect(stringsFor("en").addPlayerLabel(4)).toBe("Add player 4");
+    expect(stringsFor("en").removePlayerLabel(2)).toBe("Remove player 2");
+  });
+
+  it("lists the settings tabs to check on the lobby's settings entry", () => {
+    expect(stringsFor("it").settingsToCheck(["Chi seguiamo", "Webcam"])).toBe("Da controllare: Chi seguiamo, Webcam");
+    expect(stringsFor("en").settingsToCheck(["Mirror"])).toBe("To check: Mirror");
+  });
+
+  it("names every tab of the dance settings, in every language", () => {
+    for (const language of LANGUAGES) {
+      const tabs = stringsFor(language).settingsTabs;
+      expect(Object.keys(tabs).sort(), language).toEqual(["follow", "mirror", "players", "trim", "webcam"]);
+      for (const label of Object.values(tabs)) {
+        expect(label, language).toMatch(/\S/);
+      }
+    }
+    expect(stringsFor("it").settingsTabs.follow).toBe("Chi seguiamo");
+  });
+
+  it("asks before leaving the lobby with the safe answer first, in every language", () => {
+    expect(stringsFor("it").leaveLobbyQuestion).toBe("Tornare alla libreria?");
+    expect(stringsFor("it").leaveLobbyNo).toBe("No, resta");
+    expect(stringsFor("en").leaveLobbyYes).toBe("Yes, back to the library");
   });
 });

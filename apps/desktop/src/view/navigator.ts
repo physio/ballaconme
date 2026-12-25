@@ -8,18 +8,21 @@
  *   it (the last one on show wins) and wraps around inside it;
  * - `data-nav-wrap`: a menu, a row of buttons or a grid inside which the selection wraps around;
  * - `data-nav-default`: the element selected when nothing is;
- * - `data-nav-sticky`: a bar stuck to the bottom over the content that scrolls, such as the
- *   ready screen's action bar: the arrows reach it only when nothing else lies that way, leave
- *   it only upwards, and Tab reaches it last;
+ * - `data-nav-sticky`: a bar stuck to the bottom over content that scrolls (no screen has one
+ *   since the ready screen stopped scrolling): the arrows reach it only when nothing else lies
+ *   that way, leave it only upwards, and Tab reaches it last;
  * - `data-nav-skip`: an element the commands never select, such as the round's Pause button,
  *   which Space and Escape already press.
  *
  * Going back is an event (`BACK_EVENT`) sent from the selection up to the screen: the innermost
- * part that can go back (a mode, a dialog, the folded settings, then the screen) does, with
- * `onBack`. Pages and tabs work the same way, with `PAGE_EVENT`.
+ * part that can go back (a mode, a dialog, the settings screen, then the screen) does, with
+ * `onBack`. Pages and tabs work the same way, with `PAGE_EVENT` and `onPage`. A value the
+ * selection is on (a cycler, a time stepper, a tab bar) takes ← and → for itself with `onAdjust`
+ * (`ADJUST_EVENT`); ↑ and ↓ always move the selection.
  */
 
 import {
+  adjustStep,
   isDirection,
   nearestInDirection,
   navigationCommand,
@@ -39,6 +42,12 @@ export const BACK_EVENT = "navigation-back";
 
 /** The event that asks for the previous (`detail: -1`) or the next (`detail: 1`) page or tab. */
 export const PAGE_EVENT = "navigation-page";
+
+/**
+ * The event that asks the selection to change its value by one step: `detail: -1` for ←, `1` for
+ * →. Sent before ← or → moves the selection; when a part handles it, the selection stays.
+ */
+export const ADJUST_EVENT = "navigation-adjust";
 
 /** Where an element is on the screen; `getBoundingClientRect` in the page. */
 export type Measure = (element: Element) => Box;
@@ -69,6 +78,40 @@ export function onBack(element: HTMLElement, handler: () => boolean): () => void
   };
   element.addEventListener(BACK_EVENT, listener);
   return () => element.removeEventListener(BACK_EVENT, listener);
+}
+
+/**
+ * Calls `handler` with the step (`-1` or `1`) when the player asks for the previous or next page
+ * or tab from inside `element`; `handler` returns whether it switched. The innermost handler that
+ * switches wins. Returns how to stop listening.
+ */
+export function onPage(element: HTMLElement, handler: (step: -1 | 1) => boolean): () => void {
+  return onStep(element, PAGE_EVENT, handler);
+}
+
+/**
+ * Calls `handler` with the step (`-1` for ←, `1` for →) when the selection, inside `element`,
+ * should change its value instead of moving; `handler` returns whether it changed it (or holds
+ * the keys anyway). The innermost handler that does wins. Returns how to stop listening.
+ */
+export function onAdjust(element: HTMLElement, handler: (step: -1 | 1) => boolean): () => void {
+  return onStep(element, ADJUST_EVENT, handler);
+}
+
+/** Listens to the step events `type` (`detail` is `-1` or `1`) inside `element`. */
+function onStep(element: HTMLElement, type: string, handler: (step: -1 | 1) => boolean): () => void {
+  const listener = (event: Event): void => {
+    const step = (event as CustomEvent<unknown>).detail;
+    if (event.defaultPrevented || (step !== -1 && step !== 1)) {
+      return;
+    }
+    if (handler(step)) {
+      event.preventDefault();
+      event.stopPropagation();
+    }
+  };
+  element.addEventListener(type, listener);
+  return () => element.removeEventListener(type, listener);
 }
 
 /** Whether `element` is a field the teacher types text in (not a read-only one). */
@@ -291,6 +334,11 @@ export class Navigator {
       }
       return true;
     }
+    // ← and → change the value the selection is on, if it has one (a cycler, a stepper).
+    const step = adjustStep(direction);
+    if (step !== undefined && this.dispatch(current, ADJUST_EVENT, step)) {
+      return true;
+    }
     const others = stops.filter((stop) => stop !== current);
     const from = this.measure(shownPart(current));
     // What is stuck to the bottom over the scrolling content (the ready screen's action bar)
@@ -409,6 +457,11 @@ export class Navigator {
     }
     const active = document.activeElement;
     const from = active instanceof HTMLElement && scope.contains(active) ? active : scope;
+    return this.dispatch(from, type, detail);
+  }
+
+  /** Sends `type` from `from`, up the page; returns whether a part handled it. */
+  private dispatch(from: HTMLElement, type: string, detail: unknown): boolean {
     const event = new CustomEvent(type, { bubbles: true, cancelable: true, detail });
     from.dispatchEvent(event);
     return event.defaultPrevented;
