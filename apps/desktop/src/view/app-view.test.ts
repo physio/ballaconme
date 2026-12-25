@@ -3424,3 +3424,283 @@ describe("the game's navigation", () => {
     });
   });
 });
+
+describe("gamepads", () => {
+  function editing(): boolean {
+    return (document.activeElement as HTMLElement | null)?.classList.contains("editing") ?? false;
+  }
+
+  /** A round that plays, past its countdown. */
+  async function playing(): Promise<void> {
+    await toRound();
+    engine.emitRoundEvent({ type: "countdownFinished" });
+  }
+
+  function paused(): boolean {
+    return !$(".pause-overlay").hidden;
+  }
+
+  it("say which device was used last, on the root for the button prompts", async () => {
+    await settle();
+    expect(view.inputDevice.current).toBe("keyboard");
+    expect(root.dataset.input).toBe("keyboard");
+    view.runGamepad("down");
+    expect(view.inputDevice.current).toBe("gamepad");
+    expect(root.dataset.input).toBe("gamepad");
+    press("ArrowUp");
+    expect(root.dataset.input).toBe("keyboard");
+  });
+
+  it("open the game menu on the home screen with B, as Escape does, and close it with A or Start on Continua", async () => {
+    for (const close of ["confirm", "start"] as const) {
+      create();
+      await settle();
+      expect(view.runGamepad("back")).toBe(true);
+      expect($(".game-menu").hidden).toBe(false);
+      expect(selected()).toBe(it_.gameMenuResume);
+      view.runGamepad(close);
+      expect($(".game-menu").hidden, close).toBe(true);
+      expect(root.dataset.screen).toBe("home");
+    }
+  });
+
+  it("switch full screen in the game menu with the D-pad, and close it with B", async () => {
+    await settle();
+    view.runGamepad("back");
+    view.runGamepad("down");
+    expect(document.activeElement).toBe($(".game-menu-fullscreen"));
+    view.runGamepad("right");
+    expect(fullscreenChoices).toEqual([false]);
+    view.runGamepad("down");
+    expect(selected()).toBe(it_.quitGame);
+    expect(quits).toBe(0);
+    view.runGamepad("back");
+    expect($(".game-menu").hidden).toBe(true);
+  });
+
+  it("start the round from the lobby with Start, which confirms the default selection", async () => {
+    await toReady();
+    expect(selected()).toBe(it_.start);
+    expect(view.runGamepad("start")).toBe(true);
+    await settle();
+    expect(root.dataset.screen).toBe("round");
+  });
+
+  it("start the round from the lobby with A as well", async () => {
+    await toReady();
+    view.runGamepad("confirm");
+    await settle();
+    expect(root.dataset.screen).toBe("round");
+  });
+
+  it("open the dance settings with the right shoulder button, switch tabs with both, and go back with B", async () => {
+    await toReady();
+    view.runGamepad("nextPage");
+    expect($(".dance-settings").hidden).toBe(false);
+    const first = $(".settings-tab.current").dataset.tab;
+    view.runGamepad("nextPage");
+    expect($(".settings-tab.current").dataset.tab).not.toBe(first);
+    view.runGamepad("previousPage");
+    expect($(".settings-tab.current").dataset.tab).toBe(first);
+    view.runGamepad("back");
+    expect($(".dance-settings").hidden).toBe(true);
+    expect(root.dataset.screen).toBe("ready");
+  });
+
+  it("move out of a text field being typed in with the D-pad, never trapped in it", async () => {
+    await toReady();
+    const name = nameInputs()[0]!;
+    name.focus();
+    press("Enter");
+    typeName(0, "Anna");
+    expect(editing()).toBe(true);
+    view.runGamepad("down");
+    expect(document.activeElement).not.toBe(name);
+    expect(name.value).toBe("Anna");
+    expect(name.classList.contains("editing")).toBe(false);
+  });
+
+  it("pause a round with Start and resume it from the menu with Start", async () => {
+    await playing();
+    expect(view.runGamepad("start")).toBe(true);
+    expect(paused()).toBe(true);
+    expect(selected()).toBe(it_.resume);
+    view.runGamepad("start");
+    expect(visibleText(".resume-label")).toBe(it_.resuming);
+  });
+
+  it("pause a round with B, as Escape does, and leave the quit question with B", async () => {
+    await playing();
+    view.runGamepad("back");
+    expect(paused()).toBe(true);
+    click(".pause-choice", it_.quit);
+    expect(selected()).toBe(it_.quitNo);
+    view.runGamepad("back");
+    expect(selected()).toBe(it_.quit);
+    expect(root.dataset.screen).toBe("round");
+  });
+
+  it("move through the pause menu with the D-pad and press the selection with A", async () => {
+    await playing();
+    view.runGamepad("start");
+    view.runGamepad("down");
+    expect(selected()).toBe(it_.restart);
+    view.runGamepad("down");
+    expect(selected()).toBe(it_.quit);
+    view.runGamepad("confirm");
+    expect(selected()).toBe(it_.quitNo);
+  });
+
+  it("do nothing with A, the D-pad or the shoulder buttons while the round plays", async () => {
+    await playing();
+    for (const command of ["confirm", "down", "nextPage", "options"] as const) {
+      expect(view.runGamepad(command), command).toBe(false);
+    }
+    expect(paused()).toBe(false);
+    expect(document.activeElement).not.toBe($(".pause-button"));
+  });
+
+  it("skip Fine! with Start, A or B, never pausing", async () => {
+    for (const command of ["start", "confirm", "back"] as const) {
+      create();
+      await toRound();
+      engine.emitRoundEvent(roundEventSamples.finished[0]!);
+      expect(view.runGamepad(command), command).toBe(true);
+      expect(root.dataset.screen).toBe("results");
+      expect(root.querySelector(".pause-overlay:not([hidden])")).toBeNull();
+    }
+  });
+
+  it("ignore the D-pad on Fine!", async () => {
+    await toRound();
+    engine.emitRoundEvent(roundEventSamples.finished[0]!);
+    expect(view.runGamepad("down")).toBe(false);
+    expect(root.dataset.screen).toBe("round");
+  });
+
+  it("go through the results with A, and back to the library with B", async () => {
+    await toRound(2);
+    showResults(roundEventSamples.finished[1]!);
+    view.runGamepad("confirm");
+    expect($(".results-screen").dataset.step).toBe("places");
+    view.runGamepad("back");
+    expect($(".results-screen").dataset.step).toBe("end");
+    view.runGamepad("back");
+    await settle();
+    expect(root.dataset.screen).toBe("home");
+  });
+});
+
+describe("presentation remotes", () => {
+  it("start the round from the lobby with F5, the slide-show key, never loading the page again", async () => {
+    await toReady();
+    expect(press("F5").defaultPrevented).toBe(true);
+    await settle();
+    expect(root.dataset.screen).toBe("round");
+  });
+
+  it("pause a round with PageDown and resume it with PageUp", async () => {
+    await toRound();
+    engine.emitRoundEvent({ type: "countdownFinished" });
+    expect(press("PageDown").defaultPrevented).toBe(true);
+    expect($(".pause-overlay").hidden).toBe(false);
+    expect(press("PageUp").defaultPrevented).toBe(true);
+    expect(visibleText(".resume-label")).toBe(it_.resuming);
+  });
+
+  it("pause and resume a round with the blank-screen keys B and .", async () => {
+    for (const key of ["b", "B", "."]) {
+      create();
+      await toRound();
+      engine.emitRoundEvent({ type: "countdownFinished" });
+      press(key);
+      expect($(".pause-overlay").hidden, key).toBe(false);
+      press(key);
+      expect(visibleText(".resume-label"), key).toBe(it_.resuming);
+    }
+  });
+
+  it("press the pause menu's selection with PageDown", async () => {
+    await toRound();
+    engine.emitRoundEvent({ type: "countdownFinished" });
+    press("PageDown");
+    press("ArrowDown");
+    press("ArrowDown");
+    expect(selected()).toBe(it_.quit);
+    expect(press("PageDown").defaultPrevented).toBe(true);
+    expect(selected()).toBe(it_.quitNo);
+    press("PageUp");
+    expect(selected()).toBe(it_.quit);
+  });
+
+  it("skip Fine! with PageDown", async () => {
+    await toRound();
+    engine.emitRoundEvent(roundEventSamples.finished[0]!);
+    press("PageDown");
+    expect(root.dataset.screen).toBe("results");
+  });
+
+  it("go through the results with PageDown and back to the library with PageUp", async () => {
+    await toRound(2);
+    showResults(roundEventSamples.finished[1]!);
+    expect(press("PageDown").defaultPrevented).toBe(true);
+    expect($(".results-screen").dataset.step).toBe("places");
+    press("PageUp");
+    expect($(".results-screen").dataset.step).toBe("end");
+    expect(selected()).toBe(it_.playAgain);
+    press("PageUp");
+    await settle();
+    expect(root.dataset.screen).toBe("home");
+  });
+
+  it("play again from the results menu with PageDown", async () => {
+    await toRound(2);
+    finish(roundEventSamples.finished[1]!);
+    press("PageDown");
+    await settle();
+    expect(root.dataset.screen).toBe("round");
+  });
+
+  it("ask before leaving the lobby with PageUp, PageDown still opening the dance settings", async () => {
+    await toReady();
+    press("PageUp");
+    expect($(".leave-lobby").hidden).toBe(false);
+    press("Escape");
+    expect($(".leave-lobby").hidden).toBe(true);
+    press("PageDown");
+    expect($(".dance-settings").hidden).toBe(false);
+  });
+
+  it("never open or close the game menu with PageUp or PageDown on the home screen", async () => {
+    await settle();
+    press("PageUp");
+    expect($(".game-menu").hidden).toBe(true);
+    press("Escape");
+    press("PageDown");
+    press("PageUp");
+    expect($(".game-menu").hidden).toBe(false);
+    expect(selected()).toBe(it_.gameMenuResume);
+    expect(quits).toBe(0);
+  });
+
+  it("never start a video from the library with PageDown, which only turns its pages", async () => {
+    await settle();
+    expect((document.activeElement as HTMLElement).closest(".library-tile")).not.toBeNull();
+    press("PageDown");
+    press("PageUp");
+    await settle();
+    expect(root.dataset.screen).toBe("home");
+  });
+
+  it("leave typing alone: B and . are typed, and PageDown never confirms from a text field", async () => {
+    await toReady();
+    const name = nameInputs()[0]!;
+    name.focus();
+    press("Enter");
+    expect(press("b").defaultPrevented).toBe(false);
+    expect(press(".").defaultPrevented).toBe(false);
+    press("PageDown");
+    expect(root.dataset.screen).toBe("ready");
+    expect($(".leave-lobby").hidden).toBe(true);
+  });
+});

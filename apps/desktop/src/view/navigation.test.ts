@@ -109,6 +109,25 @@ describe("navigationCommand", () => {
     expect(navigationCommand(key("ArrowLeft", { shiftKey: true }), ON_CONTROL)).toBeUndefined();
   });
 
+  it("confirms with F5 and Shift+F5, a presentation remote's start key, once for a held key", () => {
+    expect(navigationCommand(key("F5"), ON_CONTROL)).toBe("confirm");
+    expect(navigationCommand(key("F5", { shiftKey: true }), ON_CONTROL)).toBe("confirm");
+    expect(navigationCommand(key("F5", { repeat: true }), ON_CONTROL)).toBeNull();
+  });
+
+  it("stops typing with F5 in a text field, as Enter does in one without a form", () => {
+    expect(navigationCommand(key("F5"), textField(true))).toBe("confirm");
+  });
+
+  it("leaves Ctrl+F5 to the browser, to load the page again", () => {
+    expect(navigationCommand(key("F5", { ctrlKey: true }), ON_CONTROL)).toBeUndefined();
+  });
+
+  it("leaves a presentation remote's blank-screen keys B and . to the page outside a round", () => {
+    expect(navigationCommand(key("b"), ON_CONTROL)).toBeUndefined();
+    expect(navigationCommand(key("."), textField(true))).toBeUndefined();
+  });
+
   it("ignores keys while an input method composes text", () => {
     expect(navigationCommand(key("Enter", { isComposing: true }), textField(true))).toBeUndefined();
     expect(navigationCommand(key("ArrowDown", { isComposing: true }), ON_CONTROL)).toBeUndefined();

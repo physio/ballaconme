@@ -16,6 +16,7 @@ import {
   type PreferenceStore,
 } from "./fullscreen";
 import { AppFlow } from "./flow/app-flow";
+import { GamepadInput, browserGamepads } from "./input/gamepad-input";
 import { chooseLanguage } from "./i18n/strings";
 import { TauriEngine, type Engine } from "./ipc/engine";
 import type { ProgressSource } from "./playback/follow-playback";
@@ -164,6 +165,10 @@ async function start(): Promise<void> {
       fullscreen.toggle().catch(warn("full screen could not be changed"));
     }
   });
+
+  // Gamepads drive the menus and the pause like the keys, read only while one is connected
+  // (ADR 0026); without the Gamepad API this does nothing.
+  new GamepadInput(browserGamepads(window), (command) => view.runGamepad(command)).start();
 }
 
 void start();
