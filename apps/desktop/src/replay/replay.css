@@ -1,49 +1,75 @@
 /* ---------------------------------------------------------------------------------------- */
 /* The replay of each player's best move on the results screen.
-   Its own stylesheet, loaded after styles.css. The skeletons move on canvases, drawn from
+   Its own stylesheet, loaded after styles.css and results/results.css. The skeletons move on canvases, drawn from
    keypoints; the stylesheet only lays them out and fades the replay in. It uses the design tokens
    of styles.css (type scale, spacing, corners, surfaces). */
+
+/* The replay's band of the results stage (ADR 0023): it takes the height the other bands leave,
+   and the skeletons grow or shrink with it, so that the stage never scrolls. */
+.replay-slot {
+  width: 100%;
+  height: 100%;
+  min-height: 0;
+  display: flex;
+  justify-content: center;
+}
 
 .replay-slot:empty {
   display: none;
 }
 
+/* The caption and the skeletons, with "Salta il replay" at their side: one row saves height. */
 .replay {
+  height: 100%;
+  max-width: 100%;
+  min-height: 0;
   display: flex;
-  flex-direction: column;
   align-items: center;
-  gap: var(--space-2);
-  padding: var(--space-2) var(--space-3);
+  gap: var(--space-3);
+  padding: 1.2vh var(--space-3);
   border: 1px solid var(--line);
   border-radius: var(--radius-l);
   background: var(--panel);
-  animation: replay-in 500ms 900ms ease-out both;
+  animation: replay-in 500ms ease-out both;
 }
 
 .replay-pairs {
+  height: 100%;
+  min-width: 0;
+  min-height: 0;
   display: flex;
-  flex-wrap: wrap;
   gap: var(--space-3);
   justify-content: center;
 }
 
+/* The caption at the left of the skeletons, so that they get the band's whole height. */
 .replay-pair {
-  display: flex;
-  flex-direction: column;
+  height: 100%;
+  min-width: 0;
+  min-height: 0;
+  display: grid;
+  grid-template-columns: auto auto;
+  grid-template-rows: minmax(0, 1fr);
   align-items: center;
-  gap: var(--space-1);
+  justify-items: center;
+  gap: var(--space-2);
 }
 
 .replay-caption {
   margin: 0;
-  max-width: 80vw;
+  max-width: 24vw;
+  text-align: left;
   /* Between the screen title and the card text: read from the back of a gym. */
-  font-size: clamp(1.4rem, 4.5vh, 3.2rem);
+  font-size: clamp(1.2rem, 3.6vh, 2.6rem);
+  line-height: 1.15;
   font-weight: 900;
   overflow-wrap: anywhere;
 }
 
 .replay-stage {
+  height: 100%;
+  min-width: 0;
+  min-height: 0;
   display: flex;
   gap: var(--space-3);
   justify-content: center;
@@ -51,23 +77,30 @@
 
 .replay-figure {
   margin: 0;
-  display: flex;
-  flex-direction: column;
-  align-items: center;
-  gap: var(--space-1);
+  height: 100%;
+  min-width: 0;
+  min-height: 0;
+  display: grid;
+  grid-template-rows: minmax(0, 1fr) auto;
+  justify-items: center;
+  gap: 0.6vh;
 }
 
+/* As tall as the band allows, 22:28 like a standing figure. */
 .replay-canvas {
   display: block;
-  width: 22vh;
-  height: 28vh;
+  height: 100%;
+  width: auto;
+  max-width: 100%;
+  min-height: 0;
+  aspect-ratio: 22 / 28;
   border-radius: var(--radius-m);
   background: var(--surface);
 }
 
 .replay-label {
   max-width: 30vh;
-  font-size: var(--text-l);
+  font-size: 2.6vh;
   font-weight: 800;
   color: var(--muted);
   overflow-wrap: anywhere;
@@ -77,20 +110,28 @@
   color: var(--player-color, var(--accent));
 }
 
-/* Still frames of every player at once: smaller, so that four players fit. */
-.replay.still .replay-pairs[data-pairs="3"] .replay-canvas,
-.replay.still .replay-pairs[data-pairs="4"] .replay-canvas {
-  width: 14vh;
-  height: 18vh;
+/* Still frames of several players at once: each caption above its skeletons, narrower, so that
+   four players fit one row. */
+.replay.still .replay-pairs:not([data-pairs="1"]) .replay-pair {
+  grid-template-columns: auto;
+  grid-template-rows: auto minmax(0, 1fr);
+  gap: 0.8vh;
 }
 
-.replay.still .replay-pairs[data-pairs="3"] .replay-caption,
-.replay.still .replay-pairs[data-pairs="4"] .replay-caption {
-  max-width: 34vw;
-  font-size: var(--text-l);
+.replay.still .replay-pairs:not([data-pairs="1"]) .replay-caption {
+  max-width: 22vw;
+  text-align: center;
+  font-size: 2.4vh;
+}
+
+.replay.still .replay-pairs[data-pairs="3"] .replay-stage,
+.replay.still .replay-pairs[data-pairs="4"] .replay-stage {
+  gap: var(--space-1);
 }
 
 .replay-skip {
+  flex: none;
+  white-space: nowrap;
   min-height: var(--touch);
   padding: var(--space-1) var(--space-3);
   font-size: var(--text-s);

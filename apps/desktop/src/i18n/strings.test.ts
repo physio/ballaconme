@@ -234,6 +234,23 @@ describe("player names and results", () => {
     expect(stringsFor("en").winner("Anna")).toBe("Anna wins!");
   });
 
+  it("names the end of the round and the results sequence's keys as games do, in each language", () => {
+    const italian = stringsFor("it");
+    const english = stringsFor("en");
+    expect([italian.roundFinished, italian.resultsNext, italian.resultsSkip, italian.otherDance]).toEqual([
+      "Fine!",
+      "Avanti ▶",
+      "Salta ▶▶",
+      "Altro ballo",
+    ]);
+    expect([english.roundFinished, english.resultsNext, english.resultsSkip, english.otherDance]).toEqual([
+      "Finish!",
+      "Next ▶",
+      "Skip ▶▶",
+      "Another dance",
+    ]);
+  });
+
   it("announces a tie with every name, as a list of the language", () => {
     expect(stringsFor("it").tie(["Anna", "Luca"])).toBe("Pari merito: Anna e Luca!");
     expect(stringsFor("it").tie(["Anna", "Luca", "Sara"])).toBe("Pari merito: Anna, Luca e Sara!");

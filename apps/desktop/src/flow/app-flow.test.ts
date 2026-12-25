@@ -13,6 +13,7 @@ import { NO_SNAPSHOTS } from "./candidate-snapshots";
 import { JUDGEMENT_EMOJI, MISS_RUN_EMOJI } from "../feedback/emoji";
 import { DEFAULT_ROUND_CHOICE } from "./round-choice";
 import { AppFlow, RESUME_STEP_MS, type FlowTimers, type Screen, type VideoPort } from "./app-flow";
+import { FINISH_MS } from "../results/results-sequence";
 
 /** Lets pending promise callbacks run. */
 async function settle(): Promise<void> {
@@ -124,6 +125,12 @@ async function prepared(): Promise<void> {
   const preparing = flow.prepare("https://www.youtube.com/watch?v=abcdefghijk");
   engine.finishPreparation();
   await preparing;
+}
+
+/** The engine finishes the round with `event`, and "Fine!" has had its moment: the results show. */
+function finish(event: RoundEvent): void {
+  engine.emitRoundEvent(event);
+  timers.runPending();
 }
 
 /** Prepares and starts a round, answered by the engine. */
@@ -724,7 +731,7 @@ describe("choosing the reference mirroring", () => {
     await prepared();
     await flow.selectReferenceMirroring("asIs");
     await flow.startRound(DEFAULT_ROUND_CHOICE);
-    engine.emitRoundEvent(roundEventSamples.finished[0]!);
+    finish(roundEventSamples.finished[0]!);
     flow.openSettings();
     const ready = screen("ready");
     expect(ready.setup.prepared.mirroring).toBe("asIs");
@@ -843,11 +850,78 @@ describe("a round", () => {
   it("shows the results when the round finishes, and pauses the video", async () => {
     await inRound();
     engine.emitRoundEvents([{ type: "countdownFinished" }, ...roundEventSamples.moveJudged]);
-    engine.emitRoundEvent(roundEventSamples.finished[0]!);
+    finish(roundEventSamples.finished[0]!);
     const results = screen("results");
     expect(results.players[0]!.scorecard).toEqual(roundEventSamples.finished[0]!.scorecards[0]);
     expect(results.players[0]!.counts).toEqual({ perfect: 1, good: 1, ok: 1, miss: 1 });
     expect(video.calls.at(-1)).toBe("pause");
+  });
+
+  it("shows Fine! over the last frame, with the players' scores, before the results", async () => {
+    await inRound();
+    engine.emitRoundEvents([{ type: "countdownFinished" }, ...roundEventSamples.moveJudged]);
+    engine.emitRoundEvent(roundEventSamples.finished[0]!);
+    const finishing = screen("round");
+    expect(finishing.finish?.bestMoments).toEqual(roundEventSamples.finished[0]!.bestMoments);
+    expect(finishing.round.phase).toBe("finished");
+    expect(finishing.round.players[0]!.scorecard).toEqual(roundEventSamples.finished[0]!.scorecards[0]);
+    expect(video.calls.at(-1)).toBe("pause");
+    expect([...timers.pending.values()].map((timer) => timer.ms)).toEqual([FINISH_MS]);
+    timers.runPending();
+    expect(screen("results").bestMoments).toEqual(roundEventSamples.finished[0]!.bestMoments);
+    expect(screens).toEqual(["preparing", "ready", "round", "results"]);
+  });
+
+  it("skips Fine! straight to the results, and the late timer changes nothing", async () => {
+    await inRound();
+    engine.emitRoundEvent(roundEventSamples.finished[0]!);
+    expect(flow.skipFinish()).toBe(true);
+    const results = screen("results");
+    expect(timers.pending.size).toBe(0);
+    expect(flow.skipFinish()).toBe(false);
+    expect(flow.screen).toBe(results);
+  });
+
+  it("skips Fine! with Space or Escape instead of pausing the round", async () => {
+    for (const key of ["space", "escape"] as const) {
+      create();
+      await inRound();
+      engine.emitRoundEvent(roundEventSamples.finished[0]!);
+      expect(flow.pressPauseKey(key, false)).toBe(true);
+      expect(screen("results")).toBeDefined();
+    }
+  });
+
+  it("can neither pause, nor stop, nor restart a round showing Fine!", async () => {
+    await inRound();
+    engine.emitRoundEvent(roundEventSamples.finished[0]!);
+    flow.pauseRound();
+    await flow.restartRound();
+    await flow.stopRound();
+    flow.tapToPlay();
+    const finishing = screen("round");
+    expect(finishing.pause).toBeNull();
+    expect(finishing.stopping).toBe(false);
+    expect(engine.calls.filter((call) => call.command === "stop_round")).toHaveLength(0);
+    timers.runPending();
+    expect(screen("results")).toBeDefined();
+  });
+
+  it("closes the pause menu when the round finishes while it is open", async () => {
+    await inRound();
+    engine.emitRoundEvent({ type: "countdownFinished" });
+    flow.pauseRound();
+    flow.askToQuit();
+    engine.emitRoundEvent(roundEventSamples.finished[0]!);
+    expect(screen("round").pause).toBeNull();
+    expect(screen("round").finish).not.toBeNull();
+  });
+
+  it("has nothing to skip while the round runs, or on another screen", async () => {
+    expect(flow.skipFinish()).toBe(false);
+    await inRound();
+    expect(flow.skipFinish()).toBe(false);
+    expect(screen("round").finish).toBeNull();
   });
 
   it("shows a view for every player from the start and ranks them all in the results", async () => {
@@ -856,7 +930,7 @@ describe("a round", () => {
     expect(screen("round").round.players).toHaveLength(2);
     await starting;
     engine.emitRoundEvents([{ type: "countdownFinished" }, ...roundEventSamples.moveJudged]);
-    engine.emitRoundEvent(roundEventSamples.finished[1]!);
+    finish(roundEventSamples.finished[1]!);
     const results = screen("results");
     expect(results.players.map((player) => player.scorecard)).toEqual(
       roundEventSamples.finished[1]!.scorecards,
@@ -880,7 +954,7 @@ describe("a round", () => {
     expect(screen("round").round.bibs).toEqual(["green", "orange"]);
     await starting;
     expect(screen("round").started?.bibs).toEqual(["green", "orange"]);
-    engine.emitRoundEvent(roundEventSamples.finished[1]!);
+    finish(roundEventSamples.finished[1]!);
     expect(screen("results").bibs).toEqual(["green", "orange"]);
     expect(screen("results").setup.choice.identification).toBe("bibs");
   });
@@ -888,7 +962,7 @@ describe("a round", () => {
   it("keeps the players' best moments for the replay with the results", async () => {
     await prepared();
     await flow.startRound({ ...DEFAULT_ROUND_CHOICE, players: 2 });
-    engine.emitRoundEvent(roundEventSamples.finished[1]!);
+    finish(roundEventSamples.finished[1]!);
     expect(screen("results").bestMoments).toEqual(roundEventSamples.finished[1]!.bestMoments);
   });
 
@@ -902,7 +976,7 @@ describe("a round", () => {
       create();
       await prepared();
       await flow.startRound({ ...DEFAULT_ROUND_CHOICE, players: 2 });
-      engine.emitRoundEvent(roundEventSamples.finished[1]!);
+      finish(roundEventSamples.finished[1]!);
       expect(hasPoses()).toBe(true);
       await leave();
       await settle();
@@ -919,7 +993,7 @@ describe("a round", () => {
 
   it("tells the players apart by zone in the results of a round by zone", async () => {
     await inRound();
-    engine.emitRoundEvent(roundEventSamples.finished[0]!);
+    finish(roundEventSamples.finished[0]!);
     expect(screen("results").bibs).toBeNull();
   });
 
@@ -1121,7 +1195,8 @@ describe("the pause menu", () => {
     await flow.restartRound();
     expect(JSON.stringify(flow.screen)).not.toContain("playerPoses");
     const restarted = roundEventSamples.finished[1]!;
-    engine.emitRoundEvents([{ type: "countdownFinished" }, restarted]);
+    engine.emitRoundEvent({ type: "countdownFinished" });
+    finish(restarted);
     expect(screen("results").bestMoments).toEqual(restarted.bestMoments);
   });
 
@@ -1214,7 +1289,7 @@ describe("the pause menu", () => {
     await playing();
     flow.pauseRound();
     flow.resumeRound();
-    engine.emitRoundEvent(roundEventSamples.finished[0]!);
+    finish(roundEventSamples.finished[0]!);
     expect(screen("results")).toBeDefined();
     expect(timers.pending.size).toBe(0);
   });
@@ -1260,13 +1335,13 @@ describe("the pause menu", () => {
 describe("after the results", () => {
   async function results(): Promise<void> {
     await inRound();
-    engine.emitRoundEvent(roundEventSamples.finished[0]!);
+    finish(roundEventSamples.finished[0]!);
   }
 
   it("dances again with the same choices", async () => {
     await prepared();
     await flow.startRound({ ...DEFAULT_ROUND_CHOICE, players: 2 });
-    engine.emitRoundEvent(roundEventSamples.finished[0]!);
+    finish(roundEventSamples.finished[0]!);
     await flow.playAgain();
     expect(screen("round").setup.choice.players).toBe(2);
     expect(engine.calls.filter((call) => call.command === "start_round")).toHaveLength(2);
@@ -1313,7 +1388,7 @@ describe("player names", () => {
     await prepared();
     await flow.startRound(named);
     expect(screen("round").names).toEqual(["Anna", null, "Leo 🦁"]);
-    engine.emitRoundEvent(roundEventSamples.finished[1]!);
+    finish(roundEventSamples.finished[1]!);
     expect(screen("results").names).toEqual(["Anna", null, "Leo 🦁"]);
   });
 
@@ -1348,10 +1423,10 @@ describe("player names", () => {
   it("keeps the names for the next round and after changing players", async () => {
     await prepared();
     await flow.startRound(named);
-    engine.emitRoundEvent(roundEventSamples.finished[1]!);
+    finish(roundEventSamples.finished[1]!);
     await flow.playAgain();
     expect(screen("round").names).toEqual(["Anna", null, "Leo 🦁"]);
-    engine.emitRoundEvent(roundEventSamples.finished[1]!);
+    finish(roundEventSamples.finished[1]!);
     flow.openSettings();
     expect(screen("ready").setup.choice.names).toEqual(named.names);
   });
@@ -1359,7 +1434,7 @@ describe("player names", () => {
   it("starts the next video with the same players, names and camera, but no dance trim", async () => {
     await prepared();
     await flow.startRound({ ...named, cameraIndex: 1, identification: "bibs", trimEnd: "1:00" });
-    engine.emitRoundEvent(roundEventSamples.finished[1]!);
+    finish(roundEventSamples.finished[1]!);
     await flow.newVideo();
     await prepared();
     const { choice } = screen("ready").setup;
@@ -1412,7 +1487,7 @@ describe("each player following their own dancer", () => {
   it("never takes one video's line-up to the next", async () => {
     await preparedWithLineup([3, 0]);
     await flow.startRound({ ...screen("ready").setup.choice, players: 2 });
-    engine.emitRoundEvent(roundEventSamples.finished[1]!);
+    finish(roundEventSamples.finished[1]!);
     await flow.newVideo();
     await preparedWithLineup(null);
     const { choice } = screen("ready").setup;
@@ -1428,7 +1503,7 @@ describe("each player following their own dancer", () => {
       request: { players: 2, dancers: [0, 3] },
     });
     expect(screen("round").dancers).toEqual([0, 3]);
-    engine.emitRoundEvent(roundEventSamples.finished[1]!);
+    finish(roundEventSamples.finished[1]!);
     expect(screen("results").dancers).toEqual([0, 3]);
   });
 
@@ -1436,14 +1511,14 @@ describe("each player following their own dancer", () => {
     await preparedWithLineup(null);
     engine.roundStarted = { ...engine.roundStarted, restingPlayers: [1] };
     await flow.startRound({ ...DEFAULT_ROUND_CHOICE, players: 2, dancers: [0, 3], trimStart: "1:00" });
-    engine.emitRoundEvent(roundEventSamples.finished[1]!);
+    finish(roundEventSamples.finished[1]!);
     expect(screen("results").resting).toEqual([1]);
   });
 
   it("has no resting players on the results when everyone danced", async () => {
     await preparedWithLineup(null);
     await flow.startRound({ ...DEFAULT_ROUND_CHOICE, players: 2, dancers: [0, 3] });
-    engine.emitRoundEvent(roundEventSamples.finished[1]!);
+    finish(roundEventSamples.finished[1]!);
     expect(screen("results").resting).toEqual([]);
   });
 
@@ -1451,7 +1526,7 @@ describe("each player following their own dancer", () => {
     await preparedWithLineup(null);
     await flow.startRound({ ...DEFAULT_ROUND_CHOICE, players: 2, dancers: [3, 3] });
     expect(engine.calls.at(-1)).toEqual({ command: "start_round", request: { players: 2 } });
-    engine.emitRoundEvent(roundEventSamples.finished[1]!);
+    finish(roundEventSamples.finished[1]!);
     expect(screen("results").dancers).toBeNull();
   });
 

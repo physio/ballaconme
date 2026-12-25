@@ -40,6 +40,7 @@ import {
   type PauseKey,
   type PauseMenu,
 } from "./pause-menu";
+import { FINISH_MS } from "../results/results-sequence";
 
 /** What the flow needs from the `<video>` element. */
 export interface VideoPort {
@@ -113,6 +114,11 @@ export type Screen =
       readonly pause: PauseMenu | null;
       /** Counts the rounds started, so that a restarted round shows on a fresh screen. */
       readonly roundId: number;
+      /**
+       * The end of the round on show ("Fine!" over the last frame, ADR 0023), with what the
+       * results need from it, or `null` while the round runs.
+       */
+      readonly finish: RoundFinish | null;
     }
   | {
       readonly name: "results";
@@ -138,6 +144,14 @@ export type Screen =
        */
       readonly bestMoments: readonly BestMoment[];
     };
+
+/**
+ * A round that has just finished, for the moment "Fine!" shows over its last frame before the
+ * results: the players' best moments, held until the results take them.
+ */
+export interface RoundFinish {
+  readonly bestMoments: readonly BestMoment[];
+}
 
 /** The name of a screen. */
 export type ScreenName = Screen["name"];
@@ -198,6 +212,8 @@ export class AppFlow {
   private readonly timers: FlowTimers;
   /** The pending step of the resume countdown, if any. */
   private resumeTimer: unknown = undefined;
+  /** The end of the "Fine!" moment of a finished round, if pending. */
+  private finishTimer: unknown = undefined;
   /** How many rounds were started, for `roundId`. */
   private roundsStarted = 0;
   private readonly listeners = new Set<(screen: Screen) => void>();
@@ -614,6 +630,7 @@ export class AppFlow {
       restarting: false,
       pause: null,
       roundId: this.roundsStarted,
+      finish: null,
     });
     try {
       const started = await this.engine.startRound(request, (event) =>
@@ -659,18 +676,7 @@ export class AppFlow {
         }
         return;
       case "finished":
-        this.nextGeneration();
-        this.video.pause();
-        this.show({
-          name: "results",
-          setup: screen.setup,
-          players: round.players,
-          bibs: round.bibs,
-          names: screen.names,
-          dancers: screen.dancers,
-          resting: screen.started?.restingPlayers ?? [],
-          bestMoments: event.bestMoments,
-        });
+        this.finishRound(screen, round, event.bestMoments);
         return;
       case "stopped":
         this.nextGeneration();
@@ -685,6 +691,68 @@ export class AppFlow {
         if (round !== screen.round) {
           this.show({ ...screen, round });
         }
+    }
+  }
+
+  /**
+   * The round is over: "Fine!" shows over its last frame, with the players' HUDs, for
+   * `FINISH_MS`, then the results (ADR 0023). The pause menu closes; nothing can pause or stop
+   * the round any more.
+   */
+  private finishRound(
+    screen: Extract<Screen, { name: "round" }>,
+    round: RoundState,
+    bestMoments: readonly BestMoment[],
+  ): void {
+    this.nextGeneration();
+    this.cancelResumeTimer();
+    this.video.pause();
+    this.show({ ...screen, round, pause: null, needsTap: false, finish: { bestMoments } });
+    const generation = this.generation;
+    this.cancelFinishTimer();
+    this.finishTimer = this.timers.setTimeout(() => {
+      this.finishTimer = undefined;
+      if (generation === this.generation) {
+        this.showResults();
+      }
+    }, FINISH_MS);
+  }
+
+  /**
+   * Skips the rest of the "Fine!" moment of a finished round, straight to the results: Enter,
+   * Space, Escape or a click. Returns whether there was one to skip.
+   */
+  skipFinish(): boolean {
+    if (this.current.name !== "round" || this.current.finish === null) {
+      return false;
+    }
+    this.showResults();
+    return true;
+  }
+
+  /** Shows the results of the finished round on show. */
+  private showResults(): void {
+    const screen = this.current;
+    if (screen.name !== "round" || screen.finish === null) {
+      return;
+    }
+    this.cancelFinishTimer();
+    this.show({
+      name: "results",
+      setup: screen.setup,
+      players: screen.round.players,
+      bibs: screen.round.bibs,
+      names: screen.names,
+      dancers: screen.dancers,
+      resting: screen.started?.restingPlayers ?? [],
+      bestMoments: screen.finish.bestMoments,
+    });
+  }
+
+  private cancelFinishTimer(): void {
+    if (this.finishTimer !== undefined) {
+      this.timers.clearTimeout(this.finishTimer);
+      this.finishTimer = undefined;
     }
   }
 
@@ -746,6 +814,10 @@ export class AppFlow {
     const screen = this.current;
     if (screen.name !== "round" || screen.stopping) {
       return false;
+    }
+    if (screen.finish !== null) {
+      // Over: a pause key skips "Fine!" instead.
+      return this.skipFinish();
     }
     switch (pauseKeyAction(screen.pause, key, onButton)) {
       case "pause":
@@ -898,7 +970,8 @@ export class AppFlow {
    * which leads back to the ready screen.
    */
   async stopRound(): Promise<void> {
-    if (this.current.name !== "round" || this.current.stopping) {
+    // A finished round has nothing left to stop.
+    if (this.current.name !== "round" || this.current.stopping || this.current.finish !== null) {
       return;
     }
     const generation = this.generation;

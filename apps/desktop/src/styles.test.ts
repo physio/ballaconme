@@ -91,9 +91,6 @@ describe("the stylesheet", () => {
       ".streak-flame.grow",
       '.player-hud[data-streak-tier="3"]::after',
       ".hud-cue.flash",
-      ".winner",
-      ".result-card",
-      ".result-card.first-place",
     ]) {
       expect(calm, selector).toContain(selector);
     }
@@ -119,7 +116,7 @@ describe("the stylesheet", () => {
   });
 
   it("keeps the top of a teacher screen reachable when its content is taller than the window", () => {
-    const at = css.indexOf(".results-screen {");
+    const at = css.indexOf(".preparing-screen {");
     expect(at).toBeGreaterThan(-1);
     const rule = block(css, css.indexOf("{", at));
     expect(rule).toMatch(/overflow-y:\s*auto/);
@@ -129,7 +126,17 @@ describe("the stylesheet", () => {
   });
 
   it("styles the teacher screens that still scroll with the same scrolling rule, until their own issues", () => {
-    expect(css).toMatch(/\.preparing-screen,\s*\.results-screen \{/);
+    expect(css).toMatch(/(^|\n)\.preparing-screen \{/);
+  });
+
+  it("never scrolls the results: their stage is in results/results.css, out of the scrolling rule", () => {
+    const rules = css.replace(/\/\*[\s\S]*?\*\//g, "");
+    for (const match of rules.matchAll(/([^{}]+)\{([^{}]*)\}/g)) {
+      if (match[1]!.includes(".results-screen")) {
+        expect(match[2], match[1]).not.toMatch(/overflow(-y)?:\s*(auto|scroll)/);
+      }
+    }
+    expect(rules).not.toMatch(/\.result-card\s*\{/);
   });
 
   it("never scrolls the home screen: the address, the library grid and the footer fit one 16:9 stage", () => {

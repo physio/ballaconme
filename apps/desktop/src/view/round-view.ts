@@ -18,6 +18,9 @@
  * The only control is Pause (also Space or Escape): resuming, restarting and quitting are in the
  * pause menu it opens (see `pause-menu-view.ts`).
  *
+ * When the round finishes, "Fine!" shows over the last frame, the HUDs staying, until the results
+ * (ADR 0023); a click anywhere skips it, as Enter, Space and Escape do.
+ *
  * It updates only what changed: live poses arrive many times a second.
  */
 
@@ -42,6 +45,8 @@ type RoundScreen = Extract<Screen, { name: "round" }>;
 export interface RoundActions extends PauseMenuActions {
   pause(): void;
   tapToPlay(): void;
+  /** Skips "Fine!" to the results. */
+  skipFinish(): void;
 }
 
 /** Schedules `draw` before the next repaint, like `requestAnimationFrame`. */
@@ -207,6 +212,8 @@ export class RoundView {
   private readonly canvas = el("canvas", "skeleton-canvas");
   private readonly countdown = el("div", "countdown");
   private readonly banner = el("div", "camera-banner");
+  /** "Fine!" over the last frame of a finished round: the whole screen skips it when clicked. */
+  private readonly finish = el("div", "round-finish");
   private readonly pauseMenu: PauseMenuView;
   /** For developers, off by default: the capture-to-pose latency, over the skeletons. */
   private readonly developerOverlay = el("div", "developer-overlay");
@@ -247,6 +254,10 @@ export class RoundView {
     this.pauseMenu = new PauseMenuView(strings, actions);
     this.skeletonPanel.append(this.canvas, this.developerOverlay);
     this.progress = new ProgressBar(strings);
+    this.finish.append(el("div", "round-finish-text", strings.roundFinished));
+    this.finish.setAttribute("role", "status");
+    this.finish.hidden = true;
+    this.finish.addEventListener("click", () => actions.skipFinish());
     this.root.append(
       this.zoneGuides,
       this.skeletonPanel,
@@ -257,6 +268,7 @@ export class RoundView {
       this.tapButton,
       this.controls,
       this.pauseMenu.root,
+      this.finish,
     );
     this.countdown.hidden = true;
     this.zoneGuides.hidden = true;
@@ -317,6 +329,7 @@ export class RoundView {
       this.tapButton.focus();
     }
     this.controls.hidden = screen.pause !== null || isRoundOver(round);
+    this.finish.hidden = screen.finish === null;
     this.pauseButton.disabled = screen.stopping;
     this.pauseMenu.update(screen);
     if (round.people !== previous?.people) {

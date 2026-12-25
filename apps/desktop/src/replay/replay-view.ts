@@ -3,7 +3,8 @@
  * colour with their name and a happy emoji as the face, next to their dancer's skeleton for the
  * same move. One player at a time, looping, a little slower than life; or, when the system asks
  * for less motion, a still frame of every player's move at once. The teacher can skip it, and
- * it never stands in the way of the results' buttons.
+ * it never stands in the way of the results' menu: it shows at the end of the results sequence
+ * (ADR 0023), between the cards and the menu.
  *
  * Only skeletons drawn from keypoints: never a picture of the players. The view forgets the
  * poses when it is skipped or disposed, which happens when the results screen goes away.
@@ -279,6 +280,19 @@ export interface ResultsForReplay {
   readonly players: readonly { readonly scorecard: ReplayPlayer }[];
   readonly names: readonly (PlayerName | null)[];
   readonly bibs: readonly BibColour[] | null;
+}
+
+/**
+ * Whether the results `results` have a replay to show: a player with a best moment to replay.
+ * Absent players and players without a judged move never have one.
+ */
+export function hasReplay(results: Pick<ResultsForReplay, "bestMoments" | "players">): boolean {
+  return (
+    replayClips(
+      results.bestMoments,
+      results.players.map((player) => player.scorecard),
+    ).length > 0
+  );
 }
 
 /**
