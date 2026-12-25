@@ -33,6 +33,14 @@ function keyframes(): Map<string, Set<string>> {
   return found;
 }
 
+/** The body of the first rule whose selector list ends with `selector`. */
+function rule(selector: string): string {
+  const pattern = new RegExp(`(^|[\\s,}])${selector.replace(/[.*+?^${}()|[\]\\]/g, "\\$&")}\\s*\\{`, "m");
+  const match = pattern.exec(css);
+  expect(match, selector).not.toBeNull();
+  return block(css, (match!.index ?? 0) + match![0].length - 1);
+}
+
 /** The rules that apply when the system asks for less motion. */
 function reducedMotion(): string {
   const at = css.indexOf("@media (prefers-reduced-motion: reduce)");
@@ -122,5 +130,50 @@ describe("the stylesheet", () => {
 
   it("styles every teacher screen with the same scrolling rule", () => {
     expect(css).toMatch(/\.home-screen,\s*\.preparing-screen,\s*\.ready-screen,\s*\.results-screen \{/);
+  });
+
+  it("lets the pause menu take clicks and taps over the round screen, which lets them through", () => {
+    expect(rule(".round-screen")).toMatch(/pointer-events:\s*none/);
+    expect(rule(".pause-overlay")).toMatch(/pointer-events:\s*auto/);
+  });
+
+  it("makes the pause menu's choices big enough to read and hit from the back of a gym", () => {
+    const choice = rule(".pause-choice");
+    const size = /font-size:\s*([\d.]+)vh/.exec(choice);
+    expect(size).not.toBeNull();
+    expect(Number(size![1])).toBeGreaterThanOrEqual(4);
+    const height = /min-height:\s*([\d.]+)vh/.exec(choice);
+    expect(Number(height![1])).toBeGreaterThanOrEqual(8);
+  });
+
+  it("counts the resume countdown down calmly when the system asks for less motion", () => {
+    expect(reducedMotion()).toContain(".resume-number");
+  });
+
+  it("keeps the start button of the ready screen in view while the settings scroll", () => {
+    expect(rule(".action-bar")).toMatch(/position:\s*sticky/);
+  });
+
+  it("styles no Stop button: a round only pauses", () => {
+    expect(css).not.toContain(".stop-button");
+  });
+
+  it("gives every control the same focus ring", () => {
+    expect(css).toMatch(/--focus-ring:\s*3px solid var\(--warning\)/);
+    for (const selector of [
+      "button:focus-visible",
+      ".identification-mode input:focus-visible + span",
+      ".switch-input:focus-visible + .switch-track",
+      ".bib-input:focus-visible + .bib-dot",
+      ".more-settings-summary:focus-visible",
+    ]) {
+      expect(rule(selector), selector).toMatch(/outline:\s*var\(--focus-ring\)/);
+    }
+  });
+
+  it("makes the bib swatches big, and marks the chosen one and those of other players", () => {
+    expect(css).toMatch(/--bib-size:\s*clamp\(2\.6rem/);
+    expect(rule(".bib-swatch.selected .bib-dot")).toMatch(/border-color:\s*#fff/);
+    expect(rule(".bib-swatch.taken .bib-dot")).toMatch(/opacity:\s*0\.\d+/);
   });
 });

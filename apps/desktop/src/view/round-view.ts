@@ -15,6 +15,9 @@
  * Along the bottom edge, below the lanes, a progress bar shows how far the video has played and
  * where its dance segments are. It follows the `<video>` element itself, frame by frame.
  *
+ * The only control is Pause (also Space or Escape): resuming, restarting and quitting are in the
+ * pause menu it opens (see `pause-menu-view.ts`).
+ *
  * It updates only what changed: live poses arrive many times a second.
  */
 
@@ -28,15 +31,16 @@ import { followPlayback, type ProgressSource } from "../playback/follow-playback
 import { playbackProgress, progressSpans } from "../playback/playback-progress";
 import { summarizeLatency } from "../round/latency";
 import { playerLabel, type PlayerName } from "../round/player-name";
-import type { PlayerView, RoundState } from "../round/round-state";
+import { isRoundOver, type PlayerView, type RoundState } from "../round/round-state";
 import { button, el, setMessage } from "./dom";
+import { PauseMenuView, type PauseMenuActions } from "./pause-menu-view";
 import { ProgressBar } from "./progress-bar";
 
 type RoundScreen = Extract<Screen, { name: "round" }>;
 
-/** What the round screen asks of the flow. */
-export interface RoundActions {
-  stop(): void;
+/** What the round screen asks of the flow: pausing, the pause menu's choices, and a tap to play. */
+export interface RoundActions extends PauseMenuActions {
+  pause(): void;
   tapToPlay(): void;
 }
 
@@ -203,11 +207,12 @@ export class RoundView {
   private readonly canvas = el("canvas", "skeleton-canvas");
   private readonly countdown = el("div", "countdown");
   private readonly banner = el("div", "camera-banner");
-  private readonly pausedBadge = el("div", "paused-badge");
+  private readonly pauseMenu: PauseMenuView;
   /** For developers, off by default: the capture-to-pose latency, over the skeletons. */
   private readonly developerOverlay = el("div", "developer-overlay");
   private readonly tapButton: HTMLButtonElement;
-  private readonly stopButton: HTMLButtonElement;
+  private readonly pauseButton: HTMLButtonElement;
+  private readonly controls = el("div", "round-controls");
   private readonly playerLanes: PlayerLane[] = [];
   private readonly progress: ProgressBar;
   private readonly stopFollowing: () => void;
@@ -231,10 +236,13 @@ export class RoundView {
     private readonly video: ProgressSource,
   ) {
     this.tapButton = button("tap-to-play", strings.tapToPlay, () => actions.tapToPlay());
-    this.stopButton = button("stop-button", strings.stop, () => actions.stop());
-    const controls = el("div", "round-controls");
-    controls.append(this.stopButton, el("span", "pause-hint", strings.pauseHint));
-    this.pausedBadge.textContent = `⏸ ${strings.roundPaused}`;
+    this.pauseButton = button("pause-button", "", () => actions.pause());
+    const icon = el("span", "pause-icon", "⏸");
+    icon.setAttribute("aria-hidden", "true");
+    this.pauseButton.append(icon, el("span", "", strings.pauseButton));
+    this.pauseButton.setAttribute("aria-keyshortcuts", "Space Escape");
+    this.controls.append(this.pauseButton, el("span", "pause-hint", strings.pauseHint));
+    this.pauseMenu = new PauseMenuView(strings, actions);
     this.skeletonPanel.append(this.canvas, this.developerOverlay);
     this.progress = new ProgressBar(strings);
     this.root.append(
@@ -243,14 +251,13 @@ export class RoundView {
       this.lanes,
       this.progress.root,
       this.countdown,
-      this.pausedBadge,
       this.banner,
       this.tapButton,
-      controls,
+      this.controls,
+      this.pauseMenu.root,
     );
     this.countdown.hidden = true;
     this.zoneGuides.hidden = true;
-    this.pausedBadge.hidden = true;
     this.banner.hidden = true;
     this.developerOverlay.hidden = true;
     this.tapButton.hidden = true;
@@ -301,9 +308,10 @@ export class RoundView {
     if (round.camera !== previous?.camera) {
       this.updateBanner(round);
     }
-    this.pausedBadge.hidden = round.phase !== "paused";
     this.tapButton.hidden = !screen.needsTap;
-    this.stopButton.disabled = screen.stopping;
+    this.controls.hidden = screen.pause !== null || isRoundOver(round);
+    this.pauseButton.disabled = screen.stopping;
+    this.pauseMenu.update(screen);
     if (round.people !== previous?.people) {
       this.requestDraw();
     }

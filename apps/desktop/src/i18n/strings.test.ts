@@ -229,3 +229,45 @@ describe("player names and results", () => {
     }
   });
 });
+
+describe("the texts of the pause menu and the ready screen", () => {
+  it("names the pause menu's choices as classic games do, in each language", () => {
+    const it_ = stringsFor("it");
+    const en = stringsFor("en");
+    expect([it_.resume, it_.restart, it_.quit]).toEqual(["Riprendi", "Ricomincia", "Esci"]);
+    expect([en.resume, en.restart, en.quit]).toEqual(["Resume", "Restart", "Quit"]);
+  });
+
+  it("never mentions a Stop button, which rounds no longer have", () => {
+    for (const language of LANGUAGES) {
+      const texts = stringsFor(language);
+      for (const text of [texts.cameraFailedHint, texts.pauseHint, texts.pauseMenuHint]) {
+        expect(text, language).not.toMatch(/stop/i);
+      }
+    }
+  });
+
+  it("warns that quitting loses the round's points before asking for a yes", () => {
+    expect(stringsFor("it").quitWarning).toContain("punti");
+    expect(stringsFor("en").quitWarning).toContain("points");
+    expect(stringsFor("it").quitYes).toMatch(/^Sì/);
+    expect(stringsFor("en").quitNo).toMatch(/^No/);
+  });
+
+  it("sums the dance trim up from what was typed, start, end or both", () => {
+    const it_ = stringsFor("it");
+    const en = stringsFor("en");
+    expect(it_.trimSummary("0:30", "2:40")).toBe("Da 0:30 a 2:40");
+    expect(it_.trimSummary("0:30", "")).toBe("Da 0:30");
+    expect(it_.trimSummary("", "2:40")).toBe("Fino a 2:40");
+    expect(en.trimSummary("0:30", "2:40")).toBe("From 0:30 to 2:40");
+    expect(en.trimSummary("", "90")).toBe("Until 90");
+  });
+
+  it("says which player wears a bib colour and that choosing it swaps", () => {
+    expect(stringsFor("it").bibTakenBy("Blu", 2)).toBe(
+      "Blu: ce l'ha il giocatore 2. Sceglila per scambiare i colori.",
+    );
+    expect(stringsFor("en").bibTakenBy("Blue", 4)).toBe("Blue: player 4 wears it. Choose it to swap colours.");
+  });
+});

@@ -2,8 +2,9 @@
  * A pretend engine for trying the UI in a browser without the Rust side or a camera: open the
  * development server with `?demo`. It fakes a preparation and a round with random judgements and
  * a waving skeleton. With several players, player 2 walks away for a few moves and comes back,
- * and players 3 and 4 never show up, so that their slots stay waiting. It is only loaded in
- * development builds.
+ * and players 3 and 4 never show up, so that their slots stay waiting. Like the engine, it follows
+ * the playback reports: a pause stops the moves until the video plays again, so that the pause
+ * menu can be tried. It is only loaded in development builds.
  */
 
 import type {
@@ -139,7 +140,15 @@ export function wavingPeople(secs: number, players = 1, move = -1): Person[] {
 export class DemoEngine implements Engine {
   private preparation: { timer: unknown; reject: (error: EngineError) => void } | undefined;
   private round:
-    | { timer: unknown; onEvent: (event: RoundEvent) => void; cards: Scorecard[] }
+    | {
+        timer: unknown;
+        onEvent: (event: RoundEvent) => void;
+        cards: Scorecard[];
+        /** Tenths of a second of the round, but for the paused ones after the countdown. */
+        ticks: number;
+        /** Whether the video was paused after the countdown, which holds the moves back. */
+        paused: boolean;
+      }
     | undefined;
   /** The demo's choreography library: the sample entries, until the teacher deletes them. */
   private library: ChoreographyLibrary = structuredClone(
@@ -301,8 +310,8 @@ export class DemoEngine implements Engine {
     }
     const players = playerCount(request.players ?? 1);
     const tickMs = 100;
-    let ticks = 0;
-    const timer = this.timers.setInterval(() => this.tick((ticks += 1), tickMs), tickMs);
+    let wallTicks = 0;
+    const timer = this.timers.setInterval(() => this.tick((wallTicks += 1), tickMs), tickMs);
     const cards = Array.from({ length: players }, (_, player) => ({
       player,
       score: 0,
@@ -311,23 +320,34 @@ export class DemoEngine implements Engine {
       judgedMoves: 0,
       unseenMoves: 0,
     }));
-    this.round = { timer, onEvent, cards };
+    this.round = { timer, onEvent, cards, ticks: 0, paused: false };
     return Promise.resolve({ ...structuredClone(commandSamples.start_round.results[0]!), players });
   }
 
-  /** One step of the demo round: a pose every tick, the countdown and a move every second. */
-  private tick(ticks: number, tickMs: number): void {
+  /**
+   * One step of the demo round: a pose every tick, the countdown and a move every second. While
+   * paused, the poses go on but the round's own clock waits.
+   */
+  private tick(wallTicks: number, tickMs: number): void {
     const round = this.round;
     if (!round) {
       return;
     }
-    const secs = (ticks * tickMs) / 1000;
     round.onEvent({
       type: "livePoses",
       timestampSecs: null,
       latencySecs: 0,
-      people: wavingPeople(secs, round.cards.length, Math.floor(secs) - 4),
+      people: wavingPeople(
+        (wallTicks * tickMs) / 1000,
+        round.cards.length,
+        Math.floor((round.ticks * tickMs) / 1000) - 4,
+      ),
     });
+    if (round.paused) {
+      return;
+    }
+    round.ticks += 1;
+    const ticks = round.ticks;
     if (ticks % 10 !== 0) {
       return;
     }
@@ -373,7 +393,21 @@ export class DemoEngine implements Engine {
     round.onEvent(event);
   }
 
-  reportPlayback(_report: PlaybackReport): Promise<void> {
+  /**
+   * Follows the video as the engine does: a pause after the countdown pauses the round, and the
+   * video playing again resumes it.
+   */
+  reportPlayback(report: PlaybackReport): Promise<void> {
+    const round = this.round;
+    if (round && round.ticks >= 30) {
+      if (report.type === "paused" && !round.paused) {
+        round.paused = true;
+        round.onEvent({ type: "paused" });
+      } else if (report.type === "playing" && round.paused) {
+        round.paused = false;
+        round.onEvent({ type: "resumed" });
+      }
+    }
     return Promise.resolve();
   }
 

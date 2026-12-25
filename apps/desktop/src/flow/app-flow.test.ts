@@ -12,7 +12,7 @@ import {
 import { NO_SNAPSHOTS } from "./candidate-snapshots";
 import { JUDGEMENT_EMOJI, MISS_RUN_EMOJI } from "../feedback/emoji";
 import { DEFAULT_ROUND_CHOICE } from "./round-choice";
-import { AppFlow, type Screen, type VideoPort } from "./app-flow";
+import { AppFlow, RESUME_STEP_MS, type FlowTimers, type Screen, type VideoPort } from "./app-flow";
 
 /** Lets pending promise callbacks run. */
 async function settle(): Promise<void> {
@@ -61,7 +61,33 @@ class FakeVideo implements VideoPort {
   }
 }
 
+/** Timers that run only when the test says so. */
+class FakeTimers implements FlowTimers {
+  private next = 1;
+  readonly pending = new Map<number, { callback: () => void; ms: number }>();
+
+  setTimeout(callback: () => void, ms: number): unknown {
+    const handle = this.next++;
+    this.pending.set(handle, { callback, ms });
+    return handle;
+  }
+
+  clearTimeout(handle: unknown): void {
+    this.pending.delete(handle as number);
+  }
+
+  /** Runs the timers pending now, in order. */
+  runPending(): void {
+    const due = [...this.pending.entries()];
+    this.pending.clear();
+    for (const [, { callback }] of due) {
+      callback();
+    }
+  }
+}
+
 let engine: FakeEngine;
+let timers: FakeTimers;
 let video: FakeVideo;
 let flow: AppFlow;
 let logged: string[];
@@ -70,11 +96,13 @@ let screens: Screen["name"][];
 function create(random = () => 0): void {
   engine = new FakeEngine();
   video = new FakeVideo();
+  timers = new FakeTimers();
   logged = [];
   flow = new AppFlow({
     engine,
     video,
     random,
+    timers,
     videoSource: (prepared) => `asset://${prepared.videoPath}`,
     log: (message) => logged.push(message),
   });
@@ -812,19 +840,6 @@ describe("a round", () => {
     expect(screen("round").started).not.toBeNull();
   });
 
-  it("pauses and resumes the video while playing, but not during the countdown", async () => {
-    await inRound();
-    flow.togglePause();
-    expect(video.calls.at(-1)).toBe("rewind");
-    engine.emitRoundEvent({ type: "countdownFinished" });
-    flow.togglePause();
-    expect(video.calls.at(-1)).toBe("pause");
-    engine.emitRoundEvent({ type: "paused" });
-    expect(screen("round").round.phase).toBe("paused");
-    flow.togglePause();
-    expect(video.calls.at(-1)).toBe("resume");
-  });
-
   it("shows the results when the round finishes, and pauses the video", async () => {
     await inRound();
     engine.emitRoundEvents([{ type: "countdownFinished" }, ...roundEventSamples.moveJudged]);
@@ -934,6 +949,270 @@ describe("a round", () => {
   });
 });
 
+describe("the pause menu", () => {
+  /** A round that plays: the countdown is over and the video plays. */
+  async function playing(): Promise<void> {
+    await inRound();
+    engine.emitRoundEvent({ type: "countdownFinished" });
+    expect(video.paused).toBe(false);
+  }
+
+  function pause(): Screen & { name: "round" } {
+    return screen("round");
+  }
+
+  it("opens on pause, pausing the video, which the engine follows", async () => {
+    await playing();
+    flow.pauseRound();
+    expect(pause().pause).toEqual({ kind: "menu", confirmingQuit: false });
+    expect(video.calls.at(-1)).toBe("pause");
+    expect(video.paused).toBe(true);
+    // Pausing again changes nothing.
+    flow.pauseRound();
+    expect(video.calls.filter((call) => call === "pause")).toHaveLength(1);
+  });
+
+  it("opens on Space or Escape while the round plays", async () => {
+    await playing();
+    expect(flow.pressPauseKey("escape", false)).toBe(true);
+    expect(pause().pause?.kind).toBe("menu");
+    create();
+    await playing();
+    expect(flow.pressPauseKey("space", true)).toBe(true);
+    expect(pause().pause?.kind).toBe("menu");
+  });
+
+  it("resumes after a 3-2-1 countdown, with the video paused until its end", async () => {
+    await playing();
+    flow.pauseRound();
+    engine.emitRoundEvent({ type: "paused" });
+    flow.resumeRound();
+    expect(pause().pause).toEqual({ kind: "resuming", secondsLeft: 3 });
+    expect([...timers.pending.values()].map((timer) => timer.ms)).toEqual([RESUME_STEP_MS]);
+    timers.runPending();
+    expect(pause().pause).toEqual({ kind: "resuming", secondsLeft: 2 });
+    timers.runPending();
+    expect(pause().pause).toEqual({ kind: "resuming", secondsLeft: 1 });
+    expect(video.paused).toBe(true);
+    timers.runPending();
+    expect(pause().pause).toBeNull();
+    expect(video.calls.at(-1)).toBe("resume");
+    expect(video.paused).toBe(false);
+    expect(timers.pending.size).toBe(0);
+  });
+
+  it("resumes from the menu on Escape, and lets Space press the focused button", async () => {
+    await playing();
+    flow.pauseRound();
+    expect(flow.pressPauseKey("space", true)).toBe(false);
+    expect(pause().pause?.kind).toBe("menu");
+    expect(flow.pressPauseKey("escape", true)).toBe(true);
+    expect(pause().pause?.kind).toBe("resuming");
+  });
+
+  it("goes back to the menu when a pause key stops the resume countdown", async () => {
+    await playing();
+    flow.pauseRound();
+    flow.resumeRound();
+    timers.runPending();
+    expect(flow.pressPauseKey("space", false)).toBe(true);
+    expect(pause().pause).toEqual({ kind: "menu", confirmingQuit: false });
+    expect(timers.pending.size).toBe(0);
+    expect(video.paused).toBe(true);
+  });
+
+  it("asks before quitting, and stays paused when the teacher says no", async () => {
+    await playing();
+    flow.pauseRound();
+    flow.askToQuit();
+    expect(pause().pause).toEqual({ kind: "menu", confirmingQuit: true });
+    // Resuming needs an answer first.
+    flow.resumeRound();
+    await flow.restartRound();
+    expect(pause().pause).toEqual({ kind: "menu", confirmingQuit: true });
+    expect(flow.pressPauseKey("escape", false)).toBe(true);
+    expect(pause().pause).toEqual({ kind: "menu", confirmingQuit: false });
+    expect(engine.isRoundRunning).toBe(true);
+  });
+
+  it("quits to the ready screen once the teacher confirms, the round's scores lost", async () => {
+    await playing();
+    engine.emitRoundEvent(judged("perfect", 100));
+    flow.pauseRound();
+    await flow.quitRound();
+    // Not without confirming.
+    expect(engine.isRoundRunning).toBe(true);
+    flow.askToQuit();
+    await flow.quitRound();
+    expect(screen("ready").stopped).toBe(true);
+    expect(engine.isRoundRunning).toBe(false);
+    expect(screens).not.toContain("results");
+  });
+
+  it("goes back to the ready screen with the error when quitting fails", async () => {
+    await playing();
+    flow.pauseRound();
+    flow.askToQuit();
+    engine.failNext("stop_round", "internal");
+    await flow.quitRound();
+    expect(screen("ready").error).toBe("internal");
+  });
+
+  it("restarts the round from the start with the same choices", async () => {
+    await prepared();
+    await flow.startRound({ ...DEFAULT_ROUND_CHOICE, players: 2, names: ["Anna", "", "", ""] });
+    engine.emitRoundEvents([{ type: "countdownFinished" }, judged("perfect", 100)]);
+    const first = pause().roundId;
+    flow.pauseRound();
+    await flow.restartRound();
+    const round = pause();
+    expect(round.roundId).toBe(first + 1);
+    expect(round.pause).toBeNull();
+    expect(round.stopping).toBe(false);
+    expect(round.round.phase).toBe("countdown");
+    expect(round.round.players.map((player) => player.scorecard.score)).toEqual([0, 0]);
+    expect(round.names[0]).toBe("Anna");
+    expect(engine.calls.filter((call) => call.command === "stop_round")).toHaveLength(1);
+    const starts = engine.calls.filter((call) => call.command === "start_round");
+    expect(starts).toHaveLength(2);
+    expect(starts[1]).toEqual(starts[0]);
+    expect(video.calls.slice(-2)).toEqual(["pause", "rewind"]);
+    // Straight from one round to the next, never by the ready screen.
+    expect(screens).toEqual(["preparing", "ready", "round"]);
+  });
+
+  it("restarts also when the engine says it stopped only after answering", async () => {
+    await playing();
+    const stop = engine.stopRound.bind(engine);
+    let late: (() => void) | undefined;
+    engine.stopRound = () => {
+      engine.calls.push({ command: "stop_round" });
+      late = () => void stop();
+      return Promise.resolve();
+    };
+    flow.pauseRound();
+    const restarting = flow.restartRound();
+    expect(pause().stopping).toBe(true);
+    // The engine has not told the channel yet: a new round would be refused while it runs.
+    engine.stopRound = stop;
+    late?.();
+    await restarting;
+    expect(pause().round.phase).toBe("countdown");
+    expect(pause().pause).toBeNull();
+  });
+
+  it("goes back to the ready screen with the error when restarting fails to stop", async () => {
+    await playing();
+    flow.pauseRound();
+    engine.failNext("stop_round", "internal");
+    await flow.restartRound();
+    expect(screen("ready").error).toBe("internal");
+  });
+
+  it("goes back to the ready screen with the error when the restarted round cannot start", async () => {
+    await playing();
+    flow.pauseRound();
+    engine.failNext("start_round", "cameraUnavailable");
+    await flow.restartRound();
+    expect(screen("ready").error).toBe("cameraUnavailable");
+  });
+
+  it("ignores the menu while the round is being stopped", async () => {
+    await playing();
+    flow.pauseRound();
+    const stop = engine.stopRound.bind(engine);
+    let release: (() => void) | undefined;
+    engine.stopRound = () =>
+      new Promise<void>((resolve) => {
+        release = () => void stop().then(resolve);
+      });
+    const restarting = flow.restartRound();
+    flow.resumeRound();
+    flow.askToQuit();
+    await flow.restartRound();
+    expect(flow.pressPauseKey("escape", false)).toBe(false);
+    expect(pause().pause).toEqual({ kind: "menu", confirmingQuit: false });
+    release?.();
+    await restarting;
+    expect(pause().round.phase).toBe("countdown");
+  });
+
+  it("can pause during the countdown, and then starts the video only on resume", async () => {
+    await inRound();
+    engine.emitRoundEvent({ type: "countdownTick", secondsLeft: 2 });
+    flow.pauseRound();
+    expect(video.calls.at(-1)).toBe("rewind");
+    engine.emitRoundEvent({ type: "countdownFinished" });
+    expect(video.calls).not.toContain("playFromStart");
+    expect(video.paused).toBe(true);
+    flow.resumeRound();
+    timers.runPending();
+    timers.runPending();
+    timers.runPending();
+    expect(video.calls.at(-1)).toBe("resume");
+  });
+
+  it("leaves the start of the video to the countdown's end when resumed before it", async () => {
+    await inRound();
+    engine.emitRoundEvent({ type: "countdownTick", secondsLeft: 3 });
+    flow.pauseRound();
+    flow.resumeRound();
+    timers.runPending();
+    timers.runPending();
+    timers.runPending();
+    expect(pause().pause).toBeNull();
+    expect(video.calls).not.toContain("resume");
+    engine.emitRoundEvent({ type: "countdownFinished" });
+    expect(video.calls.at(-1)).toBe("playFromStart");
+  });
+
+  it("forgets the resume countdown when the round finishes meanwhile", async () => {
+    await playing();
+    flow.pauseRound();
+    flow.resumeRound();
+    engine.emitRoundEvent(roundEventSamples.finished[0]!);
+    expect(screen("results")).toBeDefined();
+    expect(timers.pending.size).toBe(0);
+  });
+
+  it("cannot pause a round that is over, nor resume one that is not paused", async () => {
+    await playing();
+    flow.resumeRound();
+    flow.backToPauseMenu();
+    flow.askToQuit();
+    expect(pause().pause).toBeNull();
+    expect(video.calls).not.toContain("pause");
+  });
+
+  it("asks for a tap when the browser refuses to play the video after the resume countdown", async () => {
+    await playing();
+    flow.pauseRound();
+    flow.resumeRound();
+    video.resume = () => {
+      video.calls.push("resume");
+      return Promise.reject(Object.assign(new Error("autoplay"), { name: "NotAllowedError" }));
+    };
+    timers.runPending();
+    timers.runPending();
+    timers.runPending();
+    await settle();
+    expect(pause().pause).toBeNull();
+    expect(pause().needsTap).toBe(true);
+  });
+
+  it("waits for the teacher to resume instead of asking for a tap to play", async () => {
+    await inRound();
+    video.playFailure = Object.assign(new Error("autoplay"), { name: "NotAllowedError" });
+    engine.emitRoundEvent({ type: "countdownFinished" });
+    await settle();
+    expect(pause().needsTap).toBe(true);
+    flow.pauseRound();
+    expect(pause().needsTap).toBe(false);
+    flow.tapToPlay();
+    expect(video.calls).not.toContain("resume");
+  });
+});
+
 describe("after the results", () => {
   async function results(): Promise<void> {
     await inRound();
@@ -964,7 +1243,13 @@ describe("after the results", () => {
 
   it("ignores actions of other screens", async () => {
     await results();
-    flow.togglePause();
+    flow.pauseRound();
+    flow.resumeRound();
+    flow.askToQuit();
+    flow.backToPauseMenu();
+    await flow.quitRound();
+    await flow.restartRound();
+    expect(flow.pressPauseKey("escape", false)).toBe(false);
     flow.tapToPlay();
     await flow.stopRound();
     await flow.cancelPreparation();

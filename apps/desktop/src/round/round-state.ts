@@ -221,7 +221,10 @@ function withPeopleSeen(
   );
 }
 
-/** The state after a move was judged for one player: their scorecard, emoji and cue. */
+/**
+ * The state after a move was judged for one player: their scorecard, emoji and cue. While the
+ * round is paused it shows no emoji, only the judgement cue.
+ */
 function withMoveJudged(
   state: RoundState,
   event: Extract<RoundEvent, { type: "moveJudged" }>,
@@ -232,7 +235,9 @@ function withMoveJudged(
     state.emojiTally.move === event.move.index
       ? state.emojiTally
       : { move: event.move.index, shown: 0 };
-  const laneFree = tally.shown < maxEmojiPerMove(state.players.length);
+  // A move judged while the round is paused (from poses captured before the pause, or during the
+  // resume countdown) shows no emoji: the players are not dancing, and the pause menu is on show.
+  const laneFree = state.phase !== "paused" && tally.shown < maxEmojiPerMove(state.players.length);
   const id = state.nextFeedbackId;
   let shown = false;
   const players = withPlayer(state.players, event.scorecard.player, (view) => {

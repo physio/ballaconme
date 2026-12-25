@@ -14,7 +14,8 @@ import { HomeView, PreparingView, ReadyView, ResultsView } from "./setup-views";
 
 /** A screen on show: its name, its root element and how to update it. */
 interface ShownScreen {
-  readonly name: Screen["name"];
+  /** The screen's name, and which round for the round screen: a restarted round starts afresh. */
+  readonly key: string;
   readonly root: HTMLElement;
   update(screen: Screen): void;
   focus?(): void;
@@ -22,6 +23,11 @@ interface ShownScreen {
   dispose?(): void;
   /** Shows or hides the developer overlay, on the screens that have one. */
   setDeveloperOverlay?(shown: boolean): void;
+}
+
+/** What tells one screen on show from the next: its name, and which round. */
+function screenKey(screen: Screen): string {
+  return screen.name === "round" ? `round-${screen.roundId}` : screen.name;
 }
 
 /** What the view is made of. */
@@ -92,7 +98,7 @@ export class AppView {
 
   private render(screen: Screen): void {
     this.root.dataset.screen = screen.name;
-    if (this.shown?.name === screen.name) {
+    if (this.shown?.key === screenKey(screen)) {
       this.shown.update(screen);
       return;
     }
@@ -131,7 +137,7 @@ export class AppView {
         const stopListening = library.subscribe((state) => libraryView.update(strings, state));
         void library.refresh();
         return {
-          name: screen.name,
+          key: screenKey(screen),
           root: view.root,
           update: (next) => next.name === "home" && view.update(strings, next),
           focus: () => view.focus(),
@@ -143,7 +149,7 @@ export class AppView {
           cancel: () => void flow.cancelPreparation(),
         });
         return {
-          name: screen.name,
+          key: screenKey(screen),
           root: view.root,
           update: (next) => next.name === "preparing" && view.update(strings, next),
         };
@@ -169,7 +175,7 @@ export class AppView {
         const stopShowing = snapshots.subscribe((state) => view.showSnapshots(state));
         void snapshots.load(screen.setup.prepared);
         return {
-          name: screen.name,
+          key: screenKey(screen),
           root: view.root,
           update: (next) => next.name === "ready" && view.update(strings, next),
           focus: () => view.focus(),
@@ -182,14 +188,22 @@ export class AppView {
       case "round": {
         const view = new RoundView(
           strings,
-          { stop: () => void flow.stopRound(), tapToPlay: () => flow.tapToPlay() },
+          {
+            pause: () => flow.pauseRound(),
+            resume: () => flow.resumeRound(),
+            restart: () => void flow.restartRound(),
+            askToQuit: () => flow.askToQuit(),
+            cancelQuit: () => flow.backToPauseMenu(),
+            quit: () => void flow.quitRound(),
+            tapToPlay: () => flow.tapToPlay(),
+          },
           this.scheduleFrame,
           this.playback,
         );
         view.update(screen);
         view.setDeveloperOverlay(this.developerOverlay);
         return {
-          name: screen.name,
+          key: screenKey(screen),
           root: view.root,
           update: (next) => next.name === "round" && view.update(next),
           dispose: () => view.dispose(),
@@ -203,9 +217,10 @@ export class AppView {
           newVideo: () => void flow.newVideo(),
         });
         return {
-          name: screen.name,
+          key: screenKey(screen),
           root: view.root,
           update: () => undefined,
+          focus: () => view.focus(),
         };
       }
     }
