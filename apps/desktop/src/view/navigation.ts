@@ -14,7 +14,8 @@ export type Direction = "up" | "down" | "left" | "right";
 
 /**
  * What the players ask of the selection, whatever the input: move it in a direction, confirm it,
- * go back, switch to the previous or next page (or tab), or walk to the next or previous element
+ * go back, switch to the previous or next page (or tab), open the options of the selection (the
+ * secondary key of a game, such as a tile's options menu), or walk to the next or previous element
  * in reading order (Tab and Shift+Tab).
  */
 export type NavigationCommand =
@@ -23,6 +24,7 @@ export type NavigationCommand =
   | "back"
   | "previousPage"
   | "nextPage"
+  | "options"
   | "next"
   | "previous";
 
@@ -84,6 +86,8 @@ export type KeyPress = Pick<
  * leave a single-line field; Escape stops editing (the text stays), and a second Escape goes back.
  * In a text field that is selected but not edited, the arrows move on, Enter and Space start
  * editing, and Backspace still deletes, so that a hurried Backspace never throws a video away.
+ * O and the context-menu key open the options of the selection, except in a text field, where O is
+ * typed and the context-menu key opens the field's own menu (to paste).
  */
 export function navigationCommand(press: KeyPress, selection: SelectionKind): NavigationCommand | null | undefined {
   if (press.isComposing || press.altKey || press.ctrlKey || press.metaKey) {
@@ -134,6 +138,13 @@ export function navigationCommand(press: KeyPress, selection: SelectionKind): Na
       return "previousPage";
     case "PageDown":
       return "nextPage";
+    case "o":
+    case "O":
+    case "ContextMenu":
+      if (inTextField) {
+        return undefined;
+      }
+      return press.repeat ? null : "options";
     default:
       return undefined;
   }

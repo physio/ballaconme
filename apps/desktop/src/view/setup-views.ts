@@ -1,7 +1,7 @@
 /**
- * The screens before a round, for the teacher: home (paste a URL) and preparation. The ready
- * screen (the lobby and its dance settings) is `ready-view.ts`; the results are
- * `results/results-view.ts`.
+ * The screen before a round, for the teacher: the preparation. The home screen (the new video's
+ * address and the library grid) is `home-view.ts`, the ready screen (the lobby and its dance
+ * settings) `ready-view.ts`, the results `results/results-view.ts`.
  */
 
 import type { PreparedChoreography } from "../ipc/contract";
@@ -13,70 +13,6 @@ import { button, el, setMessage } from "./dom";
 import { onBack } from "./navigator";
 
 type ScreenOf<N extends Screen["name"]> = Extract<Screen, { name: N }>;
-
-function title(strings: Strings): HTMLHeadingElement {
-  return el("h1", "app-title", strings.appName);
-}
-
-/** The home screen: paste a video URL, or pick a video of the library. */
-export class HomeView {
-  readonly root = el("section", "screen home-screen");
-  /** Where the choreography library goes, under the URL field. */
-  readonly librarySlot = el("div", "library-slot");
-  private readonly input = el("input", "url-input");
-  private readonly error = el("p", "error");
-
-  constructor(
-    strings: Strings,
-    screen: ScreenOf<"home">,
-    actions: { prepare(url: string): void; switchLanguage(): void },
-  ) {
-    const form = el("form", "url-form");
-    const label = el("label", "field-label", strings.urlLabel);
-    this.input.type = "url";
-    this.input.id = "video-url";
-    this.input.placeholder = strings.urlPlaceholder;
-    this.input.value = screen.url;
-    this.input.autocomplete = "off";
-    this.input.spellcheck = false;
-    this.input.dataset.navDefault = "";
-    label.htmlFor = this.input.id;
-    const submit = el("button", "primary", strings.prepare);
-    submit.type = "submit";
-    form.addEventListener("submit", (event) => {
-      event.preventDefault();
-      actions.prepare(this.input.value);
-    });
-    const row = el("div", "url-row");
-    row.append(this.input, submit);
-    form.append(label, row, this.error);
-    const footer = el("footer", "screen-footer");
-    footer.append(
-      el("span", "hint", strings.fullscreenHint),
-      button("link-button", strings.otherLanguage, () => actions.switchLanguage()),
-    );
-    this.root.append(
-      title(strings),
-      el("p", "tagline", strings.tagline),
-      form,
-      this.librarySlot,
-      footer,
-    );
-    this.update(strings, screen);
-  }
-
-  update(strings: Strings, screen: ScreenOf<"home">): void {
-    setMessage(this.error, screen.error === null ? "" : strings.errors[screen.error]);
-  }
-
-  /**
-   * Selects the URL field, without typing in it yet: the arrow keys move on, Enter or a paste
-   * starts typing.
-   */
-  focus(): void {
-    this.input.focus();
-  }
-}
 
 /**
  * The preparation screen: progress and cancel. Cancelling asks first, in the app (never with a

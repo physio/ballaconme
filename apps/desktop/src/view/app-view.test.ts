@@ -336,297 +336,645 @@ describe("the home screen", () => {
   });
 });
 
-describe("the library on the home screen", () => {
-  function entries(): HTMLElement[] {
-    return [...root.querySelectorAll<HTMLElement>(".library-entry")];
+describe("the library grid on the home screen", () => {
+  function tiles(): HTMLElement[] {
+    return [...root.querySelectorAll<HTMLElement>(".library-tile")];
   }
 
-  it("lists the videos prepared before with what the teacher recognises them by", async () => {
-    await settle();
-    expect($(".library-title").textContent).toBe(it_.libraryTitle);
-    expect(texts(".library-entry-title")).toEqual([
-      "Kids group dance — Level 2",
-      "https://example.org/dance.mp4",
-    ]);
-    expect(root.querySelector(".library-entry-url")).toBeNull();
-    expect(entries()[0]!.textContent).not.toContain("youtube.com");
-    expect(texts(".library-entry-details")).toEqual([
-      "Durata 3:00 · Segue la Persona 1 di 3 · Specchio acceso · 2 parti da ballare · Preparato il 23 dicembre 2026",
-      "Durata 1:05 · 1 persona · Specchio spento · Nessuna parte da ballare trovata",
-    ]);
-    expect($(".library-search").hidden).toBe(true);
-    expect(visibleText(".library-status")).toBe("");
-  });
+  function tileOf(videoSourceId: string): HTMLElement {
+    const found = tiles().find((item) => item.dataset.videoSourceId === videoSourceId);
+    if (!found) {
+      throw new Error(`no tile ${videoSourceId}`);
+    }
+    return found;
+  }
 
-  function picture(entry: HTMLElement): HTMLElement {
-    const frame = entry.querySelector<HTMLElement>(".library-entry-picture");
+  function play(videoSourceId: string): HTMLButtonElement {
+    return tileOf(videoSourceId).querySelector<HTMLButtonElement>(".library-tile-button")!;
+  }
+
+  /** The `videoSourceId` of the selected tile, or `""` when the selection is not on a tile. */
+  function selectedTile(): string {
+    const active = document.activeElement as HTMLElement | null;
+    return active?.classList.contains("library-tile-button")
+      ? (active.closest<HTMLElement>(".library-tile")?.dataset.videoSourceId ?? "")
+      : "";
+  }
+
+  /** Opens the options menu of a tile with its "⋯" button, as the mouse does. */
+  function openOptions(videoSourceId = "youtube:abcdefghijk"): void {
+    tileOf(videoSourceId).querySelector<HTMLButtonElement>(".library-tile-options")!.click();
+    expect($(".library-dialog").hidden).toBe(false);
+  }
+
+  /** A library of `count` entries, `Dance 1` the most recent, `youtube:entry-0` its id. */
+  async function library(count: number): Promise<void> {
+    create();
+    const sample = engine.library.entries[0]!;
+    engine.library = {
+      entries: Array.from({ length: count }, (_, index) => ({
+        ...sample,
+        videoSourceId: `youtube:entry-${index}`,
+        videoUrl: `https://www.youtube.com/watch?v=entry-${index}`,
+        title: `Dance ${index + 1}`,
+      })),
+      storeProblems: [],
+    };
+    // The view loaded the sample library on creation; it loads again on the next home screen.
+    view.setLanguage("it");
+    await settle();
+  }
+
+  function picture(tile: HTMLElement): HTMLElement {
+    const frame = tile.querySelector<HTMLElement>(".library-entry-picture");
     if (!frame) {
-      throw new Error("the entry has no picture");
+      throw new Error("the tile has no picture");
     }
     return frame;
   }
 
-  it("shows the video thumbnail of an entry once loaded, and an empty frame meanwhile", async () => {
-    create();
-    const held: (() => void)[] = [];
-    const load = engine.loadVideoThumbnail.bind(engine);
-    engine.loadVideoThumbnail = (request) =>
-      new Promise((resolve) => held.push(() => void load(request).then(resolve)));
-    await settle();
-    await settle();
-    expect(entries().map((entry) => picture(entry).dataset.picture)).toEqual(["loading", "loading"]);
-    for (const release of held) {
-      release();
-    }
-    await settle();
-    await settle();
-    const [withThumbnail, without] = entries();
-    expect(picture(withThumbnail!).dataset.picture).toBe("thumbnail");
-    const image = withThumbnail!.querySelector<HTMLImageElement>("img.library-entry-thumbnail")!;
-    expect(image.getAttribute("src")).toBe(sampleThumbnailDataUrl());
-    expect(image.alt).toBe("");
-    expect(picture(without!).dataset.picture).toBe("none");
-    expect(without!.querySelector("img, svg")).toBeNull();
-  });
-
-  it("draws the signature pose of an entry without a video thumbnail", async () => {
-    create();
-    const pose = engine.library.entries[0]!.signaturePose;
-    expect(pose).not.toBeNull();
-    engine.thumbnails.clear();
-    engine.library.entries[1]!.signaturePose = pose;
-    view.setLanguage("it");
-    await settle();
-    for (const entry of entries()) {
-      expect(picture(entry).dataset.picture).toBe("skeleton");
-      const svg = entry.querySelector("svg.library-entry-skeleton")!;
-      expect(svg.getAttribute("aria-hidden")).toBe("true");
-      expect(svg.querySelectorAll("line").length).toBeGreaterThan(0);
-      expect(entry.querySelector("img")).toBeNull();
-    }
-  });
-
-  it("shows an empty frame for an entry with neither a thumbnail nor a pose to draw", async () => {
-    create();
-    engine.thumbnails.clear();
-    engine.library.entries[0]!.signaturePose = null;
-    view.setLanguage("it");
-    await settle();
-    expect(entries().map((entry) => picture(entry).dataset.picture)).toEqual(["none", "none"]);
-  });
-
-  it("names an entry without a title by its address, and never shows the address otherwise", async () => {
-    await settle();
-    const [titled, untitled] = entries();
-    expect(titled!.querySelector(".library-entry-title")!.textContent).toBe("Kids group dance — Level 2");
-    expect(untitled!.querySelector(".library-entry-title")!.textContent).toBe(
-      "https://example.org/dance.mp4",
-    );
-    expect(titled!.textContent).not.toContain("https://");
-  });
-
-  it("copies the link of a video and says so", async () => {
-    await settle();
-    expect(texts(".library-copy-link")).toEqual([it_.libraryCopyLink, it_.libraryCopyLink]);
-    expect($(".library-copy-link").getAttribute("aria-label")).toBe(
-      `${it_.libraryCopyLink}: Kids group dance — Level 2`,
-    );
-    click(".library-copy-link");
-    await settle();
-    expect(clipboard).toEqual(["https://www.youtube.com/watch?v=abcdefghijk"]);
-    expect(texts(".library-copy-link")).toEqual([it_.libraryLinkCopied, it_.libraryCopyLink]);
-    expect(root.querySelector(".library-entry-url")).toBeNull();
-  });
-
-  it("shows the link, ready to copy by hand, when the clipboard refuses it", async () => {
-    await settle();
-    clipboardRefuses = true;
-    click(".library-copy-link");
-    await settle();
-    const url = $(".library-entry-url") as HTMLInputElement;
-    expect(url.value).toBe("https://www.youtube.com/watch?v=abcdefghijk");
-    expect(url.readOnly).toBe(true);
-    expect(document.activeElement).toBe(url);
-    expect(visibleText(".library-entry-url-label")).toBe(it_.libraryCopyLinkByHand);
-    expect(texts(".library-copy-link")).toEqual([it_.libraryCopyLink, it_.libraryCopyLink]);
-  });
-
-  it("says what the library is for while it is empty", async () => {
-    create();
-    engine.library = { entries: [], storeProblems: [] };
-    // The view loaded the sample library on creation; it loads again on the next home screen.
-    view.setLanguage("it");
-    await settle();
-    expect(entries()).toHaveLength(0);
-    expect(visibleText(".library-status")).toBe(it_.libraryEmpty);
-  });
-
-  it("prepares a video of the library without pasting its address", async () => {
-    await settle();
-    click(".library-dance");
-    expect(root.dataset.screen).toBe("preparing");
-    expect($(".url-echo").textContent).toBe("Kids group dance — Level 2");
-    expect(engine.calls.at(-1)).toEqual({
-      command: "prepare_choreography",
-      request: { url: "https://www.youtube.com/watch?v=abcdefghijk" },
+  describe("its tiles", () => {
+    it("show the videos prepared before with their picture, length and title", async () => {
+      await settle();
+      expect($(".library-title").textContent).toBe(it_.libraryTitle);
+      expect(texts(".library-tile-title")).toEqual(["Kids group dance — Level 2", "https://example.org/dance.mp4"]);
+      expect(texts(".library-tile-length")).toEqual(["3:00", "1:05"]);
+      expect(play("youtube:abcdefghijk").getAttribute("aria-label")).toBe(
+        `${it_.libraryDance}: Kids group dance — Level 2`,
+      );
+      expect(root.querySelector(".library-entry-url")).toBeNull();
+      expect(tiles()[0]!.textContent).not.toContain("youtube.com");
+      expect($(".library-search").hidden).toBe(true);
+      expect(visibleText(".library-status")).toBe("");
     });
-    engine.finishPreparation();
-    await settle();
-    expect(root.dataset.screen).toBe("ready");
-  });
 
-  it("explains a refused download on the home screen, with the library still there", async () => {
-    await settle();
-    click(".library-dance");
-    engine.failPreparation("downloadRefused");
-    await settle();
-    expect(root.dataset.screen).toBe("home");
-    expect(visibleText(".error")).toBe(it_.errors.downloadRefused);
-    expect(entries()).toHaveLength(2);
-  });
-
-  it("asks in the app before deleting a video, and keeps it when the teacher says no", async () => {
-    await settle();
-    click(".library-delete");
-    expect($(".library-confirm").getAttribute("role")).toBe("alertdialog");
-    expect($(".library-confirm-text").textContent).toBe(
-      it_.libraryConfirmDelete("Kids group dance — Level 2"),
-    );
-    expect(document.activeElement).toBe($(".library-keep"));
-    click(".library-keep");
-    expect(root.querySelector(".library-confirm")).toBeNull();
-    expect(engine.calls.some((call) => call.command === "delete_choreography")).toBe(false);
-    expect(entries()).toHaveLength(2);
-  });
-
-  it("deletes a video once the teacher confirms", async () => {
-    await settle();
-    click(".library-delete");
-    click(".library-confirm-delete");
-    await settle();
-    expect(engine.calls).toContainEqual({
-      command: "delete_choreography",
-      request: { videoSourceId: "youtube:abcdefghijk" },
+    it("show the selected tile's facts in large type under the grid, whole", async () => {
+      await settle();
+      expect(selectedTile()).toBe("youtube:abcdefghijk");
+      expect($(".library-details-title").textContent).toBe("Kids group dance — Level 2");
+      expect($(".library-details-facts").textContent).toBe(
+        "Durata 3:00 · Segue la Persona 1 di 3 · Specchio acceso · 2 parti da ballare · Preparato il 23 dicembre 2026",
+      );
+      play("url:https://example.org/dance.mp4").focus();
+      expect($(".library-details-facts").textContent).toBe(
+        "Durata 1:05 · 1 persona · Specchio spento · Nessuna parte da ballare trovata",
+      );
+      // The selection leaves the grid: the facts go.
+      $("#video-url").focus();
+      expect($(".library-details-facts").textContent).toBe("");
     });
-    expect(texts(".library-entry-title")).toEqual(["https://example.org/dance.mp4"]);
-  });
 
-  it("closes the confirmation with Escape", async () => {
-    await settle();
-    click(".library-delete");
-    expect(press("Escape").defaultPrevented).toBe(true);
-    expect(root.querySelector(".library-confirm")).toBeNull();
-  });
-
-  it("asks in the app before analysing a video again, saying how long it takes", async () => {
-    await settle();
-    click(".library-reanalyse");
-    expect($(".library-confirm").getAttribute("role")).toBe("alertdialog");
-    expect($(".library-confirm-text").textContent).toBe(
-      it_.libraryConfirmReanalyse("Kids group dance — Level 2", "3:00"),
-    );
-    expect(document.activeElement).toBe($(".library-keep"));
-    click(".library-keep");
-    expect(root.querySelector(".library-confirm")).toBeNull();
-    click(".library-reanalyse");
-    press("Backspace");
-    expect(root.querySelector(".library-confirm")).toBeNull();
-    expect(engine.calls.some((call) => call.command === "reanalyse_choreography")).toBe(false);
-  });
-
-  it("analyses a video again once the teacher confirms, then tells what was carried over", async () => {
-    await settle();
-    click(".library-reanalyse");
-    click(".library-confirm-reanalyse");
-    expect(root.dataset.screen).toBe("preparing");
-    expect($(".screen-title").textContent).toBe(it_.reanalysingTitle);
-    expect($(".url-echo").textContent).toBe("Kids group dance — Level 2");
-    expect(engine.calls.at(-1)).toEqual({
-      command: "reanalyse_choreography",
-      request: { videoSourceId: "youtube:abcdefghijk" },
+    it("show the video thumbnail once loaded, and an empty frame meanwhile", async () => {
+      create();
+      const held: (() => void)[] = [];
+      const load = engine.loadVideoThumbnail.bind(engine);
+      engine.loadVideoThumbnail = (request) =>
+        new Promise((resolve) => held.push(() => void load(request).then(resolve)));
+      await settle();
+      await settle();
+      expect(tiles().map((tile) => picture(tile).dataset.picture)).toEqual(["loading", "loading"]);
+      for (const release of held) {
+        release();
+      }
+      await settle();
+      await settle();
+      const [withThumbnail, without] = tiles();
+      expect(picture(withThumbnail!).dataset.picture).toBe("thumbnail");
+      const image = withThumbnail!.querySelector<HTMLImageElement>("img.library-entry-thumbnail")!;
+      expect(image.getAttribute("src")).toBe(sampleThumbnailDataUrl());
+      expect(image.alt).toBe("");
+      expect(picture(without!).dataset.picture).toBe("none");
+      expect(without!.querySelector("img, svg")).toBeNull();
     });
-    engine.finishPreparation(sampleReanalysedChoreography());
-    await settle();
-    expect(root.dataset.screen).toBe("ready");
-    expect(texts(".carried-over")).toEqual([it_.carriedOverAll]);
-  });
 
-  it("warns about the choices that could not be carried over", async () => {
-    await settle();
-    click(".library-reanalyse");
-    click(".library-confirm-reanalyse");
-    engine.finishPreparation({
-      ...sampleReanalysedChoreography(),
-      carriedOver: { referenceDancer: false, joinsKept: 0, joinsDropped: 2, playerDancersDropped: 1 },
+    it("draw the signature pose of a video without a thumbnail", async () => {
+      create();
+      const pose = engine.library.entries[0]!.signaturePose;
+      expect(pose).not.toBeNull();
+      engine.thumbnails.clear();
+      engine.library.entries[1]!.signaturePose = pose;
+      view.setLanguage("it");
+      await settle();
+      for (const tile of tiles()) {
+        expect(picture(tile).dataset.picture).toBe("skeleton");
+        const svg = tile.querySelector("svg.library-entry-skeleton")!;
+        expect(svg.getAttribute("aria-hidden")).toBe("true");
+        expect(svg.querySelectorAll("line").length).toBeGreaterThan(0);
+        expect(tile.querySelector("img")).toBeNull();
+      }
     });
-    await settle();
-    expect(texts(".warning.carried-over")).toEqual([
-      it_.carriedOverReferenceLost,
-      it_.carriedOverJoinsDropped(2),
-      it_.carriedOverPlayerDancersDropped(1),
-    ]);
+
+    it("show an empty frame for a video with neither a thumbnail nor a pose to draw", async () => {
+      create();
+      engine.thumbnails.clear();
+      engine.library.entries[0]!.signaturePose = null;
+      view.setLanguage("it");
+      await settle();
+      expect(tiles().map((tile) => picture(tile).dataset.picture)).toEqual(["none", "none"]);
+    });
+
+    it("name a video without a title by its address, and never show the address otherwise", async () => {
+      await settle();
+      expect(tileOf("url:https://example.org/dance.mp4").querySelector(".library-tile-title")!.textContent).toBe(
+        "https://example.org/dance.mp4",
+      );
+      expect(tileOf("youtube:abcdefghijk").textContent).not.toContain("https://");
+    });
+
+    it("keep a long title to two lines on the tile, and whole in the facts and the tooltip", async () => {
+      create();
+      const long = "A very long title ".repeat(12).trim();
+      engine.library.entries[0]!.title = long;
+      view.setLanguage("it");
+      await settle();
+      const title = tileOf("youtube:abcdefghijk").querySelector<HTMLElement>(".library-tile-title")!;
+      expect(title.textContent).toBe(long);
+      expect(title.title).toBe(long);
+      expect($(".library-details-title").textContent).toBe(long);
+    });
+
+    it("dance a video of the library with Enter, without pasting its address", async () => {
+      await settle();
+      expect(selectedTile()).toBe("youtube:abcdefghijk");
+      press("Enter");
+      expect(root.dataset.screen).toBe("preparing");
+      expect($(".url-echo").textContent).toBe("Kids group dance — Level 2");
+      expect(engine.calls.at(-1)).toEqual({
+        command: "prepare_choreography",
+        request: { url: "https://www.youtube.com/watch?v=abcdefghijk" },
+      });
+      engine.finishPreparation();
+      await settle();
+      expect(root.dataset.screen).toBe("ready");
+    });
+
+    it("dance a video with a click too", async () => {
+      await settle();
+      play("url:https://example.org/dance.mp4").click();
+      expect(root.dataset.screen).toBe("preparing");
+      expect(engine.calls.at(-1)).toEqual({
+        command: "prepare_choreography",
+        request: { url: "https://example.org/dance.mp4" },
+      });
+    });
+
+    it("explain a refused download on the home screen, with the library still there", async () => {
+      await settle();
+      play("youtube:abcdefghijk").click();
+      engine.failPreparation("downloadRefused");
+      await settle();
+      expect(root.dataset.screen).toBe("home");
+      expect(visibleText(".error")).toBe(it_.errors.downloadRefused);
+      expect(tiles()).toHaveLength(2);
+      // The error is about the address field's preparation: the selection waits there.
+      expect(document.activeElement).toBe($("#video-url"));
+    });
+
+    it("are loaded again when the teacher comes back home", async () => {
+      await toReady();
+      const before = engine.calls.filter((call) => call.command === "list_choreographies").length;
+      await leaveLobby();
+      const after = engine.calls.filter((call) => call.command === "list_choreographies").length;
+      expect(after).toBe(before + 1);
+      expect(tiles()).toHaveLength(2);
+    });
+
+    it("speak English too", async () => {
+      create("en");
+      await settle();
+      expect($(".library-title").textContent).toBe(en.libraryTitle);
+      expect(play("youtube:abcdefghijk").getAttribute("aria-label")).toBe(
+        `${en.libraryDance}: Kids group dance — Level 2`,
+      );
+      expect($(".library-details-facts").textContent).toContain("Prepared on 23 December 2026");
+      expect(visibleText(".library-keys")).toBe(`${en.libraryKeyDance} · ${en.libraryKeyOptions}`);
+    });
   });
 
-  it("keeps the video in the library when analysing it again is refused", async () => {
-    await settle();
-    click(".library-reanalyse");
-    click(".library-confirm-reanalyse");
-    engine.failPreparation("downloadRefused");
-    await settle();
-    expect(root.dataset.screen).toBe("home");
-    expect(visibleText(".error")).toBe(it_.errors.downloadRefused);
-    expect(entries()).toHaveLength(2);
+  describe("when empty", () => {
+    it("says what the library is for, and selects the address field", async () => {
+      await library(0);
+      expect(tiles()).toHaveLength(0);
+      expect($(".library-grid").hidden).toBe(true);
+      expect(visibleText(".library-status")).toBe(it_.libraryEmpty);
+      expect(document.activeElement).toBe($("#video-url"));
+      expect(visibleText(".library-keys")).toBe("");
+      expect(visibleText(".library-page")).toBe("");
+    });
   });
 
-  it("explains a video that cannot be deleted and keeps it", async () => {
-    await settle();
-    click(".library-delete");
-    engine.failNext("delete_choreography", "storeUnavailable");
-    click(".library-confirm-delete");
-    await settle();
-    expect(texts(".library .error")).toEqual([it_.errors.storeUnavailable]);
-    expect(entries()).toHaveLength(2);
+  describe("with one video", () => {
+    it("shows one tile on one page, selected, and the arrows keep it", async () => {
+      await library(1);
+      expect(tiles()).toHaveLength(1);
+      expect(selectedTile()).toBe("youtube:entry-0");
+      expect(visibleText(".library-page")).toBe("");
+      expect($(".library-page-arrow.next").classList.contains("inactive")).toBe(true);
+      expect(press("PageDown").defaultPrevented).toBe(false);
+      press("ArrowRight");
+      press("ArrowLeft");
+      expect(selectedTile()).toBe("youtube:entry-0");
+      expect(visibleText(".library-keys")).toBe(`${it_.libraryKeyDance} · ${it_.libraryKeyOptions}`);
+    });
   });
 
-  it("searches a long library by title", async () => {
-    const titles = ["Waka Waka", "Macarena", "Gangnam Style", "Despacito", "La Bamba", "Ballo del qua qua"];
-    create();
-    engine.library = {
-      entries: titles.map((title, index) => ({
-        ...engine.library.entries[0]!,
-        videoSourceId: `youtube:abcdefghij${index}`,
-        title,
-      })),
-      storeProblems: [],
-    };
-    view.setLanguage("it");
-    await settle();
-    const search = $(".library-search") as HTMLInputElement;
-    expect(search.hidden).toBe(false);
-    search.value = "macarena";
-    search.dispatchEvent(new Event("input"));
-    expect(texts(".library-entry-title")).toEqual(["Macarena"]);
-    search.value = "tango";
-    search.dispatchEvent(new Event("input"));
-    expect(entries()).toHaveLength(0);
-    expect(visibleText(".library-status")).toBe(it_.libraryNoMatch);
+  describe("with many videos", () => {
+    it("shows eight tiles a page and names the page", async () => {
+      await library(30);
+      expect(texts(".library-tile-title")).toEqual(Array.from({ length: 8 }, (_, i) => `Dance ${i + 1}`));
+      expect(visibleText(".library-page")).toBe(it_.libraryPage(1, 4));
+      expect($(".library-page-arrow.next").classList.contains("inactive")).toBe(false);
+      expect(visibleText(".library-keys")).toBe(
+        `${it_.libraryKeyDance} · ${it_.libraryKeyOptions} · ${it_.libraryKeyPages}`,
+      );
+    });
+
+    it("moves to the next page on PageDown keeping the column, and back on PageUp", async () => {
+      await library(30);
+      play("youtube:entry-5").focus();
+      expect(press("PageDown").defaultPrevented).toBe(true);
+      expect(selectedTile()).toBe("youtube:entry-13");
+      expect(visibleText(".library-page")).toBe(it_.libraryPage(2, 4));
+      expect($(".library-grid").classList.contains("turn-next")).toBe(true);
+      press("PageUp");
+      expect(selectedTile()).toBe("youtube:entry-5");
+      expect($(".library-grid").classList.contains("turn-previous")).toBe(true);
+    });
+
+    it("wraps around from the last page to the first, landing on a short last page's last tile", async () => {
+      await library(30);
+      play("youtube:entry-7").focus();
+      press("PageUp");
+      expect(selectedTile()).toBe("youtube:entry-29");
+      expect(texts(".library-tile-title")).toHaveLength(6);
+      press("PageDown");
+      expect(selectedTile()).toBe("youtube:entry-5");
+    });
+
+    it("moves across the pages with the arrows: past a row's end, and past the bottom row", async () => {
+      await library(30);
+      play("youtube:entry-3").focus();
+      press("ArrowRight");
+      expect(selectedTile()).toBe("youtube:entry-8");
+      press("ArrowLeft");
+      expect(selectedTile()).toBe("youtube:entry-3");
+      press("ArrowDown");
+      expect(selectedTile()).toBe("youtube:entry-7");
+      press("ArrowDown");
+      expect(selectedTile()).toBe("youtube:entry-11");
+      press("ArrowUp");
+      expect(selectedTile()).toBe("youtube:entry-7");
+    });
+
+    it("leaves the grid above its first page, for what lies above it", async () => {
+      await library(30);
+      play("youtube:entry-0").focus();
+      press("ArrowUp");
+      expect(selectedTile()).toBe("");
+      expect(document.activeElement).toBe($(".library-search"));
+    });
+
+    it("flips the page with the mouse's arrows, the selection following to the same place", async () => {
+      await library(30);
+      play("youtube:entry-2").focus();
+      const next = $(".library-page-arrow.next") as HTMLButtonElement;
+      expect(next.tabIndex).toBe(-1);
+      expect(next.dataset.navSkip).toBe("");
+      next.click();
+      expect(selectedTile()).toBe("youtube:entry-10");
+      ($(".library-page-arrow.previous") as HTMLButtonElement).click();
+      ($(".library-page-arrow.previous") as HTMLButtonElement).click();
+      expect(selectedTile()).toBe("youtube:entry-26");
+    });
+
+    it("flips the page from the address field too, leaving the selection there", async () => {
+      await library(30);
+      $("#video-url").focus();
+      expect(press("PageDown").defaultPrevented).toBe(true);
+      expect(visibleText(".library-page")).toBe(it_.libraryPage(2, 4));
+      expect(texts(".library-tile-title")[0]).toBe("Dance 9");
+      expect(document.activeElement).toBe($("#video-url"));
+    });
+
+    it("keeps the selection on the same tile while the grid is drawn afresh", async () => {
+      await library(30);
+      play("youtube:entry-4").focus();
+      press("PageDown");
+      expect(selectedTile()).toBe("youtube:entry-12");
+      flow.library.setQuery("");
+      await flow.library.refresh();
+      await settle();
+      expect(selectedTile()).toBe("youtube:entry-12");
+      expect(visibleText(".library-page")).toBe(it_.libraryPage(2, 4));
+    });
+
+    it("searches by title, from the first page", async () => {
+      await library(30);
+      press("PageDown");
+      const search = $(".library-search") as HTMLInputElement;
+      expect(search.hidden).toBe(false);
+      search.focus();
+      expect(visibleText(".library-page")).toBe(it_.libraryPage(2, 4));
+      search.value = "dance";
+      search.dispatchEvent(new Event("input", { bubbles: true }));
+      expect(texts(".library-tile-title")[0]).toBe("Dance 1");
+      expect(visibleText(".library-page")).toBe(it_.libraryPage(1, 4));
+      search.value = "dance 30";
+      search.dispatchEvent(new Event("input", { bubbles: true }));
+      expect(texts(".library-tile-title")).toEqual(["Dance 30"]);
+      expect(visibleText(".library-page")).toBe("");
+      search.value = "tango";
+      search.dispatchEvent(new Event("input", { bubbles: true }));
+      expect(tiles()).toHaveLength(0);
+      expect(visibleText(".library-status")).toBe(it_.libraryNoMatch);
+      // Back in the search field empties it first.
+      press("Escape");
+      expect(press("Escape").defaultPrevented).toBe(true);
+      expect(search.value).toBe("");
+      expect(tiles()).toHaveLength(8);
+    });
   });
 
-  it("shows the library in English too", async () => {
-    create("en");
-    await settle();
-    expect($(".library-title").textContent).toBe(en.libraryTitle);
-    expect(texts(".library-dance")).toEqual([en.libraryDance, en.libraryDance]);
-    expect(texts(".library-entry-details")[0]).toContain("Prepared on 23 December 2026");
+  describe("the options menu", () => {
+    it("opens with the tile's ⋯, offering to copy the link, analyse again or delete", async () => {
+      await settle();
+      const dots = tileOf("youtube:abcdefghijk").querySelector<HTMLButtonElement>(".library-tile-options")!;
+      expect(dots.textContent).toBe("⋯");
+      expect(dots.getAttribute("aria-label")).toBe(`${it_.libraryOptions}: Kids group dance — Level 2`);
+      expect(dots.dataset.navSkip).toBe("");
+      openOptions();
+      expect($(".library-options").getAttribute("role")).toBe("dialog");
+      expect(visibleText(".library-options .game-dialog-title")).toBe("Kids group dance — Level 2");
+      expect(texts(".library-options-choices button")).toEqual([
+        it_.libraryCopyLink,
+        it_.libraryReanalyse,
+        it_.libraryDelete,
+        it_.libraryOptionsClose,
+      ]);
+      expect(selected()).toBe(it_.libraryCopyLink);
+      // The arrows stay in the menu, wrapping around.
+      press("ArrowUp");
+      expect(selected()).toBe(it_.libraryOptionsClose);
+    });
+
+    it("opens with O and the context-menu key on the selected tile", async () => {
+      await settle();
+      play("url:https://example.org/dance.mp4").focus();
+      expect(press("o").defaultPrevented).toBe(true);
+      expect(visibleText(".library-options .game-dialog-title")).toBe("https://example.org/dance.mp4");
+      press("Escape");
+      expect($(".library-dialog").hidden).toBe(true);
+      expect(selectedTile()).toBe("url:https://example.org/dance.mp4");
+      press("ContextMenu");
+      expect($(".library-dialog").hidden).toBe(false);
+    });
+
+    it("opens with a right click or a long press, instead of the browser's menu", async () => {
+      await settle();
+      const event = new MouseEvent("contextmenu", { bubbles: true, cancelable: true });
+      tileOf("url:https://example.org/dance.mp4").querySelector(".library-tile-title")!.dispatchEvent(event);
+      expect(event.defaultPrevented).toBe(true);
+      expect(visibleText(".library-options .game-dialog-title")).toBe("https://example.org/dance.mp4");
+      expect(selected()).toBe(it_.libraryCopyLink);
+    });
+
+    it("never opens over the address field, where O is typed", async () => {
+      await settle();
+      $("#video-url").focus();
+      expect(press("o").defaultPrevented).toBe(false);
+      expect($(".library-dialog").hidden).toBe(true);
+    });
+
+    it("closes with Escape, with Chiudi and with a click beside it, back on the tile", async () => {
+      await settle();
+      openOptions("url:https://example.org/dance.mp4");
+      press("Escape");
+      expect($(".library-dialog").hidden).toBe(true);
+      expect(selectedTile()).toBe("url:https://example.org/dance.mp4");
+      openOptions("url:https://example.org/dance.mp4");
+      click(".library-options-close");
+      expect($(".library-dialog").hidden).toBe(true);
+      expect(selectedTile()).toBe("url:https://example.org/dance.mp4");
+      openOptions("url:https://example.org/dance.mp4");
+      $(".library-dialog").click();
+      expect($(".library-dialog").hidden).toBe(true);
+    });
+
+    it("copies the link of a video and says so, the selection staying on it", async () => {
+      await settle();
+      openOptions();
+      click(".library-copy-link");
+      await settle();
+      expect(clipboard).toEqual(["https://www.youtube.com/watch?v=abcdefghijk"]);
+      expect(visibleText(".library-copy-link")).toBe(it_.libraryLinkCopied);
+      expect(selected()).toBe(it_.libraryLinkCopied);
+      expect(root.querySelector(".library-entry-url")).toBeNull();
+    });
+
+    it("shows the link, ready to copy by hand, when the clipboard refuses it", async () => {
+      await settle();
+      clipboardRefuses = true;
+      openOptions();
+      click(".library-copy-link");
+      await settle();
+      const url = $(".library-entry-url") as HTMLInputElement;
+      expect(url.value).toBe("https://www.youtube.com/watch?v=abcdefghijk");
+      expect(url.readOnly).toBe(true);
+      expect(document.activeElement).toBe(url);
+      expect(visibleText(".library-entry-url-label")).toBe(it_.libraryCopyLinkByHand);
+      expect(visibleText(".library-copy-link")).toBe(it_.libraryCopyLink);
+    });
   });
 
-  it("loads the library again when the teacher comes back home", async () => {
-    await toReady();
-    const before = engine.calls.filter((call) => call.command === "list_choreographies").length;
-    await leaveLobby();
-    const after = engine.calls.filter((call) => call.command === "list_choreographies").length;
-    expect(after).toBe(before + 1);
-    expect(entries()).toHaveLength(2);
+  describe("deleting", () => {
+    it("asks in a game dialog with No selected, and keeps the video when the teacher says no", async () => {
+      await settle();
+      openOptions();
+      click(".library-delete");
+      expect($(".library-confirm").getAttribute("role")).toBe("alertdialog");
+      expect($(".library-confirm-text").textContent).toBe(it_.libraryConfirmDelete("Kids group dance — Level 2"));
+      expect(selected()).toBe(it_.libraryConfirmNo);
+      // The arrows move between the answers, and stay in the question.
+      press("ArrowDown");
+      expect(selected()).toBe(it_.libraryConfirmYes);
+      press("ArrowDown");
+      expect(selected()).toBe(it_.libraryConfirmNo);
+      press("Enter");
+      expect($(".library-dialog").hidden).toBe(true);
+      expect(selectedTile()).toBe("youtube:abcdefghijk");
+      expect(engine.calls.some((call) => call.command === "delete_choreography")).toBe(false);
+      expect(tiles()).toHaveLength(2);
+    });
+
+    it("says no with Escape, back on the tile", async () => {
+      await settle();
+      openOptions("url:https://example.org/dance.mp4");
+      click(".library-delete");
+      expect(press("Escape").defaultPrevented).toBe(true);
+      expect($(".library-dialog").hidden).toBe(true);
+      expect(selectedTile()).toBe("url:https://example.org/dance.mp4");
+    });
+
+    it("deletes once the teacher confirms, selecting the tile that took its place", async () => {
+      await settle();
+      openOptions();
+      click(".library-delete");
+      click(".library-confirm-delete");
+      await settle();
+      expect(engine.calls).toContainEqual({
+        command: "delete_choreography",
+        request: { videoSourceId: "youtube:abcdefghijk" },
+      });
+      expect(texts(".library-tile-title")).toEqual(["https://example.org/dance.mp4"]);
+      expect(selectedTile()).toBe("url:https://example.org/dance.mp4");
+    });
+
+    it("waits while deleting: both answers and the tiles hold still", async () => {
+      await settle();
+      const held: (() => void)[] = [];
+      const remove = engine.deleteChoreography.bind(engine);
+      engine.deleteChoreography = (request) =>
+        new Promise((resolve, reject) => held.push(() => void remove(request).then(resolve, reject)));
+      openOptions();
+      click(".library-delete");
+      click(".library-confirm-delete");
+      expect(visibleText(".library-confirm-delete")).toBe(it_.libraryDeleting);
+      expect(($(".library-confirm-delete") as HTMLButtonElement).disabled).toBe(true);
+      expect(($(".library-keep") as HTMLButtonElement).disabled).toBe(true);
+      expect(tiles().every((tile) => tile.querySelector<HTMLButtonElement>(".library-tile-button")!.disabled)).toBe(
+        true,
+      );
+      // Escape cannot take the question away while it deletes.
+      expect(press("Escape").defaultPrevented).toBe(true);
+      expect($(".library-dialog").hidden).toBe(false);
+      held.forEach((release) => release());
+      await settle();
+      await settle();
+      expect($(".library-dialog").hidden).toBe(true);
+      expect(tiles()).toHaveLength(1);
+    });
+
+    it("selects the last tile of the page before when the only tile of the last page goes", async () => {
+      await library(9);
+      press("PageDown");
+      expect(selectedTile()).toBe("youtube:entry-8");
+      expect(visibleText(".library-page")).toBe(it_.libraryPage(2, 2));
+      press("o");
+      click(".library-delete");
+      click(".library-confirm-delete");
+      await settle();
+      await settle();
+      expect(selectedTile()).toBe("youtube:entry-7");
+      expect(visibleText(".library-page")).toBe("");
+    });
+
+    it("selects the address field once the last video is deleted", async () => {
+      await library(1);
+      press("o");
+      click(".library-delete");
+      click(".library-confirm-delete");
+      await settle();
+      await settle();
+      expect(tiles()).toHaveLength(0);
+      expect(visibleText(".library-status")).toBe(it_.libraryEmpty);
+      expect(document.activeElement).toBe($("#video-url"));
+    });
+
+    it("explains a video that cannot be deleted and keeps it", async () => {
+      await settle();
+      openOptions();
+      click(".library-delete");
+      engine.failNext("delete_choreography", "storeUnavailable");
+      click(".library-confirm-delete");
+      await settle();
+      expect(texts(".library > .error")).toEqual([it_.errors.storeUnavailable]);
+      expect(tiles()).toHaveLength(2);
+      expect(selectedTile()).toBe("youtube:abcdefghijk");
+    });
+  });
+
+  describe("analysing again", () => {
+    it("asks in a game dialog, saying how long it takes, with No selected", async () => {
+      await settle();
+      openOptions();
+      click(".library-reanalyse");
+      expect($(".library-confirm").getAttribute("role")).toBe("alertdialog");
+      expect($(".library-confirm-text").textContent).toBe(
+        it_.libraryConfirmReanalyse("Kids group dance — Level 2", "3:00"),
+      );
+      expect(selected()).toBe(it_.libraryConfirmReanalyseNo);
+      click(".library-keep");
+      expect($(".library-dialog").hidden).toBe(true);
+      expect(selectedTile()).toBe("youtube:abcdefghijk");
+      openOptions();
+      click(".library-reanalyse");
+      press("Backspace");
+      expect($(".library-dialog").hidden).toBe(true);
+      expect(engine.calls.some((call) => call.command === "reanalyse_choreography")).toBe(false);
+    });
+
+    it("analyses the video again once the teacher confirms, then tells what was carried over", async () => {
+      await settle();
+      openOptions();
+      click(".library-reanalyse");
+      click(".library-confirm-reanalyse");
+      expect(root.dataset.screen).toBe("preparing");
+      expect($(".screen-title").textContent).toBe(it_.reanalysingTitle);
+      expect($(".url-echo").textContent).toBe("Kids group dance — Level 2");
+      expect(engine.calls.at(-1)).toEqual({
+        command: "reanalyse_choreography",
+        request: { videoSourceId: "youtube:abcdefghijk" },
+      });
+      engine.finishPreparation(sampleReanalysedChoreography());
+      await settle();
+      expect(root.dataset.screen).toBe("ready");
+      expect(texts(".carried-over")).toEqual([it_.carriedOverAll]);
+    });
+
+    it("warns about the choices that could not be carried over", async () => {
+      await settle();
+      openOptions();
+      click(".library-reanalyse");
+      click(".library-confirm-reanalyse");
+      engine.finishPreparation({
+        ...sampleReanalysedChoreography(),
+        carriedOver: { referenceDancer: false, joinsKept: 0, joinsDropped: 2, playerDancersDropped: 1 },
+      });
+      await settle();
+      expect(texts(".warning.carried-over")).toEqual([
+        it_.carriedOverReferenceLost,
+        it_.carriedOverJoinsDropped(2),
+        it_.carriedOverPlayerDancersDropped(1),
+      ]);
+    });
+
+    it("keeps the video in the library when analysing it again is refused", async () => {
+      await settle();
+      openOptions();
+      click(".library-reanalyse");
+      click(".library-confirm-reanalyse");
+      engine.failPreparation("downloadRefused");
+      await settle();
+      expect(root.dataset.screen).toBe("home");
+      expect(visibleText(".error")).toBe(it_.errors.downloadRefused);
+      expect(tiles()).toHaveLength(2);
+      expect($(".library-dialog").hidden).toBe(true);
+    });
+  });
+
+  it("pastes into the address field from anywhere on the screen, typing in it", async () => {
+    await settle();
+    expect(selectedTile()).toBe("youtube:abcdefghijk");
+    const paste = new Event("paste", { bubbles: true, cancelable: true }) as ClipboardEvent;
+    Object.defineProperty(paste, "clipboardData", {
+      value: { getData: () => "  https://www.youtube.com/watch?v=pasted12345 " },
+    });
+    play("youtube:abcdefghijk").dispatchEvent(paste);
+    expect(paste.defaultPrevented).toBe(true);
+    const input = $("#video-url") as HTMLInputElement;
+    expect(input.value).toBe("https://www.youtube.com/watch?v=pasted12345");
+    expect(document.activeElement).toBe(input);
+    expect(input.classList.contains("editing")).toBe(true);
   });
 });
 
@@ -818,10 +1166,10 @@ describe("the ready screen", () => {
 
   it("shows the title and picture of a video of the library", async () => {
     await settle();
-    const entry = [...root.querySelectorAll<HTMLElement>(".library-entry")].find(
+    const tile = [...root.querySelectorAll<HTMLElement>(".library-tile")].find(
       (item) => item.dataset.videoSourceId === "youtube:abcdefghijk",
     )!;
-    (entry.querySelector(".library-dance") as HTMLButtonElement).click();
+    (tile.querySelector(".library-tile-button") as HTMLButtonElement).click();
     engine.finishPreparation({ ...samplePreparedChoreography(), fromStore: true });
     await settle();
     expect(root.dataset.screen).toBe("ready");
@@ -2486,17 +2834,6 @@ describe("the replay on the results screen", () => {
 });
 
 describe("the game's navigation", () => {
-  /** The library entry of `videoSourceId`, as listed on the home screen. */
-  function entry(videoSourceId: string): HTMLElement {
-    const found = [...root.querySelectorAll<HTMLElement>(".library-entry")].find(
-      (item) => item.dataset.videoSourceId === videoSourceId,
-    );
-    if (!found) {
-      throw new Error(`no library entry ${videoSourceId}`);
-    }
-    return found;
-  }
-
   function editing(): boolean {
     return (document.activeElement as HTMLElement | null)?.classList.contains("editing") ?? false;
   }
@@ -2511,15 +2848,32 @@ describe("the game's navigation", () => {
   it("never makes a screen or a scrolling list a stop of the Tab key", async () => {
     await settle();
     expect($(".home-screen").tabIndex).toBe(-1);
-    expect($(".library-list").tabIndex).toBe(-1);
+    expect($(".library-grid").tabIndex).toBe(-1);
     await toReady();
     expect($(".ready-screen").tabIndex).toBe(-1);
   });
 
   describe("on the home screen", () => {
-    it("selects the address field without typing in it, so that the arrows move on", async () => {
+    it("selects the first tile of the library once it is loaded, the address field meanwhile", async () => {
+      create();
+      expect(document.activeElement).toBe($("#video-url"));
+      expect(editing()).toBe(false);
+      await settle();
+      expect((document.activeElement as HTMLElement).closest(".library-tile")?.getAttribute("data-video-source-id")).toBe(
+        "youtube:abcdefghijk",
+      );
+    });
+
+    it("leaves the address field selected once the teacher did something on the screen", async () => {
+      create();
+      $("#video-url").dispatchEvent(new KeyboardEvent("keydown", { key: "a", bubbles: true }));
       await settle();
       expect(document.activeElement).toBe($("#video-url"));
+    });
+
+    it("selects the address field without typing in it, so that the arrows move on", async () => {
+      await settle();
+      $("#video-url").focus();
       expect(editing()).toBe(false);
       expect(press("ArrowDown").defaultPrevented).toBe(true);
       expect(selected()).toBe(it_.prepare);
@@ -2527,12 +2881,14 @@ describe("the game's navigation", () => {
 
     it("keeps Backspace for deleting in the address field, and goes nowhere back", async () => {
       await settle();
+      $("#video-url").focus();
       expect(press("Backspace").defaultPrevented).toBe(false);
       expect(root.dataset.screen).toBe("home");
     });
 
     it("starts typing the address with Enter, never with an empty submit", async () => {
       await settle();
+      $("#video-url").focus();
       press("Enter");
       expect(editing()).toBe(true);
       expect(visibleText(".url-form .error")).toBe("");
@@ -2543,34 +2899,10 @@ describe("the game's navigation", () => {
       expect(document.activeElement).toBe($("#video-url"));
     });
 
-    it("keeps the selection on the same library button while the list is drawn afresh", async () => {
+    it("goes nowhere back from a tile, leaving Escape to full screen", async () => {
       await settle();
-      const reanalyse = entry("url:https://example.org/dance.mp4").querySelector<HTMLElement>(".library-reanalyse")!;
-      reanalyse.focus();
-      flow.library.setQuery("");
-      await settle();
-      const now = document.activeElement as HTMLElement;
-      expect(now.classList.contains("library-reanalyse")).toBe(true);
-      expect(now.closest<HTMLElement>(".library-entry")?.dataset.videoSourceId).toBe(
-        "url:https://example.org/dance.mp4",
-      );
-    });
-
-    it("keeps the arrows inside a library confirmation, and goes back to the button that asked", async () => {
-      await settle();
-      const remove = entry("youtube:abcdefghijk").querySelector<HTMLButtonElement>(".library-delete")!;
-      remove.focus();
-      remove.click();
-      expect(selected()).toBe(it_.libraryConfirmNo);
-      press("ArrowUp");
-      expect(selected()).toBe(it_.libraryConfirmYes);
-      press("ArrowUp");
-      expect(selected()).toBe(it_.libraryConfirmNo);
-      press("Escape");
-      expect(root.querySelector(".library-confirm")).toBeNull();
-      const now = document.activeElement as HTMLElement;
-      expect(now.classList.contains("library-delete")).toBe(true);
-      expect(now.closest<HTMLElement>(".library-entry")?.dataset.videoSourceId).toBe("youtube:abcdefghijk");
+      expect(press("Escape").defaultPrevented).toBe(false);
+      expect(root.dataset.screen).toBe("home");
     });
   });
 
@@ -2666,8 +2998,8 @@ describe("the game's navigation", () => {
       expect(root.dataset.screen).toBe("home");
       expect(engine.calls.some((call) => call.command === "discard_choreography")).toBe(true);
       const now = document.activeElement as HTMLElement;
-      expect(now.classList.contains("library-dance")).toBe(true);
-      expect(now.closest<HTMLElement>(".library-entry")?.dataset.videoSourceId).toBe(
+      expect(now.classList.contains("library-tile-button")).toBe(true);
+      expect(now.closest<HTMLElement>(".library-tile")?.dataset.videoSourceId).toBe(
         "url:https://example.org/dance.mp4",
       );
     });

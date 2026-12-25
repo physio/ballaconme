@@ -126,7 +126,7 @@ describe("the stylesheet", () => {
   });
 
   it("styles the teacher screens that still scroll with the same scrolling rule, until their own issues", () => {
-    expect(css).toMatch(/\.home-screen,\s*\.preparing-screen \{/);
+    expect(css).toMatch(/(^|\n)\.preparing-screen \{/);
   });
 
   it("never scrolls the results: their stage is in results/results.css, out of the scrolling rule", () => {
@@ -137,6 +137,39 @@ describe("the stylesheet", () => {
       }
     }
     expect(rules).not.toMatch(/\.result-card\s*\{/);
+  });
+
+  it("never scrolls the home screen: the address, the library grid and the footer fit one 16:9 stage", () => {
+    const home = rule(".home-screen");
+    expect(home).toMatch(/overflow:\s*hidden/);
+    expect(home).toMatch(/height:\s*100%/);
+    expect(home).not.toMatch(/overflow-y:\s*auto/);
+    // The library takes what is left between the top and the footer, never more.
+    expect(home).toMatch(/grid-template-rows:\s*auto minmax\(0, 1fr\) auto/);
+    expect(rule(".library")).toMatch(/grid-template-rows:[^;]*minmax\(0, 1fr\)/);
+    // Four columns of two rows of tiles a page: more tiles go on more pages.
+    const grid = rule(".library-grid");
+    expect(grid).toMatch(/grid-template-columns:\s*repeat\(4, minmax\(0, 1fr\)\)/);
+    expect(grid).toMatch(/grid-template-rows:\s*repeat\(2, minmax\(0, 1fr\)\)/);
+    // No part of it scrolls on its own, and no bar is stuck over content.
+    const start = css.indexOf("Home screen and library grid (ADR 0024)");
+    const end = css.indexOf("A risky choice keeps a red label");
+    expect(start).toBeGreaterThan(-1);
+    expect(end).toBeGreaterThan(start);
+    expect(css.slice(start, end)).not.toMatch(/overflow(-y)?:\s*(auto|scroll)|position:\s*sticky|max-height/);
+  });
+
+  it("grows the selected tile as a whole, its ⋯ with it, and calms its pulse and the page slide", () => {
+    expect(rule(".library-tile:focus-within")).toMatch(/scale:\s*var\(--select-scale\)/);
+    expect(rule(".library-tile-button:focus")).toMatch(/scale:\s*none/);
+    const calm = reducedMotion();
+    for (const selector of [".library-grid.turn-next", ".library-grid.turn-previous", ".library-tile:focus-within"]) {
+      expect(calm, selector).toContain(selector);
+    }
+  });
+
+  it("keeps the library's page arrows in place on a single page, so that the tiles keep their size", () => {
+    expect(rule(".library-page-arrow.inactive")).toMatch(/visibility:\s*hidden/);
   });
 
   it("never scrolls the ready screen: the lobby and the dance settings fit one 16:9 stage", () => {

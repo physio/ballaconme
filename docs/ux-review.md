@@ -14,7 +14,9 @@ The game UX audit (#103) since went through every screen again with the keyboard
 foundations, the navigation model (#104) and the selection highlight (#113), are
 [ADR 0021](adr/0021-game-navigation-model.md): see "Navigation and selection" below. The ready
 screen then became a lobby with a tabbed settings screen (#109, #110, part of #105,
-[ADR 0022](adr/0022-lobby-and-settings-screen.md)): see "Ready screen" below. The end of a round
+[ADR 0022](adr/0022-lobby-and-settings-screen.md)): see "Ready screen" below. The home screen's
+library then became a paged grid of tiles with an options menu (#108, #97, part of #105,
+[ADR 0024](adr/0024-library-grid.md)): see "Home and library" below. The end of a round
 and the results became a game sequence on one screen (#112, part of #105,
 [ADR 0023](adr/0023-results-sequence.md)): see "Results" below.
 
@@ -73,6 +75,30 @@ heights, and fieldsets with their own copy of the same reset.
 
 **Proposed** (follow-up #97): tuck the rare actions into a "⋯" menu per entry, give the details
 line the room, and sort the library by last danced.
+
+**Found** (#103, keyboard only): the home screen scrolled at 1280×720 and 1520×783 with two
+entries, and with ten the list scrolled inside the scrolling page (`max-height: 42vh`), showing
+about two and a half entries; the arrows did nothing on the list and Tab walked four stops per
+entry.
+
+**Done** (#108, #97, part of #105, [ADR 0024](adr/0024-library-grid.md)).
+
+- The home screen is one 16:9 screen that never scrolls: the title and the address on top, the
+  **library grid** in the middle, the footer at the bottom.
+- The library is pages of four columns of two rows of large **tiles** (picture or skeleton, length,
+  title on two lines). The arrows move across tiles and pages (past a row's end or the bottom row
+  to the next page, wrapping around), PageUp/PageDown flip pages keeping the row and the column,
+  ◀ ▶ do it for the mouse and touch, and "Pagina 2 di 4" names the page.
+- The selected tile's facts show whole, in large type, under the grid, with the keys of the grid.
+- Enter or a click on a tile dances it. The rare actions ("Copia link", "Analizza di nuovo",
+  "Elimina") are in the tile's **options menu**: O or the context-menu key, the "⋯" on the tile, a
+  right click or a long press. Analysing again and deleting ask in a game dialog with "No"
+  selected; closing or saying no selects the tile again.
+- Home opens on the video danced last, otherwise on the first tile; on the address field while the
+  library is empty or after a failed preparation. A paste anywhere goes into the address field.
+
+**Left**: sorting by last danced (#97) needs the store to remember it; the paste dialog and main
+menu (#107); type-to-search; the prompt bar (#106).
 
 ## Preparation
 
@@ -241,14 +267,15 @@ focused "Ricomincia"; in the quit question "No" and "Sì, esci" were two warm fi
   grids; Enter or Space confirm; Escape or Backspace go back; PageUp/PageDown are reserved for pages
   and tabs; Tab follows the reading order. Hovering selects; a click on the background keeps the
   selection.
-- **Default selection and return**: home selects the address field (without typing in it), or
-  the video danced last when coming back to the library; the preparation selects "Annulla"; the
+- **Default selection and return**: home selects the video danced last when coming back to the
+  library, otherwise the first tile, or the address field (without typing in it) while the library
+  is empty (#108); the preparation selects "Annulla"; the
   lobby "Si balla!"; the results "Avanti", then "Balla ancora" (#112); the pause menu "Riprendi", and "Esci" again
-  after saying no to quitting; questions select the safe answer; a closed library question selects
-  the button that asked.
+  after saying no to quitting; questions select the safe answer; a closed library question or
+  options menu selects the tile that opened it.
 - **Back everywhere**: preparation → asks to cancel, in the app ("No, continua" selected); lobby →
   asks to go back to the library ("No, resta" selected, #109); settings screen → lobby (#110);
-  results → the results menu, then the library (#112); pause menu → resume; quit question, library questions → close; join mode →
+  results → the results menu, then the library (#112); pause menu → resume; quit question, library menu and questions → close; join mode →
   cancel. Home has no back: Escape still leaves full
   screen there, until #114.
 - **Text fields do not trap the keys**: selected without a caret, Enter or typing starts typing,
@@ -266,7 +293,7 @@ focused "Ricomincia"; in the quit question "No" and "Sì, esci" were two warm fi
   steps on one 16:9 stage (ADR 0023).
 
 **Left to the rest of the audit**: no scrolling on the other screens (#105), the prompt bar (#106),
-the title screen (#107), grids (#108, #111), game dialogs (#116), full screen and Escape (#114),
+the title screen (#107), the candidate grid (#111), game dialogs (#116), full screen and Escape (#114),
 gamepads (#118).
 
 ## Readability on a projector

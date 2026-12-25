@@ -18,8 +18,8 @@ import type { ProgressSource } from "../playback/follow-playback";
 import { roundKeyCommand, skipsFinish } from "./keys";
 import { Navigator, onBack, type Measure } from "./navigator";
 import { RoundView, type FrameScheduler } from "./round-view";
-import { LibraryView } from "./library-view";
-import { HomeView, PreparingView } from "./setup-views";
+import { HomeView } from "./home-view";
+import { PreparingView } from "./setup-views";
 import { ReadyView, type LobbySelection, type VideoFacts } from "./ready-view";
 import { entryPicture } from "./library-view";
 import { hasReplay, prefersReducedMotion, replayForResults } from "../replay/replay-view";
@@ -201,41 +201,35 @@ export class AppView {
     const flow = this.flow;
     switch (screen.name) {
       case "home": {
-        const view = new HomeView(strings, screen, {
-          prepare: (url) => void flow.prepare(url),
-          switchLanguage: () => this.setLanguage(otherLanguage(strings.language)),
-        });
-        // The library: loaded again each time the home screen shows, since every preparation
-        // and every choice of the teacher may have changed it.
+        // The library grid: loaded again each time the home screen shows, since every
+        // preparation and every choice of the teacher may have changed it (ADR 0024).
         const library = flow.library;
         library.cancelDelete();
         library.cancelReanalyse();
-        const libraryView = new LibraryView(strings, library.state, {
-          pick: (entry) => void flow.prepareFromLibrary(entry),
-          setQuery: (query) => library.setQuery(query),
-          askToDelete: (id) => library.askToDelete(id),
-          confirmDelete: () => void library.confirmDelete(),
-          cancelDelete: () => library.cancelDelete(),
-          askToReanalyse: (id) => library.askToReanalyse(id),
-          confirmReanalyse: () => void flow.reanalyseConfirmed(),
-          cancelReanalyse: () => library.cancelReanalyse(),
-          copyLink: (id) => void library.copyLink(id),
+        const view = new HomeView(strings, screen, library.state, {
+          prepare: (url) => void flow.prepare(url),
+          switchLanguage: () => this.setLanguage(otherLanguage(strings.language)),
+          library: {
+            pick: (entry) => void flow.prepareFromLibrary(entry),
+            setQuery: (query) => library.setQuery(query),
+            askToDelete: (id) => library.askToDelete(id),
+            confirmDelete: () => void library.confirmDelete(),
+            cancelDelete: () => library.cancelDelete(),
+            askToReanalyse: (id) => library.askToReanalyse(id),
+            confirmReanalyse: () => void flow.reanalyseConfirmed(),
+            cancelReanalyse: () => library.cancelReanalyse(),
+            copyLink: (id) => void library.copyLink(id),
+          },
         });
-        view.librarySlot.append(libraryView.root);
-        const stopListening = library.subscribe((state) => libraryView.update(strings, state));
+        const stopListening = library.subscribe((state) => view.library.update(strings, state));
         void library.refresh();
         const lastDanced = this.lastDanced;
         return {
           key: screenKey(screen),
           root: view.root,
           update: (next) => next.name === "home" && view.update(strings, next),
-          // The video danced last, when coming back from it; the address field otherwise.
-          focus: () => {
-            view.focus();
-            if (screen.error === null && lastDanced !== null) {
-              libraryView.selectEntry(lastDanced);
-            }
-          },
+          // The video danced last, when coming back from it; the first tile otherwise.
+          focus: () => view.open(screen, lastDanced),
           dispose: () => stopListening(),
         };
       }

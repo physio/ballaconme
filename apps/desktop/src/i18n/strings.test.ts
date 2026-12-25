@@ -92,6 +92,30 @@ describe("stringsFor", () => {
     expect(en.libraryConfirmDelete("Waka")).toContain("“Waka”");
   });
 
+  it("names the library grid's pages and keys in each language", () => {
+    const it_ = stringsFor("it");
+    const en = stringsFor("en");
+    expect(it_.libraryPage(2, 4)).toBe("Pagina 2 di 4");
+    expect(en.libraryPage(1, 1)).toBe("Page 1 of 1");
+    expect(it_.libraryKeyOptions).toBe("O Opzioni");
+    expect(en.libraryKeyOptions).toBe("O Options");
+    for (const strings of [it_, en]) {
+      for (const text of [
+        strings.libraryOptions,
+        strings.libraryOptionsClose,
+        strings.libraryPreviousPage,
+        strings.libraryNextPage,
+        strings.libraryKeyDance,
+        strings.libraryKeyPages,
+      ]) {
+        expect(text, strings.language).toMatch(/\S/);
+      }
+    }
+    // The empty library points at the address field, the only thing to do then.
+    expect(it_.libraryEmpty).toContain("Incolla");
+    expect(en.libraryEmpty).toContain("Paste");
+  });
+
   it("tells how long analysing again takes and which choices were carried over", () => {
     const it_ = stringsFor("it");
     const en = stringsFor("en");
