@@ -95,6 +95,11 @@ it is domain logic. The UI owns playback and the screens; the engine owns everyt
   boxes, `view/navigation.ts`) and by the mouse, confirmed with Enter or Space; Escape and
   Backspace go back. Only the keys it leaves reach full screen: F11, and Escape where nothing goes
   back (the home screen).
+- **Ready screen.** The flow's `ready` screen is drawn by `view/ready-view.ts` as a **lobby**
+  (player cards, `view/player-card.ts`) and a tabbed **settings screen** (`view/settings-tabs.ts`),
+  with values chosen by cyclers and time steppers (`view/cycler.ts`, `view/time-stepper.ts`) and a
+  description band (`view/description-band.ts`); neither scrolls (ADR 0022). The view keeps what
+  the teacher chooses until the round starts; the flow and the engine are unchanged.
 
 ### The engine behind the commands
 

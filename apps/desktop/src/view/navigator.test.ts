@@ -3,7 +3,16 @@
 import { beforeEach, describe, expect, it } from "vitest";
 
 import type { Box } from "./navigation";
-import { BACK_EVENT, EDITING_CLASS, Navigator, PAGE_EVENT, isTextField, onBack } from "./navigator";
+import {
+  BACK_EVENT,
+  EDITING_CLASS,
+  Navigator,
+  PAGE_EVENT,
+  isTextField,
+  onAdjust,
+  onBack,
+  onPage,
+} from "./navigator";
 
 /** Where each element is: tests place them by hand, since happy-dom lays nothing out. */
 let boxes: Map<Element, Box>;
@@ -527,6 +536,138 @@ describe("pages", () => {
 
   it("lets the page scroll where there are no pages", () => {
     expect(press("PageDown").handled).toBe(false);
+  });
+
+  it("switches pages through onPage, the innermost part first", () => {
+    const panel = document.createElement("div");
+    const inside = button("Inside", 0, 0);
+    panel.append(inside);
+    screen.append(panel);
+    inside.focus();
+    const outer: number[] = [];
+    const inner: number[] = [];
+    onPage(screen, (step) => {
+      outer.push(step);
+      return true;
+    });
+    onPage(panel, (step) => {
+      inner.push(step);
+      return step === 1;
+    });
+    expect(press("PageDown").handled).toBe(true);
+    expect(press("PageUp").handled).toBe(true);
+    expect(inner).toEqual([1, -1]);
+    // The panel only pages forward: back, the screen does.
+    expect(outer).toEqual([-1]);
+  });
+
+  it("ignores a page event without a step", () => {
+    let calls = 0;
+    onPage(screen, () => {
+      calls += 1;
+      return true;
+    });
+    const event = new CustomEvent(PAGE_EVENT, { bubbles: true, cancelable: true, detail: 0 });
+    screen.dispatchEvent(event);
+    expect(calls).toBe(0);
+    expect(event.defaultPrevented).toBe(false);
+  });
+
+  it("stops listening to pages when asked", () => {
+    const stop = onPage(screen, () => true);
+    stop();
+    expect(press("PageDown").handled).toBe(false);
+  });
+});
+
+describe("values changed with the left and right arrows", () => {
+  it("lets the selected value take left and right, keeping the selection on it", () => {
+    const left = button("Left", 0, 0);
+    const value = button("Value", 120, 0);
+    const right = button("Right", 240, 0);
+    screen.append(left, value, right);
+    const steps: number[] = [];
+    onAdjust(value, (step) => {
+      steps.push(step);
+      return true;
+    });
+    value.focus();
+    expect(press("ArrowRight").handled).toBe(true);
+    expect(press("ArrowLeft").handled).toBe(true);
+    expect(steps).toEqual([1, -1]);
+    expect(active()).toBe("Value");
+  });
+
+  it("never asks the value about up and down, which move the selection", () => {
+    const value = button("Value", 0, 0);
+    const below = button("Below", 0, 80);
+    screen.append(value, below);
+    const steps: number[] = [];
+    onAdjust(value, (step) => {
+      steps.push(step);
+      return true;
+    });
+    value.focus();
+    press("ArrowDown");
+    expect(active()).toBe("Below");
+    expect(steps).toEqual([]);
+  });
+
+  it("moves the selection when the value does not take the step", () => {
+    const value = button("Value", 0, 0);
+    const right = button("Right", 120, 0);
+    screen.append(value, right);
+    onAdjust(value, () => false);
+    value.focus();
+    press("ArrowRight");
+    expect(active()).toBe("Right");
+  });
+
+  it("lets a part around the selection take the step, such as a tab bar", () => {
+    const bar = document.createElement("div");
+    const tab = button("Tab", 0, 0);
+    bar.append(tab);
+    screen.append(bar, button("Other", 120, 0));
+    const steps: number[] = [];
+    onAdjust(bar, (step) => {
+      steps.push(step);
+      return true;
+    });
+    tab.focus();
+    press("ArrowRight");
+    expect(steps).toEqual([1]);
+    expect(active()).toBe("Tab");
+  });
+
+  it("selects the default first when nothing is selected, changing nothing", () => {
+    const value = button("Value", 0, 0);
+    value.dataset.navDefault = "";
+    screen.append(value);
+    let steps = 0;
+    onAdjust(value, () => {
+      steps += 1;
+      return true;
+    });
+    press("ArrowRight");
+    expect(active()).toBe("Value");
+    expect(steps).toBe(0);
+  });
+
+  it("leaves the caret to the arrows while the teacher types", () => {
+    const field = textInput(0, 0);
+    screen.append(field);
+    let steps = 0;
+    onAdjust(field, () => {
+      steps += 1;
+      return true;
+    });
+    field.focus();
+    press("Enter");
+    expect(press("ArrowRight").handled).toBe(false);
+    expect(steps).toBe(0);
+    press("Escape");
+    expect(press("ArrowRight").handled).toBe(true);
+    expect(steps).toBe(1);
   });
 });
 

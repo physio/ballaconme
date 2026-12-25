@@ -6,7 +6,15 @@ import { stringsFor } from "../i18n/strings";
 import type { ShownSnapshot } from "../flow/candidate-snapshots";
 import { samplePreparedChoreography, sampleThumbnailDataUrl } from "../ipc/fake-engine";
 import type { Candidate, PreparedChoreography } from "../ipc/contract";
-import { CandidatePicker, browserRepeat, pickerOrder, snapshotPicture } from "./candidate-picker";
+import {
+  CANDIDATES_PER_PAGE,
+  CandidatePicker,
+  browserRepeat,
+  pageCount,
+  pageOfCard,
+  pickerOrder,
+  snapshotPicture,
+} from "./candidate-picker";
 
 const strings = stringsFor("it");
 
@@ -70,6 +78,37 @@ describe("pickerOrder", () => {
       1, 0,
     ]);
     expect(pickerOrder([])).toEqual([]);
+  });
+});
+
+describe("pageCount", () => {
+  it("fits a row of cards on one page, and more on as many pages as they need", () => {
+    expect(pageCount(1)).toBe(1);
+    expect(pageCount(CANDIDATES_PER_PAGE)).toBe(1);
+    expect(pageCount(CANDIDATES_PER_PAGE + 1)).toBe(2);
+    expect(pageCount(30, 6)).toBe(5);
+  });
+
+  it("has one page for no cards, or for a count or page size that makes no sense", () => {
+    expect(pageCount(0)).toBe(1);
+    expect(pageCount(Number.NaN)).toBe(1);
+    expect(pageCount(10, 0)).toBe(1);
+    expect(pageCount(10, 2.5)).toBe(1);
+  });
+});
+
+describe("pageOfCard", () => {
+  it("puts each card on its page", () => {
+    expect(pageOfCard(0, 6)).toBe(0);
+    expect(pageOfCard(5, 6)).toBe(0);
+    expect(pageOfCard(6, 6)).toBe(1);
+    expect(pageOfCard(13, 6)).toBe(2);
+  });
+
+  it("gives the first page for no card", () => {
+    expect(pageOfCard(-1)).toBe(0);
+    expect(pageOfCard(1.5)).toBe(0);
+    expect(pageOfCard(3, 0)).toBe(0);
   });
 });
 
@@ -261,11 +300,69 @@ describe("CandidatePicker", () => {
     });
   });
 
+  describe("pages of cards", () => {
+    /** `count` offered candidates, tracks 0 to `count - 1`. */
+    function many(count: number, referenceDancer = 0): PreparedChoreography {
+      return preparedWith(
+        Array.from({ length: count }, (_, trackId) => candidate(trackId, false, trackId === 0)),
+        referenceDancer,
+      );
+    }
+
+    it("shows one row of cards at a time, with arrows and the page when there are more", () => {
+      const { picker: shown } = picker();
+      shown.update(many(CANDIDATES_PER_PAGE + 2), null);
+      expect(shown.trackIds).toHaveLength(CANDIDATES_PER_PAGE + 2);
+      expect(shown.trackIdsOnPage).toEqual([0, 1, 2, 3, 4, 5]);
+      expect(control(shown, ".candidate-page-arrow.next").hidden).toBe(false);
+      expect(control(shown, ".candidate-page").textContent).toBe(strings.candidatesPage(1, 2));
+      control(shown, ".candidate-page-arrow.next").click();
+      expect(shown.trackIdsOnPage).toEqual([6, 7]);
+      expect(control(shown, ".candidate-page").textContent).toBe(strings.candidatesPage(2, 2));
+      // Past the last page, back to the first.
+      control(shown, ".candidate-page-arrow.next").click();
+      expect(shown.trackIdsOnPage).toEqual([0, 1, 2, 3, 4, 5]);
+      control(shown, ".candidate-page-arrow.previous").click();
+      expect(shown.trackIdsOnPage).toEqual([6, 7]);
+    });
+
+    it("shows no arrows and no page when the cards fit one row", () => {
+      const { picker: shown } = picker();
+      shown.update(many(CANDIDATES_PER_PAGE), null);
+      expect(control(shown, ".candidate-page-arrow.previous").hidden).toBe(true);
+      expect(control(shown, ".candidate-page-arrow.next").hidden).toBe(true);
+      expect(control(shown, ".candidate-page").hidden).toBe(true);
+    });
+
+    it("opens on the page of the reference dancer", () => {
+      const { picker: shown } = picker();
+      shown.update(many(14, 13), null);
+      expect(shown.trackIdsOnPage).toEqual([12, 13]);
+    });
+
+    it("pages through everyone once everyone is shown", () => {
+      const { picker: shown } = picker();
+      const candidates = [
+        ...Array.from({ length: 4 }, (_, trackId) => candidate(trackId, false, trackId === 0)),
+        ...Array.from({ length: 5 }, (_, at) => candidate(10 + at, true)),
+      ];
+      shown.update(preparedWith(candidates), null);
+      expect(control(shown, ".candidate-page-arrow.next").hidden).toBe(true);
+      control(shown, ".candidate-toggle").click();
+      expect(shown.trackIdsOnPage).toEqual([0, 1, 2, 3, 10, 11]);
+      control(shown, ".candidate-page-arrow.next").click();
+      expect(shown.trackIdsOnPage).toEqual([12, 13, 14]);
+      // Showing fewer again goes back to the only page left.
+      control(shown, ".candidate-toggle").click();
+      expect(shown.trackIdsOnPage).toEqual([0, 1, 2, 3]);
+    });
+  });
+
   it("lists the candidates in the engine's order and reports clicks", () => {
     const { picker: shown, chosen } = picker();
     shown.update(samplePreparedChoreography(), null);
     expect(shown.trackIds).toEqual([3, 0]);
-    shown.root.querySelectorAll<HTMLButtonElement>("button")[1]!.click();
+    shown.root.querySelectorAll<HTMLButtonElement>("button.candidate")[1]!.click();
     expect(chosen).toEqual([0]);
   });
 
