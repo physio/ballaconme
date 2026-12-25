@@ -134,17 +134,41 @@ export interface Strings {
   readonly ownDancersHint: string;
   /** The label of the choice of the dancer the player follows. */
   readonly dancerLabel: (number: number) => string;
+  /** A bib colour that another player wears: choosing it swaps the two players' colours. */
+  readonly bibTakenBy: (colour: string, player: number) => string;
+  /** The tucked-away settings of the ready screen, and the line that sums them up. */
+  readonly moreSettings: string;
+  readonly followsSummary: (dancer: string) => string;
+  readonly zonesSummary: string;
+  readonly bibsSummary: string;
+  readonly wholeVideo: string;
+  readonly trimSummary: (start: string, end: string) => string;
   readonly start: string;
   readonly startingRound: string;
   readonly roundStopped: string;
   readonly newVideo: string;
 
   readonly go: string;
-  readonly stop: string;
+  /** The only control of a running round: it opens the pause menu. */
+  readonly pauseButton: string;
   readonly roundPaused: string;
   readonly playbackProgress: string;
   readonly playbackPosition: (elapsed: string, duration: string) => string;
   readonly pauseHint: string;
+  /** The pause menu: resume (after a countdown), restart, or quit to the ready screen. */
+  readonly resume: string;
+  readonly restart: string;
+  readonly quit: string;
+  /** Under the pause menu's buttons: what the keys do there. */
+  readonly pauseMenuHint: string;
+  readonly quitQuestion: string;
+  /** Why quitting is asked first: the round's scores are lost. */
+  readonly quitWarning: string;
+  readonly quitYes: string;
+  readonly quitNo: string;
+  /** Over the resume countdown. */
+  readonly resuming: string;
+  readonly restarting: string;
   readonly tapToPlay: string;
   readonly cameraStalled: string;
   readonly cameraFailedHint: string;
@@ -311,20 +335,39 @@ const italian: Strings = {
   ownDancersHint:
     "Per i video in cui più persone ballano parti diverse. Propongo chi segue ogni giocatore in base a dove stanno nel video: puoi cambiarlo.",
   dancerLabel: (number) => `Chi segue il giocatore ${number}`,
+  bibTakenBy: (colour, player) =>
+    `${colour}: ce l'ha il giocatore ${player}. Sceglila per scambiare i colori.`,
+  moreSettings: "Altre impostazioni",
+  followsSummary: (dancer) => `Segue: ${dancer}`,
+  zonesSummary: "Ognuno nella sua colonna",
+  bibsSummary: "Con le pettorine",
+  wholeVideo: "Tutto il video",
+  trimSummary: (start, end) =>
+    start !== "" && end !== "" ? `Da ${start} a ${end}` : start !== "" ? `Da ${start}` : `Fino a ${end}`,
   start: "Si balla!",
   startingRound: "Accendo la webcam…",
   roundStopped: "Partita interrotta.",
   newVideo: "Nuovo video",
 
   go: "VIA!",
-  stop: "Stop",
+  pauseButton: "Pausa",
   roundPaused: "Pausa",
   playbackProgress: "Avanzamento del video",
   playbackPosition: (elapsed, duration) => `${elapsed} di ${duration}`,
-  pauseHint: "Spazio: pausa",
+  pauseHint: "Spazio o Esc",
+  resume: "Riprendi",
+  restart: "Ricomincia",
+  quit: "Esci",
+  pauseMenuHint: "Esc: riprendi",
+  quitQuestion: "Uscire dalla partita?",
+  quitWarning: "I punti di questa partita andranno persi.",
+  quitYes: "Sì, esci",
+  quitNo: "No, torna al menu",
+  resuming: "Pronti? Si riparte!",
+  restarting: "Ricomincio…",
   tapToPlay: "▶ Fai partire il video",
   cameraStalled: "La webcam non risponde…",
-  cameraFailedHint: "Premi Stop e riprova.",
+  cameraFailedHint: "Metti in pausa, esci e riprova.",
   waitingForPlayer: "Ti aspetto!",
   developerLatency: (latestMs, meanMs, worstMs) =>
     `Latenza posa ${latestMs} ms · media ${meanMs} · max ${worstMs}`,
@@ -522,20 +565,38 @@ const english: Strings = {
   ownDancersHint:
     "For videos where several people dance different parts. Whom each player follows is proposed from where they stand in the video: you can change it.",
   dancerLabel: (number) => `Whom player ${number} follows`,
+  bibTakenBy: (colour, player) => `${colour}: player ${player} wears it. Choose it to swap colours.`,
+  moreSettings: "More settings",
+  followsSummary: (dancer) => `Follows: ${dancer}`,
+  zonesSummary: "Each in their own column",
+  bibsSummary: "With bibs",
+  wholeVideo: "The whole video",
+  trimSummary: (start, end) =>
+    start !== "" && end !== "" ? `From ${start} to ${end}` : start !== "" ? `From ${start}` : `Until ${end}`,
   start: "Let's dance!",
   startingRound: "Turning the webcam on…",
   roundStopped: "Round stopped.",
   newVideo: "New video",
 
   go: "GO!",
-  stop: "Stop",
+  pauseButton: "Pause",
   roundPaused: "Paused",
   playbackProgress: "Video progress",
   playbackPosition: (elapsed, duration) => `${elapsed} of ${duration}`,
-  pauseHint: "Space: pause",
+  pauseHint: "Space or Esc",
+  resume: "Resume",
+  restart: "Restart",
+  quit: "Quit",
+  pauseMenuHint: "Esc: resume",
+  quitQuestion: "Quit the round?",
+  quitWarning: "This round's points will be lost.",
+  quitYes: "Yes, quit",
+  quitNo: "No, back to the menu",
+  resuming: "Ready? Here we go again!",
+  restarting: "Restarting…",
   tapToPlay: "▶ Start the video",
   cameraStalled: "The webcam is not responding…",
-  cameraFailedHint: "Press Stop and try again.",
+  cameraFailedHint: "Pause, quit and try again.",
   waitingForPlayer: "Waiting for you!",
   developerLatency: (latestMs, meanMs, worstMs) =>
     `Pose latency ${latestMs} ms · mean ${meanMs} · worst ${worstMs}`,

@@ -1,6 +1,11 @@
 /*
  * Made for a projector in a gym: large type, high contrast, and animations that only move
  * transform and opacity, so that integrated graphics keep up.
+ *
+ * One visual language for every screen (see docs/ux-review.md): the colours, the type scale,
+ * the spacing, the corners, the focus ring and the toggles' selected state are the custom
+ * properties below. Teacher screens size text with `clamp()` so that it stays readable both on a
+ * laptop and on a projector; the round screen, made for the projector only, sizes it in `vh`.
  */
 
 :root {
@@ -16,6 +21,33 @@
   --warning: #ffd23f;
   --danger: #ff6b6b;
   --emoji: "Segoe UI Emoji", "Apple Color Emoji", "Noto Color Emoji", sans-serif;
+
+  /* Surfaces and lines over the dark background. */
+  --surface: rgba(255, 255, 255, 0.07);
+  --surface-strong: rgba(255, 255, 255, 0.12);
+  --line: rgba(255, 255, 255, 0.22);
+  --line-strong: rgba(255, 255, 255, 0.45);
+  /* A chosen toggle or card: a pink border on a pink tint. */
+  --selected: rgba(255, 79, 163, 0.2);
+  --focus-ring: 3px solid var(--warning);
+
+  /* The type scale of the teacher screens. */
+  --text-s: clamp(0.95rem, 2.2vh, 1.3rem);
+  --text-m: clamp(1rem, 2.6vh, 1.6rem);
+  --text-l: clamp(1.15rem, 3.2vh, 2rem);
+  --text-xl: clamp(2rem, 7vh, 5rem);
+
+  /* Spacing, corners, and the smallest target a finger or a hurried click hits. */
+  --space-1: clamp(0.4rem, 1vh, 0.8rem);
+  --space-2: clamp(0.7rem, 1.8vh, 1.3rem);
+  --space-3: clamp(1rem, 2.8vh, 2rem);
+  --radius-s: 0.5rem;
+  --radius-m: 0.8rem;
+  --radius-l: 1rem;
+  --touch: clamp(2.75rem, 6vh, 3.75rem);
+  --bib-size: clamp(2.6rem, 7vh, 4rem);
+  --content-width: min(92vw, 64rem);
+
   background: var(--bg-deep);
   color: var(--text);
 }
@@ -81,7 +113,7 @@ body {
      overflowing past the top or left edge where the scrollbar cannot reach it. */
   align-items: safe center;
   justify-content: safe center;
-  gap: 2.5vh;
+  gap: var(--space-3);
   text-align: center;
   background:
     radial-gradient(circle at 20% 15%, rgba(255, 79, 163, 0.25), transparent 45%),
@@ -101,22 +133,22 @@ body {
 
 .tagline {
   margin: 0;
-  font-size: clamp(1.1rem, 3vh, 2rem);
+  font-size: var(--text-l);
   color: var(--muted);
   max-width: 50ch;
 }
 
 .screen-title {
   margin: 0;
-  font-size: clamp(2rem, 7vh, 5rem);
+  font-size: var(--text-xl);
   font-weight: 900;
 }
 
 .field-label {
   display: block;
-  font-size: clamp(1rem, 2.6vh, 1.6rem);
-  font-weight: 700;
-  margin-bottom: 1vh;
+  font-size: var(--text-l);
+  font-weight: 800;
+  margin-bottom: var(--space-1);
 }
 
 .url-form {
@@ -127,7 +159,7 @@ body {
 .camera-row,
 .button-row {
   display: flex;
-  gap: 1rem;
+  gap: var(--space-2);
   justify-content: center;
   flex-wrap: wrap;
 }
@@ -136,23 +168,28 @@ input,
 select,
 button {
   font: inherit;
-  font-size: clamp(1rem, 2.6vh, 1.6rem);
-  border-radius: 0.8rem;
+  font-size: var(--text-m);
+  border-radius: var(--radius-m);
 }
 
 input,
 select {
-  padding: 0.7rem 1rem;
-  border: 2px solid rgba(255, 255, 255, 0.25);
+  min-height: var(--touch);
+  padding: 0.6rem 1rem;
+  border: 2px solid var(--line);
   background: rgba(0, 0, 0, 0.35);
   color: var(--text);
+}
+
+input::placeholder {
+  color: rgba(255, 255, 255, 0.45);
 }
 
 input:focus-visible,
 select:focus-visible,
 button:focus-visible {
-  outline: 3px solid var(--warning);
-  outline-offset: 2px;
+  outline: var(--focus-ring);
+  outline-offset: 3px;
 }
 
 .url-input {
@@ -163,7 +200,8 @@ button:focus-visible {
 button {
   cursor: pointer;
   border: none;
-  padding: 0.7rem 1.6rem;
+  min-height: var(--touch);
+  padding: 0.6rem 1.6rem;
   font-weight: 800;
   transition: transform 120ms ease;
 }
@@ -189,16 +227,23 @@ button:disabled {
 }
 
 .secondary {
-  background: rgba(255, 255, 255, 0.12);
+  background: var(--surface-strong);
   color: var(--text);
-  border: 2px solid rgba(255, 255, 255, 0.3);
+  border: 2px solid var(--line-strong);
+}
+
+.secondary:hover:not(:disabled) {
+  background: rgba(255, 255, 255, 0.2);
 }
 
 .secondary.small {
-  padding: 0.5rem 1rem;
+  min-height: 0;
+  padding: 0.45rem 1rem;
+  font-size: var(--text-s);
 }
 
 .link-button {
+  min-height: 0;
   background: none;
   color: var(--muted);
   text-decoration: underline;
@@ -210,9 +255,9 @@ button:disabled {
 .notice,
 .warning,
 .camera-message {
-  margin: 1vh auto 0;
+  margin: var(--space-1) auto 0;
   max-width: 60ch;
-  font-size: clamp(1rem, 2.6vh, 1.6rem);
+  font-size: var(--text-m);
   font-weight: 700;
 }
 
@@ -234,11 +279,12 @@ button:disabled {
   gap: 2rem;
   align-items: center;
   color: var(--muted);
-  font-size: clamp(0.9rem, 2vh, 1.2rem);
+  font-size: var(--text-s);
 }
 
 .url-echo {
   margin: 0;
+  font-size: var(--text-m);
   color: var(--muted);
   max-width: 80vw;
   overflow: hidden;
@@ -372,6 +418,7 @@ button:disabled {
 }
 
 .library-copy-link {
+  min-height: 0;
   background: none;
   color: var(--muted);
   text-decoration: underline;
@@ -407,6 +454,14 @@ button:disabled {
   gap: 0.5rem;
 }
 
+/* Only "Balla" stands out on an entry: analysing again and deleting are quieter. */
+.library-reanalyse,
+.library-delete {
+  background: none;
+  color: var(--muted);
+  border-color: var(--line);
+}
+
 .library-confirm {
   flex: 1 1 100%;
 }
@@ -430,7 +485,7 @@ button:disabled {
 .progress-detail {
   margin: 0;
   color: var(--muted);
-  font-size: clamp(1rem, 2.6vh, 1.6rem);
+  font-size: var(--text-m);
   font-variant-numeric: tabular-nums;
 }
 
@@ -467,157 +522,141 @@ button:disabled {
   }
 }
 
+/* ---------------------------------------------------------------------------------------- */
+/* Ready screen: a round starts with one click. Players first, the rarely changed settings
+   folded under "Altre impostazioni", and the start button always in view at the bottom. */
+
+.ready-header {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: var(--space-1);
+}
+
 .video-info {
   list-style: none;
   margin: 0;
   padding: 0;
-  font-size: clamp(1rem, 2.8vh, 1.7rem);
-  line-height: 1.5;
-}
-
-.field,
-.trim,
-.players,
-.identification,
-.lineup,
-.mirror {
-  width: min(90vw, 50rem);
-}
-
-/* The number of players: four big toggles. */
-
-.players {
-  border: none;
-  margin: 0;
-  padding: 0;
-}
-
-.players legend {
-  width: 100%;
-  padding: 0;
-}
-
-.player-counts {
   display: flex;
-  gap: 1rem;
+  flex-wrap: wrap;
   justify-content: center;
-}
-
-.player-count {
-  position: relative;
-  cursor: pointer;
-}
-
-.player-count input {
-  position: absolute;
-  opacity: 0;
-  pointer-events: none;
-}
-
-.player-count span {
-  display: grid;
-  place-items: center;
-  width: clamp(3rem, 8vh, 4.5rem);
-  height: clamp(3rem, 8vh, 4.5rem);
-  border-radius: 1rem;
-  background: rgba(255, 255, 255, 0.08);
-  border: 3px solid rgba(255, 255, 255, 0.2);
-  font-size: clamp(1.4rem, 4vh, 2.2rem);
-  font-weight: 900;
-}
-
-.player-count input:checked + span {
-  border-color: var(--accent);
-  background: rgba(255, 79, 163, 0.18);
-}
-
-.player-count input:focus-visible + span {
-  outline: 3px solid var(--accent-2);
-  outline-offset: 2px;
-}
-
-.players .hint {
-  margin: 1vh 0 0;
+  gap: 0.2rem 1.6rem;
   color: var(--muted);
-  font-size: clamp(0.95rem, 2.2vh, 1.3rem);
+  font-size: var(--text-m);
+  line-height: 1.4;
 }
 
-/* How the players are told apart: by column or by bib, with a bib colour for each player. */
+.video-info .warning {
+  flex-basis: 100%;
+  margin: 0;
+}
 
-.identification {
+.setting {
   border: none;
   margin: 0;
   padding: 0;
+  width: var(--content-width);
 }
 
-.identification legend {
+.setting legend {
   width: 100%;
   padding: 0;
 }
 
+.hint,
+.setting .hint {
+  margin: var(--space-1) 0 0;
+  color: var(--muted);
+  font-size: var(--text-s);
+}
+
+/* Big toggles: the number of players and how they are told apart. */
+
+.player-counts,
 .identification-modes {
   display: flex;
-  gap: 1rem;
+  gap: var(--space-2);
   justify-content: center;
+  flex-wrap: wrap;
 }
 
+.player-count,
 .identification-mode {
   position: relative;
   cursor: pointer;
 }
 
-.identification-mode input {
+.player-count input,
+.identification-mode input,
+.bib-input {
   position: absolute;
   opacity: 0;
   pointer-events: none;
 }
 
+.player-count span,
 .identification-mode span {
-  display: block;
-  padding: 0.6rem 1.4rem;
-  border-radius: 1rem;
-  background: rgba(255, 255, 255, 0.08);
-  border: 3px solid rgba(255, 255, 255, 0.2);
+  display: grid;
+  place-items: center;
+  min-height: var(--touch);
+  border-radius: var(--radius-l);
+  background: var(--surface);
+  border: 3px solid var(--line);
   font-weight: 800;
+  transition: border-color 120ms ease, background 120ms ease;
 }
 
+.player-count span {
+  width: clamp(3.4rem, 9vh, 5rem);
+  height: clamp(3.4rem, 9vh, 5rem);
+  font-size: clamp(1.5rem, 4.5vh, 2.6rem);
+  font-weight: 900;
+}
+
+.identification-mode span {
+  padding: 0.6rem 1.6rem;
+}
+
+.player-count:hover span,
+.identification-mode:hover span {
+  border-color: var(--line-strong);
+}
+
+.player-count input:checked + span,
 .identification-mode input:checked + span {
   border-color: var(--accent);
-  background: rgba(255, 79, 163, 0.18);
+  background: var(--selected);
 }
 
+.player-count input:focus-visible + span,
 .identification-mode input:focus-visible + span {
-  outline: 3px solid var(--accent-2);
-  outline-offset: 2px;
+  outline: var(--focus-ring);
+  outline-offset: 3px;
 }
 
-/* Who dances: a row per player, in their colour, with their name and, by bib, their bib. */
-
-.lineup {
-  border: none;
-  margin: 0;
-  padding: 0;
-}
-
-.lineup legend {
-  width: 100%;
-  padding: 0;
-}
+/* Who dances: a card per player, in their colour, with their name and, by bib, their bib. */
 
 .player-rows {
   display: grid;
-  grid-template-columns: repeat(auto-fit, minmax(min(100%, 22rem), 1fr));
-  gap: 0.8rem 1.6rem;
+  grid-template-columns: repeat(auto-fit, minmax(min(100%, 14rem), 20rem));
+  justify-content: center;
+  gap: var(--space-2);
 }
 
 .player-row {
   display: flex;
+  flex-direction: column;
+  gap: var(--space-1);
+  padding: 0.7rem 0.8rem 0.8rem;
+  border-radius: var(--radius-l);
+  background: var(--surface);
+  border-top: 0.45rem solid var(--player-color, var(--accent));
+}
+
+.player-row-head {
+  display: flex;
   align-items: center;
   gap: 0.6rem;
-  padding: 0.4rem 0.6rem;
-  border-radius: 1rem;
-  background: rgba(255, 255, 255, 0.06);
-  border-left: 0.5rem solid var(--player-color, var(--accent));
 }
 
 .player-swatch {
@@ -635,18 +674,87 @@ button:disabled {
   font-weight: 700;
 }
 
+/*
+ * The bib colours of a player: big round swatches. The player's own colour is ringed in white
+ * and ticked; a colour another player wears is dimmed and carries that player's number.
+ */
 .bib-choice {
-  flex: none;
   display: flex;
+  justify-content: space-between;
+  gap: 0.4rem;
+}
+
+.bib-swatch {
+  position: relative;
+  flex: 1 1 0;
+  display: grid;
+  place-items: center;
+  max-width: var(--bib-size);
+  cursor: pointer;
+}
+
+.bib-dot {
+  display: grid;
+  place-items: center;
+  width: var(--bib-size);
+  max-width: 100%;
+  aspect-ratio: 1;
+  border-radius: 50%;
+  background: var(--bib-color);
+  border: 3px solid rgba(0, 0, 0, 0.35);
+  box-shadow: inset 0 -0.3rem 0 rgba(0, 0, 0, 0.18);
+  transition: transform 120ms ease, opacity 120ms ease;
+}
+
+.bib-swatch:hover .bib-dot {
+  transform: scale(1.06);
+}
+
+.bib-swatch.taken .bib-dot {
+  opacity: 0.4;
+}
+
+.bib-swatch.selected .bib-dot {
+  border-color: #fff;
+  box-shadow:
+    0 0 0 0.25rem var(--bib-color),
+    0 0.3rem 1rem rgba(0, 0, 0, 0.5);
+  transform: scale(1.06);
+}
+
+.bib-owner:empty {
+  display: none;
+}
+
+.bib-owner {
+  display: grid;
+  place-items: center;
+  width: 58%;
+  aspect-ratio: 1;
+  border-radius: 50%;
+  background: rgba(12, 7, 18, 0.82);
+  color: #fff;
+  font-size: clamp(0.9rem, 2.4vh, 1.4rem);
+  font-weight: 900;
+  line-height: 1;
+}
+
+.bib-input:focus-visible + .bib-dot {
+  outline: var(--focus-ring);
+  outline-offset: 4px;
 }
 
 /* Whom the player follows, when each player follows their own dancer: a small snapshot of the
    dancer, once it is cut, and the choice by the candidates' numbers. */
 .dancer-choice {
-  flex: none;
   display: flex;
   align-items: center;
   gap: 0.4rem;
+}
+
+.dancer-select {
+  flex: 1 1 auto;
+  min-width: 0;
 }
 
 .dancer-thumb {
@@ -659,32 +767,79 @@ button:disabled {
 }
 
 .own-dancers {
-  margin-top: 1.2vh;
+  margin-top: var(--space-2);
   display: flex;
   flex-direction: column;
   align-items: center;
 }
 
-.own-dancers .switch-state {
-  font-size: clamp(1rem, 2.4vh, 1.4rem);
+/* The folded settings: a card that unfolds, its folded line summing the settings up. */
+
+.more-settings {
+  width: var(--content-width);
+  border-radius: var(--radius-l);
+  background: var(--panel);
+  border: 2px solid var(--line);
+  text-align: center;
 }
 
-.lineup .hint {
-  margin: 1vh 0 0;
-  color: var(--muted);
-  font-size: clamp(0.95rem, 2.2vh, 1.3rem);
+.more-settings-summary {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: baseline;
+  justify-content: center;
+  gap: 0.2rem 1rem;
+  min-height: var(--touch);
+  padding: 0.8rem 1.2rem;
+  border-radius: inherit;
+  cursor: pointer;
+  list-style: none;
 }
 
-.identification .hint {
-  margin: 1vh 0 0;
+.more-settings-summary::-webkit-details-marker {
+  display: none;
+}
+
+.more-settings-summary:focus-visible {
+  outline: var(--focus-ring);
+  outline-offset: 3px;
+}
+
+.more-settings-title {
+  font-size: var(--text-l);
+  font-weight: 800;
+}
+
+.more-settings-title::before {
+  content: "▸";
+  display: inline-block;
+  margin-right: 0.5em;
+  color: var(--accent-2);
+  transition: transform 150ms ease;
+}
+
+.more-settings[open] .more-settings-title::before {
+  transform: rotate(90deg);
+}
+
+.more-settings-overview {
   color: var(--muted);
-  font-size: clamp(0.95rem, 2.2vh, 1.3rem);
+  font-size: var(--text-s);
+}
+
+.more-settings-body {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: var(--space-3);
+  padding: var(--space-1) var(--space-3) var(--space-3);
+}
+
+.more-settings-body .setting {
+  width: 100%;
 }
 
 .trim {
-  border: none;
-  margin: 0;
-  padding: 0;
   display: flex;
   justify-content: center;
   align-items: center;
@@ -692,13 +847,8 @@ button:disabled {
   gap: 0.8rem 1rem;
 }
 
-.trim legend {
-  width: 100%;
-  padding: 0;
-}
-
 .time-label {
-  font-size: clamp(1rem, 2.6vh, 1.6rem);
+  font-size: var(--text-m);
 }
 
 .time-input {
@@ -707,24 +857,33 @@ button:disabled {
   font-variant-numeric: tabular-nums;
 }
 
+/* The start button, always in view at the bottom of the ready screen. */
+
+.action-bar {
+  position: sticky;
+  /* Stuck to the bottom edge, across the whole screen. */
+  bottom: -6vh;
+  z-index: 2;
+  align-self: stretch;
+  margin: 0 -6vw -6vh;
+  padding: var(--space-3) 6vw calc(6vh + var(--space-2));
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: var(--space-1);
+  background: linear-gradient(to top, rgba(18, 11, 26, 0.97) 65%, rgba(18, 11, 26, 0));
+}
+
+.action-bar .error,
+.action-bar .notice,
+.action-bar .camera-message {
+  margin: 0;
+}
+
 /* The choice of the reference dancer: one card per candidate, with their snapshot or skeleton. */
 
-.candidates {
-  border: none;
-  margin: 0;
-  padding: 0;
-  width: min(92vw, 70rem);
-}
-
-.candidates legend {
-  width: 100%;
-  padding: 0;
-}
-
 .candidates .hint {
-  margin: 0 0 1.5vh;
-  color: var(--muted);
-  font-size: clamp(0.95rem, 2.2vh, 1.3rem);
+  margin: 0 0 var(--space-2);
 }
 
 .candidate-row {
@@ -900,8 +1059,7 @@ button:disabled {
 }
 
 .candidate-toggle {
-  display: block;
-  margin: 1vh auto 0;
+  min-height: 0;
   background: none;
   color: var(--muted);
   text-decoration: underline;
@@ -916,22 +1074,12 @@ button:disabled {
 
 /* The reference mirroring: a big on/off switch, with what it means for the players. */
 
-.mirror {
-  border: none;
-  margin: 0;
-  padding: 0;
-}
-
-.mirror legend {
-  width: 100%;
-  padding: 0;
-}
-
 .switch {
   display: inline-flex;
   gap: 0.8rem;
   align-items: center;
-  font-size: clamp(1rem, 2.6vh, 1.6rem);
+  min-height: var(--touch);
+  font-size: var(--text-m);
   font-weight: 700;
   cursor: pointer;
 }
@@ -948,7 +1096,7 @@ button:disabled {
   height: 1.7em;
   border-radius: 999px;
   background: rgba(255, 255, 255, 0.15);
-  border: 3px solid rgba(255, 255, 255, 0.2);
+  border: 3px solid var(--line);
   transition: background 0.15s;
 }
 
@@ -974,19 +1122,15 @@ button:disabled {
 }
 
 .switch-input:focus-visible + .switch-track {
-  outline: 3px solid var(--accent-2);
-  outline-offset: 2px;
+  outline: var(--focus-ring);
+  outline-offset: 3px;
 }
 
 .switch-input:disabled + .switch-track {
   opacity: 0.5;
 }
 
-.mirror .hint {
-  margin: 1vh 0 0;
-  color: var(--muted);
-  font-size: clamp(0.95rem, 2.2vh, 1.3rem);
-}
+
 
 /* ---------------------------------------------------------------------------------------- */
 /* Round screen, over the video */
@@ -1002,6 +1146,7 @@ button:disabled {
 
 .round-screen button {
   pointer-events: auto;
+  min-height: 0;
 }
 
 /*
@@ -1538,18 +1683,6 @@ button:disabled {
   }
 }
 
-.paused-badge {
-  position: absolute;
-  top: 50%;
-  left: 50%;
-  transform: translate(-50%, -50%);
-  padding: 2vh 5vh;
-  border-radius: 3vh;
-  background: var(--panel);
-  font-size: 9vh;
-  font-weight: 900;
-}
-
 .camera-banner {
   position: absolute;
   top: 2.5vh;
@@ -1589,7 +1722,7 @@ button:disabled {
   flex-direction: column-reverse;
   align-items: flex-start;
   gap: 0.6vh;
-  opacity: 0.55;
+  opacity: 0.7;
   transition: opacity 200ms ease;
 }
 
@@ -1680,18 +1813,118 @@ button:disabled {
   box-shadow: 0 0 0.8vh rgba(0, 0, 0, 0.7);
 }
 
-.stop-button {
+/* The only control of a running round: Pause, which opens the pause menu. */
+.pause-button {
+  display: inline-flex;
+  align-items: center;
+  gap: 1vh;
   background: rgba(12, 7, 18, 0.8);
   color: #fff;
   border: 2px solid rgba(255, 255, 255, 0.4);
-  font-size: 2.6vh;
-  padding: 0.8vh 2.4vh;
+  font-size: 2.8vh;
+  padding: 1vh 2.8vh;
+}
+
+.pause-icon {
+  font-family: var(--emoji);
 }
 
 .pause-hint {
   font-size: 1.8vh;
   color: var(--muted);
   text-shadow: 0 0 0.6vh #000;
+}
+
+/*
+ * The pause menu over the video: dark enough to read from the back of the gym, with big
+ * buttons stacked in the middle. Then the resume countdown, over a lighter veil, so that the
+ * players see where they stood.
+ */
+.pause-overlay {
+  position: absolute;
+  inset: 0;
+  z-index: 3;
+  display: grid;
+  place-items: center;
+  background: rgba(8, 4, 12, 0.8);
+  pointer-events: auto;
+}
+
+.pause-overlay.counting {
+  background: rgba(0, 0, 0, 0.45);
+}
+
+.pause-panel {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 3vh;
+  min-width: min(90vw, 60vh);
+  max-width: 90vw;
+  padding: 5vh 7vh;
+  border-radius: 3vh;
+  background: var(--panel);
+  border: 2px solid var(--line);
+  text-align: center;
+}
+
+.pause-title {
+  margin: 0;
+  font-size: 9vh;
+  line-height: 1;
+  font-weight: 900;
+}
+
+.pause-buttons {
+  display: flex;
+  flex-direction: column;
+  align-items: stretch;
+  gap: 2vh;
+  width: 100%;
+}
+
+.pause-choice {
+  min-height: 10vh;
+  padding: 1.6vh 6vh;
+  border-radius: 2vh;
+  font-size: 5vh;
+}
+
+.pause-choice:focus-visible {
+  outline: 0.6vh solid var(--warning);
+  outline-offset: 0.6vh;
+}
+
+.quit-warning {
+  margin: 0;
+  max-width: 40ch;
+  font-size: 3.6vh;
+  font-weight: 800;
+  color: var(--warning);
+}
+
+.pause-keys,
+.pause-status {
+  margin: 0;
+  font-size: 2.4vh;
+  color: var(--muted);
+}
+
+.resume-countdown {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+}
+
+.resume-label {
+  margin: 0;
+  font-size: 7vh;
+  font-weight: 900;
+  text-shadow: 0 0.6vh 1vh rgba(0, 0, 0, 0.6);
+}
+
+.resume-number {
+  font-size: 40vh;
 }
 
 /* ---------------------------------------------------------------------------------------- */
@@ -1877,6 +2110,7 @@ button:disabled {
   .judgement,
   .judgement.miss-run,
   .countdown-number,
+  .resume-number,
   .countdown-number.go,
   .result-card,
   .winner,

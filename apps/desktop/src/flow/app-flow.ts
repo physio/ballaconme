@@ -20,6 +20,7 @@ import type { Random } from "../feedback/emoji";
 import type { UiErrorCode } from "../i18n/strings";
 import {
   initialRoundState,
+  isRoundOver,
   reduceRound,
   withRoundStarted,
   type PlayerView,
@@ -30,6 +31,14 @@ import { CandidateSnapshots } from "./candidate-snapshots";
 import { LibraryFlow, type CopyText } from "./library";
 import { keptLineup } from "./dancer-lineup";
 import { DEFAULT_ROUND_CHOICE, startRoundRequest, type RoundChoice } from "./round-choice";
+import {
+  OPEN_PAUSE_MENU,
+  RESUME_COUNTDOWN_SECS,
+  nextResumeStep,
+  pauseKeyAction,
+  type PauseKey,
+  type PauseMenu,
+} from "./pause-menu";
 
 /** What the flow needs from the `<video>` element. */
 export interface VideoPort {
@@ -95,7 +104,14 @@ export type Screen =
       readonly dancers: readonly number[] | null;
       /** Whether the video could not start by itself and waits for a click. */
       readonly needsTap: boolean;
+      /** Whether the round is being stopped, to quit or to restart it. */
       readonly stopping: boolean;
+      /** Whether the round is being stopped to start again at once with the same choices. */
+      readonly restarting: boolean;
+      /** The pause menu, while the round is paused, or `null` while it plays. */
+      readonly pause: PauseMenu | null;
+      /** Counts the rounds started, so that a restarted round shows on a fresh screen. */
+      readonly roundId: number;
     }
   | {
       readonly name: "results";
@@ -126,7 +142,24 @@ export interface AppFlowOptions {
   readonly log?: (message: string, detail?: unknown) => void;
   /** Puts a text on the clipboard: the link of a library entry. The system clipboard by default. */
   readonly copyText?: CopyText;
+  /** The timers of the resume countdown; the browser's by default. */
+  readonly timers?: FlowTimers;
 }
+
+/** One-shot timers, like `setTimeout` and `clearTimeout`. Replaceable in tests. */
+export interface FlowTimers {
+  setTimeout(callback: () => void, ms: number): unknown;
+  clearTimeout(handle: unknown): void;
+}
+
+/** The browser's own timers. */
+export const BROWSER_FLOW_TIMERS: FlowTimers = {
+  setTimeout: (callback, ms) => globalThis.setTimeout(callback, ms),
+  clearTimeout: (handle) => globalThis.clearTimeout(handle as ReturnType<typeof setTimeout>),
+};
+
+/** How long each second of the resume countdown lasts, in milliseconds. */
+export const RESUME_STEP_MS = 1000;
 
 function errorCode(reason: unknown): UiErrorCode {
   return EngineError.from(reason).code;
@@ -151,6 +184,11 @@ export class AppFlow {
   private readonly random: Random;
   private readonly videoSource: (prepared: PreparedChoreography) => string;
   private readonly log: (message: string, detail?: unknown) => void;
+  private readonly timers: FlowTimers;
+  /** The pending step of the resume countdown, if any. */
+  private resumeTimer: unknown = undefined;
+  /** How many rounds were started, for `roundId`. */
+  private roundsStarted = 0;
   private readonly listeners = new Set<(screen: Screen) => void>();
   private current: Screen = { name: "home", url: "", error: null };
   /** Changes with each preparation, round and new video, so that late answers are ignored. */
@@ -167,6 +205,7 @@ export class AppFlow {
     this.random = options.random ?? Math.random;
     this.videoSource = options.videoSource ?? ((prepared) => videoSource(prepared));
     this.log = options.log ?? ((message, detail) => console.warn(message, detail));
+    this.timers = options.timers ?? BROWSER_FLOW_TIMERS;
     this.library = new LibraryFlow(this.engine, this.log, options.copyText);
     this.snapshots = new CandidateSnapshots(this.engine, this.log);
   }
@@ -188,6 +227,9 @@ export class AppFlow {
   }
 
   private show(screen: Screen): void {
+    if (screen.name !== "round" || screen.pause?.kind !== "resuming") {
+      this.cancelResumeTimer();
+    }
     this.current = screen;
     for (const listener of this.listeners) {
       listener(screen);
@@ -524,8 +566,13 @@ export class AppFlow {
     if (from.name === "ready" && this.isChoosing(from)) {
       return;
     }
-    const setup: Setup = { ...from.setup, choice };
-    const request = startRoundRequest(choice, from.setup.prepared.referenceDancer);
+    await this.beginRound({ ...from.setup, choice });
+  }
+
+  /** Starts a round of `setup` with its choices; back on the ready screen when it cannot start. */
+  private async beginRound(setup: Setup): Promise<void> {
+    const { choice } = setup;
+    const request = startRoundRequest(choice, setup.prepared.referenceDancer);
     const names = request && playerNames(choice.names, request.players ?? 1);
     if (request === undefined || names === undefined) {
       this.show({
@@ -542,6 +589,7 @@ export class AppFlow {
     }
     this.lastChoice = choice;
     const generation = this.nextGeneration();
+    this.roundsStarted += 1;
     this.video.rewind();
     this.show({
       name: "round",
@@ -552,6 +600,9 @@ export class AppFlow {
       dancers: request.dancers ?? null,
       needsTap: false,
       stopping: false,
+      restarting: false,
+      pause: null,
+      roundId: this.roundsStarted,
     });
     try {
       const started = await this.engine.startRound(request, (event) =>
@@ -591,7 +642,10 @@ export class AppFlow {
     switch (event.type) {
       case "countdownFinished":
         this.show({ ...screen, round });
-        this.playFromStart(generation);
+        // Paused during the countdown: the video starts when the teacher resumes.
+        if (screen.pause === null) {
+          this.playFromStart(generation);
+        }
         return;
       case "finished":
         this.nextGeneration();
@@ -607,17 +661,12 @@ export class AppFlow {
         return;
       case "stopped":
         this.nextGeneration();
+        if (screen.restarting) {
+          // `restartRound` starts the next round once the engine has stopped this one.
+          return;
+        }
         this.video.rewind();
-        this.show({
-          name: "ready",
-          setup: screen.setup,
-          camerasLoading: false,
-          selecting: null,
-          savingMirroring: null,
-          regrouping: false,
-          error: null,
-          stopped: true,
-        });
+        this.show(this.stoppedReadyScreen(screen.setup, null));
         return;
       default:
         if (round !== screen.round) {
@@ -627,7 +676,15 @@ export class AppFlow {
   }
 
   private playFromStart(generation: number): void {
-    this.video.playFromStart().catch((reason: unknown) => {
+    this.play(generation, this.video.playFromStart());
+  }
+
+  /**
+   * Waits for the video to play; when the browser refuses to play it by itself, the round screen
+   * asks for a tap.
+   */
+  private play(generation: number, playing: Promise<void>): void {
+    playing.catch((reason: unknown) => {
       if (generation !== this.generation || this.current.name !== "round") {
         return;
       }
@@ -641,30 +698,192 @@ export class AppFlow {
 
   /** Starts the video by hand when it could not start by itself. */
   tapToPlay(): void {
-    if (this.current.name !== "round" || !this.current.needsTap) {
+    if (this.current.name !== "round" || !this.current.needsTap || this.current.pause !== null) {
       return;
     }
     this.show({ ...this.current, needsTap: false });
     this.video.resume().catch((reason: unknown) => this.log("the video cannot be played", reason));
   }
 
-  /** Pauses or resumes the video while the round plays. The engine follows the video. */
-  togglePause(): void {
-    if (this.current.name !== "round") {
+  /**
+   * Pauses the round and opens the pause menu: the video pauses, and the engine with it, so that
+   * no paused time is judged. Also during the countdown, so that the teacher can quit or restart
+   * before the dance starts, and during the resume countdown, which it stops.
+   */
+  pauseRound(): void {
+    const screen = this.current;
+    if (screen.name !== "round" || screen.stopping || isRoundOver(screen.round)) {
       return;
     }
-    const { phase } = this.current.round;
-    if (phase !== "playing" && phase !== "paused") {
+    if (screen.pause?.kind === "menu") {
       return;
     }
-    if (this.video.paused) {
-      this.video.resume().catch((reason: unknown) => this.log("the video cannot be played", reason));
-    } else {
+    if (!this.video.paused) {
       this.video.pause();
+    }
+    this.show({ ...screen, pause: OPEN_PAUSE_MENU, needsTap: false });
+  }
+
+  /**
+   * A pause key pressed on the round screen (see `pauseKeyAction`), with `onButton` telling
+   * whether the focus is on a button. Returns whether the key did something, so that the page
+   * does not act on it as well.
+   */
+  pressPauseKey(key: PauseKey, onButton: boolean): boolean {
+    const screen = this.current;
+    if (screen.name !== "round" || screen.stopping) {
+      return false;
+    }
+    switch (pauseKeyAction(screen.pause, key, onButton)) {
+      case "pause":
+        this.pauseRound();
+        return true;
+      case "resume":
+        this.resumeRound();
+        return true;
+      case "backToMenu":
+        this.backToPauseMenu();
+        return true;
+      case "none":
+        return false;
     }
   }
 
-  /** Stops the round. The engine answers with `stopped`, which leads back to the ready screen. */
+  /**
+   * Resumes the round from the pause menu ("Riprendi"): a short resume countdown, then the video
+   * plays from where it paused. The players get back into position meanwhile, while the video
+   * and the judging stay paused.
+   */
+  resumeRound(): void {
+    const screen = this.current;
+    if (screen.name !== "round" || screen.stopping || screen.pause?.kind !== "menu") {
+      return;
+    }
+    if (screen.pause.confirmingQuit) {
+      return;
+    }
+    this.show({ ...screen, pause: { kind: "resuming", secondsLeft: RESUME_COUNTDOWN_SECS } });
+    this.scheduleResumeStep(this.generation);
+  }
+
+  private scheduleResumeStep(generation: number): void {
+    this.cancelResumeTimer();
+    this.resumeTimer = this.timers.setTimeout(() => {
+      this.resumeTimer = undefined;
+      this.resumeStep(generation);
+    }, RESUME_STEP_MS);
+  }
+
+  private cancelResumeTimer(): void {
+    if (this.resumeTimer !== undefined) {
+      this.timers.clearTimeout(this.resumeTimer);
+      this.resumeTimer = undefined;
+    }
+  }
+
+  /** One second of the resume countdown; at its end the video plays again. */
+  private resumeStep(generation: number): void {
+    const screen = this.current;
+    if (generation !== this.generation || screen.name !== "round" || screen.pause?.kind !== "resuming") {
+      return;
+    }
+    const next = nextResumeStep(screen.pause.secondsLeft);
+    this.show({ ...screen, pause: next });
+    if (next !== null) {
+      this.scheduleResumeStep(generation);
+      return;
+    }
+    // Before the engine's countdown is over, its end starts the video from the start.
+    const { phase } = screen.round;
+    if (phase === "playing" || phase === "paused") {
+      this.play(generation, this.video.resume());
+    }
+  }
+
+  /** Goes back to the pause menu: from the quit confirmation, or stopping the resume countdown. */
+  backToPauseMenu(): void {
+    const screen = this.current;
+    if (screen.name !== "round" || screen.stopping || screen.pause === null) {
+      return;
+    }
+    if (screen.pause.kind === "menu" && !screen.pause.confirmingQuit) {
+      return;
+    }
+    this.show({ ...screen, pause: OPEN_PAUSE_MENU });
+  }
+
+  /**
+   * Asks in the pause menu whether to quit ("Esci"), since the round's scores are lost: never a
+   * browser dialog.
+   */
+  askToQuit(): void {
+    const screen = this.current;
+    if (screen.name !== "round" || screen.stopping || screen.pause?.kind !== "menu") {
+      return;
+    }
+    if (!screen.pause.confirmingQuit) {
+      this.show({ ...screen, pause: { kind: "menu", confirmingQuit: true } });
+    }
+  }
+
+  /** Quits the round once the teacher confirmed it, back to the ready screen. */
+  async quitRound(): Promise<void> {
+    const screen = this.current;
+    if (screen.name !== "round" || screen.pause?.kind !== "menu" || !screen.pause.confirmingQuit) {
+      return;
+    }
+    await this.stopRound();
+  }
+
+  /**
+   * Starts the round again from the pause menu ("Ricomincia"), with the same choices: the engine
+   * stops this round, then a new one counts down from the start of the video.
+   */
+  async restartRound(): Promise<void> {
+    const screen = this.current;
+    if (screen.name !== "round" || screen.stopping || screen.pause?.kind !== "menu") {
+      return;
+    }
+    if (screen.pause.confirmingQuit) {
+      return;
+    }
+    this.show({ ...screen, stopping: true, restarting: true });
+    this.video.pause();
+    try {
+      await this.engine.stopRound();
+    } catch (reason) {
+      if (this.current.name === "round" && this.current.restarting) {
+        this.nextGeneration();
+        this.video.rewind();
+        this.show(this.stoppedReadyScreen(this.current.setup, errorCode(reason)));
+      }
+      return;
+    }
+    // The engine's `stopped` may come before or after its answer: either way the round is over.
+    const now = this.current;
+    if (now.name === "round" && now.restarting) {
+      await this.beginRound(now.setup);
+    }
+  }
+
+  /** The ready screen after a round stopped before its end, with why when it failed. */
+  private stoppedReadyScreen(setup: Setup, error: UiErrorCode | null): Screen {
+    return {
+      name: "ready",
+      setup,
+      camerasLoading: false,
+      selecting: null,
+      savingMirroring: null,
+      regrouping: false,
+      error,
+      stopped: true,
+    };
+  }
+
+  /**
+   * Stops the round, as quitting from the pause menu does. The engine answers with `stopped`,
+   * which leads back to the ready screen.
+   */
   async stopRound(): Promise<void> {
     if (this.current.name !== "round" || this.current.stopping) {
       return;
@@ -680,16 +899,7 @@ export class AppFlow {
       }
       this.nextGeneration();
       this.video.rewind();
-      this.show({
-        name: "ready",
-        setup: this.current.setup,
-        camerasLoading: false,
-        selecting: null,
-        savingMirroring: null,
-        regrouping: false,
-        error: errorCode(reason),
-        stopped: true,
-      });
+      this.show(this.stoppedReadyScreen(this.current.setup, errorCode(reason)));
     }
   }
 

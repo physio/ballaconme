@@ -89,6 +89,7 @@ it is domain logic. The UI owns playback and the screens; the engine owns everyt
   elsewhere.
 - **Lock-down.** The window may call the commands of the contract and set full screen, nothing
   else; the CSP allows no remote content. Full screen (F11, Escape to leave) fills the projector.
+  During a round Escape opens the pause menu instead, like Space (ADR 0019).
 
 ### The engine behind the commands
 
@@ -493,6 +494,12 @@ tests read the events directly.
   are. A forward jump of the playback time without a seek counts as played.
 - **End.** The round finishes, with its results, once every move is judged or skipped, or when the UI reports the
   end of the video. Stopping keeps the scorecards so far, without results.
+- **The teacher's controls (UI).** During a round the UI offers only Pause (also Space or Escape), which opens the
+  **pause menu** over the video (ADR 0019): it pauses the `<video>` element, so the playback report pauses the
+  round. "Riprendi" counts down 3, 2, 1 with the video still paused, then plays it, and the round resumes with the
+  `playing` report; "Ricomincia" stops the round and starts a new one with the same choices; "Esci" asks in the
+  menu, then stops the round and goes back to the ready screen. The engine needs no command of its own for any of
+  them.
 
 ## Player slots by zone
 

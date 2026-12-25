@@ -4,7 +4,6 @@
  */
 
 import {
-  BIB_COLOURS,
   MAX_PLAYERS,
   type BibColour,
   type CameraInfo,
@@ -39,12 +38,14 @@ import {
   type Identification,
   type RoundChoice,
 } from "../flow/round-choice";
-import { BIB_COLORS, personColor } from "../overlay/skeleton";
+import { personColor } from "../overlay/skeleton";
 import { funTitle } from "../round/fun-title";
 import { clipPlayerName, playerLabel } from "../round/player-name";
 import { rankPlayers, winners } from "../round/ranking";
 import { CandidatePicker, pickerOrder, snapshotPicture, type Repeat } from "./candidate-picker";
+import { BibPicker } from "./bib-picker";
 import { button, el, setMessage } from "./dom";
+import { foldedNeedAttention, foldedSummary } from "./ready-summary";
 
 type ScreenOf<N extends Screen["name"]> = Extract<Screen, { name: N }>;
 
@@ -202,10 +203,15 @@ export interface ReadyActions {
 }
 
 /**
- * The ready screen: what was prepared, whom to follow when the video shows several people,
- * whether to copy them like a mirror, how many players dance and how they are told apart (by
- * column, or by the colour of their bib), each player's name and, when the video shows several
- * people dancing different parts, whom each player follows, the camera and the dance trim.
+ * The ready screen: a round starts with one click. On top what was prepared; then how many
+ * players dance, with a card each for their name and, when they are told apart by bib, their bib
+ * colour (and whom they follow, when each follows their own dancer); the start button stays in
+ * view at the bottom.
+ *
+ * Settings changed rarely are folded under "Altre impostazioni", with a line that sums them up:
+ * whom to follow when the video shows several people (and whether each player follows their own
+ * dancer), the mirror, how the players are told apart, the webcam and the dance trim. They unfold
+ * by themselves when they need the teacher's eye (see `foldedNeedAttention`).
  *
  * The dancer line-up starts as the line-up proposal and follows it, as the number of players,
  * the reference dancer or the mirroring change, until the teacher changes a player's dancer.
@@ -219,8 +225,8 @@ export class ReadyView {
   private readonly identificationInputs: Readonly<Record<Identification, HTMLInputElement>>;
   private readonly playerRows: HTMLElement[] = [];
   private readonly nameInputs: HTMLInputElement[] = [];
-  private readonly bibRows: HTMLElement[] = [];
-  private readonly bibSelects: HTMLSelectElement[] = [];
+  private readonly bibPickers: BibPicker[] = [];
+  private readonly zonesHint = el("p", "hint zones-hint");
   private readonly bibsHint = el("p", "hint bibs-hint");
   private readonly ownDancersField = el("div", "own-dancers");
   private readonly ownDancers = el("input", "switch-input");
@@ -228,6 +234,9 @@ export class ReadyView {
   private readonly dancerRows: HTMLElement[] = [];
   private readonly dancerSelects: HTMLSelectElement[] = [];
   private readonly dancerThumbs: HTMLElement[] = [];
+  /** The folded settings, and the line that sums them up. */
+  private readonly folded = el("details", "more-settings");
+  private readonly foldedOverview = el("span", "more-settings-overview");
   /**
    * The dancer line-up, at least one per player who dances (those of players who no longer dance
    * kept for when they dance again), or `null` when all follow the reference dancer.
@@ -254,6 +263,8 @@ export class ReadyView {
   private readonly notice = el("p", "notice");
   private readonly start: HTMLButtonElement;
   private shownCameras: readonly CameraInfo[] | null | undefined;
+  /** Whether the start button should take the focus as soon as it can be pressed. */
+  private focusWanted = false;
 
   constructor(
     strings: Strings,
@@ -276,7 +287,7 @@ export class ReadyView {
       repeat,
     );
 
-    const players = el("fieldset", "players");
+    const players = el("fieldset", "players setting");
     players.append(el("legend", "field-label", strings.playersLegend));
     const options = el("div", "player-counts");
     this.playerInputs = PLAYER_COUNTS.map((count) => {
@@ -286,15 +297,96 @@ export class ReadyView {
       input.name = "players";
       input.value = String(count);
       input.checked = count === playerCount(choice.players);
+      input.setAttribute("aria-label", strings.playerCount(count));
       input.addEventListener("change", () => this.showPlayers());
       option.title = strings.playerCount(count);
-      option.append(input, el("span", "", String(count)));
+      const number = el("span", "", String(count));
+      number.setAttribute("aria-hidden", "true");
+      option.append(input, number);
       options.append(option);
       return input;
     });
-    players.append(options, el("p", "hint", strings.playersHint));
+    players.append(options);
 
-    const identification = el("fieldset", "identification");
+    this.bibs = bibColours(choice.bibs);
+    const lineup = el("fieldset", "lineup setting");
+    lineup.append(el("legend", "field-label", strings.playerNamesLegend));
+    const playerRows = el("div", "player-rows");
+    for (let index = 0; index < MAX_PLAYERS; index += 1) {
+      const row = el("div", "player-row");
+      const head = el("div", "player-row-head");
+      const name = el("input", "player-name-input");
+      name.type = "text";
+      name.name = `name-${index + 1}`;
+      name.placeholder = strings.player(index + 1);
+      name.value = clipPlayerName(choice.names[index] ?? "");
+      name.autocomplete = "off";
+      name.spellcheck = false;
+      name.setAttribute("aria-label", strings.playerNameLabel(index + 1));
+      name.addEventListener("input", () => {
+        const clipped = clipPlayerName(name.value);
+        if (clipped !== name.value) {
+          name.value = clipped;
+        }
+      });
+      head.append(el("span", "player-swatch"), name);
+      const bibs = new BibPicker(strings, index, (colour) => {
+        this.bibs = withBib(this.bibs, index, colour);
+        this.showPlayers();
+      });
+      const dancerChoice = el("label", "dancer-choice");
+      const thumb = el("span", "dancer-thumb");
+      const dancer = el("select", "dancer-select");
+      dancer.name = `dancer-${index + 1}`;
+      dancer.setAttribute("aria-label", strings.dancerLabel(index + 1));
+      dancer.addEventListener("change", () => this.chooseDancer(index, Number(dancer.value)));
+      dancerChoice.append(thumb, dancer);
+      row.append(head, bibs.root, dancerChoice);
+      this.dancerRows.push(dancerChoice);
+      this.dancerSelects.push(dancer);
+      this.dancerThumbs.push(thumb);
+      this.playerRows.push(row);
+      this.nameInputs.push(name);
+      this.bibPickers.push(bibs);
+      playerRows.append(row);
+    }
+    this.zonesHint.textContent = strings.playersHint;
+    this.bibsHint.textContent = strings.bibsHint;
+    lineup.append(
+      playerRows,
+      this.zonesHint,
+      this.bibsHint,
+      el("p", "hint names-hint", strings.playerNamesHint),
+    );
+
+    // The folded settings.
+    const ownDancersToggle = el("label", "switch");
+    this.ownDancers.type = "checkbox";
+    this.ownDancers.id = "own-dancers";
+    this.ownDancers.setAttribute("role", "switch");
+    this.ownDancers.addEventListener("change", () => this.switchOwnDancers(this.ownDancers.checked));
+    ownDancersToggle.append(
+      this.ownDancers,
+      el("span", "switch-track"),
+      el("span", "switch-state", strings.ownDancers),
+    );
+    this.ownDancersHint.textContent = strings.ownDancersHint;
+    this.ownDancersField.append(ownDancersToggle, this.ownDancersHint);
+    this.candidates.root.classList.add("setting");
+    this.candidates.root.append(this.ownDancersField);
+
+    const mirror = el("fieldset", "mirror setting");
+    const toggle = el("label", "switch");
+    this.mirror.type = "checkbox";
+    this.mirror.id = "mirror";
+    this.mirror.setAttribute("role", "switch");
+    this.mirror.addEventListener("change", () =>
+      actions.selectReferenceMirroring(this.mirror.checked ? "mirrored" : "asIs"),
+    );
+    toggle.append(this.mirror, el("span", "switch-track"), this.mirrorState);
+    mirror.append(el("legend", "field-label", strings.mirrorLegend), toggle, this.mirrorHint);
+
+    const identification = el("fieldset", "identification setting");
     identification.append(el("legend", "field-label", strings.identificationLegend));
     const modes = el("div", "identification-modes");
     const modeInput = (mode: Identification, text: string): HTMLInputElement => {
@@ -313,91 +405,21 @@ export class ReadyView {
       zones: modeInput("zones", strings.byZone),
       bibs: modeInput("bibs", strings.byBib),
     };
-    this.bibs = bibColours(choice.bibs);
-    this.bibsHint.textContent = strings.bibsHint;
-    identification.append(modes, this.bibsHint);
+    identification.append(modes);
 
-    const lineup = el("fieldset", "lineup");
-    lineup.append(el("legend", "field-label", strings.playerNamesLegend));
-    const playerRows = el("div", "player-rows");
-    for (let index = 0; index < MAX_PLAYERS; index += 1) {
-      const row = el("div", "player-row");
-      const name = el("input", "player-name-input");
-      name.type = "text";
-      name.name = `name-${index + 1}`;
-      name.placeholder = strings.player(index + 1);
-      name.value = clipPlayerName(choice.names[index] ?? "");
-      name.autocomplete = "off";
-      name.spellcheck = false;
-      name.setAttribute("aria-label", strings.playerNameLabel(index + 1));
-      name.addEventListener("input", () => {
-        const clipped = clipPlayerName(name.value);
-        if (clipped !== name.value) {
-          name.value = clipped;
-        }
-      });
-      const bibChoice = el("label", "bib-choice");
-      const select = el("select", "bib-select");
-      select.name = `bib-${index + 1}`;
-      select.setAttribute("aria-label", strings.bibLabel(index + 1));
-      select.append(
-        ...BIB_COLOURS.map((colour) => {
-          const option = el("option", "", strings.bibColours[colour]);
-          option.value = colour;
-          return option;
-        }),
-      );
-      select.addEventListener("change", () => {
-        const colour = BIB_COLOURS.find((bib) => bib === select.value);
-        if (colour !== undefined) {
-          this.bibs = withBib(this.bibs, index, colour);
-        }
-        this.showPlayers();
-      });
-      bibChoice.append(select);
-      const dancerChoice = el("label", "dancer-choice");
-      const thumb = el("span", "dancer-thumb");
-      const dancer = el("select", "dancer-select");
-      dancer.name = `dancer-${index + 1}`;
-      dancer.setAttribute("aria-label", strings.dancerLabel(index + 1));
-      dancer.addEventListener("change", () => this.chooseDancer(index, Number(dancer.value)));
-      dancerChoice.append(thumb, dancer);
-      row.append(el("span", "player-swatch"), name, bibChoice, dancerChoice);
-      this.dancerRows.push(dancerChoice);
-      this.dancerSelects.push(dancer);
-      this.dancerThumbs.push(thumb);
-      this.playerRows.push(row);
-      this.nameInputs.push(name);
-      this.bibRows.push(bibChoice);
-      this.bibSelects.push(select);
-      playerRows.append(row);
-    }
-    const ownDancersToggle = el("label", "switch");
-    this.ownDancers.type = "checkbox";
-    this.ownDancers.id = "own-dancers";
-    this.ownDancers.setAttribute("role", "switch");
-    this.ownDancers.addEventListener("change", () => this.switchOwnDancers(this.ownDancers.checked));
-    ownDancersToggle.append(
-      this.ownDancers,
-      el("span", "switch-track"),
-      el("span", "switch-state", strings.ownDancers),
-    );
-    this.ownDancersHint.textContent = strings.ownDancersHint;
-    this.ownDancersField.append(ownDancersToggle, this.ownDancersHint);
-    lineup.append(playerRows, el("p", "hint", strings.playerNamesHint), this.ownDancersField);
-
-    const cameraField = el("div", "field");
+    const cameraField = el("div", "field setting");
     const cameraLabel = el("label", "field-label", strings.cameraLabel);
     this.cameraSelect.id = "camera";
     cameraLabel.htmlFor = this.cameraSelect.id;
+    this.cameraSelect.addEventListener("change", () => this.showFoldedOverview());
     const cameraRow = el("div", "camera-row");
     cameraRow.append(
       this.cameraSelect,
       button("secondary small", strings.reloadCameras, () => actions.reloadCameras()),
     );
-    cameraField.append(cameraLabel, cameraRow, this.cameraMessage);
+    cameraField.append(cameraLabel, cameraRow);
 
-    const trim = el("fieldset", "trim");
+    const trim = el("fieldset", "trim setting");
     trim.append(el("legend", "field-label", strings.trimLegend));
     for (const [input, text, value, id] of [
       [this.trimStart, strings.trimStart, choice.trimStart, "trim-start"],
@@ -408,39 +430,26 @@ export class ReadyView {
       input.inputMode = "decimal";
       input.placeholder = strings.trimPlaceholder;
       input.value = value;
+      input.addEventListener("input", () => this.showFoldedOverview());
       label.htmlFor = id;
       trim.append(label, input);
     }
 
-    const mirror = el("fieldset", "mirror");
-    const toggle = el("label", "switch");
-    this.mirror.type = "checkbox";
-    this.mirror.id = "mirror";
-    this.mirror.setAttribute("role", "switch");
-    this.mirror.addEventListener("change", () =>
-      actions.selectReferenceMirroring(this.mirror.checked ? "mirrored" : "asIs"),
-    );
-    toggle.append(this.mirror, el("span", "switch-track"), this.mirrorState);
-    mirror.append(el("legend", "field-label", strings.mirrorLegend), toggle, this.mirrorHint);
+    const summary = el("summary", "more-settings-summary");
+    summary.append(el("span", "more-settings-title", strings.moreSettings), this.foldedOverview);
+    const settings = el("div", "more-settings-body");
+    settings.append(this.candidates.root, mirror, identification, cameraField, trim);
+    this.folded.append(summary, settings);
 
     this.start = button("primary big", strings.start, () => actions.start(this.choice()));
     const buttons = el("div", "button-row");
     buttons.append(this.start, button("secondary", strings.newVideo, () => actions.newVideo()));
+    const actionBar = el("div", "action-bar");
+    actionBar.append(this.cameraMessage, this.notice, this.error, buttons);
 
-    this.root.append(
-      el("h2", "screen-title", strings.readyTitle),
-      this.info,
-      this.candidates.root,
-      mirror,
-      players,
-      identification,
-      lineup,
-      cameraField,
-      trim,
-      this.notice,
-      this.error,
-      buttons,
-    );
+    const header = el("header", "ready-header");
+    header.append(el("h2", "screen-title", strings.readyTitle), this.info);
+    this.root.append(header, players, lineup, this.folded, actionBar);
     if (this.dancers !== null) {
       // A line-up other than the proposal for as many players is the teacher's.
       const { prepared } = screen.setup;
@@ -538,6 +547,7 @@ export class ReadyView {
         ...(snapshot ? [snapshotPicture(snapshot, () => thumb.replaceChildren())] : []),
       );
     });
+    this.showFoldedOverview();
   }
 
   /** The number of players checked. */
@@ -546,7 +556,7 @@ export class ReadyView {
   }
 
   /**
-   * Shows a row for each player who dances, in their colour, with their name and, when they are
+   * Shows a card for each player who dances, in their colour, with their name and, when they are
    * told apart by bib, their bib colour.
    */
   private showPlayers(): void {
@@ -556,17 +566,32 @@ export class ReadyView {
       row.hidden = index >= players;
       row.style.setProperty("--player-color", personColor(index, byBib ? this.bibs : null));
     });
-    this.bibRows.forEach((row, index) => {
-      row.hidden = !byBib || index >= players;
-    });
-    this.bibSelects.forEach((select, index) => {
-      const colour = this.bibs[index] as BibColour;
-      select.value = colour;
-      select.parentElement?.style.setProperty("--bib-color", BIB_COLORS[colour]);
+    this.bibPickers.forEach((picker, index) => {
+      picker.root.hidden = !byBib || index >= players;
+      picker.show(this.bibs, players);
     });
     this.bibsHint.hidden = !byBib;
+    this.zonesHint.hidden = byBib || players < 2;
     this.fitDancers(this.lineupPrepared);
     this.showDancers();
+  }
+
+  /** Sums the folded settings up on their folded line. */
+  private showFoldedOverview(): void {
+    const prepared = this.lineupPrepared;
+    const cameras = this.shownCameras ?? null;
+    const camera = cameras?.find((info) => String(info.index) === this.cameraSelect.value);
+    const several = prepared.candidates.length >= 2;
+    const parts = foldedSummary(this.strings, {
+      referenceName: several ? dancerName(this.strings, prepared, prepared.referenceDancer) : null,
+      ownDancers: this.offersOwnDancers() && this.dancers !== null,
+      mirroring: this.mirror.checked ? "mirrored" : "asIs",
+      identification: this.identificationInputs.bibs.checked ? "bibs" : "zones",
+      trimStart: this.trimStart.value,
+      trimEnd: this.trimEnd.value,
+      cameraName: cameras !== null && cameras.length > 1 ? (camera?.name ?? null) : null,
+    });
+    this.foldedOverview.textContent = parts.join(" · ");
   }
 
   /** The choices as they stand in the form. */
@@ -646,6 +671,24 @@ export class ReadyView {
       screen.selecting !== null ||
       screen.savingMirroring !== null ||
       screen.regrouping;
+    // Unfolded by itself when it needs the teacher's eye; never folded again by itself.
+    if (foldedNeedAttention(prepared, cameras, screen.error)) {
+      this.folded.open = true;
+    }
+    this.showFoldedOverview();
+    this.takeWantedFocus();
+  }
+
+  /** Focuses the start button once it can be pressed, unless the teacher went elsewhere. */
+  private takeWantedFocus(): void {
+    if (!this.focusWanted || this.start.disabled) {
+      return;
+    }
+    this.focusWanted = false;
+    const active = document.activeElement;
+    if (active === null || active === document.body || !this.root.contains(active)) {
+      this.start.focus();
+    }
   }
 
   /** Shows the switch on for `mirrored`, with what it means for the players. */
@@ -656,9 +699,13 @@ export class ReadyView {
     this.mirrorHint.textContent = mirrored ? strings.mirrorOnHint : strings.mirrorOffHint;
   }
 
-  /** Puts the focus on the start button. */
+  /**
+   * Puts the focus on the start button, so that Enter starts the round; when it cannot be pressed
+   * yet (the webcams are being listed), as soon as it can.
+   */
   focus(): void {
-    this.start.focus();
+    this.focusWanted = true;
+    this.takeWantedFocus();
   }
 }
 
@@ -673,6 +720,7 @@ export class ReadyView {
  */
 export class ResultsView {
   readonly root = el("section", "screen results-screen");
+  private readonly playAgain: HTMLButtonElement;
 
   constructor(
     strings: Strings,
@@ -756,11 +804,17 @@ export class ResultsView {
       headline.append(el("p", "different-parts", strings.differentParts));
     }
     const buttons = el("div", "button-row");
+    this.playAgain = button("primary big", strings.playAgain, () => actions.playAgain());
     buttons.append(
-      button("primary big", strings.playAgain, () => actions.playAgain()),
+      this.playAgain,
       button("secondary", strings.changePlayers, () => actions.changePlayers()),
       button("secondary", strings.newVideo, () => actions.newVideo()),
     );
     this.root.append(headline, cards, buttons);
+  }
+
+  /** Puts the focus on "Balla ancora", so that Enter dances again. */
+  focus(): void {
+    this.playAgain.focus();
   }
 }

@@ -236,6 +236,43 @@ describe("DemoEngine", () => {
     expect(events.filter((event) => event.type === "stopped")).toHaveLength(1);
   });
 
+  it("holds the moves back while the video is paused, and resumes with it", async () => {
+    const timers = new ManualTimers();
+    const engine = new DemoEngine(() => 0, timers);
+    const events: RoundEvent[] = [];
+    await engine.startRound({}, (event) => events.push(event));
+    // The countdown, then one move judged at 4 s.
+    timers.run(45);
+    await engine.reportPlayback({ type: "paused", positionSecs: 1.5 });
+    const judged = () => events.filter((event) => event.type === "moveJudged").length;
+    expect(events.at(-1)).toEqual({ type: "paused" });
+    expect(judged()).toBe(1);
+    timers.run(50);
+    expect(judged()).toBe(1);
+    expect(events.at(-1)?.type).toBe("livePoses");
+    // Pausing twice says it once.
+    await engine.reportPlayback({ type: "paused", positionSecs: 1.5 });
+    expect(events.filter((event) => event.type === "paused")).toHaveLength(1);
+    await engine.reportPlayback({ type: "playing", positionSecs: 1.5 });
+    expect(events.filter((event) => event.type !== "livePoses").at(-1)).toEqual({ type: "resumed" });
+    timers.run(10);
+    expect(judged()).toBe(2);
+  });
+
+  it("ignores playback reports during the countdown and without a round", async () => {
+    const timers = new ManualTimers();
+    const engine = new DemoEngine(() => 0, timers);
+    await engine.reportPlayback({ type: "paused", positionSecs: 0 });
+    const events: RoundEvent[] = [];
+    await engine.startRound({}, (event) => events.push(event));
+    timers.run(15);
+    await engine.reportPlayback({ type: "paused", positionSecs: 0 });
+    await engine.reportPlayback({ type: "playing", positionSecs: 0 });
+    expect(events.some((event) => event.type === "paused" || event.type === "resumed")).toBe(false);
+    timers.run(20);
+    expect(events.some((event) => event.type === "countdownFinished")).toBe(true);
+  });
+
   it("answers the other commands without doing anything", async () => {
     const engine = new DemoEngine(() => 0, new ManualTimers());
     await expect(engine.listCameras()).resolves.toHaveLength(2);

@@ -331,6 +331,35 @@ describe("reduceRound", () => {
     expect(reduceRound(paused, { type: "resumed" }, random).phase).toBe("playing");
   });
 
+  it("scores a move judged while paused, with its cue but without an emoji", () => {
+    const paused = reduceAll([{ type: "countdownFinished" }, { type: "paused" }]);
+    const perfect = judged("perfect", 0, 100, 1);
+    const state = reduceRound(paused, perfect, random);
+    const player = state.players[0]!;
+    expect(player.scorecard.score).toBe(100);
+    expect(player.counts.perfect).toBe(1);
+    expect(player.cue?.judgement).toBe("perfect");
+    expect(player.feedback).toBeNull();
+    expect(state.emojiTally.shown).toBe(0);
+    expect(state.movesDone).toBe(1);
+  });
+
+  it("keeps a miss run going through a pause, and shows its emoji once the round plays again", () => {
+    const paused = reduceAll([{ type: "countdownFinished" }, { type: "paused" }]);
+    const quiet = reduceAll([judged("miss"), judged("miss"), judged("miss")], paused);
+    expect(quiet.players[0]!.feedback).toBeNull();
+    expect(quiet.players[0]!.memory.missRun).toBe(3);
+    const resumed = reduceAll([{ type: "resumed" }, judged("miss")], quiet);
+    expect(resumed.players[0]!.feedback?.moment).toBe("missRun");
+    expect(resumed.players[0]!.feedback?.emoji).toBe(MISS_RUN_EMOJI);
+  });
+
+  it("shows the emoji of a PERFECT again as soon as the round resumes", () => {
+    const resumed = reduceAll([{ type: "countdownFinished" }, { type: "paused" }, { type: "resumed" }]);
+    const state = reduceRound(resumed, judged("perfect", 0, 100, 1), random);
+    expect(state.players[0]!.feedback?.moment).toBe("perfect");
+  });
+
   it("keeps the final scorecards when the round finishes or stops", () => {
     const [finished] = roundEventSamples.finished;
     const state = reduceAll([judged("perfect"), finished!]);

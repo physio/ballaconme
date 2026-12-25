@@ -90,25 +90,30 @@ async function start(): Promise<void> {
 
   const appWindow = demo ? undefined : getCurrentWindow();
   window.addEventListener("keydown", (event) => {
+    // During a round Space and Escape act on the pause (Escape does not leave full screen).
+    const roundCommand = flow.screen.name === "round" ? roundKeyCommand(event) : undefined;
+    if (roundCommand === "toggleDeveloperOverlay") {
+      event.preventDefault();
+      view.toggleDeveloperOverlay();
+      return;
+    }
+    if (roundCommand !== undefined) {
+      const focused = document.activeElement;
+      if (flow.pressPauseKey(roundCommand, focused instanceof HTMLButtonElement)) {
+        // Space would otherwise also press the focused button, such as Pause.
+        event.preventDefault();
+        if (focused instanceof HTMLElement && roundCommand === "space") {
+          focused.blur();
+        }
+      }
+      return;
+    }
     const command = fullscreenCommand(event);
     if (command) {
       event.preventDefault();
       if (appWindow) {
         void applyFullscreen(appWindow, command);
       }
-      return;
-    }
-    const roundCommand = flow.screen.name === "round" ? roundKeyCommand(event) : undefined;
-    if (roundCommand === "togglePause") {
-      // Space would otherwise also press the focused button, such as Stop.
-      event.preventDefault();
-      if (document.activeElement instanceof HTMLElement) {
-        document.activeElement.blur();
-      }
-      flow.togglePause();
-    } else if (roundCommand === "toggleDeveloperOverlay") {
-      event.preventDefault();
-      view.toggleDeveloperOverlay();
     }
   });
 }
