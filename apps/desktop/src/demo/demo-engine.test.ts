@@ -6,6 +6,7 @@ import { EngineError } from "../ipc/engine";
 import {
   DEMO_MOVES,
   DemoEngine,
+  demoBestMoments,
   demoJudgement,
   demoSeen,
   nextScorecard,
@@ -99,6 +100,35 @@ describe("wavingPeople", () => {
     const players = wavingPeople(0, 2, 14).map((person) => person.player);
     expect(players).not.toContain(1);
     expect(players).toContain(0);
+  });
+});
+
+describe("demoBestMoments", () => {
+  const card = (player: number, judgedMoves: number) => ({
+    player,
+    score: 0,
+    streak: 0,
+    bestStreak: 0,
+    judgedMoves,
+    unseenMoves: 0,
+  });
+
+  it("gives every judged player a best move of waving poses, theirs a little late", () => {
+    const [first, second] = demoBestMoments([card(0, 3), card(1, 2)]);
+    expect(first?.player).toBe(0);
+    expect(second?.player).toBe(1);
+    for (const moment of [first!, second!]) {
+      expect(moment.referencePoses.length).toBeGreaterThan(0);
+      expect(moment.playerPoses.length).toBeGreaterThan(moment.referencePoses.length);
+      for (const pose of [...moment.referencePoses, ...moment.playerPoses]) {
+        expect(pose.keypoints).toHaveLength(17);
+      }
+    }
+  });
+
+  it("gives no best move to a player never judged", () => {
+    expect(demoBestMoments([card(0, 0), card(1, 0)])).toEqual([]);
+    expect(demoBestMoments([])).toEqual([]);
   });
 });
 
@@ -216,6 +246,8 @@ describe("DemoEngine", () => {
     const last = events.at(-1);
     expect(last?.type === "finished" && last.scorecards.map((card) => card.player)).toEqual([0, 1, 2]);
     expect(last?.type === "finished" && last.scorecards[2]?.judgedMoves).toBe(0);
+    // Player 3 never showed up: only players 1 and 2 have a best move to replay.
+    expect(last?.type === "finished" && last.bestMoments.map((moment) => moment.player)).toEqual([0, 1]);
   });
 
   it("stops a round with the scorecard so far", async () => {

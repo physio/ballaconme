@@ -5,6 +5,7 @@
  */
 
 import type {
+  BestMoment,
   BibColour,
   CameraInfo,
   CandidatesChanged,
@@ -126,6 +127,11 @@ export type Screen =
        * or `null` when all followed the reference dancer.
        */
       readonly dancers: readonly number[] | null;
+      /**
+       * Each player's best moment, for the replay: poses only, held for this screen alone and
+       * forgotten with it.
+       */
+      readonly bestMoments: readonly BestMoment[];
     };
 
 /** The name of a screen. */
@@ -657,6 +663,7 @@ export class AppFlow {
           bibs: round.bibs,
           names: screen.names,
           dancers: screen.dancers,
+          bestMoments: event.bestMoments,
         });
         return;
       case "stopped":

@@ -8,6 +8,7 @@
  */
 
 import type {
+  BestMoment,
   CameraInfo,
   CandidateSnapshot,
   CandidatesChanged,
@@ -134,6 +135,32 @@ export function wavingPeople(secs: number, players = 1, move = -1): Person[] {
       }),
     ),
   }));
+}
+
+/**
+ * The best moments of a demo round: the waving pose, the player's a little late, for every
+ * player who was judged on a move.
+ */
+export function demoBestMoments(cards: readonly Scorecard[]): BestMoment[] {
+  const players = cards.length;
+  return cards
+    .filter((card) => card.judgedMoves > 0)
+    .map((card) => {
+      const dancerOf = (secs: number) => wavingPeople(secs, players)[0]!;
+      const playerOf = (secs: number) =>
+        wavingPeople(secs - 0.2, players).find((person) => person.player === card.player) ??
+        dancerOf(secs - 0.2);
+      const times = (from: number, to: number) =>
+        Array.from({ length: Math.round((to - from) * 10) }, (_, step) => from + step / 10);
+      return {
+        player: card.player,
+        move: { index: 5, startSecs: 5, endSecs: 6 },
+        judgement: card.player === 0 ? "perfect" : "good",
+        mirroring: "mirrored",
+        referencePoses: times(5, 6).map((secs) => ({ timestampSecs: secs, keypoints: dancerOf(secs).keypoints })),
+        playerPoses: times(5, 6.5).map((secs) => ({ timestampSecs: secs, keypoints: playerOf(secs).keypoints })),
+      };
+    });
 }
 
 /** A pretend engine for the demo. */
@@ -358,7 +385,11 @@ export class DemoEngine implements Engine {
     }
     const index = second - 4;
     if (index >= DEMO_MOVES) {
-      this.end({ type: "finished", scorecards: round.cards });
+      this.end({
+        type: "finished",
+        scorecards: round.cards,
+        bestMoments: demoBestMoments(round.cards),
+      });
       return;
     }
     const move = { index, startSecs: index, endSecs: index + 1 };

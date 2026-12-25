@@ -499,20 +499,19 @@ fn emits_round_finished_after_the_last_move() {
     let last = round.moves()[2];
     let after = play(&mut round, 5_600, 5_600);
     let expected_card = card_of(&round);
+    let [judged, RoundEvent::Finished { scorecards, .. }] = &after[..] else {
+        panic!("{after:?}");
+    };
     assert_eq!(
-        after,
-        [
-            RoundEvent::MoveJudged {
-                dance_move: last,
-                player: Player::FIRST,
-                judgement: Judgement::Perfect,
-                scorecard: expected_card,
-            },
-            RoundEvent::Finished {
-                scorecards: round.scorecards(),
-            },
-        ]
+        judged,
+        &RoundEvent::MoveJudged {
+            dance_move: last,
+            player: Player::FIRST,
+            judgement: Judgement::Perfect,
+            scorecard: expected_card,
+        }
     );
+    assert_eq!(*scorecards, round.scorecards());
 }
 
 #[test]
@@ -767,7 +766,8 @@ fn finishes_with_an_empty_scorecard_when_no_move_has_a_reference_pose() {
     assert_eq!(
         events,
         [RoundEvent::Finished {
-            scorecards: Scorecards::new(PlayerCount::ONE)
+            scorecards: Scorecards::new(PlayerCount::ONE),
+            best_moments: BestMoments::new(),
         }]
     );
 }
@@ -1046,12 +1046,10 @@ fn finishes_when_a_seek_jumps_past_the_last_move() {
     let events = round.seek(at(9_000)).unwrap();
     assert_eq!(judgements(&events), [Judgement::Perfect]);
     assert_eq!(skipped_moves(&events), round.moves()[1..]);
-    assert_eq!(
-        events.last(),
-        Some(&RoundEvent::Finished {
-            scorecards: round.scorecards()
-        })
-    );
+    let Some(RoundEvent::Finished { scorecards, .. }) = events.last() else {
+        panic!("{events:?}");
+    };
+    assert_eq!(*scorecards, round.scorecards());
     assert_eq!(round.phase(), RoundPhase::Finished);
 }
 
@@ -1507,7 +1505,8 @@ fn judges_nobody_on_a_move_without_a_reference_pose() {
     assert_eq!(
         events,
         [RoundEvent::Finished {
-            scorecards: Scorecards::new(players(3))
+            scorecards: Scorecards::new(players(3)),
+            best_moments: BestMoments::new(),
         }]
     );
 }
@@ -1544,7 +1543,7 @@ fn finishes_and_stops_with_the_scorecard_of_every_player() {
     let mut round = round_of(2);
     let copying = always(arms_up);
     let events = dance_together(&mut round, 0, 6_000, &[(player(1), &copying)]);
-    let Some(RoundEvent::Finished { scorecards }) = events.last() else {
+    let Some(RoundEvent::Finished { scorecards, .. }) = events.last() else {
         panic!("{events:?}");
     };
     let scores: Vec<_> = scorecards
@@ -1808,4 +1807,245 @@ fn explains_parts_of_another_video() {
         other: Duration::from_secs(20),
     };
     assert!(error.to_string().contains("one video"), "{error}");
+}
+
+// Best moments.
+
+/// The best moments the round handed over with its results among `events`.
+fn best_moments_of(events: &[RoundEvent]) -> &BestMoments {
+    match events.last() {
+        Some(RoundEvent::Finished { best_moments, .. }) => best_moments,
+        _ => panic!("the round did not finish: {events:?}"),
+    }
+}
+
+/// The index of the move of `round` that `moment` is about.
+fn move_index(round: &Round, moment: &BestMoment) -> usize {
+    round
+        .moves()
+        .iter()
+        .position(|&dance_move| dance_move == moment.dance_move())
+        .unwrap()
+}
+
+#[test]
+fn picks_the_perfect_move_with_the_highest_similarity() {
+    let mut round = three_move_round();
+    // Both arms up in [3, 4), the left one only elsewhere: PERFECT in the second move only.
+    let perfect_in_the_second_move = |millis: u64| {
+        Some(if (3_000..4_000).contains(&millis) {
+            arms_up()
+        } else {
+            left_arm_up()
+        })
+    };
+    let events = dance_together(
+        &mut round,
+        0,
+        6_000,
+        &[(Player::FIRST, &perfect_in_the_second_move)],
+    );
+    let moments = best_moments_of(&events);
+    let best = moments.get(Player::FIRST).unwrap();
+    assert_eq!(move_index(&round, best), 1);
+    assert_eq!(best.judgement(), Judgement::Perfect);
+    assert_eq!(moments.len(), 1);
+}
+
+#[test]
+fn picks_the_earliest_of_equally_good_moves() {
+    let mut round = three_move_round();
+    let events = dance(&mut round, 0, 6_000, &arms_up());
+    assert_eq!(judgements(&events), [Judgement::Perfect; 3]);
+    let best = best_moments_of(&events).get(Player::FIRST).unwrap();
+    assert_eq!(move_index(&round, best), 0);
+}
+
+#[test]
+fn picks_the_best_judged_move_without_any_perfect() {
+    let mut round = three_move_round();
+    // Copies the reference badly, then a little better in the last move.
+    let poses = |millis: u64| {
+        Some(if millis >= 4_000 {
+            left_arm_up()
+        } else {
+            opposite_of_arms_up()
+        })
+    };
+    let events = dance_together(&mut round, 0, 6_000, &[(Player::FIRST, &poses)]);
+    assert!(!judgements(&events).contains(&Judgement::Perfect));
+    let best = best_moments_of(&events).get(Player::FIRST).unwrap();
+    assert_eq!(move_index(&round, best), 2);
+    assert_ne!(best.judgement(), Judgement::Perfect);
+}
+
+#[test]
+fn keeps_a_best_moment_for_a_player_with_misses_only() {
+    let mut round = three_move_round();
+    let events = dance(&mut round, 0, 6_000, &opposite_of_arms_up());
+    assert_eq!(judgements(&events), [Judgement::Miss; 3]);
+    let best = best_moments_of(&events).get(Player::FIRST).unwrap();
+    assert_eq!(best.judgement(), Judgement::Miss);
+}
+
+#[test]
+fn keeps_the_player_poses_of_the_move_window_and_the_reference_poses_of_the_move() {
+    let mut round = three_move_round();
+    let events = dance(&mut round, 0, 6_000, &arms_up());
+    let best = best_moments_of(&events).get(Player::FIRST).unwrap();
+    // The first move [2, 3), seen every 100 ms up to the end of its window at 3.5 s.
+    let player_times: Vec<u64> = best
+        .player_poses()
+        .iter()
+        .map(|pose| u64::try_from(pose.timestamp().offset().as_millis()).unwrap())
+        .collect();
+    assert_eq!(
+        player_times,
+        (2_000..=3_500).step_by(100).collect::<Vec<_>>()
+    );
+    let reference_times: Vec<u64> = best
+        .reference_poses()
+        .iter()
+        .map(|sample| u64::try_from(sample.timestamp().offset().as_millis()).unwrap())
+        .collect();
+    assert_eq!(
+        reference_times,
+        (2_000..3_000).step_by(100).collect::<Vec<_>>()
+    );
+    assert!(
+        best.reference_poses()
+            .iter()
+            .all(|sample| sample.pose() == Some(&arms_up()))
+    );
+    assert!(
+        best.player_poses()
+            .iter()
+            .all(|pose| pose.pose() == &arms_up())
+    );
+}
+
+#[test]
+fn keeps_the_mirroring_the_player_was_judged_with() {
+    let mut round = playing_round_with(
+        arms_up_all_along(),
+        &[(2_000, 3_000)],
+        settings().with_mirroring(ReferenceMirroring::AsIs),
+    );
+    let events = dance(&mut round, 0, 4_000, &arms_up());
+    let best = best_moments_of(&events).get(Player::FIRST).unwrap();
+    assert_eq!(best.mirroring(), ReferenceMirroring::AsIs);
+}
+
+#[test]
+fn keeps_a_best_moment_in_a_round_of_a_single_short_move() {
+    let mut round = playing_round(arms_up_all_along(), &[(2_000, 2_100)]);
+    let events = dance(&mut round, 0, 3_000, &arms_up());
+    assert_eq!(round.moves().len(), 1);
+    let best = best_moments_of(&events).get(Player::FIRST).unwrap();
+    assert_eq!(best.dance_move(), round.moves()[0]);
+    assert_eq!(best.reference_poses().len(), 1);
+}
+
+#[test]
+fn has_no_best_moment_for_an_absent_player() {
+    let mut round = round_of(2);
+    let copying = always(arms_up);
+    let events = dance_together(&mut round, 0, 6_000, &[(player(1), &copying)]);
+    let moments = best_moments_of(&events);
+    assert_eq!(moments.get(player(0)), None);
+    assert!(moments.get(player(1)).is_some());
+    assert_eq!(moments.len(), 1);
+}
+
+#[test]
+fn has_no_best_moment_for_a_player_who_danced_only_while_their_dancer_rested() {
+    let mut round = round_of_parts(
+        part(arms_up_all_along(), &[(2_000, 3_000)]),
+        part(arms_up_all_along(), &[(6_000, 7_000)]),
+    );
+    let copying = always(arms_up);
+    // Player 2 dances along in [2, 3), where their dancer rests, and is gone by [6, 7).
+    let early = |millis: u64| (millis < 4_000).then(arms_up);
+    let events = dance_together(
+        &mut round,
+        0,
+        8_000,
+        &[(player(0), &copying), (player(1), &early)],
+    );
+    let moments = best_moments_of(&events);
+    assert!(moments.get(player(0)).is_some());
+    assert_eq!(moments.get(player(1)), None);
+}
+
+#[test]
+fn compares_each_player_with_their_own_dancer_for_the_best_moment() {
+    let first = choreography_of(|_| Some(left_arm_up()));
+    let second = choreography_of(|_| Some(right_arm_up()));
+    let mut round = round_of_parts(
+        part(first, &[(2_000, 3_000)]),
+        part(second, &[(2_000, 3_000)]),
+    );
+    let left = always(left_arm_up);
+    let right = always(right_arm_up);
+    let events = dance_together(
+        &mut round,
+        0,
+        4_000,
+        &[(player(0), &left), (player(1), &right)],
+    );
+    let moments = best_moments_of(&events);
+    let reference_of = |index| {
+        moments.get(player(index)).unwrap().reference_poses()[0]
+            .pose()
+            .cloned()
+    };
+    assert_eq!(reference_of(0), Some(left_arm_up()));
+    assert_eq!(reference_of(1), Some(right_arm_up()));
+}
+
+#[test]
+fn keeps_the_best_moments_of_moves_judged_before_a_seek() {
+    let mut round = three_move_round();
+    dance(&mut round, 0, 3_200, &arms_up());
+    let events = round.seek(at(9_000)).unwrap();
+    let best = best_moments_of(&events).get(Player::FIRST).unwrap();
+    assert_eq!(move_index(&round, best), 0);
+}
+
+#[test]
+fn keeps_only_the_poses_of_the_best_move_so_far() {
+    let mut round = three_move_round();
+    dance(&mut round, 0, 5_000, &arms_up());
+    // The first move's window: 16 poses, whatever has been danced since.
+    assert_eq!(round.best_moment_pose_count(), 16);
+}
+
+#[test]
+fn hands_the_best_moments_over_and_keeps_none_once_finished() {
+    let mut round = three_move_round();
+    let events = dance(&mut round, 0, 6_000, &arms_up());
+    assert_eq!(best_moments_of(&events).len(), 1);
+    assert_eq!(round.phase(), RoundPhase::Finished);
+    assert_eq!(round.best_moment_pose_count(), 0);
+}
+
+#[test]
+fn drops_the_best_moments_when_stopped() {
+    let mut round = three_move_round();
+    dance(&mut round, 0, 4_000, &arms_up());
+    assert!(round.best_moment_pose_count() > 0);
+    let events = round.stop().unwrap();
+    assert!(matches!(&events[..], [RoundEvent::Stopped { .. }]));
+    assert_eq!(round.best_moment_pose_count(), 0);
+}
+
+#[test]
+fn starts_a_new_round_without_any_best_moment() {
+    let mut round = three_move_round();
+    dance(&mut round, 0, 6_000, &arms_up());
+    let next = three_move_round();
+    assert_eq!(next.best_moment_pose_count(), 0);
+    let mut next = next;
+    let events = play(&mut next, 0, 6_000);
+    assert!(best_moments_of(&events).is_empty());
 }

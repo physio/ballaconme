@@ -197,10 +197,30 @@ export interface Strings {
   readonly differentParts: string;
   /** The dancer a player followed, by the ready screen's numbering. */
   readonly followedDancer: (dancer: string) => string;
+  /** The replay of each player's best move on the results. */
+  readonly replay: ReplayStrings;
   readonly levels: Readonly<Record<Judgement, string>>;
   readonly funTitles: Readonly<Record<FunTitle, string>>;
 
   readonly errors: Readonly<Record<UiErrorCode, string>>;
+}
+
+/** The texts of the replay of each player's best move on the results. */
+export interface ReplayStrings {
+  /** What the replay is, for screen readers. */
+  readonly title: string;
+  /** The caption of a player who has a name. */
+  readonly named: (name: string) => string;
+  /** The caption of a player without a name, by number, among several players. */
+  readonly numbered: (number: number) => string;
+  /** The caption of the only player of the round, without a name. */
+  readonly solo: string;
+  /** Under the dancer's skeleton. */
+  readonly dancer: string;
+  /** Under the skeleton of the only player of the round, without a name. */
+  readonly you: string;
+  /** The button that hides the replay. */
+  readonly skip: string;
 }
 
 const italian: Strings = {
@@ -386,6 +406,15 @@ const italian: Strings = {
   tie: (names) => `Pari merito: ${listOf(names, "it-IT")}!`,
   differentParts: "Avete ballato parti diverse",
   followedDancer: (dancer) => `Ha seguito: ${dancer}`,
+  replay: {
+    title: "Le mosse migliori",
+    named: (name) => `Ecco la mossa migliore di ${name}!`,
+    numbered: (number) => `Ecco la mossa migliore del giocatore ${number}!`,
+    solo: "Ecco la tua mossa migliore!",
+    dancer: "Il ballerino",
+    you: "Tu",
+    skip: "Salta il replay",
+  },
   levels: { perfect: "Perfetto", good: "Bene", ok: "Ok", miss: "Mancato" },
   funTitles: {
     flawless: "Nessuna mossa persa",
@@ -615,6 +644,15 @@ const english: Strings = {
   tie: (names) => `A tie: ${listOf(names, "en-GB")}!`,
   differentParts: "You danced different parts",
   followedDancer: (dancer) => `Followed: ${dancer}`,
+  replay: {
+    title: "Best moves",
+    named: (name) => `Here's ${name}'s best move!`,
+    numbered: (number) => `Here's player ${number}'s best move!`,
+    solo: "Here's your best move!",
+    dancer: "The dancer",
+    you: "You",
+    skip: "Skip the replay",
+  },
   levels: { perfect: "Perfect", good: "Good", ok: "OK", miss: "Miss" },
   funTitles: {
     flawless: "Not a move missed",

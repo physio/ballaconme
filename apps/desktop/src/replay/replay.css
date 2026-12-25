@@ -1,0 +1,110 @@
+/* ---------------------------------------------------------------------------------------- */
+/* The replay of each player's best move on the results screen.
+   Its own stylesheet, loaded after styles.css. The skeletons move on canvases, drawn from
+   keypoints; the stylesheet only lays them out and fades the replay in. It uses the design tokens
+   of styles.css (type scale, spacing, corners, surfaces). */
+
+.replay-slot:empty {
+  display: none;
+}
+
+.replay {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: var(--space-2);
+  padding: var(--space-2) var(--space-3);
+  border: 1px solid var(--line);
+  border-radius: var(--radius-l);
+  background: var(--panel);
+  animation: replay-in 500ms 900ms ease-out both;
+}
+
+.replay-pairs {
+  display: flex;
+  flex-wrap: wrap;
+  gap: var(--space-3);
+  justify-content: center;
+}
+
+.replay-pair {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: var(--space-1);
+}
+
+.replay-caption {
+  margin: 0;
+  max-width: 80vw;
+  /* Between the screen title and the card text: read from the back of a gym. */
+  font-size: clamp(1.4rem, 4.5vh, 3.2rem);
+  font-weight: 900;
+  overflow-wrap: anywhere;
+}
+
+.replay-stage {
+  display: flex;
+  gap: var(--space-3);
+  justify-content: center;
+}
+
+.replay-figure {
+  margin: 0;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: var(--space-1);
+}
+
+.replay-canvas {
+  display: block;
+  width: 22vh;
+  height: 28vh;
+  border-radius: var(--radius-m);
+  background: var(--surface);
+}
+
+.replay-label {
+  max-width: 30vh;
+  font-size: var(--text-l);
+  font-weight: 800;
+  color: var(--muted);
+  overflow-wrap: anywhere;
+}
+
+.replay-player .replay-label {
+  color: var(--player-color, var(--accent));
+}
+
+/* Still frames of every player at once: smaller, so that four players fit. */
+.replay.still .replay-pairs[data-pairs="3"] .replay-canvas,
+.replay.still .replay-pairs[data-pairs="4"] .replay-canvas {
+  width: 14vh;
+  height: 18vh;
+}
+
+.replay.still .replay-pairs[data-pairs="3"] .replay-caption,
+.replay.still .replay-pairs[data-pairs="4"] .replay-caption {
+  max-width: 34vw;
+  font-size: var(--text-l);
+}
+
+.replay-skip {
+  min-height: var(--touch);
+  padding: var(--space-1) var(--space-3);
+  font-size: var(--text-s);
+}
+
+@keyframes replay-in {
+  from {
+    opacity: 0;
+    transform: translateY(3vh);
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .replay {
+    animation: none;
+  }
+}

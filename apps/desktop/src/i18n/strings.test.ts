@@ -40,6 +40,18 @@ describe("stringsFor", () => {
     }
   });
 
+  it("words the replay of the best moves kindly, in every language", () => {
+    for (const language of LANGUAGES) {
+      const replay = stringsFor(language).replay;
+      for (const text of [replay.title, replay.solo, replay.dancer, replay.you, replay.skip]) {
+        expect(text, language).toMatch(/\S/);
+      }
+      expect(replay.named("Anna"), language).toContain("Anna");
+      expect(replay.numbered(3), language).toContain("3");
+    }
+    expect(stringsFor("it").replay.named("Anna")).toBe("Ecco la mossa migliore di Anna!");
+  });
+
   it("fills in the numbers of parametrised texts", () => {
     expect(stringsFor("it").player(2)).toBe("Giocatore 2");
     expect(stringsFor("en").downloadedOf("1 MB", "2 MB")).toBe("1 MB of 2 MB");

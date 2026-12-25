@@ -20,7 +20,7 @@ pub use choreography::ReferenceMirroring;
 pub use judgement::{InvalidJudgementThresholds, Judgement, JudgementThresholds};
 pub use lag_tolerance::{LagTolerance, LagToleranceError};
 pub use mismatch_angle::{InvalidMismatchAngle, MismatchAngle};
-pub use move_judge::{MoveJudge, MoveOutcome, PlayerPose};
+pub use move_judge::{MoveAssessment, MoveJudge, MoveOutcome, PlayerPose};
 pub use pose_comparison::PoseComparison;
 pub use pose_similarity::{InvalidPoseSimilarity, PoseSimilarity};
 pub use scorecard::{MoveAlreadyJudged, Score, Scorecard, Streak};

@@ -720,6 +720,8 @@ export class ReadyView {
  */
 export class ResultsView {
   readonly root = el("section", "screen results-screen");
+  /** Where the replay of the players' best moves goes, between the cards and the buttons. */
+  readonly replaySlot = el("div", "replay-slot");
   private readonly playAgain: HTMLButtonElement;
 
   constructor(
@@ -810,7 +812,7 @@ export class ResultsView {
       button("secondary", strings.changePlayers, () => actions.changePlayers()),
       button("secondary", strings.newVideo, () => actions.newVideo()),
     );
-    this.root.append(headline, cards, buttons);
+    this.root.append(headline, cards, this.replaySlot, buttons);
   }
 
   /** Puts the focus on "Balla ancora", so that Enter dances again. */

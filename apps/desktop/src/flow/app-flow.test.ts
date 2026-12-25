@@ -885,6 +885,38 @@ describe("a round", () => {
     expect(screen("results").setup.choice.identification).toBe("bibs");
   });
 
+  it("keeps the players' best moments for the replay with the results", async () => {
+    await prepared();
+    await flow.startRound({ ...DEFAULT_ROUND_CHOICE, players: 2 });
+    engine.emitRoundEvent(roundEventSamples.finished[1]!);
+    expect(screen("results").bestMoments).toEqual(roundEventSamples.finished[1]!.bestMoments);
+  });
+
+  it("forgets the best moments as soon as the results go away", async () => {
+    const hasPoses = () => JSON.stringify(flow.screen).includes("playerPoses");
+    for (const leave of [
+      () => flow.playAgain(),
+      () => flow.openSettings(),
+      () => flow.newVideo(),
+    ]) {
+      create();
+      await prepared();
+      await flow.startRound({ ...DEFAULT_ROUND_CHOICE, players: 2 });
+      engine.emitRoundEvent(roundEventSamples.finished[1]!);
+      expect(hasPoses()).toBe(true);
+      await leave();
+      await settle();
+      expect(flow.screen.name).not.toBe("results");
+      expect(hasPoses()).toBe(false);
+    }
+  });
+
+  it("has no best moment after a stopped round", async () => {
+    await inRound();
+    engine.emitRoundEvent(roundEventSamples.stopped[0]!);
+    expect(JSON.stringify(flow.screen)).not.toContain("playerPoses");
+  });
+
   it("tells the players apart by zone in the results of a round by zone", async () => {
     await inRound();
     engine.emitRoundEvent(roundEventSamples.finished[0]!);
@@ -1079,6 +1111,18 @@ describe("the pause menu", () => {
     expect(video.calls.slice(-2)).toEqual(["pause", "rewind"]);
     // Straight from one round to the next, never by the ready screen.
     expect(screens).toEqual(["preparing", "ready", "round"]);
+  });
+
+  it("restarts without any best moment, and replays only the restarted round's", async () => {
+    await prepared();
+    await flow.startRound({ ...DEFAULT_ROUND_CHOICE, players: 2 });
+    engine.emitRoundEvents([{ type: "countdownFinished" }, judged("perfect", 100)]);
+    flow.pauseRound();
+    await flow.restartRound();
+    expect(JSON.stringify(flow.screen)).not.toContain("playerPoses");
+    const restarted = roundEventSamples.finished[1]!;
+    engine.emitRoundEvents([{ type: "countdownFinished" }, restarted]);
+    expect(screen("results").bestMoments).toEqual(restarted.bestMoments);
   });
 
   it("restarts also when the engine says it stopped only after answering", async () => {

@@ -54,6 +54,41 @@ impl MoveOutcome {
     }
 }
 
+/// What a move ended as for one player, with the move similarity behind a judgement: the
+/// move similarity tells which of two moves with the same judgement the player danced better.
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub enum MoveAssessment {
+    /// The camera saw the player during the move, and judged them from this move similarity.
+    Judged {
+        /// The judgement: the move similarity mapped by the judgement thresholds.
+        judgement: Judgement,
+        /// How well the player performed the move.
+        similarity: PoseSimilarity,
+    },
+    /// The camera saw no pose of the player during the whole move window.
+    Unseen,
+}
+
+impl MoveAssessment {
+    /// The move outcome, without the move similarity.
+    #[must_use]
+    pub const fn outcome(self) -> MoveOutcome {
+        match self {
+            Self::Judged { judgement, .. } => MoveOutcome::Judged(judgement),
+            Self::Unseen => MoveOutcome::Unseen,
+        }
+    }
+
+    /// The move similarity of a judged move, or `None` for an unseen move.
+    #[must_use]
+    pub const fn similarity(self) -> Option<PoseSimilarity> {
+        match self {
+            Self::Judged { similarity, .. } => Some(similarity),
+            Self::Unseen => None,
+        }
+    }
+}
+
 /// Judges moves for a player: it compares the player's poses with the reference poses of a
 /// move within the lag tolerance, and maps the move similarity to a judgement.
 ///
@@ -123,14 +158,37 @@ impl MoveJudge {
     where
         F: Fn(&Pose, &Pose) -> Option<PoseSimilarity>,
     {
+        self.assess(choreography, dance_move, player_poses, similarity)
+            .map(MoveAssessment::outcome)
+    }
+
+    /// What `dance_move` of `choreography` ended as for the player, from `player_poses`, as
+    /// [`MoveJudge::outcome`], with the move similarity behind a judgement (see
+    /// [`MoveJudge::move_similarity`]).
+    ///
+    /// Returns `None` when the move holds no reference pose, only gaps.
+    #[must_use]
+    pub fn assess<F>(
+        &self,
+        choreography: &Choreography,
+        dance_move: Move,
+        player_poses: &[PlayerPose],
+        similarity: F,
+    ) -> Option<MoveAssessment>
+    where
+        F: Fn(&Pose, &Pose) -> Option<PoseSimilarity>,
+    {
         if self.saw_player(dance_move, player_poses) {
-            self.judge(choreography, dance_move, player_poses, similarity)
-                .map(MoveOutcome::Judged)
+            self.move_similarity(choreography, dance_move, player_poses, similarity)
+                .map(|similarity| MoveAssessment::Judged {
+                    judgement: self.thresholds.judge(similarity),
+                    similarity,
+                })
         } else {
             // Without player poses nothing is compared: this only tells whether the move has
             // a reference pose.
             self.move_similarity(choreography, dance_move, &[], similarity)
-                .map(|_| MoveOutcome::Unseen)
+                .map(|_| MoveAssessment::Unseen)
         }
     }
 
@@ -660,6 +718,74 @@ mod tests {
                 None
             );
         }
+    }
+
+    #[test]
+    fn assesses_a_judged_move_with_the_move_similarity_behind_its_judgement() {
+        let reference = choreography(|millis| Some(dancing_tag(millis)));
+        let judge = MoveJudge::default();
+        let dance_move = one_second_move(2_000);
+        // Matches the first half of the move only.
+        let player = late_player(dancing_tag, 0, 2_000, 2_400, 100);
+        let expected = judge
+            .move_similarity(&reference, dance_move, &player, similarity_by_tag)
+            .unwrap();
+        let assessment = judge
+            .assess(&reference, dance_move, &player, similarity_by_tag)
+            .unwrap();
+        assert_eq!(assessment.similarity(), Some(expected));
+        assert_eq!(
+            assessment.outcome(),
+            MoveOutcome::Judged(JudgementThresholds::default().judge(expected))
+        );
+        assert_eq!(
+            judge.outcome(&reference, dance_move, &player, similarity_by_tag),
+            Some(assessment.outcome())
+        );
+    }
+
+    #[test]
+    fn assesses_an_unseen_move_without_a_move_similarity() {
+        let reference = choreography(|millis| Some(dancing_tag(millis)));
+        let assessment = MoveJudge::default()
+            .assess(&reference, one_second_move(2_000), &[], similarity_by_tag)
+            .unwrap();
+        assert_eq!(assessment, MoveAssessment::Unseen);
+        assert_eq!(assessment.similarity(), None);
+        assert_eq!(assessment.outcome(), MoveOutcome::Unseen);
+    }
+
+    #[test]
+    fn assesses_a_miss_with_no_similarity_when_nothing_is_comparable() {
+        let reference = choreography(|millis| Some(dancing_tag(millis)));
+        let player = [PlayerPose::new(at(2_500), tagged_pose(0.0))];
+        let assessment = MoveJudge::default().assess(
+            &reference,
+            one_second_move(2_000),
+            &player,
+            |_: &Pose, _: &Pose| None,
+        );
+        assert_eq!(
+            assessment,
+            Some(MoveAssessment::Judged {
+                judgement: Judgement::Miss,
+                similarity: PoseSimilarity::NONE,
+            })
+        );
+    }
+
+    #[test]
+    fn assesses_nothing_for_a_move_without_reference_poses() {
+        let player = [PlayerPose::new(at(2_000), tagged_pose(0.0))];
+        assert_eq!(
+            MoveJudge::default().assess(
+                &single_pose_at(0),
+                one_second_move(2_000),
+                &player,
+                similarity_by_tag
+            ),
+            None
+        );
     }
 
     #[test]

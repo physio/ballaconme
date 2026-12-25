@@ -11,6 +11,7 @@ import type { ProgressSource } from "../playback/follow-playback";
 import { RoundView, type FrameScheduler } from "./round-view";
 import { LibraryView } from "./library-view";
 import { HomeView, PreparingView, ReadyView, ResultsView } from "./setup-views";
+import { replayForResults } from "../replay/replay-view";
 
 /** A screen on show: its name, its root element and how to update it. */
 interface ShownScreen {
@@ -43,6 +44,10 @@ export interface AppViewOptions {
   readonly scheduleFrame?: FrameScheduler;
   /** Animates the candidates' thumbnails; `setInterval` by default. */
   readonly repeat?: Repeat;
+  /** The clock of the replay on the results, in milliseconds; `performance.now` by default. */
+  readonly now?: () => number;
+  /** Whether the system asks for less motion; the `prefers-reduced-motion` query by default. */
+  readonly reducedMotion?: () => boolean;
 }
 
 /** The whole UI. */
@@ -53,6 +58,8 @@ export class AppView {
   private readonly onLanguageChange: (language: Language) => void;
   private readonly scheduleFrame: FrameScheduler;
   private readonly repeat: Repeat | undefined;
+  private readonly now: () => number;
+  private readonly reducedMotion: (() => boolean) | undefined;
   private readonly playback: ProgressSource;
   private strings: Strings;
   private shown: ShownScreen | undefined;
@@ -67,6 +74,8 @@ export class AppView {
     this.scheduleFrame =
       options.scheduleFrame ?? ((draw) => void window.requestAnimationFrame(() => draw()));
     this.repeat = options.repeat;
+    this.now = options.now ?? (() => performance.now());
+    this.reducedMotion = options.reducedMotion;
     this.playback = options.playback ?? options.video;
     options.video.classList.add("stage-video");
     this.root.replaceChildren(options.video, this.layer);
@@ -216,11 +225,22 @@ export class AppView {
           changePlayers: () => flow.openSettings(),
           newVideo: () => void flow.newVideo(),
         });
+        // The replay of the players' best moves: poses only, forgotten with the screen.
+        const replay = replayForResults(strings, screen, {
+          scheduleFrame: this.scheduleFrame,
+          now: this.now,
+          onSkip: () => view.focus(),
+          reducedMotion: this.reducedMotion?.(),
+        });
+        if (replay !== null) {
+          view.replaySlot.append(replay.root);
+        }
         return {
           key: screenKey(screen),
           root: view.root,
           update: () => undefined,
           focus: () => view.focus(),
+          dispose: () => replay?.dispose(),
         };
       }
     }

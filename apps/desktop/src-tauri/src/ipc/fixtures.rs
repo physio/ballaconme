@@ -16,16 +16,16 @@ use serde::de::DeserializeOwned;
 use serde_json::{Map, Value, json};
 
 use super::{
-    BibColourDto, COMMAND_NAMES, CameraFormatDto, CameraInfo, CandidateDto, CandidatePoseDto,
-    CandidateSnapshotDto, CandidatesChanged, CarriedOverDto, ChoreographyLibraryDto,
-    DanceSegmentDto, DanceTrimRequest, DeleteChoreographyRequest, ErrorCode, IpcError,
-    JoinCandidatesRequest, JudgementDto, KeypointDto, LibraryEntryDto,
+    BestMomentDto, BibColourDto, COMMAND_NAMES, CameraFormatDto, CameraInfo, CandidateDto,
+    CandidatePoseDto, CandidateSnapshotDto, CandidatesChanged, CarriedOverDto,
+    ChoreographyLibraryDto, DanceSegmentDto, DanceTrimRequest, DeleteChoreographyRequest,
+    ErrorCode, IpcError, JoinCandidatesRequest, JudgementDto, KeypointDto, LibraryEntryDto,
     LoadCandidateSnapshotRequest, LoadVideoThumbnailRequest, MirroringDto, MoveDto, PersonDto,
     PlaybackReport, PreparationProgress, PrepareChoreographyRequest, PreparedChoreography,
     ReanalyseChoreographyRequest, ReferenceDancerSelected, ReferenceMirroringSelected,
     RoundEventDto, RoundSettingsRequest, RoundStarted, ScorecardDto, SelectReferenceDancerRequest,
     SelectReferenceMirroringRequest, SeparateCandidateRequest, SnapshotHighlightDto,
-    StartRoundRequest, VideoThumbnailDto,
+    StartRoundRequest, TimedPoseDto, VideoThumbnailDto,
 };
 
 const UPDATE_VARIABLE: &str = "BALLACONME_UPDATE_IPC_FIXTURES";
@@ -101,6 +101,39 @@ fn person(player: Option<u8>, shift: f32) -> PersonDto {
                 },
             })
             .collect(),
+    }
+}
+
+/// The poses of `person` at each of `times`, in seconds, shifted to the right by `step` more
+/// each time, for a best moment.
+fn timed_poses(times: &[f64], step: f32) -> Vec<TimedPoseDto> {
+    let mut shift = 0.0;
+    times
+        .iter()
+        .map(|&timestamp_secs| {
+            let keypoints = person(None, shift).keypoints;
+            shift += step;
+            TimedPoseDto {
+                timestamp_secs,
+                keypoints,
+            }
+        })
+        .collect()
+}
+
+/// The best moment of the player of index `player` on the move from 7.5 s to 8.5 s.
+fn best_moment(player: u8, judgement: JudgementDto, mirroring: MirroringDto) -> BestMomentDto {
+    BestMomentDto {
+        player,
+        dance_move: MoveDto {
+            index: 3,
+            start_secs: 7.5,
+            end_secs: 8.5,
+        },
+        judgement,
+        mirroring,
+        reference_poses: timed_poses(&[7.5, 7.75, 8.0, 8.25], 0.0625),
+        player_poses: timed_poses(&[7.625, 7.875, 8.125, 8.375, 8.625], 0.0625),
     }
 }
 
@@ -659,9 +692,14 @@ fn round_events() -> Vec<RoundEventDto> {
         RoundEventDto::Resumed,
         RoundEventDto::Finished {
             scorecards: vec![scorecard(210, 0, 2, 4)],
+            best_moments: vec![],
         },
         RoundEventDto::Finished {
             scorecards: vec![scorecard(210, 0, 2, 4), scorecard_of(1, 340, 3, 3, 4)],
+            best_moments: vec![
+                best_moment(0, JudgementDto::Good, MirroringDto::Mirrored),
+                best_moment(1, JudgementDto::Perfect, MirroringDto::AsIs),
+            ],
         },
         RoundEventDto::Stopped {
             scorecards: vec![scorecard(0, 0, 0, 0)],

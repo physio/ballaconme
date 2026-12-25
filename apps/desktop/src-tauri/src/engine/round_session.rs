@@ -781,7 +781,11 @@ mod tests {
             })
             .collect();
         assert_eq!(unseen, [(0, 1), (1, 1)]);
-        let Some(RoundEventDto::Finished { scorecards }) = events.last() else {
+        let Some(RoundEventDto::Finished {
+            scorecards,
+            best_moments,
+        }) = events.last()
+        else {
             panic!("{events:?}");
         };
         let scores: Vec<_> = scorecards
@@ -789,6 +793,14 @@ mod tests {
             .map(|card| (card.player, card.score))
             .collect();
         assert_eq!(scores, [(0, 200), (1, 0)]);
+        // Only player 1 danced: theirs is the only best moment, on the first of two equally
+        // good moves, with their poses in its move window.
+        let [best] = &best_moments[..] else {
+            panic!("{best_moments:?}");
+        };
+        assert_eq!((best.player, best.dance_move.index), (0, 0));
+        assert_ne!(best.player_poses, []);
+        assert_ne!(best.reference_poses, []);
     }
 
     #[test]

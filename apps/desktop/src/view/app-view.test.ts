@@ -1549,6 +1549,7 @@ function finishedWith(scores: readonly number[], bestStreak = 0, absent: readonl
       judgedMoves: absent.includes(player) ? 0 : 1,
       unseenMoves: absent.includes(player) ? 24 : 0,
     })),
+    bestMoments: [],
   };
 }
 
@@ -1809,6 +1810,7 @@ describe("the winner and fun titles", () => {
     engine.emitRoundEvent({
       type: "finished",
       scorecards: [{ player: 0, score: 900, streak: 0, bestStreak: 4, judgedMoves: 18, unseenMoves: 6 }],
+      bestMoments: [],
     });
     expect(visibleText(".seen-moves")).toBe(it_.seenMoves(18, 24));
     create();
@@ -2003,5 +2005,68 @@ describe("each player following their own dancer", () => {
     engine.emitRoundEvents([{ type: "countdownFinished" }, roundEventSamples.finished[1]!]);
     expect(root.querySelector(".different-parts")).toBeNull();
     expect(root.querySelector(".followed-dancer")).toBeNull();
+  });
+});
+
+describe("the replay on the results screen", () => {
+  async function toResults(): Promise<void> {
+    await toRound(2);
+    engine.emitRoundEvents([{ type: "countdownFinished" }, roundEventSamples.finished[1]!]);
+    expect(root.dataset.screen).toBe("results");
+  }
+
+  it("replays the players' best moves between the cards and the buttons", async () => {
+    await toResults();
+    const screen = $(".results-screen");
+    const order = [...screen.children].map((child) => child.className);
+    expect(order).toEqual(["results-headline", "result-cards", "replay-slot", "button-row"]);
+    expect(root.querySelector(".replay")).not.toBeNull();
+    for (const frame of frames.splice(0)) {
+      frame();
+    }
+    expect(texts(".replay-caption")).toEqual([it_.replay.numbered(1)]);
+    expect(texts(".replay-player .replay-label")).toEqual([it_.player(1)]);
+    expect(texts(".replay-dancer .replay-label")).toEqual([it_.replay.dancer]);
+  });
+
+  it("names the player in the caption when the teacher typed a name", async () => {
+    await toReady();
+    choosePlayers(2);
+    typeName(0, "Anna");
+    click("button.primary", it_.start);
+    await settle();
+    engine.emitRoundEvents([{ type: "countdownFinished" }, roundEventSamples.finished[1]!]);
+    for (const frame of frames.splice(0)) {
+      frame();
+    }
+    expect(texts(".replay-caption")).toEqual(["Ecco la mossa migliore di Anna!"]);
+  });
+
+  it("lets the teacher skip the replay, keeping every button of the results", async () => {
+    await toResults();
+    click("button.replay-skip", it_.replay.skip);
+    expect($(".replay").hidden).toBe(true);
+    expect(document.activeElement?.textContent).toBe(it_.playAgain);
+    click("button.primary", it_.playAgain);
+    await settle();
+    expect(root.dataset.screen).toBe("round");
+  });
+
+  it("can be ignored: the teacher plays again while it plays, and it stops", async () => {
+    await toResults();
+    for (const frame of frames.splice(0)) {
+      frame();
+    }
+    click("button.primary", it_.playAgain);
+    await settle();
+    expect(root.dataset.screen).toBe("round");
+    expect(root.querySelector(".replay")).toBeNull();
+  });
+
+  it("shows no replay when nobody has a best move", async () => {
+    await toRound(2);
+    engine.emitRoundEvents([{ type: "countdownFinished" }, finishedWith([0, 0], 0, [0, 1])]);
+    expect(root.querySelector(".replay")).toBeNull();
+    expect($(".replay-slot").children).toHaveLength(0);
   });
 });

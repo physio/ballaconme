@@ -3,10 +3,13 @@
 use core::fmt;
 use core::time::Duration;
 
-use choreography::{Choreography, DanceSegments, Move, Timestamp};
-use scoring::{MoveOutcome, PlayerPose, Scorecard};
+use choreography::{Choreography, DanceSegments, Move, PoseSample, Timestamp};
+use scoring::{MoveAssessment, MoveOutcome, PlayerPose, Scorecard};
 
-use crate::{Part, Player, PlayerCount, PlayerParts, RoundEvent, RoundSettings, Scorecards};
+use crate::{
+    BestMoment, BestMoments, Part, Player, PlayerCount, PlayerParts, RoundEvent, RoundSettings,
+    Scorecards,
+};
 
 /// Where a round is in its lifecycle.
 ///
@@ -170,6 +173,10 @@ impl std::error::Error for RoundError {}
 /// played before it, then skips the moves it jumps over or into, and drops the buffered poses.
 /// Moves already judged stay judged and are never judged again. A forward jump of the playback
 /// time without a seek counts as played.
+///
+/// While it plays, the round keeps each player's best moment (see [`BestMoments`]): the poses
+/// of the best judged move so far, and only those, in memory. It hands them over with its
+/// results, in [`RoundEvent::Finished`], and keeps none afterwards; a stopped round drops them.
 #[derive(Debug, Clone, PartialEq)]
 pub struct Round {
     plan: Plan,
@@ -456,6 +463,20 @@ impl Round {
         }])
     }
 
+    /// How many player poses are kept for the replay in the best moments so far, for every
+    /// player together.
+    #[cfg(test)]
+    fn best_moment_pose_count(&self) -> usize {
+        match &self.phase {
+            Phase::Playing(playback) | Phase::Paused(playback) => playback
+                .best
+                .iter()
+                .map(|moment| moment.player_poses().len())
+                .sum(),
+            _ => 0,
+        }
+    }
+
     /// How many player poses are buffered for the moves left, for every player together.
     #[cfg(test)]
     fn buffered_pose_count(&self) -> usize {
@@ -475,13 +496,16 @@ impl Round {
     }
 
     /// Finishes a playing or paused round once every move is judged or skipped.
+    /// The best moments go with the results: the round keeps none of them.
     fn finish_when_every_move_is_settled(&mut self, events: &mut Vec<RoundEvent>) {
-        if let Phase::Playing(playback) | Phase::Paused(playback) = &self.phase
+        if let Phase::Playing(playback) | Phase::Paused(playback) = &mut self.phase
             && playback.next_move >= self.plan.moves.len()
         {
+            let best_moments = core::mem::take(&mut playback.best);
             self.phase = Phase::Finished;
             events.push(RoundEvent::Finished {
                 scorecards: self.scorecards,
+                best_moments,
             });
         }
     }
@@ -576,7 +600,13 @@ impl Plan {
         while let Some(&dance_move) = self.moves.get(playback.next_move)
             && due(dance_move)
         {
-            self.judge(dance_move, &playback.poses, scorecards, events);
+            self.judge(
+                dance_move,
+                &playback.poses,
+                &mut playback.best,
+                scorecards,
+                events,
+            );
             playback.next_move += 1;
         }
         match self.moves.get(playback.next_move) {
@@ -593,11 +623,13 @@ impl Plan {
     /// against the choreography of their part, and records its outcome on their scorecard:
     /// judged when the player was seen in its move window, unseen otherwise. A move that is not
     /// in a player's part (a resting move), or without any reference pose of their part, has no
-    /// outcome for them.
+    /// outcome for them. A judged move that the player danced better than any before becomes
+    /// their best moment.
     fn judge(
         &self,
         dance_move: Move,
         poses: &PlayerPoses,
+        best: &mut BestMoments,
         scorecards: &mut Scorecards,
         events: &mut Vec<RoundEvent>,
     ) {
@@ -613,15 +645,33 @@ impl Plan {
                 // A resting move: the player's dancer does not dance it.
                 continue;
             };
-            let Some(outcome) = self.settings.judge().outcome(
+            let player_poses = &poses[usize::from(player.index())];
+            let Some(assessment) = self.settings.judge().assess(
                 part.choreography(),
                 dance_move,
-                &poses[usize::from(player.index())],
+                player_poses,
                 |reference, pose| comparison.compare_poses(reference, pose, mirroring),
             ) else {
                 // Only gaps: the player's dancer is not seen during the move.
                 continue;
             };
+            if let MoveAssessment::Judged {
+                judgement,
+                similarity,
+            } = assessment
+                && best.would_improve(player, similarity)
+            {
+                best.offer(BestMoment::new(
+                    player,
+                    dance_move,
+                    judgement,
+                    similarity,
+                    mirroring,
+                    Self::reference_poses(part, dance_move),
+                    self.poses_in_window(dance_move, player_poses),
+                ));
+            }
+            let outcome = assessment.outcome();
             // Moves are judged once per player, in timeline order, so the scorecard always
             // accepts them.
             if let Ok(recorded) = scorecard.record_outcome(dance_move, outcome) {
@@ -644,6 +694,29 @@ impl Plan {
     }
 }
 
+impl Plan {
+    /// The reference poses of `part` in `dance_move`, gaps included.
+    fn reference_poses(part: &Part, dance_move: Move) -> Vec<PoseSample> {
+        let samples = part.choreography().samples();
+        let first = samples.partition_point(|sample| sample.timestamp() < dance_move.start());
+        samples[first..]
+            .iter()
+            .take_while(|sample| dance_move.contains(sample.timestamp()))
+            .cloned()
+            .collect()
+    }
+
+    /// The poses of `player_poses` in the move window of `dance_move`.
+    fn poses_in_window(&self, dance_move: Move, player_poses: &[PlayerPose]) -> Vec<PlayerPose> {
+        let window_end = self.settings.judge().judgeable_from(dance_move);
+        player_poses
+            .iter()
+            .filter(|pose| dance_move.start() <= pose.timestamp() && pose.timestamp() <= window_end)
+            .cloned()
+            .collect()
+    }
+}
+
 /// The pose buffer of each player, by player index; those of players who do not dance the
 /// round stay empty.
 type PlayerPoses = [Vec<PlayerPose>; PlayerCount::MAX.get() as usize];
@@ -660,6 +733,8 @@ struct Playback {
     poses: PlayerPoses,
     /// The index of the next move to judge or skip; every move before it is settled.
     next_move: usize,
+    /// The best moment of each player so far, for the replay.
+    best: BestMoments,
 }
 
 impl Playback {
@@ -670,6 +745,7 @@ impl Playback {
             watermark: None,
             poses: [Vec::new(), Vec::new(), Vec::new(), Vec::new()],
             next_move: 0,
+            best: BestMoments::new(),
         }
     }
 

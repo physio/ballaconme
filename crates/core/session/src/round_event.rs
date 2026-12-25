@@ -3,14 +3,14 @@
 use choreography::Move;
 use scoring::{Judgement, Scorecard};
 
-use crate::{Player, Scorecards};
+use crate::{BestMoments, Player, Scorecards};
 
 /// What a round tells the UI, in the order it happened.
 ///
 /// A round returns its events from the method that caused them, instead of pushing them into
 /// an event sink port: the round stays a plain value without I/O, tests read the events
 /// directly, and the caller forwards them to the UI however it likes.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[derive(Debug, Clone, PartialEq)]
 pub enum RoundEvent {
     /// The countdown reached a new whole second: `seconds_left` seconds until playback starts.
     CountdownTick {
@@ -59,6 +59,9 @@ pub enum RoundEvent {
     Finished {
         /// The final scorecard of every player.
         scorecards: Scorecards,
+        /// The best moment of every player with a judged move, for the replay on the results.
+        /// The round keeps no copy of them.
+        best_moments: BestMoments,
     },
     /// The round was stopped before its end.
     Stopped {

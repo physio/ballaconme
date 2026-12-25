@@ -1752,7 +1752,7 @@ fn starts_a_round_of_several_players_and_judges_each_of_them() {
         })
         .count();
     assert_eq!(settled, 2 * started.moves.len());
-    let Some(RoundEventDto::Finished { scorecards }) = all.last() else {
+    let Some(RoundEventDto::Finished { scorecards, .. }) = all.last() else {
         panic!("{all:?}");
     };
     let players: Vec<_> = scorecards.iter().map(|card| card.player).collect();
@@ -1850,7 +1850,7 @@ fn starts_a_round_where_each_player_follows_their_own_dancer() {
     };
     assert_eq!(outcomes_of(0), started.moves.len());
     assert_eq!(outcomes_of(1), 0, "the poster's moves rest player 2");
-    let Some(RoundEventDto::Finished { scorecards }) = all.last() else {
+    let Some(RoundEventDto::Finished { scorecards, .. }) = all.last() else {
         panic!("{all:?}");
     };
     assert_eq!(scorecards.len(), 2);
@@ -2117,6 +2117,64 @@ fn runs_a_round_from_the_countdown_to_the_results() {
     let (again, _events) = start(&engine, no_countdown());
     again.unwrap();
     engine.stop_round();
+}
+
+#[test]
+fn restarts_a_round_without_the_poses_or_best_moments_of_the_stopped_one() {
+    let engine = engine();
+    prepare(&engine).unwrap();
+    // The first round takes the filmed player's poses, then the teacher restarts it.
+    let (started, first) = start(&engine, no_countdown());
+    started.unwrap();
+    assert!(eventually(PATIENCE, || first
+        .events()
+        .contains(&RoundEventDto::CountdownFinished)));
+    engine
+        .report_playback(PlaybackReport::Playing { position_secs: 0.0 })
+        .unwrap();
+    assert!(eventually(PATIENCE, || first.events().iter().any(
+        |event| {
+            matches!(
+                event,
+                RoundEventDto::LivePoses {
+                    timestamp_secs: Some(_),
+                    people,
+                    ..
+                } if !people.is_empty()
+            )
+        }
+    )));
+    engine.stop_round();
+    assert!(matches!(
+        first.events().last(),
+        Some(RoundEventDto::Stopped { .. })
+    ));
+
+    // The new round never plays the video, so it takes no pose of its own: it ends with every
+    // move unseen, and nothing of the first round's poses becomes a best moment.
+    let (again, second) = start(&engine, no_countdown());
+    again.unwrap();
+    assert!(eventually(PATIENCE, || second
+        .events()
+        .contains(&RoundEventDto::CountdownFinished)));
+    engine
+        .report_playback(PlaybackReport::Ended {
+            position_secs: 10.0,
+        })
+        .unwrap();
+    assert!(eventually(PATIENCE, || second
+        .events()
+        .last()
+        .is_some_and(RoundEventDto::ends_the_round)));
+    let Some(RoundEventDto::Finished {
+        scorecards,
+        best_moments,
+    }) = second.events().last().cloned()
+    else {
+        panic!("{:?}", second.events());
+    };
+    assert_eq!(scorecards[0].judged_moves, 0);
+    assert_eq!(best_moments, []);
 }
 
 #[test]
