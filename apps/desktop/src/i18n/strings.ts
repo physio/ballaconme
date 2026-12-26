@@ -104,6 +104,15 @@ export interface Strings {
   readonly cancelPreparationWarning: string;
   readonly cancelPreparationNo: string;
   readonly cancelPreparationYes: string;
+  /** The loading screen (ADR 0030): a library dance's title, the time left, the hint under the bar. */
+  readonly loadingLibraryTitle: string;
+  readonly timeLeftEstimating: string;
+  readonly timeLeftAlmost: string;
+  readonly timeLeftUnderMinute: string;
+  readonly timeLeftMinutes: (minutes: number) => string;
+  readonly timeLeftOverHour: string;
+  readonly loadingLeaveOpen: string;
+  readonly loadingLibraryHint: string;
 
   readonly readyTitle: string;
   readonly videoLength: (duration: string) => string;
@@ -397,6 +406,14 @@ const italian: Strings = {
   cancelPreparationWarning: "Per ballare questo video bisognerà prepararlo di nuovo da capo.",
   cancelPreparationNo: "No, continua",
   cancelPreparationYes: "Sì, annulla",
+  loadingLibraryTitle: "Carico il ballo…",
+  timeLeftEstimating: "Calcolo quanto manca…",
+  timeLeftAlmost: "Quasi pronto!",
+  timeLeftUnderMinute: "Manca meno di un minuto",
+  timeLeftMinutes: (minutes) => (minutes === 1 ? "Manca circa un minuto" : `Mancano circa ${minutes} minuti`),
+  timeLeftOverHour: "Manca più di un'ora",
+  loadingLeaveOpen: "Puoi lasciare l'app aperta e fare altro. La prossima volta il video sarà subito pronto nella libreria.",
+  loadingLibraryHint: "I passi sono già studiati: manca poco.",
 
   readyTitle: "Pronti a ballare!",
   videoLength: (duration) => `Durata del video: ${duration}`,
@@ -715,6 +732,14 @@ const english: Strings = {
   cancelPreparationWarning: "To dance this video it will have to be prepared again from the start.",
   cancelPreparationNo: "No, keep going",
   cancelPreparationYes: "Yes, cancel",
+  loadingLibraryTitle: "Loading the dance…",
+  timeLeftEstimating: "Working out the time left…",
+  timeLeftAlmost: "Almost ready!",
+  timeLeftUnderMinute: "Less than a minute left",
+  timeLeftMinutes: (minutes) => (minutes === 1 ? "About a minute left" : `About ${minutes} minutes left`),
+  timeLeftOverHour: "More than an hour left",
+  loadingLeaveOpen: "You can leave the app open and do something else. Next time the video is ready at once in the library.",
+  loadingLibraryHint: "The moves are already learnt: almost there.",
 
   readyTitle: "Ready to dance!",
   videoLength: (duration) => `Video length: ${duration}`,

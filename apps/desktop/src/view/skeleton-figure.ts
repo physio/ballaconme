@@ -6,7 +6,7 @@
 
 import type { CandidatePose } from "../ipc/contract";
 import { headCircle, skeletonSegments, visiblePoints, type DisplayPoint } from "../overlay/skeleton";
-import { thumbnailBounds, thumbnailMapping } from "../overlay/thumbnail";
+import { thumbnailBounds, thumbnailMapping, type Bounds } from "../overlay/thumbnail";
 
 /** The drawing's own units: a 16:9 box, like the video thumbnails. */
 export const FIGURE_WIDTH = 160;
@@ -22,13 +22,15 @@ export interface FigureShapes {
 /**
  * The bones and the head of `pose`, fitted into a `width` × `height` drawing with a margin, or
  * `null` when nothing of it can be drawn (no keypoint reliable enough, or all on one point).
+ * `bounds` frames it, the pose's own box by default; the frames of an animation share one, so
+ * that the figure keeps its place and size while it moves.
  */
 export function figureShapes(
   pose: CandidatePose,
   width: number = FIGURE_WIDTH,
   height: number = FIGURE_HEIGHT,
+  bounds: Bounds | null = thumbnailBounds([pose]),
 ): FigureShapes | null {
-  const bounds = thumbnailBounds([pose]);
   if (bounds === null) {
     return null;
   }
@@ -72,11 +74,23 @@ export function skeletonFigure(pose: CandidatePose, className: string): SVGSVGEl
   if (shapes === null) {
     return null;
   }
+  const svg = figureSvg(className, FIGURE_WIDTH, FIGURE_HEIGHT);
+  svg.append(figureGroup(shapes));
+  return svg;
+}
+
+/** An empty SVG drawing of `width` × `height` units, hidden from screen readers. */
+export function figureSvg(className: string, width: number, height: number): SVGSVGElement {
   const svg = document.createElementNS(SVG, "svg");
   svg.setAttribute("class", className);
-  svg.setAttribute("viewBox", `0 0 ${FIGURE_WIDTH} ${FIGURE_HEIGHT}`);
+  svg.setAttribute("viewBox", `0 0 ${width} ${height}`);
   svg.setAttribute("aria-hidden", "true");
   svg.setAttribute("focusable", "false");
+  return svg;
+}
+
+/** The bones and the head of `shapes` as an SVG group, its colours left to the stylesheet. */
+export function figureGroup(shapes: FigureShapes): SVGGElement {
   const group = document.createElementNS(SVG, "g");
   group.setAttribute("stroke-width", unit(shapes.lineWidth));
   for (const [x1, y1, x2, y2] of shapes.bones) {
@@ -94,6 +108,5 @@ export function skeletonFigure(pose: CandidatePose, className: string): SVGSVGEl
     head.setAttribute("r", unit(shapes.head.r));
     group.append(head);
   }
-  svg.append(group);
-  return svg;
+  return group;
 }

@@ -131,6 +131,13 @@ it is domain logic. The UI owns playback and the screens; the engine owns everyt
   page arithmetic is `view/library-grid.ts`, hooked into the navigator by `onMove`), and an
   options menu per tile opened with O or the context-menu key (`onOptions`); it never scrolls
   (ADR 0024). The library's state stays in `flow/library.ts`.
+- **Loading screen.** The flow's `preparing` screen carries what is loaded (a new video, a
+  library dance, a re-analysis), the video's picture and title, and the **loading**:
+  `flow/loading.ts` folds the progress events into the loading phase and one bar for the whole
+  preparation, as pure functions. `view/setup-views.ts` draws it as a game's loading screen that
+  never scrolls, with the loading dancer (`view/loading-dancer.ts`) and the time left, estimated by
+  the pure `flow/time-left.ts` from the progress and the view's clock, told again every second.
+  When it gives way to the lobby, the lobby rises in (`.screen.arrive`, ADR 0030).
 - **Ready screen.** The flow's `ready` screen is drawn by `view/ready-view.ts` as a **lobby**
   (player cards, `view/player-card.ts`) and a tabbed **settings screen** (`view/settings-tabs.ts`),
   with values chosen by cyclers and time steppers (`view/cycler.ts`, `view/time-stepper.ts`) and a
@@ -375,10 +382,12 @@ picture and sound.
   untouched. `ChoreographyStore::delete` removes the cast file and its video thumbnail; a missing
   one is not an error.
 - **Library pictures** ([ADR 0011](adr/0011-library-pictures.md)): yt-dlp writes the thumbnail the
-  video site publishes (`--write-thumbnail`) into the download folder; after a successful
-  preparation, `FfmpegThumbnailMaker` pipes it through ffmpeg as a JPEG fitted into 320×320 pixels,
-  `VideoThumbnail` checks it (a complete JPEG, at most 640 px a side and 64 KiB) and
-  `ChoreographyStore::save_thumbnail` keeps it as `<cast file name>.jpg`, replaced in one step. A
+  video site publishes (`--write-thumbnail`) into the download folder; right after the download,
+  `FfmpegThumbnailMaker` pipes it through ffmpeg as a JPEG fitted into 320×320 pixels,
+  `VideoThumbnail` checks it (a complete JPEG, at most 640 px a side and 64 KiB), the
+  `videoFetched` progress event shows it on the loading screen (ADR 0030), and after a successful
+  preparation `ChoreographyStore::save_thumbnail` keeps it as `<cast file name>.jpg`, replaced in
+  one step. A
   thumbnail that cannot be made or kept never fails the preparation. `load_video_thumbnail` reads it
   back, bounded and checked, as a `data:` URL, one entry at a time, so `list_choreographies` stays
   small. Without one, the UI draws the entry's signature pose (`signature_pose`, chosen in the

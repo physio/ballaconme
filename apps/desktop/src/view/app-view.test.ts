@@ -78,6 +78,9 @@ let fullscreenOn: boolean;
 let fullscreenListeners: Set<(fullscreen: boolean) => void>;
 let fullscreenChoices: boolean[];
 let quits: number;
+/** The loading screen's clock, in milliseconds, and its running timers. */
+let clockMs: number;
+let clockTicks: (() => void)[];
 
 /** The window changes full screen (F11, or the game menu): the listeners hear of it. */
 function setWindowFullscreen(fullscreen: boolean): void {
@@ -119,6 +122,8 @@ function create(language: Language = "it"): void {
   fullscreenListeners = new Set();
   fullscreenChoices = [];
   quits = 0;
+  clockMs = 0;
+  clockTicks = [];
   view = new AppView({
     root,
     flow,
@@ -147,7 +152,24 @@ function create(language: Language = "it"): void {
         quits += 1;
       },
     },
+    loadingClock: {
+      now: () => clockMs,
+      every: (_ms, tick) => {
+        clockTicks.push(tick);
+        return () => {
+          clockTicks = clockTicks.filter((other) => other !== tick);
+        };
+      },
+    },
   });
+}
+
+/** Moves the loading screen's clock on by `ms`, its timers ticking. */
+function advanceClock(ms: number): void {
+  clockMs += ms;
+  for (const tick of [...clockTicks]) {
+    tick();
+  }
 }
 
 /**
@@ -600,7 +622,7 @@ describe("the library grid on the home screen", () => {
       expect(selectedTile()).toBe("youtube:abcdefghijk");
       press("Enter");
       expect(root.dataset.screen).toBe("preparing");
-      expect($(".url-echo").textContent).toBe("Kids group dance — Level 2");
+      expect($(".loading-video-title").textContent).toBe("Kids group dance — Level 2");
       expect(engine.calls.at(-1)).toEqual({
         command: "prepare_choreography",
         request: { url: "https://www.youtube.com/watch?v=abcdefghijk" },
@@ -1062,7 +1084,7 @@ describe("the library grid on the home screen", () => {
       click(".library-confirm-reanalyse");
       expect(root.dataset.screen).toBe("preparing");
       expect($(".screen-title").textContent).toBe(it_.reanalysingTitle);
-      expect($(".url-echo").textContent).toBe("Kids group dance — Level 2");
+      expect($(".loading-video-title").textContent).toBe("Kids group dance — Level 2");
       expect(engine.calls.at(-1)).toEqual({
         command: "reanalyse_choreography",
         request: { videoSourceId: "youtube:abcdefghijk" },
@@ -1121,22 +1143,154 @@ describe("the library grid on the home screen", () => {
 });
 
 describe("the preparation screen", () => {
-  it("shows the stage and progress, and cancels", async () => {
-    ($("#video-url") as HTMLInputElement).value = "https://example.org/x";
+  /** Prepares a new video from the address field. */
+  function prepareNewVideo(url = "https://example.org/x"): void {
+    ($("#video-url") as HTMLInputElement).value = url;
     $("form").dispatchEvent(new Event("submit", { cancelable: true }));
+  }
+
+  /** The study at `secs` of a 100 s video, `ms` after the last event. */
+  function studyAt(secs: number, ms = 0): void {
+    advanceClock(ms);
+    engine.emitPreparationProgress({ type: "extracting", reachedSecs: secs, durationSecs: 100 });
+  }
+
+  it("shows the phase, one bar for the whole preparation and the address of a new video", () => {
+    prepareNewVideo();
     expect(root.dataset.screen).toBe("preparing");
     expect($(".screen-title").textContent).toBe(it_.preparingTitle);
+    expect($(".loading-video-title").textContent).toBe("https://example.org/x");
+    expect($(".progress-label").textContent).toBe(it_.preparationStarting);
     expect($(".progress-track").classList.contains("indeterminate")).toBe(true);
+    engine.emitPreparationProgress({ type: "downloading", downloadedBytes: 10485760, totalBytes: 20971520 });
+    expect($(".progress-label").textContent).toBe(it_.downloading);
+    expect($(".progress-detail").textContent).toBe("10,0 MB di 20,0 MB");
+    expect($(".progress-track").classList.contains("indeterminate")).toBe(false);
+    expect($(".progress-track").getAttribute("aria-valuenow")).toBe("8");
     engine.emitPreparationProgress({ type: "extracting", reachedSecs: 90, durationSecs: 180 });
     expect($(".progress-label").textContent).toBe(it_.extracting);
     expect($(".progress-detail").textContent).toBe("1:30 di 3:00");
-    expect($(".progress-bar").style.transform).toBe("scaleX(0.5)");
-    expect($(".progress-track").getAttribute("aria-valuenow")).toBe("50");
+    expect($(".progress-bar").style.transform).toBe("scaleX(0.6)");
+    expect($(".progress-track").getAttribute("aria-valuenow")).toBe("60");
+  });
+
+  it("shows an empty frame for a new video, then the fetched video's thumbnail and title", () => {
+    prepareNewVideo();
+    expect($(".loading-picture").dataset.picture).toBe("none");
+    engine.emitPreparationProgress({
+      type: "videoFetched",
+      title: "Kids group dance — Level 2",
+      thumbnail: "data:image/jpeg;base64,/9j/AA==",
+    });
+    expect($(".loading-video-title").textContent).toBe("Kids group dance — Level 2");
+    expect($(".loading-picture").dataset.picture).toBe("thumbnail");
+    expect(($(".loading-thumbnail") as HTMLImageElement).src).toBe("data:image/jpeg;base64,/9j/AA==");
+  });
+
+  it("shows a library dance's thumbnail at once, as a short load that says the moves are learnt", async () => {
+    await settle();
+    press("Enter");
+    expect($(".screen-title").textContent).toBe(it_.loadingLibraryTitle);
+    expect($(".loading-picture").dataset.picture).toBe("thumbnail");
+    expect($(".loading-hint").textContent).toBe(it_.loadingLibraryHint);
+    engine.emitPreparationProgress({ type: "preparingPoseModels" });
+    expect($(".progress-label").textContent).toBe(it_.preparingPoseModels);
+    expect(visibleText(".progress-detail")).toBe("");
+  });
+
+  it("draws the signature pose of a library dance without a thumbnail", async () => {
+    engine.thumbnails.clear();
+    await flow.library.refresh();
+    await settle();
+    press("Enter");
+    expect($(".loading-picture").dataset.picture).toBe("skeleton");
+    expect(root.querySelectorAll(".loading-skeleton line").length).toBeGreaterThan(0);
+  });
+
+  it("turns a library dance that must be studied again into a preparation", async () => {
+    await settle();
+    press("Enter");
+    engine.emitPreparationProgress({ type: "extracting", reachedSecs: 10, durationSecs: 100 });
+    expect($(".screen-title").textContent).toBe(it_.preparingTitle);
+    expect($(".loading-hint").textContent).toBe(it_.loadingLeaveOpen);
+  });
+
+  it("has a dancing figure of four poses, hidden from screen readers", () => {
+    prepareNewVideo();
+    const dancer = $(".loading-dancer");
+    expect(dancer.getAttribute("aria-hidden")).toBe("true");
+    expect(dancer.querySelectorAll(".dancer-frame")).toHaveLength(4);
+  });
+
+  it("says the app can be left open, and tells no time left before the study", () => {
+    prepareNewVideo();
+    expect($(".loading-hint").textContent).toBe(it_.loadingLeaveOpen);
+    engine.emitPreparationProgress({ type: "downloading", downloadedBytes: 1, totalBytes: 2 });
+    advanceClock(5_000);
+    expect(visibleText(".loading-time-left")).toBe("");
+  });
+
+  it("works the time left out from the study so far, then counts it down with the clock", () => {
+    prepareNewVideo();
+    studyAt(0);
+    expect(visibleText(".loading-time-left")).toBe(it_.timeLeftEstimating);
+    // 10 % in 10 s: 90 s to go.
+    for (let second = 1; second <= 10; second += 1) {
+      studyAt(second, 1_000);
+    }
+    expect(visibleText(".loading-time-left")).toBe("Mancano circa 2 minuti");
+    advanceClock(35_000 - 15_000);
+    // Stalled for 20 s: no estimate until the study moves again.
+    expect(visibleText(".loading-time-left")).toBe(it_.timeLeftEstimating);
+    studyAt(98, 1_000);
+    expect(visibleText(".loading-time-left")).not.toBe("");
+  });
+
+  it("counts the time left down to almost ready between two events", () => {
+    prepareNewVideo();
+    for (let second = 0; second <= 50; second += 10) {
+      studyAt(second * 1.8, second === 0 ? 0 : 10_000);
+    }
+    // 90 % in 50 s: about 5.6 s to go.
+    expect(visibleText(".loading-time-left")).toBe(it_.timeLeftAlmost);
+    advanceClock(1_000);
+    expect(visibleText(".loading-time-left")).toBe(it_.timeLeftAlmost);
+  });
+
+  it("stops its clock once it is gone", async () => {
+    prepareNewVideo();
+    expect(clockTicks).toHaveLength(1);
+    engine.finishPreparation();
+    await settle();
+    expect(clockTicks).toHaveLength(0);
+  });
+
+  it("cancels at once before the study, and asks first once the study is under way", async () => {
+    prepareNewVideo();
+    engine.emitPreparationProgress({ type: "downloading", downloadedBytes: 1, totalBytes: 2 });
     click("button.secondary", it_.cancel);
-    click("button.danger", it_.cancelPreparationYes);
     await settle();
     expect(root.dataset.screen).toBe("home");
     expect(visibleText(".error")).toBe("");
+    prepareNewVideo();
+    studyAt(10);
+    click("button.secondary", it_.cancel);
+    expect($(".cancel-preparation").hidden).toBe(false);
+    expect(root.dataset.screen).toBe("preparing");
+    click("button.danger", it_.cancelPreparationYes);
+    await settle();
+    expect(root.dataset.screen).toBe("home");
+  });
+
+  it("brings the lobby in with a short transition once loaded, and only then", async () => {
+    prepareNewVideo();
+    engine.finishPreparation();
+    await settle();
+    expect($(".ready-screen").classList.contains("arrive")).toBe(true);
+    press("Escape");
+    click("button.danger", it_.leaveLobbyYes);
+    await settle();
+    expect($(".home-screen").classList.contains("arrive")).toBe(false);
   });
 });
 
@@ -3291,17 +3445,37 @@ describe("the game's navigation", () => {
   });
 
   describe("on the preparation screen", () => {
-    it("selects Annulla, and asks before cancelling: No is selected, Escape says no", async () => {
+    it("selects Annulla and prompts Enter and Esc for it", () => {
       ($("#video-url") as HTMLInputElement).value = "https://example.org/x";
       $("form").dispatchEvent(new Event("submit", { cancelable: true }));
       expect(selected()).toBe(it_.cancel);
+      expect(promptBar()).toBe(`↵ ${it_.prompts.confirm} · Esc ${it_.prompts.cancel}`);
+    });
+
+    it("cancels at once with Escape or Backspace before the study", async () => {
+      for (const key of ["Escape", "Backspace"]) {
+        ($("#video-url") as HTMLInputElement).value = "https://example.org/x";
+        $("form").dispatchEvent(new Event("submit", { cancelable: true }));
+        engine.emitPreparationProgress({ type: "preparingPoseModels" });
+        expect(press(key).defaultPrevented).toBe(true);
+        await settle();
+        expect(root.dataset.screen, key).toBe("home");
+      }
+    });
+
+    it("selects Annulla, and asks before cancelling the study: No is selected, Escape says no", async () => {
+      ($("#video-url") as HTMLInputElement).value = "https://example.org/x";
+      $("form").dispatchEvent(new Event("submit", { cancelable: true }));
+      engine.emitPreparationProgress({ type: "extracting", reachedSecs: 1, durationSecs: 100 });
+      expect(selected()).toBe(it_.cancel);
       press("Escape");
-      expect($(".cancel-confirm").hidden).toBe(false);
+      expect($(".cancel-preparation").hidden).toBe(false);
       expect($(".cancel-confirm").getAttribute("role")).toBe("alertdialog");
       expect(visibleText(".cancel-confirm-title")).toBe(it_.cancelPreparationQuestion);
       expect(selected()).toBe(it_.cancelPreparationNo);
+      expect(promptBar()).toBe(`↵ ${it_.prompts.confirm} · Esc ${it_.prompts.no}`);
       press("Escape");
-      expect($(".cancel-confirm").hidden).toBe(true);
+      expect($(".cancel-preparation").hidden).toBe(true);
       expect(selected()).toBe(it_.cancel);
       expect(engine.calls.some((call) => call.command === "cancel_preparation")).toBe(false);
       press("Enter");
@@ -3316,9 +3490,10 @@ describe("the game's navigation", () => {
     it("forgets the question once the preparation is being cancelled", async () => {
       ($("#video-url") as HTMLInputElement).value = "https://example.org/x";
       $("form").dispatchEvent(new Event("submit", { cancelable: true }));
+      engine.emitPreparationProgress({ type: "extracting", reachedSecs: 1, durationSecs: 100 });
       press("Escape");
       flow.cancelPreparation();
-      expect($(".cancel-confirm").hidden).toBe(true);
+      expect($(".cancel-preparation").hidden).toBe(true);
       expect(press("Escape").defaultPrevented).toBe(false);
     });
   });
@@ -3572,10 +3747,11 @@ describe("the prompt bar", () => {
     expect(promptBar()).toBe(`↵ ${p.type} · Esc ${p.menu}`);
   });
 
-  it("asks before cancelling the preparation, back saying no", async () => {
+  it("asks before cancelling the study, back saying no", async () => {
     ($("#video-url") as HTMLInputElement).value = "https://www.youtube.com/watch?v=abcdefghijk";
     $("form").dispatchEvent(new Event("submit", { cancelable: true }));
     await settle();
+    engine.emitPreparationProgress({ type: "extracting", reachedSecs: 1, durationSecs: 100 });
     clickPrompt("back");
     expect(promptBar()).toBe(`↵ ${p.confirm} · Esc ${p.no}`);
     clickPrompt("back");

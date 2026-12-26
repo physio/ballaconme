@@ -7,9 +7,9 @@ use std::time::{SystemTime, UNIX_EPOCH};
 use body::Confidence;
 use choreography::{
     BriefCandidates, Cancellation, Cast, CastError, ChoiceCarryOver, Choreography,
-    ChoreographyExtractor, ChoreographyStoreError, DEFAULT_SAMPLING_FPS, DanceSegmentDetector,
-    DanceSegments, DanceTrim, DancerLineup, ExtractionTime, FrameRate, ObtainedCast,
-    ScreenTimeThreshold, TrackId, TrackStitching, VideoSourceId, VideoTitle, VideoUrl, obtain_cast,
+    ChoreographyExtractor, DEFAULT_SAMPLING_FPS, DanceSegmentDetector, DanceSegments, DanceTrim,
+    DancerLineup, ExtractionTime, FrameRate, ObtainedCast, ScreenTimeThreshold, TrackId,
+    TrackStitching, VideoSourceId, VideoThumbnail, VideoTitle, VideoUrl, obtain_cast,
     reanalyse_cast,
 };
 use session::{Part, PlayerCount, PlayerParts};
@@ -184,6 +184,7 @@ pub fn prepare<P: EnginePorts + ?Sized>(
     if cancellation.is_cancelled() {
         return Err(IpcError::cancelled());
     }
+    let thumbnail = announce_video(ports, &video, &send, cancellation);
     let obtained = obtain_cast(
         ports.choreography_store(),
         &source,
@@ -192,7 +193,15 @@ pub fn prepare<P: EnginePorts + ?Sized>(
         &TrackStitching::new(threshold),
         |sampling_rate| extract(ports, &video, threshold, sampling_rate, &send, cancellation),
     )?;
-    finish(ports, source, video, obtained, threshold, cancellation)
+    finish(
+        ports,
+        source,
+        video,
+        thumbnail,
+        obtained,
+        threshold,
+        cancellation,
+    )
 }
 
 /// Re-analyses the library entry of `source`: downloads its video again, extracts a fresh
@@ -227,6 +236,7 @@ pub fn reanalyse<P: EnginePorts + ?Sized>(
     if cancellation.is_cancelled() {
         return Err(IpcError::cancelled());
     }
+    let thumbnail = announce_video(ports, &video, &send, cancellation);
     let reanalysed = reanalyse_cast(
         ports.choreography_store(),
         source,
@@ -248,11 +258,31 @@ pub fn reanalyse<P: EnginePorts + ?Sized>(
         ports,
         source.clone(),
         video,
+        thumbnail,
         reanalysed.into_obtained(),
         threshold,
         cancellation,
     )?;
     Ok((prepared, answer.with_carried_over(carried_over)))
+}
+
+/// Makes the picture the video site published for `video` into a video thumbnail, and tells the
+/// loading screen the video is here, with its title and that thumbnail. Returns the thumbnail,
+/// for [`finish`] to keep: a picture that cannot be made into one is skipped.
+fn announce_video<P: EnginePorts + ?Sized>(
+    ports: &P,
+    video: &P::Video,
+    send: &dyn Fn(PreparationProgress),
+    cancellation: &Cancellation,
+) -> Option<VideoThumbnail> {
+    let thumbnail = video
+        .thumbnail_file()
+        .and_then(|published| ports.make_thumbnail(published, cancellation).ok());
+    send(PreparationProgress::video_fetched(
+        video.title(),
+        thumbnail.as_ref(),
+    ));
+    thumbnail
 }
 
 /// Sends progress to `progress`, cancelling `cancellation` once nobody listens any more.
@@ -299,11 +329,12 @@ fn extract<P: EnginePorts + ?Sized>(
 }
 
 /// Gets the cast `obtained` of `video` ready to dance: detects the dance segments of its
-/// reference dancer and its brief candidates, and keeps the video thumbnail.
+/// reference dancer and its brief candidates, and keeps its video `thumbnail`, if any.
 fn finish<P: EnginePorts + ?Sized>(
     ports: &P,
     source: VideoSourceId,
     video: P::Video,
+    thumbnail: Option<VideoThumbnail>,
     obtained: ObtainedCast,
     threshold: Confidence,
     cancellation: &Cancellation,
@@ -323,7 +354,12 @@ fn finish<P: EnginePorts + ?Sized>(
         &brief,
         threshold,
     );
-    if let Some(problem) = keep_video_thumbnail(ports, &source, &video, cancellation) {
+    if let Some(problem) = thumbnail.and_then(|thumbnail| {
+        ports
+            .choreography_store()
+            .save_thumbnail(&source, &thumbnail)
+            .err()
+    }) {
         answer.store_problems.push(problem.to_string());
     }
     let prepared = Prepared {
@@ -334,25 +370,6 @@ fn finish<P: EnginePorts + ?Sized>(
         segments,
     };
     Ok((prepared, answer))
-}
-
-/// Makes the picture the video site published for `video` into a video thumbnail and keeps it
-/// in the choreography store for `source`. A video without such a picture, or whose picture
-/// cannot be made into a thumbnail, keeps the thumbnail it had, if any.
-///
-/// Returns the store failure, when the thumbnail could not be kept.
-fn keep_video_thumbnail<P: EnginePorts + ?Sized>(
-    ports: &P,
-    source: &VideoSourceId,
-    video: &P::Video,
-    cancellation: &Cancellation,
-) -> Option<ChoreographyStoreError> {
-    let published = video.thumbnail_file()?;
-    let thumbnail = ports.make_thumbnail(published, cancellation).ok()?;
-    ports
-        .choreography_store()
-        .save_thumbnail(source, &thumbnail)
-        .err()
 }
 
 #[cfg(test)]

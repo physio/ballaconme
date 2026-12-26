@@ -5,9 +5,10 @@
  * Every screen follows the game's navigation model (ADR 0021): one selection, moved by the arrow
  * keys and the mouse, confirmed with Enter or Space; Escape and Backspace go back. Each screen
  * opens with its default selection, and going back has a destination on every screen: the
- * preparation asks to cancel, the lobby asks before going back to the library and its dance
- * settings go back to it, the results skip their sequence to its end and then go back to the
- * library (on the video danced last), the pause menu resumes, dialogs close. The home screen has
+ * preparation cancels (asking first once the study is under way), the lobby asks before going
+ * back to the library and its dance settings go back to it, the results skip their sequence to
+ * its end and then go back to the library (on the video danced last), the pause menu resumes,
+ * dialogs close. The home screen has
  * nothing to go back to: there back opens the game menu (full screen, quit the game; ADR 0027).
  *
  * Under every screen the prompt bar shows the keys that work there (ADR 0025), with the glyphs of
@@ -29,7 +30,7 @@ import { isRoundOver } from "../round/round-state";
 import { RoundView, type FrameScheduler } from "./round-view";
 import { HomeView } from "./home-view";
 import type { GameMenuActions } from "./game-menu";
-import { PreparingView } from "./setup-views";
+import { BROWSER_CLOCK, PreparingView, type LoadingClock } from "./setup-views";
 import { ReadyView, type LobbySelection, type VideoFacts } from "./ready-view";
 import { entryPicture } from "./library-view";
 import { hasReplay, prefersReducedMotion, replayForResults } from "../replay/replay-view";
@@ -74,6 +75,8 @@ export interface AppViewOptions {
   readonly measure?: Measure;
   /** Full screen and quitting, for the game menu; a window that never changes by default. */
   readonly game?: GameMenuActions;
+  /** The loading screen's clock, for the time left; the browser's by default. */
+  readonly loadingClock?: LoadingClock;
 }
 
 /** The game menu's actions when the app is given no window to change, as in the tests. */
@@ -94,6 +97,7 @@ export class AppView {
   private readonly reducedMotion: (() => boolean) | undefined;
   private readonly playback: ProgressSource;
   private readonly game: GameMenuActions;
+  private readonly loadingClock: LoadingClock;
   private strings: Strings;
   private shown: ShownScreen | undefined;
   /** Whether the developer overlay is on, across rounds. Off by default. */
@@ -123,6 +127,7 @@ export class AppView {
     this.reducedMotion = options.reducedMotion;
     this.playback = options.playback ?? options.video;
     this.game = options.game ?? NO_WINDOW;
+    this.loadingClock = options.loadingClock ?? BROWSER_CLOCK;
     options.video.classList.add("stage-video");
     this.promptBar = new PromptBar(this.strings, this.glyphs(), (command) =>
       this.runPrompt(command),
@@ -279,10 +284,13 @@ export class AppView {
       this.refreshPrompts();
       return;
     }
+    const loaded = this.shown?.key === "preparing" && screen.name === "ready";
     this.shown?.dispose?.();
     this.shown = this.create(screen);
     // Never an invisible stop of the Tab key, though the screen may scroll.
     this.shown.root.tabIndex = -1;
+    // The loading screen done, the lobby arrives (ADR 0030).
+    this.shown.root.classList.toggle("arrive", loaded);
     this.layer.replaceChildren(this.shown.root);
     this.shown.focus?.();
     this.refreshPrompts();
@@ -419,16 +427,20 @@ export class AppView {
         };
       }
       case "preparing": {
-        const view = new PreparingView(strings, screen, {
-          cancel: () => void flow.cancelPreparation(),
-        });
-        // Back asks to cancel, in the app: preparing again takes as long.
+        const view = new PreparingView(
+          strings,
+          screen,
+          { cancel: () => void flow.cancelPreparation() },
+          this.loadingClock,
+        );
+        // Back cancels; once the study is under way it asks first, in the app.
         onBack(view.root, () => view.askToCancel());
         return {
           key: screenKey(screen),
           root: view.root,
           update: (next) => next.name === "preparing" && view.update(strings, next),
           focus: () => view.focus(),
+          dispose: () => view.dispose(),
         };
       }
       case "ready": {

@@ -117,18 +117,31 @@ describe("the stylesheet", () => {
     expect(css).toMatch(/\.judgement\.miss-run \{[^}]*font-size: calc\(var\(--judgement-size\)/);
   });
 
-  it("keeps the top of a teacher screen reachable when its content is taller than the window", () => {
-    const at = css.indexOf(".preparing-screen {");
-    expect(at).toBeGreaterThan(-1);
-    const rule = block(css, css.indexOf("{", at));
-    expect(rule).toMatch(/overflow-y:\s*auto/);
-    expect(rule).toMatch(/justify-content:\s*safe center/);
-    expect(rule).toMatch(/align-items:\s*safe center/);
-    expect(rule).not.toMatch(/(justify-content|align-items):\s*center/);
+  it("never scrolls the loading screen: the picture and the dancer take what the lines leave", () => {
+    const loading = rule(".loading-screen");
+    expect(loading).toMatch(/overflow:\s*hidden/);
+    expect(loading).toMatch(/height:\s*100%/);
+    expect(loading).toMatch(/grid-template-rows:\s*auto minmax\(0, 1fr\)/);
+    expect(rule(".loading-stage")).toMatch(/min-height:\s*0/);
+    const start = css.indexOf("The loading screen (ADR 0030)");
+    const end = css.indexOf("Ready screen (ADR 0022)");
+    expect(start).toBeGreaterThan(-1);
+    expect(end).toBeGreaterThan(start);
+    expect(css.slice(start, end)).not.toMatch(/overflow(-y)?:\s*(auto|scroll)|position:\s*sticky/);
   });
 
-  it("styles the teacher screens that still scroll with the same scrolling rule, until their own issues", () => {
-    expect(css).toMatch(/(^|\n)\.preparing-screen \{/);
+  it("dances the loading dancer one frame at a time, and holds its first pose with less motion", () => {
+    expect(rule(".dancer-frame")).toMatch(/animation:\s*dancer-step [\d.]+s steps\(1, end\) infinite/);
+    expect(keyframes().get("dancer-step")).toEqual(new Set(["opacity"]));
+    const calm = reducedMotion();
+    expect(calm).toMatch(/\.dancer-frame,[^{]*\{[^}]*animation:\s*none/);
+    expect(calm).toMatch(/\.dancer-frame:first-child \{[^}]*opacity:\s*1/);
+  });
+
+  it("brings the lobby in after the loading with a rise, only a fade with less motion", () => {
+    expect(rule(".screen.arrive")).toMatch(/animation:\s*arrive \d+ms/);
+    expect(keyframes().get("arrive")).toEqual(new Set(["opacity", "transform"]));
+    expect(reducedMotion()).toMatch(/\.screen\.arrive \{[^}]*animation-name:\s*fade-in/);
   });
 
   it("never scrolls the results: their stage is in results/results.css, out of the scrolling rule", () => {

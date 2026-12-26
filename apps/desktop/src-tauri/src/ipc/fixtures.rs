@@ -619,6 +619,14 @@ fn preparation_progress() -> Vec<PreparationProgress> {
             downloaded_bytes: 0,
             total_bytes: None,
         },
+        PreparationProgress::VideoFetched {
+            title: Some("Kids group dance — Level 2".into()),
+            thumbnail: Some("data:image/jpeg;base64,/9j/2wBDAAMCAgMCAgMDAwMEAwMEBQgFBQQEBQoHBwYIDAoMDAsKCwsNDhIQDQ4RDgsLEBYQERMUFRUVDA8XGBYUGBIUFRT/2Q==".into()),
+        },
+        PreparationProgress::VideoFetched {
+            title: None,
+            thumbnail: None,
+        },
         PreparationProgress::PreparingPoseModels,
         PreparationProgress::Extracting {
             reached_secs: 42.5,

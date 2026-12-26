@@ -462,6 +462,13 @@ export type PreparationProgress =
       downloadedBytes: number;
       totalBytes: number | null;
     }
+  | {
+      /** Once, right after the download (or at once without one): what the loading screen shows. */
+      type: "videoFetched";
+      title: string | null;
+      /** The video thumbnail as a `data:image/jpeg;base64,…` URL; never a frame of the video. */
+      thumbnail: string | null;
+    }
   | { type: "preparingPoseModels" }
   | { type: "extracting"; reachedSecs: number; durationSecs: number };
 

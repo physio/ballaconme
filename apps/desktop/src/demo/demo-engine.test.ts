@@ -138,10 +138,46 @@ describe("DemoEngine", () => {
     const engine = new DemoEngine(() => 0, timers);
     const progress: PreparationProgress["type"][] = [];
     const prepared = engine.prepareChoreography({ url: "x" }, (p) => progress.push(p.type));
-    timers.run(30);
+    timers.run(80);
     const result = await prepared;
-    expect(new Set(progress)).toEqual(new Set(["downloading", "preparingPoseModels", "extracting"]));
+    expect([...new Set(progress)]).toEqual(["downloading", "videoFetched", "preparingPoseModels", "extracting"]);
+    expect(progress.filter((type) => type === "videoFetched")).toHaveLength(1);
     expect(result.videoPath).toBe("");
+    expect(result.fromStore).toBe(false);
+    expect(timers.running).toBe(0);
+  });
+
+  it("studies the video for long enough that the loading screen tells the time left", () => {
+    const timers = new ManualTimers();
+    const engine = new DemoEngine(() => 0, timers);
+    const studied: number[] = [];
+    void engine.prepareChoreography({ url: "x" }, (p) => {
+      if (p.type === "extracting") {
+        studied.push(p.reachedSecs / p.durationSecs);
+      }
+    });
+    timers.run(80);
+    // 200 ms a step: over 3 s of study, ending at the end of the video.
+    expect(studied.length * 200).toBeGreaterThan(3_000);
+    expect(studied.at(-1)).toBe(1);
+    expect(studied).toEqual([...studied].sort((a, b) => a - b));
+  });
+
+  it("loads a video of its library from the store: the download and the video fetched, with its title", async () => {
+    const timers = new ManualTimers();
+    const engine = new DemoEngine(() => 0, timers);
+    const entry = commandSamples.list_choreographies.results[0]!.entries[0]!;
+    const progress: PreparationProgress[] = [];
+    const prepared = engine.prepareChoreography({ url: ` ${entry.videoUrl} ` }, (p) => progress.push(p));
+    timers.run(15);
+    const result = await prepared;
+    expect([...new Set(progress.map((p) => p.type))]).toEqual(["downloading", "videoFetched"]);
+    expect(progress.find((p) => p.type === "videoFetched")).toEqual({
+      type: "videoFetched",
+      title: entry.title,
+      thumbnail: null,
+    });
+    expect(result.fromStore).toBe(true);
     expect(timers.running).toBe(0);
   });
 
@@ -154,9 +190,9 @@ describe("DemoEngine", () => {
       { videoSourceId: entry.videoSourceId },
       (p) => progress.push(p.type),
     );
-    timers.run(30);
+    timers.run(80);
     const result = await reanalysed;
-    expect(new Set(progress)).toEqual(new Set(["downloading", "preparingPoseModels", "extracting"]));
+    expect([...new Set(progress)]).toEqual(["downloading", "videoFetched", "preparingPoseModels", "extracting"]);
     expect(result.fromStore).toBe(false);
     expect(result.carriedOver).toEqual({ referenceDancer: true, joinsKept: 0, joinsDropped: 0, playerDancersDropped: 0 });
     expect(timers.running).toBe(0);
@@ -178,7 +214,7 @@ describe("DemoEngine", () => {
     const timers = new ManualTimers();
     const engine = new DemoEngine(() => 0, timers);
     const prepared = engine.prepareChoreography({ url: "x" }, () => undefined);
-    timers.run(30);
+    timers.run(80);
     expect((await prepared).carriedOver).toBeNull();
   });
 
