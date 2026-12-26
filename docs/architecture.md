@@ -15,6 +15,8 @@ for the pose estimation pipeline, [ADR 0003](adr/0003-desktop-shell-and-ipc.md) 
 [ADR 0015](adr/0015-teacher-joins-candidates.md) for letting the teacher join candidates that are the same person,
 [ADR 0016](adr/0016-identity-swaps-and-reanalysis.md) for holding, repairing and re-analysing identity swaps,
 [ADR 0027](adr/0027-full-screen-and-pointer.md) for full screen, Escape and the idle pointer,
+[ADR 0029](adr/0029-windows-installer.md) for the Windows installer and the yt-dlp updates
+([install.md](install.md), [releasing.md](releasing.md)),
 [ipc.md](ipc.md) for the IPC contract and [domain.md](domain.md) for the domain model.
 
 ## Overview
@@ -244,18 +246,23 @@ On Windows, Tauri's app cache and app local data folders are the same folder
 | Folder | What | Lifetime |
 |---|---|---|
 | `<app cache>/videos` | reference videos, one `download-*` folder each; the only folder the asset protocol serves | purged at start and exit; a video is deleted on `discard_choreography`, on the next preparation, or when its preparation fails |
-| `<app local data>/models` | the model store (YOLOX-nano, YOLOX-tiny, RTMPose-s) | downloaded on first use, kept |
+| `<app local data>/models` | the model store (YOLOX-nano, YOLOX-tiny, RTMPose-s), used when the installation does not ship a model | downloaded on first use, kept |
+| `<app local data>/tools` | copies of yt-dlp updated after the installation, one `<version>` folder each | the newest is kept |
 | `<app local data>/choreographies` | the choreography store: one cast per video (JSON, pose data only), with the teacher's choice of reference dancer | kept |
 
 ### External tools
 
-yt-dlp, ffmpeg and ffprobe are not bundled yet. Before each preparation the engine looks for them
-(`src-tauri/src/tools.rs`), in order: next to the app's executable (where bundled copies will
-go), on the `PATH`, in winget's `Links` folder, inside winget's package folders (a few levels
+The Windows installer ships yt-dlp, ffmpeg (LGPL build) and ffprobe in `tools\` next to the
+app's executable, and the pose models in `models\`, which the model store reads first
+(ADR 0029). Before each preparation the engine looks for the tools
+(`src-tauri/src/tools.rs`), in order: in that `tools` folder, next to the executable, on the `PATH`, in winget's `Links` folder, inside winget's package folders (a few levels
 deep, for the packages known to ship them), in Scoop's shims and in Chocolatey's `bin`. ffprobe
 is taken next to ffmpeg first. A tool that is not found is run by its bare name, which fails with
 `toolMissing`; installing it then needs no restart. yt-dlp is told where ffmpeg is, to merge
-picture and sound.
+picture and sound. A newer copy of yt-dlp in `<app local data>/tools` is run instead of the
+shipped one. When a download fails with an unexplained error or a refusal, the first time in a
+run, `media::YtDlpUpdater` lets a copy of yt-dlp update itself into that folder and tries the
+download once more with it; offline, the first error stands.
 
 ## Choreography extraction and storage
 

@@ -1,10 +1,14 @@
 //! The model store: where the pose models live on disk, and how they get there.
 //!
-//! The models are never committed. On first use the store downloads the published archive of
-//! a model from the MMPose ONNX SDK, checks its size and SHA-256 checksum, and extracts the
-//! model file next to it. Later runs find the model file and work offline.
+//! The models are never committed. The Windows installer ships them, already verified, in a
+//! read-only folder of the installation: the store takes a model from there first. Without a
+//! shipped copy (a development build, or a damaged installation), the store downloads the
+//! published archive of the model from the MMPose ONNX SDK on first use, checks its size and
+//! SHA-256 checksum, and extracts the model file next to it. Later runs find the model file
+//! and work offline.
 //!
-//! Layout: `<root>/<model name>/end2end.onnx`, for example `<root>/rtmpose-s/end2end.onnx`.
+//! Layout, in both folders: `<folder>/<model name>/end2end.onnx`, for example
+//! `<root>/rtmpose-s/end2end.onnx`.
 
 use core::fmt;
 use std::fs::{self, File};
@@ -55,6 +59,9 @@ impl ModelArchive {
         20_283_006,
     );
 
+    /// Every model the app uses, in the order the installer lists them.
+    pub const ALL: [Self; 3] = [Self::RTMPOSE_S, Self::YOLOX_NANO, Self::YOLOX_TINY];
+
     /// A model archive: the folder name of the model, where the archive is published, its
     /// SHA-256 checksum and size, and the size of the model file inside it.
     #[must_use]
@@ -84,6 +91,24 @@ impl ModelArchive {
     #[must_use]
     pub const fn url(&self) -> &'static str {
         self.url
+    }
+
+    /// The SHA-256 checksum of the archive.
+    #[must_use]
+    pub const fn sha256(&self) -> [u8; 32] {
+        self.sha256
+    }
+
+    /// The size of the archive, in bytes.
+    #[must_use]
+    pub const fn archive_size(&self) -> u64 {
+        self.archive_size
+    }
+
+    /// The size of the model file inside the archive, in bytes.
+    #[must_use]
+    pub const fn model_size(&self) -> u64 {
+        self.model_size
     }
 }
 
@@ -219,10 +244,12 @@ impl From<ModelStoreError> for PoseEstimatorError {
     }
 }
 
-/// The folder that holds the models, downloading each one the first time it is needed.
+/// The folder that holds the models, downloading each one the first time it is needed, unless
+/// the installation ships it.
 #[derive(Debug, Clone)]
 pub struct ModelStore<H = UreqHttpClient> {
     root: PathBuf,
+    shipped: Option<PathBuf>,
     http: H,
 }
 
@@ -240,8 +267,17 @@ impl<H: HttpClient> ModelStore<H> {
     pub fn with_http_client(root: impl Into<PathBuf>, http: H) -> Self {
         Self {
             root: root.into(),
+            shipped: None,
             http,
         }
+    }
+
+    /// The same store, taking a model from `folder` first, where the installer put the models
+    /// it ships, with the layout of the store. The folder is only read.
+    #[must_use]
+    pub fn with_shipped_models(mut self, folder: impl Into<PathBuf>) -> Self {
+        self.shipped = Some(folder.into());
+        self
     }
 
     /// The folder that holds the models.
@@ -256,9 +292,12 @@ impl<H: HttpClient> ModelStore<H> {
         self.root.join(model.name).join(MODEL_FILE)
     }
 
-    /// The model file of `model`, downloaded and extracted first when it is missing.
+    /// The model file of `model`: the copy shipped with the installation when it has the
+    /// expected size, otherwise the one in the store, downloaded and extracted first when it is
+    /// missing.
     ///
-    /// A model file of the wrong size, left over by an interrupted run, is replaced.
+    /// A model file of the wrong size in the store, left over by an interrupted run, is
+    /// replaced. A shipped copy of the wrong size is ignored, never changed.
     ///
     /// # Errors
     ///
@@ -266,8 +305,17 @@ impl<H: HttpClient> ModelStore<H> {
     /// checksum or the extraction fails, or when the store cannot be written. Nothing partial
     /// is left behind as a model file.
     pub fn ensure(&self, model: ModelArchive) -> Result<PathBuf, ModelStoreError> {
+        let complete = |file: &Path| {
+            fs::metadata(file).is_ok_and(|meta| meta.is_file() && meta.len() == model.model_size)
+        };
+        if let Some(shipped) = &self.shipped {
+            let file = shipped.join(model.name).join(MODEL_FILE);
+            if complete(&file) {
+                return Ok(file);
+            }
+        }
         let file = self.model_file(model);
-        if fs::metadata(&file).is_ok_and(|meta| meta.is_file() && meta.len() == model.model_size) {
+        if complete(&file) {
             return Ok(file);
         }
         let folder = self.root.join(model.name);
@@ -707,6 +755,103 @@ mod tests {
             source: io::Error::other("denied"),
         };
         assert_eq!(io.to_string(), "models: denied");
+    }
+
+    /// Writes `bytes` as the model file of the test model under `folder`.
+    fn put_model(folder: &Path, bytes: &[u8]) -> PathBuf {
+        let file = folder.join("test-model").join("end2end.onnx");
+        fs::create_dir_all(file.parent().unwrap()).unwrap();
+        fs::write(&file, bytes).unwrap();
+        file
+    }
+
+    #[test]
+    fn takes_a_shipped_model_without_downloading_or_writing_the_store() {
+        let dir = TempDir::new();
+        let archive = published_archive();
+        let model = model_for(&archive);
+        let shipped = put_model(&dir.0.join("install").join("models"), MODEL_BYTES);
+        let store = ModelStore::with_http_client(dir.0.join("store"), FakeHttp::serving(archive))
+            .with_shipped_models(dir.0.join("install").join("models"));
+        assert_eq!(store.ensure(model).unwrap(), shipped);
+        assert_eq!(store.http.downloads.get(), 0);
+        assert!(
+            !dir.0.join("store").exists(),
+            "the store is not even created"
+        );
+    }
+
+    #[test]
+    fn prefers_the_shipped_model_to_the_one_in_the_store() {
+        let dir = TempDir::new();
+        let archive = published_archive();
+        let model = model_for(&archive);
+        put_model(&dir.0.join("store"), MODEL_BYTES);
+        let shipped = put_model(&dir.0.join("shipped"), MODEL_BYTES);
+        let store = ModelStore::with_http_client(dir.0.join("store"), FakeHttp::serving(archive))
+            .with_shipped_models(dir.0.join("shipped"));
+        assert_eq!(store.ensure(model).unwrap(), shipped);
+    }
+
+    #[test]
+    fn ignores_a_shipped_model_of_the_wrong_size_and_leaves_it_alone() {
+        let dir = TempDir::new();
+        let archive = published_archive();
+        let model = model_for(&archive);
+        let shipped = put_model(&dir.0.join("shipped"), b"damaged");
+        let store = ModelStore::with_http_client(dir.0.join("store"), FakeHttp::serving(archive))
+            .with_shipped_models(dir.0.join("shipped"));
+        let file = store.ensure(model).unwrap();
+        assert_eq!(
+            file,
+            dir.0.join("store").join("test-model").join("end2end.onnx")
+        );
+        assert_eq!(fs::read(file).unwrap(), MODEL_BYTES);
+        assert_eq!(fs::read(shipped).unwrap(), b"damaged");
+        assert_eq!(store.http.downloads.get(), 1);
+    }
+
+    #[test]
+    fn falls_back_to_the_store_when_the_shipped_folder_is_missing() {
+        let dir = TempDir::new();
+        let archive = published_archive();
+        let model = model_for(&archive);
+        let in_store = put_model(&dir.0.join("store"), MODEL_BYTES);
+        let store = ModelStore::with_http_client(
+            dir.0.join("store"),
+            FakeHttp::failing(io::ErrorKind::NotConnected),
+        )
+        .with_shipped_models(dir.0.join("not-installed"));
+        assert_eq!(store.ensure(model).unwrap(), in_store);
+        assert_eq!(store.http.downloads.get(), 0);
+    }
+
+    #[test]
+    fn reports_a_failed_download_when_neither_folder_has_the_model_offline() {
+        let dir = TempDir::new();
+        let model = model_for(&published_archive());
+        let store = ModelStore::with_http_client(
+            dir.0.join("store"),
+            FakeHttp::failing(io::ErrorKind::NotConnected),
+        )
+        .with_shipped_models(dir.0.join("shipped"));
+        assert!(matches!(
+            store.ensure(model),
+            Err(ModelStoreError::Download { .. })
+        ));
+    }
+
+    #[test]
+    fn describes_each_published_archive() {
+        let archive = published_archive();
+        let model = model_for(&archive);
+        assert_eq!(model.sha256(), hmac_sha256::Hash::hash(&archive));
+        assert_eq!(model.archive_size(), archive.len() as u64);
+        assert_eq!(model.model_size(), MODEL_BYTES.len() as u64);
+        assert_eq!(
+            ModelArchive::ALL.map(|model| model.name()),
+            ["rtmpose-s", "yolox-nano", "yolox-tiny"]
+        );
     }
 
     #[test]

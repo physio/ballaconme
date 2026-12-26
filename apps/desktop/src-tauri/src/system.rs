@@ -1,6 +1,6 @@
 //! The real ports of the engine: yt-dlp, ffmpeg (frames, video thumbnails and candidate
 //! snapshots), the JSON choreography store, the ONNX pose estimator and the webcam, in the
-//! app's folders.
+//! app's folders, with the tools and pose models the installer ships.
 
 use std::io;
 use std::path::{Path, PathBuf};
@@ -13,20 +13,20 @@ use choreography::{
 };
 use media::{
     CachedVideo, CaptureFormat, FfmpegFrameDecoder, FfmpegSnapshotTaker, FfmpegThumbnailMaker,
-    ModelStore, OnnxPoseEstimator, PoseEstimatorConfig, ThumbnailError, VideoCache,
-    YtDlpVideoSource,
+    ModelStore, OnnxPoseEstimator, PoseEstimatorConfig, ThumbnailError, VideoCache, YtDlpUpdater,
+    YtDlpVersion, YtDlpVideoSource,
 };
 use session::CameraError;
 use storage::JsonChoreographyStore;
 
 use crate::engine::EnginePorts;
-use crate::tools::ToolSearch;
+use crate::tools::{SHIPPED_YT_DLP_VERSION, ToolSearch};
 
 /// Where the app keeps its files.
 ///
-/// On Windows the app cache and app local data folders are the same folder, so the three
-/// folders are distinct subfolders: the asset protocol serves only the video folder to the
-/// UI, which must therefore hold nothing but reference videos.
+/// On Windows the app cache and app local data folders are the same folder, so the folders
+/// are distinct subfolders: the asset protocol serves only the video folder to the UI, which
+/// must therefore hold nothing but reference videos.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct AppFolders {
     /// The reference videos, while they are prepared or played: `<app cache>/videos`.
@@ -35,6 +35,8 @@ pub struct AppFolders {
     pub models: PathBuf,
     /// The choreography store: `<app local data>/choreographies`.
     pub choreographies: PathBuf,
+    /// The copies of yt-dlp updated after the installation: `<app local data>/tools`.
+    pub tools: PathBuf,
 }
 
 impl AppFolders {
@@ -45,6 +47,7 @@ impl AppFolders {
             videos: cache.join("videos"),
             models: local_data.join("models"),
             choreographies: local_data.join("choreographies"),
+            tools: local_data.join("tools"),
         }
     }
 }
@@ -56,6 +59,7 @@ pub struct SystemPorts {
     store: JsonChoreographyStore,
     models: ModelStore,
     tools: ToolSearch,
+    yt_dlp_updates: YtDlpUpdater,
 }
 
 impl SystemPorts {
@@ -67,7 +71,17 @@ impl SystemPorts {
             store: JsonChoreographyStore::new(&folders.choreographies),
             models: ModelStore::new(&folders.models),
             tools,
+            yt_dlp_updates: YtDlpUpdater::new(&folders.tools),
         }
+    }
+
+    /// The same ports, taking the pose models from `folder` first: the `models` folder the
+    /// installer puts next to the app's executable. Without a model there, the model store
+    /// downloads it.
+    #[must_use]
+    pub fn with_shipped_models(mut self, folder: &Path) -> Self {
+        self.models = self.models.with_shipped_models(folder);
+        self
     }
 
     /// Deletes every reference video in the video cache: the ones left by a run that did not
@@ -93,11 +107,23 @@ impl EnginePorts for SystemPorts {
         cancellation: &Cancellation,
     ) -> Result<CachedVideo, VideoSourceError> {
         let tools = self.tools.locate();
-        let mut source = YtDlpVideoSource::new(&tools.yt_dlp, self.videos.clone());
-        if tools.ffmpeg_found {
-            source = source.with_ffmpeg_location(&tools.ffmpeg);
-        }
-        source.fetch(url, on_progress, cancellation)
+        let shipped_version = tools
+            .yt_dlp_shipped
+            .then(|| SHIPPED_YT_DLP_VERSION.parse::<YtDlpVersion>().ok())
+            .flatten();
+        let yt_dlp = self
+            .yt_dlp_updates
+            .preferred(&tools.yt_dlp, shipped_version);
+        // yt-dlp breaks when video sites change: a failure a newer yt-dlp may fix updates it
+        // into the user's folder once per run, and the download is tried again with it.
+        self.yt_dlp_updates
+            .fetch_updating_once(&yt_dlp, cancellation, &mut |executable| {
+                let mut source = YtDlpVideoSource::new(executable, self.videos.clone());
+                if tools.ffmpeg_found {
+                    source = source.with_ffmpeg_location(&tools.ffmpeg);
+                }
+                source.fetch(url, on_progress, cancellation)
+            })
     }
 
     fn choreography_store(&self) -> &dyn ChoreographyStore {
@@ -210,8 +236,10 @@ mod tests {
         assert_eq!(folders.videos, shared.join("videos"));
         assert_eq!(folders.models, shared.join("models"));
         assert_eq!(folders.choreographies, shared.join("choreographies"));
+        assert_eq!(folders.tools, shared.join("tools"));
         assert!(!folders.models.starts_with(&folders.videos));
         assert!(!folders.choreographies.starts_with(&folders.videos));
+        assert!(!folders.tools.starts_with(&folders.videos));
     }
 
     #[test]
@@ -220,6 +248,7 @@ mod tests {
         assert!(folders.videos.starts_with("cache"));
         assert!(folders.models.starts_with("data"));
         assert!(folders.choreographies.starts_with("data"));
+        assert!(folders.tools.starts_with("data"));
     }
 
     #[test]
@@ -275,6 +304,42 @@ mod tests {
         }
         let result = ports.fetch_video(&url, &mut |_| {}, &Cancellation::new());
         assert!(matches!(result, Err(VideoSourceError::ToolMissing)));
+    }
+
+    #[test]
+    fn loads_the_live_pose_models_the_installation_ships() {
+        // The shipped folder must hold real models; without them the store would download.
+        let Some(models) = std::env::var_os("BALLACONME_MODELS_DIR") else {
+            return;
+        };
+        let root = TempFolder::new();
+        let folders = AppFolders::new(&root.path().join("app"), &root.path().join("app"));
+        // A model store that cannot be written: only the shipped models can be used.
+        fs::create_dir_all(root.path().join("app")).unwrap();
+        fs::write(&folders.models, b"not a folder").unwrap();
+        let ports = SystemPorts::new(&folders, ToolSearch::new(ToolEnvironment::default()))
+            .with_shipped_models(Path::new(&models));
+        assert!(ports.live_pose_estimator().is_ok());
+    }
+
+    #[test]
+    fn ships_exactly_the_pose_models_the_model_store_knows() {
+        let inputs: serde_json::Value =
+            serde_json::from_str(include_str!("../../../../packaging/bundle-inputs.json")).unwrap();
+        let shipped = inputs["models"].as_array().unwrap();
+        assert_eq!(shipped.len(), media::ModelArchive::ALL.len());
+        for (entry, model) in shipped.iter().zip(media::ModelArchive::ALL) {
+            let hex = model.sha256().iter().fold(String::new(), |mut hex, byte| {
+                use std::fmt::Write as _;
+                let _ = write!(hex, "{byte:02x}");
+                hex
+            });
+            assert_eq!(entry["name"], model.name());
+            assert_eq!(entry["url"], model.url());
+            assert_eq!(entry["sha256"], hex.as_str(), "{}", model.name());
+            assert_eq!(entry["archiveSize"], model.archive_size());
+            assert_eq!(entry["modelSize"], model.model_size());
+        }
     }
 
     #[test]

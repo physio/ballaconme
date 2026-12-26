@@ -1,0 +1,31 @@
+{
+  "$schema": "https://schema.tauri.app/config/2",
+  "mainBinaryName": "Ballaconme",
+  "bundle": {
+    "active": true,
+    "targets": ["nsis"],
+    "publisher": "Ballaconme",
+    "copyright": "Copyright (c) Ballaconme contributors. MIT licence.",
+    "category": "Game",
+    "shortDescription": "A dance game for physical-education classes",
+    "longDescription": "Dance along to a video on the projector: a webcam follows up to four players and scores every move. Webcam images never leave the computer.",
+    "homepage": "https://github.com/physio/ballaconme",
+    "license": "MIT",
+    "resources": {
+      "bundled/": ""
+    },
+    "windows": {
+      "bundleVCRuntime": true,
+      "webviewInstallMode": {
+        "type": "embedBootstrapper",
+        "silent": true
+      },
+      "nsis": {
+        "installMode": "currentUser",
+        "languages": ["English", "Italian"],
+        "installerIcon": "icons/icon.ico",
+        "compression": "lzma"
+      }
+    }
+  }
+}

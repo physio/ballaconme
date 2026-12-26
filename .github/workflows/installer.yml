@@ -1,0 +1,160 @@
+name: Windows installer
+
+# Builds the per-user NSIS installer with the pinned third-party files (ADR 0029, docs/releasing.md).
+# - On a `v*` tag: also creates a DRAFT GitHub release for the tag with the installer, the source
+#   archives of the shipped GPL/LGPL programs and, when the updater signing key is configured,
+#   the updater signature and `latest.json`. A maintainer reviews and publishes the draft.
+# - On manual dispatch and on pull requests that change the packaging: builds the installer and
+#   uploads it as a workflow artifact only.
+
+on:
+  push:
+    tags: ["v*"]
+  workflow_dispatch:
+  pull_request:
+    paths:
+      - packaging/**
+      - scripts/fetch-bundle-inputs.ps1
+      - apps/desktop/src-tauri/tauri.conf.json
+      - apps/desktop/src-tauri/tauri.bundle.conf.json
+      - apps/desktop/src-tauri/tauri.updater.conf.json
+      - .github/workflows/installer.yml
+
+permissions:
+  contents: read
+
+concurrency:
+  group: installer-${{ github.ref }}
+  cancel-in-progress: true
+
+env:
+  CARGO_TERM_COLOR: always
+
+jobs:
+  installer:
+    name: NSIS installer (Windows)
+    runs-on: windows-latest
+    permissions:
+      # Only to create the draft release on tags.
+      contents: write
+    steps:
+      - uses: actions/checkout@v5
+
+      - name: Check that the tag is the workspace version
+        if: startsWith(github.ref, 'refs/tags/v')
+        shell: pwsh
+        run: |
+          $version = (Select-String -Path Cargo.toml -Pattern '^version = "(.+)"$' | Select-Object -First 1).Matches[0].Groups[1].Value
+          if ("v$version" -ne $env:GITHUB_REF_NAME) {
+            throw "The tag $env:GITHUB_REF_NAME does not match the workspace version $version in Cargo.toml"
+          }
+
+      - name: Install the pinned toolchain
+        run: rustup show active-toolchain || rustup toolchain install
+      - uses: Swatinem/rust-cache@v2
+        with:
+          shared-key: installer
+          key: root-manifest-${{ hashFiles('Cargo.toml') }}
+      - uses: actions/setup-node@v7
+        with:
+          node-version: 24
+          cache: npm
+          cache-dependency-path: apps/desktop/package-lock.json
+      - name: Install the UI dependencies
+        working-directory: apps/desktop
+        run: npm ci
+
+      - name: Cache the verified third-party downloads
+        uses: actions/cache@v4
+        with:
+          path: target/bundle-downloads
+          key: bundle-downloads-${{ hashFiles('packaging/bundle-inputs.json') }}
+      - name: Fetch and verify the third-party files
+        shell: pwsh
+        run: |
+          if ($env:GITHUB_REF -like 'refs/tags/v*') {
+            ./scripts/fetch-bundle-inputs.ps1 -Sources dist/sources
+          } else {
+            ./scripts/fetch-bundle-inputs.ps1
+          }
+
+      - name: Build the installer
+        working-directory: apps/desktop
+        shell: pwsh
+        env:
+          TAURI_SIGNING_PRIVATE_KEY: ${{ secrets.TAURI_SIGNING_PRIVATE_KEY }}
+          TAURI_SIGNING_PRIVATE_KEY_PASSWORD: ${{ secrets.TAURI_SIGNING_PRIVATE_KEY_PASSWORD }}
+        run: |
+          $configs = @('--config', 'src-tauri/tauri.bundle.conf.json')
+          if ($env:TAURI_SIGNING_PRIVATE_KEY) {
+            # Signs the installer for the Tauri updater: emits the .sig next to it.
+            $configs += @('--config', 'src-tauri/tauri.updater.conf.json')
+          } else {
+            Write-Host 'No updater signing key: building without updater artifacts.'
+          }
+          npx tauri build @configs
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+
+      - name: Collect the installer
+        id: collect
+        shell: pwsh
+        run: |
+          $installer = Get-ChildItem target/release/bundle/nsis/*-setup.exe | Select-Object -First 1
+          if ($null -eq $installer) { throw 'No installer was built' }
+          New-Item -ItemType Directory -Force -Path dist | Out-Null
+          Copy-Item $installer.FullName dist/
+          if (Test-Path "$($installer.FullName).sig") { Copy-Item "$($installer.FullName).sig" dist/ }
+          '{0}: {1:N1} MB' -f $installer.Name, ($installer.Length / 1MB) | Tee-Object -FilePath $env:GITHUB_STEP_SUMMARY -Append
+          "installer=$($installer.Name)" >> $env:GITHUB_OUTPUT
+
+      - name: Write the updater manifest
+        if: startsWith(github.ref, 'refs/tags/v') && hashFiles(format('dist/{0}.sig', steps.collect.outputs.installer)) != ''
+        shell: pwsh
+        env:
+          INSTALLER: ${{ steps.collect.outputs.installer }}
+        run: |
+          $version = $env:GITHUB_REF_NAME.TrimStart('v')
+          $manifest = [ordered]@{
+            version   = $version
+            notes     = "https://github.com/$env:GITHUB_REPOSITORY/releases/tag/$env:GITHUB_REF_NAME"
+            pub_date  = (Get-Date).ToUniversalTime().ToString('yyyy-MM-ddTHH:mm:ssZ')
+            platforms = [ordered]@{
+              'windows-x86_64' = [ordered]@{
+                signature = (Get-Content -Raw "dist/$env:INSTALLER.sig").Trim()
+                url       = "https://github.com/$env:GITHUB_REPOSITORY/releases/download/$env:GITHUB_REF_NAME/$env:INSTALLER"
+              }
+            }
+          }
+          $manifest | ConvertTo-Json -Depth 4 | Set-Content -Encoding utf8 dist/latest.json
+
+      - name: Upload the installer
+        uses: actions/upload-artifact@v4
+        with:
+          name: ballaconme-windows-installer
+          path: dist/
+          if-no-files-found: error
+          retention-days: 14
+
+      - name: Create the draft release
+        if: startsWith(github.ref, 'refs/tags/v')
+        shell: pwsh
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          $assets = @(Get-ChildItem -File dist, dist/sources | ForEach-Object { $_.FullName })
+          gh release view $env:GITHUB_REF_NAME *> $null
+          if ($LASTEXITCODE -eq 0) {
+            # A re-run of the workflow: refresh the assets of the existing release.
+            gh release upload $env:GITHUB_REF_NAME @assets --clobber
+          } else {
+            gh release create $env:GITHUB_REF_NAME @assets --draft --verify-tag --generate-notes --title "Ballaconme $($env:GITHUB_REF_NAME.TrimStart('v'))"
+          }
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+
+      - name: Keep the bundled files out of the build cache
+        if: always()
+        shell: pwsh
+        run: |
+          foreach ($path in 'bundle', 'tools', 'models', 'licenses') {
+            Remove-Item -Recurse -Force -ErrorAction SilentlyContinue "target/release/$path"
+          }
