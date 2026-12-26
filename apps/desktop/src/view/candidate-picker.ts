@@ -315,7 +315,7 @@ export interface CandidatePickerActions {
  * separated again.
  *
  * It fills the height its tab leaves it and never more (issue #127): one row of cards between the
- * page arrows, which keep their place, then one line of actions ("È la stessa persona" or "Unisci"
+ * page arrows, which keep their place, then one line of actions ("È lo stesso ballerino" or "Unisci"
  * and "Annulla", "Mostra tutti", the page, the status). The pictures shrink with the row; the
  * cards keep their width, and a page shows as many as fit (`cardsPerPage`).
  */
@@ -545,7 +545,7 @@ export class CandidatePicker {
   }
 
   /**
-   * Stops picking the cards to join, back on "È la stessa persona". Returns whether the teacher
+   * Stops picking the cards to join, back on "È lo stesso ballerino". Returns whether the teacher
    * was picking.
    */
   private cancelPicking(): boolean {

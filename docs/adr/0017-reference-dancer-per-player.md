@@ -1,6 +1,6 @@
 # ADR 0017 — Let each player follow their own reference dancer
 
-- **Status:** Accepted
+- **Status:** Accepted; points 4, 5 and 8 amended on 2026-12-26 (#135, see the note at the end)
 - **Date:** 2026-12-24
 
 ## Context
@@ -112,3 +112,35 @@ one playback, one countdown, one ranking.
   always had.
 - The engine derives one choreography and its dance segments per dancer of the line-up when the
   round starts: a few milliseconds each.
+
+## Note (2026-12-26, #135): each player follows their own dancer by default
+
+Testing the release, the product owner found the switch too far away: to give each player their
+own dancer, the teacher opened the dance settings, turned on "Ognuno segue una persona diversa",
+went back to the lobby and chose there. Videos with several dancers are the ones where a class
+wants it, so it is now the default:
+
+- **Own dancers by default.** Whenever two players or more dance a video that shows several
+  dancers (two candidates or more that are not brief), every player card shows its dancer from
+  the start, as the line-up proposal of point 4, changed on the card with ◀ ▶; a second player
+  joining gets theirs at once. With one player, or one candidate, nothing changes. A video whose
+  only other candidates are brief starts with everyone following the reference dancer: the
+  proposal would give everyone the same dancer anyway.
+- **Everyone following the same dancer stays a choice**, on the "Chi seguiamo" tab ("Ognuno segue
+  un ballerino diverso": No), for a single coach or a teacher who prefers one reference. It is
+  **remembered** with the line-up (point 5), with no new field: `start_round` now keeps the
+  line-up as given, even when it gives every player the same dancer, and the ready screen sends
+  the reference dancer for every player when the teacher chose No. A kept line-up of one dancer
+  for everyone reads back as that choice, and everyone follows the reference dancer then, even
+  one chosen since; any other kept line-up gives each player their own; no kept line-up (never
+  danced by several players, or a cast stored before this change, when such a choice cleared
+  it) gets the default. A line-up where the teacher gave every card the same dancer reads back
+  as the same choice. A round without a line-up still clears it; a round of **one player** now
+  leaves it as it is, since it says nothing about whom several players follow.
+- **Wording.** The UI calls the candidates dancers: "Ballerino N" ("Dancer N") instead of
+  "Persona N", on the cards, the cyclers, the results ("Ha seguito: Ballerino 2"), the notes
+  and the warnings ("Il tuo ballerino non balla in questa parte del video").
+
+The storage format and the IPC messages keep their shape; only what a kept line-up of one dancer
+means is new. Older files hold one only when the teacher gave every card the same dancer other
+than the reference dancer, which now reads as everyone following the reference dancer.

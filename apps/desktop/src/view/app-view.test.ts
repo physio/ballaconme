@@ -493,11 +493,11 @@ describe("the library grid on the home screen", () => {
       expect(selectedTile()).toBe("youtube:abcdefghijk");
       expect($(".library-details-title").textContent).toBe("Kids group dance — Level 2");
       expect($(".library-details-facts").textContent).toBe(
-        "Durata 3:00 · Segue la Persona 1 di 3 · Specchio acceso · 2 parti da ballare · Preparato il 23 dicembre 2026",
+        "Durata 3:00 · Segue il Ballerino 1 di 3 · Specchio acceso · 2 parti da ballare · Preparato il 23 dicembre 2026",
       );
       play("url:https://example.org/dance.mp4").focus();
       expect($(".library-details-facts").textContent).toBe(
-        "Durata 1:05 · 1 persona · Specchio spento · Nessuna parte da ballare trovata",
+        "Durata 1:05 · 1 ballerino · Specchio spento · Nessuna parte da ballare trovata",
       );
       // The selection leaves the grid: the facts go.
       $("#video-url").focus();
@@ -513,16 +513,16 @@ describe("the library grid on the home screen", () => {
           : { ...entry, extractedAt: prepared, lastDancedAt: null },
       );
       expect($(".library-details-facts").textContent).toBe(
-        "Durata 3:00 · Segue la Persona 1 di 3 · Specchio acceso · 2 parti da ballare · Ballato oggi",
+        "Durata 3:00 · Segue il Ballerino 1 di 3 · Specchio acceso · 2 parti da ballare · Ballato oggi",
       );
       play("url:https://example.org/dance.mp4").focus();
       expect($(".library-details-facts").textContent).toBe(
-        "Durata 1:05 · 1 persona · Specchio spento · Nessuna parte da ballare trovata · Preparato il 20 dicembre 2026",
+        "Durata 1:05 · 1 ballerino · Specchio spento · Nessuna parte da ballare trovata · Preparato il 20 dicembre 2026",
       );
       await sampleLibraryWith((entry) => ({ ...entry, lastDancedAt: daysAgo(3) }), "en");
       expect(selectedTile()).toBe("youtube:abcdefghijk");
       expect($(".library-details-facts").textContent).toBe(
-        "Length 3:00 · Follows Person 1 of 3 · Mirror on · 2 parts to dance · Danced 3 days ago",
+        "Length 3:00 · Follows Dancer 1 of 3 · Mirror on · 2 parts to dance · Danced 3 days ago",
       );
     });
 
@@ -1188,6 +1188,8 @@ describe("the ready screen", () => {
       request: {
         cameraIndex: 1,
         players: 3,
+        // The video shows two dancers: each player follows their own, as proposed.
+        dancers: [0, 0, 3],
         trim: { startSecs: 10 },
       },
     });
@@ -1261,7 +1263,7 @@ describe("the ready screen", () => {
     await settle();
     expect(engine.calls.at(-1)).toEqual({
       command: "start_round",
-      request: { cameraIndex: 0, players: 3, bibs: ["green", "blue", "yellow"] },
+      request: { cameraIndex: 0, players: 3, bibs: ["green", "blue", "yellow"], dancers: [0, 0, 3] },
     });
   });
 
@@ -1389,7 +1391,7 @@ describe("the dance settings", () => {
     expect(visibleText(".settings-entry-title")).toBe(`⚙ ${it_.danceSettings}!`);
     expect($(".settings-entry .attention-badge").hidden).toBe(true);
     expect(visibleText(".settings-entry-summary")).toBe(
-      ["Segue: Persona 1", "Specchio acceso", "Ognuno nella sua colonna", "Tutto il video", "Integrated Camera"].join(
+      ["Segue: Ballerino 1", "Specchio acceso", "Ognuno nella sua colonna", "Tutto il video", "Integrated Camera"].join(
         " · ",
       ),
     );
@@ -2732,14 +2734,76 @@ describe("each player following their own dancer", () => {
     await settle();
   }
 
-  it("offers it only to two players or more, when the video shows several people", async () => {
+  it("gives each player their own dancer by default once two players dance a video that shows several dancers", async () => {
+    // A video never danced (or an old one), without a kept line-up.
+    expect(samplePreparedChoreography().dancerLineup).toBeNull();
     await toReady();
     expect($(".own-dancers").hidden).toBe(true);
+    expect(shownDancers()).toEqual([]);
     choosePlayers(2);
     expect($(".own-dancers").hidden).toBe(false);
     expect(visibleText(".own-dancers .setting-row-label")).toBe(it_.ownDancers);
+    expect($(".own-dancers-cycler").dataset.value).toBe("true");
+    expect(visibleText(".own-dancers .cycler-text")).toBe(it_.yes);
+    // Dancer 2 (track 0) stands on the left of the video, dancer 1 (track 3) on the right.
+    expect(shownDancers()).toEqual(["0", "3"]);
+    expect(visibleText(".settings-entry-summary")).toContain(it_.ownDancers);
+    await start();
+    expect(engine.calls.at(-1)).toEqual({
+      command: "start_round",
+      request: { cameraIndex: 0, players: 2, dancers: [0, 3] },
+    });
+  });
+
+  it("lets a single player follow the reference dancer, without a dancer on their card", async () => {
+    await toReady();
+    expect(shownDancers()).toEqual([]);
+    await start();
+    expect(engine.calls.at(-1)).toEqual({ command: "start_round", request: { cameraIndex: 0, players: 1 } });
+  });
+
+  it("does not give each player their own dancer by default when the other people are brief", async () => {
+    ($("#video-url") as HTMLInputElement).value = "https://www.youtube.com/watch?v=abcdefghijk";
+    $("form").dispatchEvent(new Event("submit", { cancelable: true }));
+    const prepared = samplePreparedChoreography();
+    const reference = prepared.candidates.find((candidate) => candidate.trackId === prepared.referenceDancer)!;
+    const brief = prepared.candidates.filter((candidate) => candidate.hidden);
+    expect(brief.length).toBeGreaterThan(0);
+    engine.finishPreparation({ ...prepared, candidates: [reference, ...brief] });
+    await settle();
+    choosePlayers(2);
+    expect($(".own-dancers").hidden, "the teacher may still choose them").toBe(false);
     expect($(".own-dancers-cycler").dataset.value).toBe("false");
-    expect(visibleText(".own-dancers .cycler-text")).toBe(it_.no);
+    expect(shownDancers()).toEqual([]);
+    await start();
+    expect(engine.calls.at(-1)).toEqual({ command: "start_round", request: { cameraIndex: 0, players: 2 } });
+  });
+
+  it("remembers that everyone follows the same dancer, kept by the engine as a line-up of one dancer", async () => {
+    ($("#video-url") as HTMLInputElement).value = "https://www.youtube.com/watch?v=abcdefghijk";
+    $("form").dispatchEvent(new Event("submit", { cancelable: true }));
+    engine.finishPreparation({ ...samplePreparedChoreography(), dancerLineup: [3, 3] });
+    await settle();
+    choosePlayers(3);
+    expect($(".own-dancers-cycler").dataset.value).toBe("false");
+    expect(shownDancers()).toEqual([]);
+    await start();
+    expect(engine.calls.at(-1)).toEqual({
+      command: "start_round",
+      request: { cameraIndex: 0, players: 3, dancers: [3, 3, 3] },
+    });
+  });
+
+  it("keeps everyone following the same dancer through a round of one player", async () => {
+    await toReady();
+    choosePlayers(2);
+    switchOwnDancers(false);
+    choosePlayers(1);
+    await start();
+    finish(roundEventSamples.finished[0]!);
+    click("button.secondary", it_.changePlayers);
+    choosePlayers(2);
+    expect($(".own-dancers-cycler").dataset.value).toBe("false");
     expect(shownDancers()).toEqual([]);
   });
 
@@ -2800,7 +2864,7 @@ describe("each player following their own dancer", () => {
     await toReady();
     choosePlayers(2);
     switchOwnDancers(true);
-    // Person 2 (track 0) stands on the left of the video, person 1 (track 3) on the right.
+    // Dancer 2 (track 0) stands on the left of the video, dancer 1 (track 3) on the right.
     expect(shownDancers()).toEqual(["0", "3"]);
     $(".own-dancers-cycler").focus();
     expect(visibleText(".dance-settings .description-band")).toBe(it_.ownDancersHint);
@@ -2826,7 +2890,7 @@ describe("each player following their own dancer", () => {
     expect(shownDancers()).toEqual(["0", "3"]);
     expect($(".resting-warning").hidden).toBe(true);
     expect($('[data-tab="trim"] .attention-badge').hidden).toBe(true);
-    // Person 2 (track 0) dances from 30 to 60 s only: nothing from 1:35 on.
+    // Dancer 2 (track 0) dances from 30 to 60 s only: nothing from 1:35 on.
     const trimStart = $("#trim-start") as HTMLInputElement;
     trimStart.value = "1:35";
     trimStart.dispatchEvent(new Event("input"));
@@ -2887,8 +2951,13 @@ describe("each player following their own dancer", () => {
     chooseDancer(1, 0);
     switchOwnDancers(false);
     expect(shownDancers()).toEqual([]);
+    expect(visibleText(".settings-entry-summary")).toContain(it_.followsSummary(it_.candidate(1)));
     await start();
-    expect(engine.calls.at(-1)).toEqual({ command: "start_round", request: { cameraIndex: 0, players: 2 } });
+    // The engine keeps the choice, as a line-up of the reference dancer for everyone.
+    expect(engine.calls.at(-1)).toEqual({
+      command: "start_round",
+      request: { cameraIndex: 0, players: 2, dancers: [3, 3] },
+    });
   });
 
   it("starts with the line-up of the last round of the video, and keeps it for the next round", async () => {
@@ -2938,7 +3007,7 @@ describe("each player following their own dancer", () => {
     finish(roundEventSamples.finished[1]!);
     expect(root.dataset.screen).toBe("results");
     expect(visibleText(".different-parts")).toBe(it_.differentParts);
-    // In zone order: player 1 followed person 2 (track 0), player 2 person 1 (track 3).
+    // In zone order: player 1 followed dancer 2 (track 0), player 2 dancer 1 (track 3).
     expect(texts(".followed-dancer")).toEqual([
       it_.followedDancer(it_.candidate(2)),
       it_.followedDancer(it_.candidate(1)),

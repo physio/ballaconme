@@ -111,7 +111,7 @@ export class PreparingView {
 }
 
 /**
- * The name of the candidate `trackId` as the ready screen numbers them (`Person 2`), or `""` when
+ * The name of the candidate `trackId` as the ready screen numbers them (`Dancer 2`), or `""` when
  * it is no candidate.
  */
 export function dancerName(

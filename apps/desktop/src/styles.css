@@ -1693,7 +1693,7 @@ html.pointer-idle * {
   border-color: var(--accent-2);
 }
 
-/* One line under the row: "È la stessa persona" (or "Unisci", "Annulla"), "Mostra tutti", the page. */
+/* One line under the row: "È lo stesso ballerino" (or "Unisci", "Annulla"), "Mostra tutti", the page. */
 .candidate-actions {
   flex: none;
   display: flex;

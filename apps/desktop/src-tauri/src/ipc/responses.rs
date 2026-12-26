@@ -209,9 +209,10 @@ pub struct PreparedChoreography {
     /// Whether the players copy the reference dancer as they are or like a mirror: like a
     /// mirror, unless the teacher chose otherwise last time for this video.
     pub mirroring: MirroringDto,
-    /// The dancer line-up of the last round started of this video: the track id of the
-    /// candidate each player followed, from player 1; `None` when every player followed the
-    /// reference dancer.
+    /// The dancer line-up of the last round of two players or more started of this video: the
+    /// track id of the candidate each player followed, from player 1, possibly one and the same
+    /// for everyone (the teacher chose that everyone follows the same dancer); `None` when there
+    /// is none (never chosen).
     pub dancer_lineup: Option<Vec<u32>>,
     /// The choreography store failures that were worked around, in English. Informational.
     pub store_problems: Vec<String>,

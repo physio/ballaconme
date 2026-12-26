@@ -348,7 +348,7 @@ const italian: Strings = {
   libraryNoMatch: "Nessun ballo corrisponde alla ricerca.",
   libraryDuration: (duration) => `Durata ${duration}`,
   libraryPeople: (count, rank) =>
-    count === 1 ? "1 persona" : `Segue la Persona ${rank} di ${count}`,
+    count === 1 ? "1 ballerino" : `Segue il Ballerino ${rank} di ${count}`,
   libraryMirror: (mirrored) => (mirrored ? "Specchio acceso" : "Specchio spento"),
   libraryParts: (count) =>
     count === 0
@@ -403,48 +403,48 @@ const italian: Strings = {
   fromStore: "Passi già studiati in precedenza",
   carriedOverAll: "Passi studiati di nuovo: le tue scelte sono rimaste",
   carriedOverReferenceLost:
-    "Passi studiati di nuovo: non ho ritrovato la persona che seguivi, controlla chi seguire",
+    "Passi studiati di nuovo: non ho ritrovato il ballerino che seguivi, controlla chi seguire",
   carriedOverJoinsDropped: (count) =>
     count === 1
-      ? "Un'unione di carte non è stata ritrovata: controlla le carte della stessa persona"
-      : `${count} unioni di carte non sono state ritrovate: controlla le carte della stessa persona`,
+      ? "Un'unione di carte non è stata ritrovata: controlla le carte dello stesso ballerino"
+      : `${count} unioni di carte non sono state ritrovate: controlla le carte dello stesso ballerino`,
   carriedOverPlayerDancersDropped: (count) =>
     count === 1
-      ? "Un giocatore seguiva una persona che non ho ritrovato: ora segue quella scelta sopra"
-      : `${count} giocatori seguivano persone che non ho ritrovato: ora seguono quella scelta sopra`,
+      ? "Un giocatore seguiva un ballerino che non ho ritrovato: ora segue quello scelto sopra"
+      : `${count} giocatori seguivano ballerini che non ho ritrovato: ora seguono quello scelto sopra`,
   danceSegments: (segments) => `Parti da ballare: ${segments}`,
   noDanceSegments: "Non ho trovato parti da ballare: scrivi tu dove iniziare e finire.",
   restingPlayersWarning: (names) =>
     names.length === 1
-      ? `La persona seguita da ${names[0]} non balla in questa parte del video: ${names[0]} starà a guardare. Cambia la persona da seguire o dove iniziare e finire.`
-      : `Le persone seguite da ${listOf(names, "it-IT")} non ballano in questa parte del video: staranno a guardare. Cambia le persone da seguire o dove iniziare e finire.`,
+      ? `Il ballerino seguito da ${names[0]} non balla in questa parte del video: ${names[0]} starà a guardare. Cambia il ballerino da seguire o dove iniziare e finire.`
+      : `I ballerini seguiti da ${listOf(names, "it-IT")} non ballano in questa parte del video: staranno a guardare. Cambia i ballerini da seguire o dove iniziare e finire.`,
   restingPlayersShort: (names) =>
     names.length === 1
       ? `${names[0]} starà a guardare: controlla «Inizio e fine»`
       : `${listOf(names, "it-IT")} staranno a guardare: controlla «Inizio e fine»`,
   candidatesLegend: "Chi seguiamo?",
-  candidatesHint: "Nel video ci sono più persone: scegli quella da imitare.",
-  candidate: (number) => `Persona ${number}`,
-  proposedCandidate: "Consigliata",
+  candidatesHint: "Nel video ci sono più ballerini: scegli quello da imitare.",
+  candidate: (number) => `Ballerino ${number}`,
+  proposedCandidate: "Consigliato",
   candidateScreenTime: (duration) => `In video per ${duration}`,
-  selectingCandidate: "Cambio la persona da seguire…",
+  selectingCandidate: "Cambio il ballerino da seguire…",
   showEveryoneCandidates: (count) => `Mostra tutti (${count})`,
   showFewerCandidates: "Mostra meno",
-  briefCandidatesHint: "Anche le persone che si vedono poco nel video",
-  previousCandidates: "Persone precedenti",
-  nextCandidates: "Altre persone",
+  briefCandidatesHint: "Anche i ballerini che si vedono poco nel video",
+  previousCandidates: "Ballerini precedenti",
+  nextCandidates: "Altri ballerini",
   candidatesPage: (page, pages) => `Pagina ${page} di ${pages}`,
-  samePerson: "È la stessa persona",
-  samePersonHint: "Unisci le carte che mostrano la stessa persona, per esempio dopo un cambio di inquadratura",
-  joinHint: "Tocca le carte della stessa persona, poi premi Unisci.",
+  samePerson: "È lo stesso ballerino",
+  samePersonHint: "Unisci le carte che mostrano lo stesso ballerino, per esempio dopo un cambio di inquadratura",
+  joinHint: "Tocca le carte dello stesso ballerino, poi premi Unisci.",
   joinCandidates: (count) => `Unisci (${count})`,
   cancelJoin: "Annulla",
   joinedCandidate: (parts) => `🔗 ${parts} parti unite`,
   autoJoinedCandidate: (parts) => `🔗 ${parts} inquadrature unite`,
   joinedBadge: (parts) => `🔗 ${parts} ✕`,
   separateCandidate: "Separa",
-  separateCandidateHint: "Non è la stessa persona: rimetti le carte separate",
-  regroupingCandidates: "Aggiorno le persone…",
+  separateCandidateHint: "Non è lo stesso ballerino: rimetti le carte separate",
+  regroupingCandidates: "Aggiorno i ballerini…",
   trimLegend: "Inizio e fine (facoltativi)",
   trimStart: "Inizio",
   trimEnd: "Fine",
@@ -485,9 +485,9 @@ const italian: Strings = {
     "Un nome o un soprannome, se volete. Resta solo su questo computer e si cancella quando chiudete il gioco.",
   playerNameLabel: (number) => `Nome del giocatore ${number}`,
   bibLabel: (number) => `Pettorina del giocatore ${number}`,
-  ownDancers: "Ognuno segue una persona diversa",
+  ownDancers: "Ognuno segue un ballerino diverso",
   ownDancersHint:
-    "Per i video in cui più persone ballano parti diverse. Propongo chi segue ogni giocatore in base a dove stanno nel video: puoi cambiarlo.",
+    "Ogni giocatore segue il suo ballerino, proposto in base a dove sta nel video: lo cambi sulla sua carta. No: tutti seguono lo stesso ballerino, quello scelto qui.",
   dancerLabel: (number) => `Chi segue il giocatore ${number}`,
   yes: "Sì",
   no: "No",
@@ -496,7 +496,7 @@ const italian: Strings = {
   removePlayer: "− Togli",
   removePlayerLabel: (number) => `Togli il giocatore ${number}`,
   bibHint: "← → cambiano colore, tra quelli che nessun altro giocatore ha.",
-  dancerHint: "← → cambiano la persona che il giocatore imita.",
+  dancerHint: "← → cambiano il ballerino che il giocatore imita.",
   back: "◀ Indietro",
   leaveLobbyQuestion: "Tornare alla libreria?",
   leaveLobbyWarning: "Per ballare ancora questo video bisognerà scaricarlo di nuovo.",
@@ -550,7 +550,7 @@ const italian: Strings = {
   points: "punti",
   bestStreak: "Serie migliore",
   didNotPlay: "Non ha giocato",
-  restedThroughout: "La tua persona non balla in questa parte del video",
+  restedThroughout: "Il tuo ballerino non balla in questa parte del video",
   seenMoves: (seen, total) => `In pista per ${seen} mosse su ${total}`,
   playAgain: "Balla ancora",
   changePlayers: "Cambia giocatori",
@@ -666,7 +666,7 @@ const english: Strings = {
   libraryNoMatch: "No dance matches the search.",
   libraryDuration: (duration) => `Length ${duration}`,
   libraryPeople: (count, rank) =>
-    count === 1 ? "1 person" : `Follows Person ${rank} of ${count}`,
+    count === 1 ? "1 dancer" : `Follows Dancer ${rank} of ${count}`,
   libraryMirror: (mirrored) => (mirrored ? "Mirror on" : "Mirror off"),
   libraryParts: (count) =>
     count === 0
@@ -721,15 +721,15 @@ const english: Strings = {
   fromStore: "Moves already learnt before",
   carriedOverAll: "Moves learnt again: your choices were kept",
   carriedOverReferenceLost:
-    "Moves learnt again: the person you followed was not found again, check whom to follow",
+    "Moves learnt again: the dancer you followed was not found again, check whom to follow",
   carriedOverJoinsDropped: (count) =>
     count === 1
-      ? "A join of cards was not found again: check the cards of the same person"
-      : `${count} joins of cards were not found again: check the cards of the same person`,
+      ? "A join of cards was not found again: check the cards of the same dancer"
+      : `${count} joins of cards were not found again: check the cards of the same dancer`,
   carriedOverPlayerDancersDropped: (count) =>
     count === 1
-      ? "A player followed a person who was not found again: they now follow the one chosen above"
-      : `${count} players followed people who were not found again: they now follow the one chosen above`,
+      ? "A player followed a dancer who was not found again: they now follow the one chosen above"
+      : `${count} players followed dancers who were not found again: they now follow the one chosen above`,
   danceSegments: (segments) => `Parts to dance: ${segments}`,
   noDanceSegments: "No parts to dance were found: write where to start and end.",
   restingPlayersWarning: (names) =>
@@ -738,28 +738,28 @@ const english: Strings = {
       : `The dancers ${listOf(names, "en-GB")} follow do not dance in this part of the video: they will watch. Change whom to follow or where to start and end.`,
   restingPlayersShort: (names) => `${listOf(names, "en-GB")} will watch: check "Start and end"`,
   candidatesLegend: "Who do we follow?",
-  candidatesHint: "There are several people in the video: pick the one to copy.",
-  candidate: (number) => `Person ${number}`,
+  candidatesHint: "There are several dancers in the video: pick the one to copy.",
+  candidate: (number) => `Dancer ${number}`,
   proposedCandidate: "Suggested",
   candidateScreenTime: (duration) => `On screen for ${duration}`,
-  selectingCandidate: "Switching to the new person…",
+  selectingCandidate: "Switching to the new dancer…",
   showEveryoneCandidates: (count) => `Show everyone (${count})`,
   showFewerCandidates: "Show fewer",
-  briefCandidatesHint: "Also the people seen only briefly in the video",
-  previousCandidates: "Previous people",
-  nextCandidates: "More people",
+  briefCandidatesHint: "Also the dancers seen only briefly in the video",
+  previousCandidates: "Previous dancers",
+  nextCandidates: "More dancers",
   candidatesPage: (page, pages) => `Page ${page} of ${pages}`,
-  samePerson: "Same person",
-  samePersonHint: "Join the cards that show the same person, for example after a camera cut",
-  joinHint: "Tap the cards of the same person, then press Join.",
+  samePerson: "Same dancer",
+  samePersonHint: "Join the cards that show the same dancer, for example after a camera cut",
+  joinHint: "Tap the cards of the same dancer, then press Join.",
   joinCandidates: (count) => `Join (${count})`,
   cancelJoin: "Cancel",
   joinedCandidate: (parts) => `🔗 ${parts} parts joined`,
   autoJoinedCandidate: (parts) => `🔗 ${parts} shots joined`,
   joinedBadge: (parts) => `🔗 ${parts} ✕`,
   separateCandidate: "Separate",
-  separateCandidateHint: "Not the same person: split the card again",
-  regroupingCandidates: "Updating the people…",
+  separateCandidateHint: "Not the same dancer: split the card again",
+  regroupingCandidates: "Updating the dancers…",
   trimLegend: "Start and end (optional)",
   trimStart: "Start",
   trimEnd: "End",
@@ -800,9 +800,9 @@ const english: Strings = {
     "A name or a nickname, if you like. It stays on this computer only and is forgotten when the game closes.",
   playerNameLabel: (number) => `Name of player ${number}`,
   bibLabel: (number) => `Bib of player ${number}`,
-  ownDancers: "Each player follows a different person",
+  ownDancers: "Each player follows a different dancer",
   ownDancersHint:
-    "For videos where several people dance different parts. Whom each player follows is proposed from where they stand in the video: you can change it.",
+    "Each player follows their own dancer, proposed from where they stand in the video: change it on their card. No: everyone follows the same dancer, the one chosen here.",
   dancerLabel: (number) => `Whom player ${number} follows`,
   yes: "Yes",
   no: "No",
@@ -811,7 +811,7 @@ const english: Strings = {
   removePlayer: "− Remove",
   removePlayerLabel: (number) => `Remove player ${number}`,
   bibHint: "← → change the colour, among those no other player wears.",
-  dancerHint: "← → change the person the player copies.",
+  dancerHint: "← → change the dancer the player copies.",
   back: "◀ Back",
   leaveLobbyQuestion: "Back to the library?",
   leaveLobbyWarning: "To dance this video again it will have to be downloaded again.",

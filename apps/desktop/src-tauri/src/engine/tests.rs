@@ -2068,15 +2068,55 @@ fn remembers_the_dancer_lineup_of_the_last_round_for_the_next_preparation() {
     let cleared = prepare(&engine).unwrap();
     assert_eq!(
         cleared.dancer_lineup, None,
-        "a round where everyone follows the reference dancer clears it"
+        "a round of several players without a line-up clears it"
     );
+}
 
-    start_and_stop(&engine, Some(vec![0, 1])).unwrap();
-    start_and_stop(&engine, Some(vec![1, 1])).unwrap();
+#[test]
+fn remembers_that_everyone_follows_one_dancer_apart_from_never_choosing() {
+    let engine = engine_with_poster();
     assert_eq!(
         prepare(&engine).unwrap().dancer_lineup,
         None,
-        "everyone following the reference dancer by the line-up clears it too"
+        "never chosen"
+    );
+    start_and_stop(&engine, Some(vec![1, 1])).unwrap();
+    assert_eq!(
+        prepare(&engine).unwrap().dancer_lineup,
+        Some(vec![1, 1]),
+        "everyone following the reference dancer by the line-up is the teacher's choice too"
+    );
+    start_and_stop(&engine, Some(vec![0, 1])).unwrap();
+    start_and_stop(&engine, Some(vec![1, 1, 1])).unwrap();
+    assert_eq!(
+        prepare(&engine).unwrap().dancer_lineup,
+        Some(vec![1, 1, 1]),
+        "a line-up of one dancer replaces a line-up of different ones, as given"
+    );
+}
+
+#[test]
+fn leaves_the_kept_dancer_lineup_as_it_is_after_a_round_of_one_player() {
+    let engine = engine_with_poster();
+    prepare(&engine).unwrap();
+    start_and_stop(&engine, Some(vec![1, 0])).unwrap();
+    // The poster (track 0) never dances: a single player follows the reference dancer.
+    for dancers in [None, Some(vec![1])] {
+        let (started, _events) = start(
+            &engine,
+            StartRoundRequest {
+                players: Some(1),
+                dancers,
+                ..no_countdown()
+            },
+        );
+        engine.stop_round();
+        started.unwrap();
+    }
+    assert_eq!(
+        prepare(&engine).unwrap().dancer_lineup,
+        Some(vec![1, 0]),
+        "one player says nothing about whom several players follow"
     );
 }
 

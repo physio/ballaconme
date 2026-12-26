@@ -13,9 +13,11 @@
  * apart, the webcam and the dance trim. Escape goes back to the lobby, on the settings entry.
  *
  * Both are views of the flow's one ready screen: the teacher's choices live here until the round
- * starts, as they did in the form before. The dancer line-up starts as the line-up proposal and
- * follows it, as the number of players, the reference dancer or the mirroring change, until the
- * teacher changes a player's dancer.
+ * starts, as they did in the form before. With several players and a video that shows several
+ * dancers, each player follows their own dancer by default, shown on their card, unless the
+ * teacher chose that everyone follows the same dancer. The dancer line-up starts as the line-up
+ * proposal and follows it, as the number of players, the reference dancer or the mirroring
+ * change, until the teacher changes a player's dancer.
  */
 
 import {
@@ -32,6 +34,7 @@ import type { ShownSnapshot, SnapshotsState } from "../flow/candidate-snapshots"
 import {
   fitLineup,
   followCandidates,
+  followsOwnDancers,
   offersSeveralDancers,
   proposeLineup,
   sameLineup,
@@ -42,6 +45,7 @@ import {
   playerCount,
   startRoundRequest,
   withBib,
+  type DancerChoice,
   type Identification,
   type RoundChoice,
 } from "../flow/round-choice";
@@ -164,9 +168,15 @@ export class ReadyView {
   private mirroring: Mirroring;
   /**
    * The dancer line-up, at least one per player who dances (those of players who no longer dance
-   * kept for when they dance again), or `null` when all follow the reference dancer.
+   * kept for when they dance again), for when each player follows their own dancer.
    */
-  private dancers: number[] | null;
+  private dancers: number[] = [];
+  /**
+   * Whether the teacher chose that each player follows their own dancer (`"own"`) or that
+   * everyone follows the reference dancer (`"same"`), or `null` when they did not choose: each
+   * follows their own when the video shows several dancers (`followsOwnDancers`).
+   */
+  private ownChoice: "own" | "same" | null;
   /** Whether the teacher changed a player's dancer, so that the line-up proposal no longer applies. */
   private dancersEdited = false;
   /** The prepared choreography the dancer line-up was made for. */
@@ -197,7 +207,7 @@ export class ReadyView {
     this.bibs = bibColours(choice.bibs);
     this.cameraIndex = choice.cameraIndex;
     this.mirroring = screen.setup.prepared.mirroring;
-    this.dancers = choice.dancers === null ? null : [...choice.dancers];
+    this.ownChoice = choice.dancers === null ? null : choice.dancers === "same" ? "same" : "own";
     this.firstSelection = options.select ?? "start";
 
     // The lobby: the video and the settings entry, the player cards, "Si balla!".
@@ -369,15 +379,17 @@ export class ReadyView {
     onBack(this.leave, () => this.closeLeave());
 
     this.root.append(this.lobby, this.settings.root, this.leave);
-    if (this.dancers !== null) {
+    const { prepared } = screen.setup;
+    if (Array.isArray(choice.dancers)) {
       // A line-up other than the proposal for as many players is the teacher's.
-      const { prepared } = screen.setup;
-      const dancers = followCandidates(this.dancers, prepared.candidates, prepared.referenceDancer);
+      const dancers = followCandidates(choice.dancers, prepared.candidates, prepared.referenceDancer);
       this.dancers = fitLineup(dancers, this.proposal(prepared));
       this.dancersEdited = !sameLineup(
         dancers,
         proposeLineup(prepared.candidates, prepared.referenceDancer, dancers.length, prepared.mirroring),
       );
+    } else {
+      this.dancers = this.proposal(prepared);
     }
     this.showPlayers();
     this.update(strings, screen);
@@ -453,14 +465,17 @@ export class ReadyView {
 
   /** Gives each player their own dancer, as proposed, or lets them all follow the reference dancer. */
   private switchOwnDancers(on: boolean): void {
-    this.dancers = on ? this.proposal(this.lineupPrepared) : null;
-    this.dancersEdited = false;
+    this.ownChoice = on ? "own" : "same";
+    if (on) {
+      this.dancers = this.proposal(this.lineupPrepared);
+      this.dancersEdited = false;
+    }
     this.showPlayers();
   }
 
   /** The teacher chose `trackId` for the player at `index`. */
   private chooseDancer(index: number, trackId: number): void {
-    if (this.dancers === null || !Number.isInteger(trackId)) {
+    if (!this.followsOwnDancers() || !Number.isInteger(trackId)) {
       return;
     }
     this.dancers = this.dancers.map((dancer, at) => (at === index ? trackId : dancer));
@@ -474,9 +489,6 @@ export class ReadyView {
    */
   private fitDancers(prepared: PreparedChoreography): void {
     this.lineupPrepared = prepared;
-    if (this.dancers === null) {
-      return;
-    }
     const proposal = this.proposal(prepared);
     this.dancers = this.dancersEdited
       ? fitLineup(followCandidates(this.dancers, prepared.candidates, prepared.referenceDancer), proposal)
@@ -488,6 +500,11 @@ export class ReadyView {
     return this.players >= 2 && offersSeveralDancers(this.lineupPrepared.candidates);
   }
 
+  /** Whether each player follows their own dancer: as chosen, or by default (`followsOwnDancers`). */
+  private followsOwnDancers(): boolean {
+    return followsOwnDancers(this.ownChoice, this.players, this.lineupPrepared.candidates);
+  }
+
   /**
    * Shows a card for each possible player: those who dance in their colour (their bib's, by bib),
    * with their name, their bib and whom they follow; the others dim, ready to be added.
@@ -496,7 +513,8 @@ export class ReadyView {
     this.fitDancers(this.lineupPrepared);
     const byBib = this.identificationMode === "bibs";
     const offered = this.offersOwnDancers();
-    const dancers = offered ? this.dancers : null;
+    const own = this.followsOwnDancers();
+    const dancers = own ? this.dancers : null;
     const listed = pickerOrder(this.lineupPrepared.candidates).map((candidate) => candidate.trackId);
     for (const card of this.cards) {
       const active = card.index < this.players;
@@ -520,7 +538,7 @@ export class ReadyView {
     }
     this.lobby.dataset.players = String(this.players);
     this.ownDancersRow.hidden = !offered;
-    this.ownDancers.show([false, true], dancers !== null);
+    this.ownDancers.show([false, true], own);
     this.identification.show(["zones", "bibs"], this.identificationMode);
     this.showOverview();
     this.lobbyDescription.refresh();
@@ -544,7 +562,7 @@ export class ReadyView {
     const several = prepared.candidates.length >= 2;
     const parts = settingsSummary(this.strings, {
       referenceName: several ? dancerName(this.strings, prepared, prepared.referenceDancer) : null,
-      ownDancers: this.offersOwnDancers() && this.dancers !== null,
+      ownDancers: this.followsOwnDancers(),
       mirroring: this.mirroring,
       identification: this.identificationMode,
       trimStart: this.trimStart.value,
@@ -604,11 +622,24 @@ export class ReadyView {
       identification: this.identificationMode,
       bibs: this.bibs,
       names: this.cards.map((card) => card.name.value),
-      dancers:
-        this.offersOwnDancers() && this.dancers !== null ? this.dancers.slice(0, this.players) : null,
+      dancers: this.dancerChoice(),
       trimStart: this.trimStart.value,
       trimEnd: this.trimEnd.value,
     };
+  }
+
+  /**
+   * Whom the players follow, for the round and the next visit of the lobby: the teacher's choice
+   * that everyone follows the same dancer; else the line-up of the players who dance, when the
+   * video offers several dancers and each player follows their own (or may, once a second player
+   * dances); else nothing chosen.
+   */
+  private dancerChoice(): DancerChoice {
+    if (this.ownChoice === "same") {
+      return "same";
+    }
+    const own = followsOwnDancers(this.ownChoice, Math.max(this.players, 2), this.lineupPrepared.candidates);
+    return own ? this.dancers.slice(0, this.players) : null;
   }
 
   /** What the lobby says about the video, and the notes of the settings tabs. */

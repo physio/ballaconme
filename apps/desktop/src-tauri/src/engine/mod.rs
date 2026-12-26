@@ -714,8 +714,9 @@ impl<P: EnginePorts> Engine<P> {
     /// prepared choreography, which counts down. Each player dances the part of their player's
     /// dancer, the request's or the reference dancer, compared with the reference mirroring of
     /// the cast. Round events go to `events`, possibly before this returns. Once the round has
-    /// started, the request's dancer line-up is kept with the cast (none when every player
-    /// follows the reference dancer), so that the next preparation of the video starts with it,
+    /// started, the request's dancer line-up is kept with the cast (as given, even when every
+    /// player follows one dancer; none without one; left as it was by a round of one player),
+    /// so that the next preparation of the video starts with it,
     /// and so is the time it started, as when the video was last danced, for the library order;
     /// the cast is saved in the choreography store when either changed. A store failure is
     /// reported in the answer's store problems and never stops the round.
@@ -783,14 +784,14 @@ impl<P: EnginePorts> Engine<P> {
                     }
                     state.activity = Activity::Round(running);
                     let to_save = state.prepared.as_mut().and_then(|prepared| {
-                        // A line-up where everyone follows the reference dancer is none.
-                        let reference = prepared.cast.reference_dancer();
-                        let kept = lineup.filter(|lineup| {
-                            lineup.dancers().iter().any(|&dancer| dancer != reference)
-                        });
-                        let lineup_changed = prepared.cast.dancer_lineup() != kept.as_ref();
+                        // The line-up is kept as given, even when everyone follows one
+                        // dancer: that is the teacher's choice too, which a round without a
+                        // line-up clears. A round of one player says nothing about whom several
+                        // players follow, so it leaves the kept line-up as it is.
+                        let lineup_changed =
+                            players.get() >= 2 && prepared.cast.dancer_lineup() != lineup.as_ref();
                         if lineup_changed {
-                            let chosen = prepared.cast.choose_dancer_lineup(kept);
+                            let chosen = prepared.cast.choose_dancer_lineup(lineup);
                             debug_assert!(
                                 chosen.is_ok(),
                                 "every dancer is a candidate: the round was set up with them"
