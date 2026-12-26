@@ -45,6 +45,26 @@ export function formatMegabytes(bytes: number, strings: Pick<Strings, "locale">)
 }
 
 /**
+ * A size on disk in the locale of `strings`, in decimal units as the playback cache's limit is
+ * given (5 GB): gigabytes with one decimal from 1 GB, else whole megabytes, at least 1 MB for any
+ * byte. Zero, negative or non-finite sizes show as `0 MB`.
+ */
+export function formatSize(bytes: number, strings: Pick<Strings, "locale">): string {
+  if (!Number.isFinite(bytes) || bytes <= 0) {
+    return "0 MB";
+  }
+  if (bytes >= 999_500_000) {
+    const gigabytes = (bytes / 1e9).toLocaleString(strings.locale, {
+      minimumFractionDigits: 1,
+      maximumFractionDigits: 1,
+    });
+    return `${gigabytes} GB`;
+  }
+  const megabytes = Math.max(1, Math.round(bytes / 1e6)).toLocaleString(strings.locale);
+  return `${megabytes} MB`;
+}
+
+/**
  * A day, from milliseconds since 1970-01-01 UTC, in the locale of `strings`, with the month
  * written out (`23 dicembre 2026`). An invalid time shows as `""`.
  */

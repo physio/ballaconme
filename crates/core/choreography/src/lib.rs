@@ -6,7 +6,8 @@
 //! the candidate snapshots the teacher recognises the candidates by, the candidate joins the
 //! teacher makes of candidates that are one person, the camera cuts and the clothing signatures
 //! that re-link the person tracks of one person across them, and the dancer line-up that gives
-//! each player their own dancer, and when each video was last danced.
+//! each player their own dancer, and when each video was last danced, and the policy of the
+//! playback cache that keeps downloaded videos for a while.
 //! See `docs/domain.md`.
 //!
 //! This crate is pure. Downloading and decoding videos, estimating poses and
@@ -39,6 +40,7 @@ mod jpeg;
 mod last_danced;
 mod library;
 mod merged_pose;
+mod playback_cache;
 mod pose_distance;
 mod reference_mirroring;
 mod relinking;
@@ -98,6 +100,9 @@ pub use frame_decoder::{DecodedFrame, FrameDecoder, FrameDecoderError, VideoInfo
 pub use last_danced::{LastDanced, LastDancedError};
 pub use library::{ChoreographyLibrary, LibraryEntry, choreography_library};
 pub use merged_pose::{MergedPoseLimits, MergedPoseLimitsError, MergedPoses};
+pub use playback_cache::{
+    CacheCleanUp, CacheEntry, CacheLimits, CacheLimitsError, CacheTime, total_bytes,
+};
 pub use reference_mirroring::ReferenceMirroring;
 pub use relinking::{RelinkLimits, RelinkLimitsError, TrackRelinking};
 pub use signature_pose::{SIGNATURE_MAX_REACH, SIGNATURE_MIN_RELIABLE_KEYPOINTS, signature_pose};

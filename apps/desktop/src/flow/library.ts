@@ -1,8 +1,10 @@
 /**
  * The choreography library on the home screen: the videos prepared before, so that the teacher
  * picks one instead of pasting its address again, recognises them by their video thumbnail and
- * title, searches them by title, copies the link of one, asks to analyse one again and deletes
- * the ones no longer wanted (both after confirming). It knows nothing about the DOM.
+ * title, sees which are ready to dance without a download (in the playback cache), searches them
+ * by title, copies the link of one, asks to analyse one again and deletes the ones no longer
+ * wanted (both after confirming). It also empties the playback cache for the game menu's "Libera
+ * spazio" (ADR 0028). It knows nothing about the DOM.
  */
 
 import type { LibraryEntry } from "../ipc/contract";
@@ -60,6 +62,8 @@ export interface LibraryState {
   readonly confirmingReanalysis: string | null;
   /** Why loading or deleting failed, or `null`. */
   readonly error: UiErrorCode | null;
+  /** How many bytes the playback cache takes, as last loaded: what freeing up space frees. */
+  readonly cacheBytes: number;
 }
 
 /** The library before anything is loaded. */
@@ -73,6 +77,7 @@ export const INITIAL_LIBRARY_STATE: LibraryState = {
   deleting: null,
   confirmingReanalysis: null,
   error: null,
+  cacheBytes: 0,
 };
 
 /** `text` in lower case and without accents, so that "Ballo" finds "BALLÒ". */
@@ -170,6 +175,7 @@ export class LibraryFlow {
         confirmingReanalysis,
         link,
         error: null,
+        cacheBytes: library.playbackCacheBytes,
       });
     } catch (reason) {
       if (load !== this.loads) {
@@ -276,6 +282,28 @@ export class LibraryFlow {
     const entry = (this.current.entries ?? []).find((shown) => shown.videoSourceId === videoSourceId);
     this.cancelReanalyse();
     return entry;
+  }
+
+  /**
+   * Empties the playback cache, then loads the library again, its tiles no longer ready. Resolves
+   * with the bytes freed, or `null` when the engine refused (busy, for example): the cache is then
+   * as it was.
+   */
+  async freeSpace(): Promise<number | null> {
+    let freed: number;
+    try {
+      freed = (await this.engine.emptyPlaybackCache()).freedBytes;
+    } catch (reason) {
+      this.log("the playback cache was not emptied", reason);
+      return null;
+    }
+    this.show({
+      ...this.current,
+      entries: this.current.entries?.map((entry) => ({ ...entry, cachedBytes: null })) ?? null,
+      cacheBytes: 0,
+    });
+    await this.refresh();
+    return freed;
   }
 
   /** Deletes the entry the teacher confirmed, then loads the library again. */

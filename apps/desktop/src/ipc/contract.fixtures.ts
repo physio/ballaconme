@@ -45,6 +45,19 @@ export const commandSamples = {
       null
     ]
   },
+  "empty_playback_cache": {
+    "args": [
+      {}
+    ],
+    "results": [
+      {
+        "freedBytes": 1234567890
+      },
+      {
+        "freedBytes": 0
+      }
+    ]
+  },
   "join_candidates": {
     "args": [
       {
@@ -1196,6 +1209,7 @@ export const commandSamples = {
       {
         "entries": [
           {
+            "cachedBytes": 73400320,
             "candidateCount": 3,
             "danceSegmentCount": 2,
             "durationSecs": 180.0,
@@ -1298,6 +1312,7 @@ export const commandSamples = {
             "videoUrl": "https://www.youtube.com/watch?v=abcdefghijk"
           },
           {
+            "cachedBytes": null,
             "candidateCount": 1,
             "danceSegmentCount": 0,
             "durationSecs": 65.5,
@@ -1312,10 +1327,12 @@ export const commandSamples = {
             "videoUrl": "https://example.org/dance.mp4"
           }
         ],
+        "playbackCacheBytes": 1234567890,
         "storeProblems": []
       },
       {
         "entries": [],
+        "playbackCacheBytes": 0,
         "storeProblems": [
           "the stored choreography is damaged: unexpected end of file"
         ]

@@ -132,7 +132,7 @@ describe("LibraryFlow", () => {
   });
 
   it("loads no thumbnail for an empty library or one that cannot be listed", async () => {
-    engine.library = { entries: [], storeProblems: [] };
+    engine.library = { entries: [], storeProblems: [], playbackCacheBytes: 0 };
     await library.refresh();
     expect(library.state.thumbnails).toEqual({});
     engine.failNext("list_choreographies", "internal");
@@ -145,7 +145,7 @@ describe("LibraryFlow", () => {
     engine.loadVideoThumbnail = () => new Promise((resolve) => answers.push(resolve));
     const first = library.refresh();
     await settle();
-    engine.library = { entries: [], storeProblems: [] };
+    engine.library = { entries: [], storeProblems: [], playbackCacheBytes: 0 };
     await library.refresh();
     for (const answer of answers) {
       answer({ dataUrl: "data:image/jpeg;base64,AAAA" });
@@ -196,7 +196,7 @@ describe("LibraryFlow", () => {
   });
 
   it("loads an empty library", async () => {
-    engine.library = { entries: [], storeProblems: [] };
+    engine.library = { entries: [], storeProblems: [], playbackCacheBytes: 0 };
     await library.refresh();
     expect(library.state.entries).toEqual([]);
     expect(library.state.error).toBeNull();
@@ -223,7 +223,7 @@ describe("LibraryFlow", () => {
     engine.listChoreographies = () => new Promise((resolve) => answers.push(resolve));
     const first = library.refresh();
     const second = library.refresh();
-    answers[1]!({ entries: [], storeProblems: [] });
+    answers[1]!({ entries: [], storeProblems: [], playbackCacheBytes: 0 });
     await second;
     answers[0]!(sampleChoreographyLibrary());
     await first;
@@ -282,6 +282,50 @@ describe("LibraryFlow", () => {
     expect(library.state.confirming).toBeNull();
   });
 
+  it("tells which entries are ready to dance and how much space the cache takes", async () => {
+    await library.refresh();
+    expect(library.state.entries!.map((shown) => shown.cachedBytes)).toEqual([73_400_320, null]);
+    expect(library.state.cacheBytes).toBe(1_234_567_890);
+    expect(INITIAL_LIBRARY_STATE.cacheBytes).toBe(0);
+  });
+
+  it("frees up space: empties the cache and loads the library again, no tile ready", async () => {
+    await library.refresh();
+    engine.calls.length = 0;
+    const freed = await library.freeSpace();
+    expect(freed).toBe(1_234_567_890);
+    expect(engine.calls[0]).toEqual({ command: "empty_playback_cache" });
+    expect(engine.calls[1]).toEqual({ command: "list_choreographies" });
+    expect(library.state.entries!.every((shown) => shown.cachedBytes === null)).toBe(true);
+    expect(library.state.entries).toHaveLength(2);
+    expect(library.state.cacheBytes).toBe(0);
+  });
+
+  it("frees nothing from an empty cache", async () => {
+    engine.library = { ...engine.library, playbackCacheBytes: 0 };
+    await library.refresh();
+    expect(await library.freeSpace()).toBe(0);
+    expect(library.state.cacheBytes).toBe(0);
+  });
+
+  it("keeps the cache as it was and logs why when freeing up space fails", async () => {
+    await library.refresh();
+    engine.failNext("empty_playback_cache", "busy");
+    engine.calls.length = 0;
+    expect(await library.freeSpace()).toBeNull();
+    expect(engine.calls).toEqual([{ command: "empty_playback_cache" }]);
+    expect(library.state.cacheBytes).toBe(1_234_567_890);
+    expect(library.state.entries![0]!.cachedBytes).toBe(73_400_320);
+    expect(logs).toHaveLength(1);
+  });
+
+  it("lowers the cache's size when an entry with a cached video is deleted", async () => {
+    await library.refresh();
+    library.askToDelete("youtube:abcdefghijk");
+    await library.confirmDelete();
+    expect(library.state.cacheBytes).toBe(1_234_567_890 - 73_400_320);
+  });
+
   it("keeps the entry and tells why when deleting fails", async () => {
     await library.refresh();
     const id = library.state.entries![0]!.videoSourceId;
@@ -313,7 +357,7 @@ describe("LibraryFlow", () => {
     await library.refresh();
     const id = library.state.entries![0]!.videoSourceId;
     library.askToDelete(id);
-    engine.library = { entries: [], storeProblems: [] };
+    engine.library = { entries: [], storeProblems: [], playbackCacheBytes: 0 };
     await library.refresh();
     expect(library.state.confirming).toBeNull();
   });
@@ -366,7 +410,7 @@ describe("LibraryFlow", () => {
   it("forgets a re-analysis to confirm whose entry is gone after loading again", async () => {
     await library.refresh();
     library.askToReanalyse(library.state.entries![0]!.videoSourceId);
-    engine.library = { entries: [], storeProblems: [] };
+    engine.library = { entries: [], storeProblems: [], playbackCacheBytes: 0 };
     await library.refresh();
     expect(library.state.confirmingReanalysis).toBeNull();
   });

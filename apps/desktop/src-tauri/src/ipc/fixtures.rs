@@ -21,11 +21,11 @@ use super::{
     ChoreographyLibraryDto, DanceSegmentDto, DanceTrimRequest, DeleteChoreographyRequest,
     ErrorCode, IpcError, JoinCandidatesRequest, JudgementDto, KeypointDto, LibraryEntryDto,
     LoadCandidateSnapshotRequest, LoadVideoThumbnailRequest, MirroringDto, MoveDto, PersonDto,
-    PlaybackReport, PreparationProgress, PrepareChoreographyRequest, PreparedChoreography,
-    ReanalyseChoreographyRequest, ReferenceDancerSelected, ReferenceMirroringSelected,
-    RoundEventDto, RoundSettingsRequest, RoundStarted, ScorecardDto, SelectReferenceDancerRequest,
-    SelectReferenceMirroringRequest, SeparateCandidateRequest, SnapshotHighlightDto,
-    StartRoundRequest, TimedPoseDto, VideoThumbnailDto,
+    PlaybackCacheEmptied, PlaybackReport, PreparationProgress, PrepareChoreographyRequest,
+    PreparedChoreography, ReanalyseChoreographyRequest, ReferenceDancerSelected,
+    ReferenceMirroringSelected, RoundEventDto, RoundSettingsRequest, RoundStarted, ScorecardDto,
+    SelectReferenceDancerRequest, SelectReferenceMirroringRequest, SeparateCandidateRequest,
+    SnapshotHighlightDto, StartRoundRequest, TimedPoseDto, VideoThumbnailDto,
 };
 
 const UPDATE_VARIABLE: &str = "BALLACONME_UPDATE_IPC_FIXTURES";
@@ -472,6 +472,7 @@ fn choreography_libraries() -> Vec<ChoreographyLibraryDto> {
                     dance_segment_count: 2,
                     extracted_at: Some(1_798_027_200_000),
                     last_danced_at: Some(1_798_113_600_000),
+                    cached_bytes: Some(73_400_320),
                 },
                 LibraryEntryDto {
                     video_source_id: "url:https://example.org/dance.mp4".into(),
@@ -486,16 +487,27 @@ fn choreography_libraries() -> Vec<ChoreographyLibraryDto> {
                     dance_segment_count: 0,
                     extracted_at: None,
                     last_danced_at: None,
+                    cached_bytes: None,
                 },
             ],
             store_problems: vec![],
+            // A cached video without a library entry counts too.
+            playback_cache_bytes: 1_234_567_890,
         },
         ChoreographyLibraryDto {
             entries: vec![],
             store_problems: vec![
                 "the stored choreography is damaged: unexpected end of file".into(),
             ],
+            playback_cache_bytes: 0,
         },
+    ]
+}
+
+fn playback_caches_emptied() -> Vec<PlaybackCacheEmptied> {
+    vec![
+        PlaybackCacheEmptied::new(1_234_567_890),
+        PlaybackCacheEmptied::new(0),
     ]
 }
 
@@ -851,6 +863,10 @@ fn command_samples() -> Value {
         command(&args("request", &delete_choreography_requests()), &void()),
     );
     commands.insert(
+        "empty_playback_cache".into(),
+        command(&none(), &results(&playback_caches_emptied())),
+    );
+    commands.insert(
         "list_cameras".into(),
         command(&none(), &results(&camera_lists())),
     );
@@ -1013,6 +1029,7 @@ fn every_sample_reads_back_on_the_rust_side() {
     assert_round_trips(&load_video_thumbnail_requests());
     assert_round_trips(&video_thumbnails());
     assert_round_trips(&delete_choreography_requests());
+    assert_round_trips(&playback_caches_emptied());
     for cameras in camera_lists() {
         assert_round_trips(&cameras);
     }

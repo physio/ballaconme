@@ -1,4 +1,4 @@
-//! The video source port: getting a local, temporary copy of a reference video.
+//! The video source port: getting a local copy of a reference video.
 
 use core::fmt;
 use core::num::NonZeroU64;
@@ -94,10 +94,11 @@ impl fmt::Display for VideoSourceError {
 
 impl std::error::Error for VideoSourceError {}
 
-/// Port: gets a local, temporary copy of a reference video from a video URL.
+/// Port: gets a local copy of a reference video from a video URL.
 ///
 /// The copy is meant for frame decoding and playback only. Dropping the returned video must
-/// delete it, so that the app never keeps a reference video once it is no longer needed.
+/// delete it, unless the playback cache keeps it (see [`CacheLimits`](crate::CacheLimits)):
+/// nothing else keeps a reference video, and nothing ever shares it.
 pub trait VideoSource {
     /// A local copy of a reference video. Dropping it deletes the copy.
     type Video;

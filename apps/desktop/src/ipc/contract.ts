@@ -364,6 +364,11 @@ export interface LibraryEntry {
    * the players.
    */
   lastDancedAt: number | null;
+  /**
+   * How many bytes the video takes in the playback cache, or `null` when it is not there. A cached
+   * video is ready: dancing it needs no download.
+   */
+  cachedBytes: number | null;
 }
 
 /** `list_choreographies`: the choreography library. */
@@ -375,6 +380,14 @@ export interface ChoreographyLibrary {
   entries: LibraryEntry[];
   /** Entries that could not be read and are left out, in English. Informational. */
   storeProblems: string[];
+  /** How many bytes the playback cache takes, every cached video counted: what emptying it frees. */
+  playbackCacheBytes: number;
+}
+
+/** `empty_playback_cache`: what emptying the playback cache freed. */
+export interface PlaybackCacheEmptied {
+  /** The bytes the deleted videos took. */
+  freedBytes: number;
 }
 
 /** `load_video_thumbnail`: the picture the video site published for a library entry's video. */
@@ -618,6 +631,7 @@ export interface Commands {
     result: CandidateSnapshot;
   };
   delete_choreography: { args: { request: DeleteChoreographyRequest }; result: null };
+  empty_playback_cache: { args: Record<string, never>; result: PlaybackCacheEmptied };
   list_cameras: { args: Record<string, never>; result: CameraInfo[] };
   start_round: { args: { request: StartRoundRequest }; result: RoundStarted };
   report_playback: { args: { report: PlaybackReport }; result: null };
@@ -648,6 +662,7 @@ export const COMMAND_NAMES = [
   "load_video_thumbnail",
   "load_candidate_snapshot",
   "delete_choreography",
+  "empty_playback_cache",
   "list_cameras",
   "start_round",
   "report_playback",

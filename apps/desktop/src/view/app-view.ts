@@ -402,6 +402,11 @@ export class AppView {
             copyLink: (id) => void library.copyLink(id),
           },
           game: this.game,
+          space: {
+            bytes: () => library.state.cacheBytes,
+            subscribe: (listener) => library.subscribe(() => listener()),
+            free: () => library.freeSpace(),
+          },
         });
         const stopListening = library.subscribe((state) => view.library.update(strings, state));
         void library.refresh();
