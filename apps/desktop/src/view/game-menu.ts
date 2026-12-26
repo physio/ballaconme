@@ -2,8 +2,8 @@
  * The game menu (ADR 0027): what Escape or Backspace opens on the home screen, where there is
  * nothing to go back to, as on a console game's title screen. It holds what a game keeps out of
  * the way: full screen ("Schermo intero ◀ Sì ▶") and quitting the game. "Continua" is selected,
- * so that a stray Escape costs nothing; Escape again, or "Continua", closes it. The footer's
- * "Menu" button opens it for the mouse.
+ * so that a stray Escape costs nothing; Escape again, or "Continua", closes it. The prompt bar's
+ * "Esc Menu" opens it for the mouse and touch (ADR 0025).
  */
 
 import type { Strings } from "../i18n/strings";
@@ -61,6 +61,8 @@ export class GameMenu {
     box.append(title, choices);
     this.root.append(box);
     this.root.dataset.navScope = "";
+    // A menu over the home screen, for the prompt bar: back closes it (ADR 0025).
+    this.root.dataset.prompts = "menu";
     this.root.hidden = true;
     onBack(this.root, () => this.close());
     // A click beside the menu closes it, as Escape does.

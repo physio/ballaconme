@@ -306,6 +306,8 @@ export class ResultsView {
     this.current = step;
     this.stepStartedAt = undefined;
     this.root.dataset.step = step;
+    // Enter moves on and back skips during the sequence; the menu goes back to the library.
+    this.root.dataset.prompts = step === "end" ? "resultsMenu" : "resultsSequence";
     if (step !== "scores") {
       for (const { element, final } of this.scores) {
         element.textContent = String(final);

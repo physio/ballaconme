@@ -113,6 +113,19 @@ it is domain logic. The UI owns playback and the screens; the engine owns everyt
   remote is a keyboard: `view/keys.ts` gives its PageDown, PageUp, F5, B and "." their meaning.
   `AppView.inputDevice` (and `data-input` on the root) says whether the keyboard or a gamepad was
   used last, for the button prompts. Nothing a pad does reaches the engine or the scoring.
+- **Prompt bar.** `view/prompt-bar.ts` draws, under every screen, the keys that work there (ADR
+  0025). The prompts are a pure function of the place and the selection (`view/prompts.ts`); the
+  screens declare their place with `data-prompts` (and their pages, values and options with
+  `data-prompt-pages`, `data-prompt-adjust` and `data-prompt-options`) next to their key
+  handlers, and the round screen's place comes from the flow. `AppView` refreshes the bar after
+  every key, focus change and render, and runs a clicked prompt's command through the navigator,
+  or the flow's pause keys during a round. The keys are drawn by the glyph set of
+  `AppView.inputDevice`: the keyboard's keys, or a gamepad's buttons by position (ADR 0026).
+- **Type scale.** `styles.css` letters and lays out every screen in stage units (`--su`, 1 % of the
+  height of the largest 16:9 stage the window holds) with a few text-size tokens, none under
+  `--text-min` (3 units); `styles.test.ts` checks every `font-size` of `styles.css`,
+  `results.css` and `replay.css` against it (ADR 0025). The screens sit above a band kept for the
+  prompt bar (`--prompt-bar-height`), but the round's, which the bar overlays in a corner.
 - **Home screen.** `view/home-view.ts` lays out the address field and the **library grid**
   (`view/library-view.ts`): pages of tiles moved through with the arrows and PageUp/PageDown (the
   page arithmetic is `view/library-grid.ts`, hooked into the navigator by `onMove`), and an

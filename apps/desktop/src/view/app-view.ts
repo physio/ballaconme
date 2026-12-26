@@ -9,6 +9,9 @@
  * settings go back to it, the results skip their sequence to its end and then go back to the
  * library (on the video danced last), the pause menu resumes, dialogs close. The home screen has
  * nothing to go back to: there back opens the game menu (full screen, quit the game; ADR 0027).
+ *
+ * Under every screen the prompt bar shows the keys that work there (ADR 0025), with the glyphs of
+ * the input device used last (ADR 0026); during the dance it shrinks to the pause key in a corner.
  */
 
 import type { AppFlow, Screen } from "../flow/app-flow";
@@ -20,6 +23,9 @@ import { keepsFromBrowser, pageKeyFallback, roundKeyCommand, skipsFinish } from 
 import { Navigator, isTextField, onBack, type Measure } from "./navigator";
 import { gamepadAction, type GamepadCommand } from "../input/gamepad-mapping";
 import { LastInputDevice } from "../input/input-device";
+import { PromptBar, readPromptState, roundPromptPlace } from "./prompt-bar";
+import { glyphsFor, promptsFor, type GlyphSet, type PromptCommand, type PromptState } from "./prompts";
+import { isRoundOver } from "../round/round-state";
 import { RoundView, type FrameScheduler } from "./round-view";
 import { HomeView } from "./home-view";
 import type { GameMenuActions } from "./game-menu";
@@ -102,6 +108,8 @@ export class AppView {
    * prompts can show the keys or the gamepad's buttons.
    */
   readonly inputDevice = new LastInputDevice();
+  /** The keys that work on the screen on show, under it. */
+  private readonly promptBar: PromptBar;
 
   constructor(options: AppViewOptions) {
     this.root = options.root;
@@ -116,16 +124,22 @@ export class AppView {
     this.playback = options.playback ?? options.video;
     this.game = options.game ?? NO_WINDOW;
     options.video.classList.add("stage-video");
-    this.root.replaceChildren(options.video, this.layer);
+    this.promptBar = new PromptBar(this.strings, this.glyphs(), (command) =>
+      this.runPrompt(command),
+    );
+    this.root.replaceChildren(options.video, this.layer, this.promptBar.root);
     this.navigator = new Navigator({
       root: this.root,
       screen: () => this.shown?.root ?? null,
       measure: options.measure,
     });
+    this.watchPrompts();
     document.documentElement.lang = this.strings.language;
     this.root.dataset.input = this.inputDevice.current;
     this.inputDevice.subscribe((device) => {
       this.root.dataset.input = device;
+      // The prompts show the keys, or the gamepad's buttons, of the device used last.
+      this.promptBar.setGlyphs(this.glyphs());
     });
     this.flow.subscribe((screen) => this.render(screen));
     this.render(this.flow.screen);
@@ -150,6 +164,13 @@ export class AppView {
    */
   handleKey(event: KeyboardEvent): boolean {
     this.inputDevice.use("keyboard");
+    const handled = this.handleGameKey(event);
+    this.refreshPrompts();
+    return handled;
+  }
+
+  /** The keys of the game: the round's first, then the navigation. */
+  private handleGameKey(event: KeyboardEvent): boolean {
     const { screen } = this.flow;
     if (screen.name === "round" && screen.finish !== null && skipsFinish(event)) {
       // "Fine!" at the end of the round: Enter, Space and Escape skip it to the results.
@@ -206,6 +227,13 @@ export class AppView {
    */
   runGamepad(command: GamepadCommand): boolean {
     this.inputDevice.use("gamepad");
+    const handled = this.runGamepadCommand(command);
+    this.refreshPrompts();
+    return handled;
+  }
+
+  /** A gamepad's command, by what it does where the players are. */
+  private runGamepadCommand(command: GamepadCommand): boolean {
     const { screen } = this.flow;
     const context = screen.name !== "round" ? "menus" : screen.finish !== null ? "finish" : "round";
     const action = gamepadAction(command, context);
@@ -223,10 +251,17 @@ export class AppView {
     }
   }
 
+  /** The glyphs of the input device used last, in the language on show. */
+  private glyphs(): GlyphSet {
+    return glyphsFor(this.inputDevice.current, this.strings);
+  }
+
   /** Switches to `language` and draws the screen again. */
   setLanguage(language: Language): void {
     this.strings = stringsFor(language);
     document.documentElement.lang = language;
+    this.promptBar.setStrings(this.strings);
+    this.promptBar.setGlyphs(this.glyphs());
     this.shown?.dispose?.();
     this.shown = undefined;
     this.render(this.flow.screen);
@@ -241,6 +276,7 @@ export class AppView {
     if (this.shown?.key === screenKey(screen)) {
       this.shown.update(screen);
       this.navigator.restore();
+      this.refreshPrompts();
       return;
     }
     this.shown?.dispose?.();
@@ -249,6 +285,86 @@ export class AppView {
     this.shown.root.tabIndex = -1;
     this.layer.replaceChildren(this.shown.root);
     this.shown.focus?.();
+    this.refreshPrompts();
+  }
+
+  /**
+   * Follows what the prompts depend on: the selection moving, typing, the screens' modes and
+   * dialogs showing (their attributes), and the flow (in `render`).
+   */
+  private watchPrompts(): void {
+    const refresh = (): void => this.refreshPrompts();
+    for (const type of ["focusin", "input", "click"]) {
+      this.root.addEventListener(type, refresh);
+    }
+    // The focus lost (a selected button removed or disabled): no selection.
+    this.root.addEventListener("focusout", (event) => {
+      if (event.relatedTarget === null) {
+        queueMicrotask(refresh);
+      }
+    });
+    if (typeof MutationObserver === "function") {
+      new MutationObserver(refresh).observe(this.layer, {
+        subtree: true,
+        attributes: true,
+        attributeFilter: ["hidden", "disabled", "data-prompts", "data-prompt-pages"],
+      });
+    }
+  }
+
+  /** What the prompts depend on now: the round's state from the flow, the page's otherwise. */
+  private promptState(): PromptState {
+    const { screen } = this.flow;
+    if (screen.name === "round") {
+      const active = document.activeElement;
+      const scope = this.navigator.scope();
+      const selected =
+        active instanceof HTMLButtonElement &&
+        scope !== null &&
+        scope.contains(active) &&
+        !active.disabled &&
+        active.closest("[hidden]") === null;
+      const place = roundPromptPlace({
+        finish: screen.finish,
+        pause: screen.pause,
+        stopping: screen.stopping,
+        over: isRoundOver(screen.round),
+      });
+      return { place, selection: selected ? "control" : "none", pages: "none" };
+    }
+    return readPromptState(this.navigator.scope(), document.activeElement);
+  }
+
+  /** Shows the prompts of the screen on show and its selection. */
+  private refreshPrompts(): void {
+    const state = this.promptState();
+    this.promptBar.show(promptsFor(state), state.place);
+  }
+
+  /**
+   * Does what a prompt's key does, for a click or a tap on it: the round's pause keys go to the
+   * pause menu as Space and Escape do, Enter in the address submits it, and the rest are the
+   * navigation commands.
+   */
+  private runPrompt(command: PromptCommand): void {
+    const { screen } = this.flow;
+    if (screen.name === "round") {
+      if (screen.finish !== null) {
+        this.flow.skipFinish();
+      } else if (command === "pause" || command === "back") {
+        this.flow.pressPauseKey("escape", false);
+      } else {
+        this.navigator.run(command as Exclude<PromptCommand, "pause" | "submit">);
+      }
+    } else if (command === "submit") {
+      const active = document.activeElement;
+      if (isTextField(active)) {
+        active.form?.requestSubmit();
+      }
+    } else if (command !== "pause") {
+      this.navigator.run(command);
+    }
+    this.refreshPrompts();
   }
 
   /** The title and picture of a video of the library, for the lobby; nothing for a new video. */
@@ -353,7 +469,6 @@ export class AppView {
         const view = new RoundView(
           strings,
           {
-            pause: () => flow.pauseRound(),
             resume: () => flow.resumeRound(),
             restart: () => void flow.restartRound(),
             askToQuit: () => flow.askToQuit(),

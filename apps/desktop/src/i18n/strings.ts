@@ -6,6 +6,7 @@
 import { ERROR_CODES, type BibColour, type ErrorCode, type Judgement } from "../ipc/contract";
 import type { FunTitle } from "../round/fun-title";
 import { MAX_PLAYER_NAME_LENGTH } from "../round/player-name";
+import type { GamepadButtonNames, KeyboardKeyNames, PromptLabel } from "../view/prompts";
 
 /** The languages of the UI. */
 export const LANGUAGES = ["it", "en"] as const;
@@ -31,10 +32,15 @@ export interface Strings {
   /** The locale numbers are formatted in. */
   readonly locale: string;
   readonly appName: string;
-  readonly tagline: string;
   readonly otherLanguage: string;
-  /** The home screen's button that opens the game menu (ADR 0027). */
-  readonly gameMenuOpen: string;
+  /** What assistive technologies call the prompt bar. */
+  readonly promptBarLabel: string;
+  /** What each prompt of the prompt bar says it does (ADR 0025). */
+  readonly prompts: Readonly<Record<PromptLabel, string>>;
+  /** The keyboard keys whose names differ between languages, for the prompt bar's keycaps. */
+  readonly keyNames: KeyboardKeyNames;
+  /** A gamepad's face buttons named by position, for assistive technologies (ADR 0026). */
+  readonly padButtons: GamepadButtonNames;
   readonly gameMenuTitle: string;
   readonly gameMenuResume: string;
   /** The game menu's full-screen row: "Schermo intero ◀ Sì ▶". */
@@ -81,9 +87,6 @@ export interface Strings {
   readonly libraryPreviousPage: string;
   readonly libraryNextPage: string;
   /** The keys of the library grid, shown under it. */
-  readonly libraryKeyDance: string;
-  readonly libraryKeyOptions: string;
-  readonly libraryKeyPages: string;
 
   readonly preparingTitle: string;
   readonly reanalysingTitle: string;
@@ -139,6 +142,8 @@ export interface Strings {
   readonly cancelJoin: string;
   readonly joinedCandidate: (parts: number) => string;
   readonly autoJoinedCandidate: (parts: number) => string;
+  /** The badge of a joined candidate on its card, which separates it: "🔗 3 ✕". */
+  readonly joinedBadge: (parts: number) => string;
   readonly separateCandidate: string;
   readonly separateCandidateHint: string;
   readonly regroupingCandidates: string;
@@ -213,18 +218,13 @@ export interface Strings {
   readonly newVideo: string;
 
   readonly go: string;
-  /** The only control of a running round: it opens the pause menu. */
-  readonly pauseButton: string;
   readonly roundPaused: string;
   readonly playbackProgress: string;
   readonly playbackPosition: (elapsed: string, duration: string) => string;
-  readonly pauseHint: string;
   /** The pause menu: resume (after a countdown), restart, or quit to the ready screen. */
   readonly resume: string;
   readonly restart: string;
   readonly quit: string;
-  /** Under the pause menu's buttons: what the keys do there. */
-  readonly pauseMenuHint: string;
   readonly quitQuestion: string;
   /** Why quitting is asked first: the round's scores are lost. */
   readonly quitWarning: string;
@@ -304,9 +304,33 @@ const italian: Strings = {
   language: "it",
   locale: "it-IT",
   appName: "Ballaconme",
-  tagline: "Balla con il video: la webcam guarda i tuoi passi e ti dà i punti",
   otherLanguage: "English",
-  gameMenuOpen: "☰ Menu",
+  promptBarLabel: "Tasti",
+  prompts: {
+    confirm: "Conferma",
+    dance: "Balla",
+    next: "Avanti",
+    type: "Scrivi",
+    submit: "Invia",
+    done: "Fatto",
+    change: "Cambia",
+    options: "Opzioni",
+    separate: "Separa",
+    page: "Pagina",
+    tab: "Scheda",
+    settings: "Impostazioni",
+    back: "Indietro",
+    cancel: "Annulla",
+    close: "Chiudi",
+    no: "No",
+    resume: "Riprendi",
+    menu: "Menu",
+    skip: "Salta",
+    library: "Libreria",
+    pause: "Pausa",
+  },
+  keyNames: { pageUp: "PagSu", pageDown: "PagGiù", space: "Spazio" },
+  padButtons: { south: "Pulsante in basso", east: "Pulsante a destra", west: "Pulsante a sinistra" },
   gameMenuTitle: "Menu",
   gameMenuResume: "Continua",
   fullscreenSetting: "Schermo intero",
@@ -357,9 +381,6 @@ const italian: Strings = {
   libraryPage: (page, pages) => `Pagina ${page} di ${pages}`,
   libraryPreviousPage: "Pagina precedente",
   libraryNextPage: "Pagina successiva",
-  libraryKeyDance: "↵ Balla",
-  libraryKeyOptions: "O Opzioni",
-  libraryKeyPages: "PagSu PagGiù Pagina",
 
   preparingTitle: "Preparo il video…",
   reanalysingTitle: "Analizzo di nuovo il video…",
@@ -420,6 +441,7 @@ const italian: Strings = {
   cancelJoin: "Annulla",
   joinedCandidate: (parts) => `🔗 ${parts} parti unite`,
   autoJoinedCandidate: (parts) => `🔗 ${parts} inquadrature unite`,
+  joinedBadge: (parts) => `🔗 ${parts} ✕`,
   separateCandidate: "Separa",
   separateCandidateHint: "Non è la stessa persona: rimetti le carte separate",
   regroupingCandidates: "Aggiorno le persone…",
@@ -502,15 +524,12 @@ const italian: Strings = {
   newVideo: "Nuovo video",
 
   go: "VIA!",
-  pauseButton: "Pausa",
   roundPaused: "Pausa",
   playbackProgress: "Avanzamento del video",
   playbackPosition: (elapsed, duration) => `${elapsed} di ${duration}`,
-  pauseHint: "Spazio o Esc",
   resume: "Riprendi",
   restart: "Ricomincia",
   quit: "Esci",
-  pauseMenuHint: "Esc: riprendi",
   quitQuestion: "Uscire dalla partita?",
   quitWarning: "I punti di questa partita andranno persi.",
   quitYes: "Sì, esci",
@@ -603,9 +622,33 @@ const english: Strings = {
   language: "en",
   locale: "en-GB",
   appName: "Ballaconme",
-  tagline: "Dance along with the video: the webcam watches your moves and scores them",
   otherLanguage: "Italiano",
-  gameMenuOpen: "☰ Menu",
+  promptBarLabel: "Keys",
+  prompts: {
+    confirm: "Confirm",
+    dance: "Dance",
+    next: "Next",
+    type: "Type",
+    submit: "Send",
+    done: "Done",
+    change: "Change",
+    options: "Options",
+    separate: "Separate",
+    page: "Page",
+    tab: "Tab",
+    settings: "Settings",
+    back: "Back",
+    cancel: "Cancel",
+    close: "Close",
+    no: "No",
+    resume: "Resume",
+    menu: "Menu",
+    skip: "Skip",
+    library: "Library",
+    pause: "Pause",
+  },
+  keyNames: { pageUp: "PgUp", pageDown: "PgDn", space: "Space" },
+  padButtons: { south: "Bottom button", east: "Right button", west: "Left button" },
   gameMenuTitle: "Menu",
   gameMenuResume: "Continue",
   fullscreenSetting: "Full screen",
@@ -656,9 +699,6 @@ const english: Strings = {
   libraryPage: (page, pages) => `Page ${page} of ${pages}`,
   libraryPreviousPage: "Previous page",
   libraryNextPage: "Next page",
-  libraryKeyDance: "↵ Dance",
-  libraryKeyOptions: "O Options",
-  libraryKeyPages: "PgUp PgDn Page",
 
   preparingTitle: "Getting the video ready…",
   reanalysingTitle: "Analysing the video again…",
@@ -716,6 +756,7 @@ const english: Strings = {
   cancelJoin: "Cancel",
   joinedCandidate: (parts) => `🔗 ${parts} parts joined`,
   autoJoinedCandidate: (parts) => `🔗 ${parts} shots joined`,
+  joinedBadge: (parts) => `🔗 ${parts} ✕`,
   separateCandidate: "Separate",
   separateCandidateHint: "Not the same person: split the card again",
   regroupingCandidates: "Updating the people…",
@@ -798,15 +839,12 @@ const english: Strings = {
   newVideo: "New video",
 
   go: "GO!",
-  pauseButton: "Pause",
   roundPaused: "Paused",
   playbackProgress: "Video progress",
   playbackPosition: (elapsed, duration) => `${elapsed} of ${duration}`,
-  pauseHint: "Space or Esc",
   resume: "Resume",
   restart: "Restart",
   quit: "Quit",
-  pauseMenuHint: "Esc: resume",
   quitQuestion: "Quit the round?",
   quitWarning: "This round's points will be lost.",
   quitYes: "Yes, quit",

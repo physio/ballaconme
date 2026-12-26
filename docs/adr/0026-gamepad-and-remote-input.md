@@ -1,6 +1,6 @@
 # ADR 0026 — Gamepads and presentation remotes drive the game
 
-- **Status:** Accepted
+- **Status:** Accepted. The button prompts are drawn by the prompt bar of [ADR 0025](0025-prompt-bar-and-type-scale.md)
 - **Date:** 2026-12-25
 
 ## Context

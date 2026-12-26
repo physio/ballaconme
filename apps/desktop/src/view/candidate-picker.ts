@@ -18,7 +18,7 @@ import {
   type Bounds,
 } from "../overlay/thumbnail";
 import { button, el, setMessage } from "./dom";
-import { onBack } from "./navigator";
+import { onBack, onOptions } from "./navigator";
 
 /**
  * Calls `tick` every `ms` milliseconds until it returns `false`, like `setInterval`.
@@ -77,15 +77,18 @@ interface CardActions {
 }
 
 /**
- * One candidate: their picture (with "Consigliata" on it for the proposed one), and under it a
- * caption of one-line texts: their name, how many parts they join when the teacher or the engine
- * joined several, and how long they are on screen. A joined card has a compact button under it to
- * separate it again. The picture takes the height the row leaves (see `styles.css`), so that the
- * card never grows past the tab.
+ * One candidate: their picture (with "Consigliata" on it for the proposed one), and their name
+ * under it. How long they are on screen and how many parts they join are told by the description
+ * band when the card is selected (`facts`): less text on the card, in large type (ADR 0025). A
+ * card the teacher or the engine joined from several parts carries "🔗 N ✕" in its corner, which
+ * separates it again, as O (the options key) does on the selected card. The picture takes the
+ * height the row leaves (see `styles.css`), so that the card never grows past the tab.
  */
 class CandidateCard {
   /** The card and, for a joined candidate, its "separate" button below it. */
   readonly root = el("div", "candidate-slot");
+  /** What the description band says when the card is selected: name, parts joined, screen time. */
+  readonly facts: string;
   readonly button: HTMLButtonElement;
   private readonly separate: HTMLButtonElement | undefined;
   private readonly canvas = el("canvas", "candidate-skeleton");
@@ -115,36 +118,46 @@ class CandidateCard {
     if (candidate.proposed) {
       picture.append(el("span", "candidate-badge", strings.proposedCandidate));
     }
+    const facts = [strings.candidate(number)];
+    const joined =
+      candidate.parts.length === 0
+        ? null
+        : candidate.automaticJoin
+          ? strings.autoJoinedCandidate(candidate.parts.length)
+          : strings.joinedCandidate(candidate.parts.length);
+    if (joined !== null) {
+      facts.push(joined);
+    }
+    facts.push(strings.candidateScreenTime(formatClock(candidate.screenTimeSecs)));
+    this.facts = facts.join(" · ");
     const caption = el("span", "candidate-caption");
     caption.append(el("span", "candidate-name", strings.candidate(number)));
-    if (candidate.parts.length > 0) {
-      caption.append(
-        el(
-          "span",
-          "candidate-joined",
-          candidate.automaticJoin
-            ? strings.autoJoinedCandidate(candidate.parts.length)
-            : strings.joinedCandidate(candidate.parts.length),
-        ),
-      );
-    }
-    caption.append(
-      el("span", "candidate-time", strings.candidateScreenTime(formatClock(candidate.screenTimeSecs))),
-    );
+    this.button.setAttribute("aria-description", this.facts);
     this.button.append(check, picture, caption);
     this.root.append(this.button);
-    if (candidate.parts.length > 0) {
-      this.separate = button("secondary candidate-separate", strings.separateCandidate, () =>
+    if (joined !== null) {
+      // O separates the selected card; the badge does it for the mouse and touch.
+      this.button.dataset.promptOptions = "separate";
+      this.separate = button("candidate-separate", strings.joinedBadge(candidate.parts.length), () =>
         actions.separate(candidate.trackId),
       );
-      this.separate.title = strings.separateCandidateHint;
+      this.separate.title = `${joined}: ${strings.separateCandidateHint}`;
+      this.separate.setAttribute("aria-label", `${strings.separateCandidate}: ${joined}`);
+      this.separate.tabIndex = -1;
+      this.separate.dataset.navSkip = "";
+      // A click keeps the selection where it is, as the library tiles' "⋯" does.
+      this.separate.addEventListener("mousedown", (event) => event.preventDefault());
       this.root.append(this.separate);
     }
   }
 
-  /** Whether the candidate joins several parts, and so has a "separate" button. */
-  get joined(): boolean {
-    return this.separate !== undefined;
+  /** Separates the card's parts, if it joins several and they can be separated now. */
+  separateParts(): boolean {
+    if (this.separate === undefined || this.separate.hidden || this.separate.disabled) {
+      return false;
+    }
+    this.separate.click();
+    return true;
   }
 
   /** Whether the card is listed: shown, or on another page of the picker. */
@@ -382,6 +395,11 @@ export class CandidatePicker {
     });
     // Back while picking the cards to join cancels the picking.
     onBack(this.root, () => this.cancelPicking());
+    // The options key on a joined card separates it.
+    onOptions(this.row, () => {
+      const active = document.activeElement;
+      return this.cards.find((card) => card.button === active)?.separateParts() ?? false;
+    });
     // One line of actions under the row, whatever the mode: the row takes the rest.
     const actionsRow = el("div", "candidate-actions");
     actionsRow.append(this.samePerson, this.joinBar, this.toggle, this.pageLabel, this.status);
@@ -396,6 +414,15 @@ export class CandidatePicker {
   /** Whether the teacher is picking the cards to join. */
   get picking(): boolean {
     return this.picked !== null;
+  }
+
+  /**
+   * The facts of the card the selection is on (its name, the parts it joins, how long it is on
+   * screen), for the description band; `null` when the selection is on no card.
+   */
+  selectedFacts(): string | null {
+    const active = document.activeElement;
+    return this.cards.find((card) => card.button === active)?.facts ?? null;
   }
 
   /**
@@ -552,6 +579,12 @@ export class CandidatePicker {
       card.update(this.referenceDancer ?? -1, this.selecting, this.picked, this.busy);
     }
     this.row.classList.toggle("picking", picking);
+    // Picking is a mode: back cancels it, as the prompt bar says.
+    if (picking) {
+      this.root.dataset.prompts = "join";
+    } else {
+      delete this.root.dataset.prompts;
+    }
     this.joinBar.hidden = !picking;
     this.samePerson.hidden = picking;
     this.samePerson.disabled = this.busy;
@@ -596,12 +629,6 @@ export class CandidatePicker {
       arrow.disabled = pages < 2;
       arrow.setAttribute("aria-hidden", String(pages < 2));
     }
-    // Room for the join badge and "Separa" under every card when any card listed has them, so
-    // that the pictures keep their size from page to page.
-    this.track.classList.toggle(
-      "has-joined",
-      listed.some((card) => card.joined),
-    );
     setMessage(this.pageLabel, pages < 2 ? "" : this.strings.candidatesPage(this.page + 1, pages));
     this.toggle.hidden = brief.length === 0;
     this.toggle.textContent = this.showEveryone

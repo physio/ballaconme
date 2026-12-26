@@ -5,6 +5,8 @@ import { describe, expect, it } from "vitest";
 import type { JudgementSize } from "./feedback/emoji";
 
 const css = readFileSync(new URL("./styles.css", import.meta.url), "utf8");
+const resultsCss = readFileSync(new URL("./results/results.css", import.meta.url), "utf8");
+const replayCss = readFileSync(new URL("./replay/replay.css", import.meta.url), "utf8");
 
 /** The text between the brace that opens at `open` and the one that closes it. */
 function block(text: string, open: number): string {
@@ -139,13 +141,13 @@ describe("the stylesheet", () => {
     expect(rules).not.toMatch(/\.result-card\s*\{/);
   });
 
-  it("never scrolls the home screen: the address, the library grid and the footer fit one 16:9 stage", () => {
+  it("never scrolls the home screen: the address and the library grid fit one 16:9 stage", () => {
     const home = rule(".home-screen");
     expect(home).toMatch(/overflow:\s*hidden/);
     expect(home).toMatch(/height:\s*100%/);
     expect(home).not.toMatch(/overflow-y:\s*auto/);
-    // The library takes what is left between the top and the footer, never more.
-    expect(home).toMatch(/grid-template-rows:\s*auto minmax\(0, 1fr\) auto/);
+    // The library takes what is left under the top, never more: the prompt bar has its own band.
+    expect(home).toMatch(/grid-template-rows:\s*auto minmax\(0, 1fr\)\s*;/);
     expect(rule(".library")).toMatch(/grid-template-rows:[^;]*minmax\(0, 1fr\)/);
     // Four columns of two rows of tiles a page: more tiles go on more pages.
     const grid = rule(".library-grid");
@@ -213,7 +215,10 @@ describe("the stylesheet", () => {
     // At most the card's width, and the row's height less the caption and room for the selection.
     expect(picture).toMatch(/width:\s*min\(100%, calc\(\(\d+cqh - [^)]*var\(--candidate-chrome\)\) \* 0\.75\)\)/);
     expect(rule(".candidate-track")).toMatch(/--candidate-chrome:/);
-    expect(rule(".candidate-track.has-joined")).toMatch(/--candidate-chrome:/);
+    // The join badge sits on the card's corner: it takes no room from the picture.
+    expect(css).not.toMatch(/\.candidate-track\.has-joined/);
+    expect(rule(".candidate-separate")).toMatch(/position:\s*absolute/);
+    expect(rule(".candidate-slot")).toMatch(/position:\s*relative/);
   });
 
   it("keeps the candidates' texts on one line, wide cards ending a text too long with an ellipsis", () => {
@@ -308,6 +313,167 @@ describe("the stylesheet", () => {
   it("asks the question before leaving the lobby over the whole screen", () => {
     expect(rule(".dialog-backdrop")).toMatch(/position:\s*absolute/);
     expect(rule(".dialog-backdrop")).toMatch(/inset:\s*0/);
+  });
+});
+
+/** The 720p stage, the smallest the type scale is checked at: 1 % of its height is 7.2 px. */
+const STAGE_720P = { vh: 7.2, vw: 12.8 };
+
+/** The custom properties of `:root`, by name, as written. */
+function tokens(): Map<string, string> {
+  const root = block(css, css.indexOf("{", css.indexOf(":root")));
+  return new Map([...root.matchAll(/(--[\w-]+):\s*([^;]+);/g)].map((match) => [match[1]!, match[2]!.trim()]));
+}
+
+/**
+ * The size in pixels of a CSS length at the 720p stage, as far as the stylesheets write them:
+ * numbers, `px`, `vh`, `vw`, `var()` of a token, `calc()` of products and sums, `min()` and
+ * `max()`. `null` for what depends on the parent (`em`, `%`, `inherit`).
+ */
+function pixels(value: string, known: Map<string, string>, judgementSize = "12.5vh"): number | null {
+  const text = value.trim();
+  if (/^(inherit|[\d.]+(em|%))$/.test(text)) {
+    return null;
+  }
+  const evaluate = (expression: string): number => {
+    let source = expression
+      .replace(/var\((--[\w-]+)\)/g, (_, name: string) => {
+        const token = name === "--judgement-size" ? judgementSize : known.get(name);
+        if (token === undefined) {
+          throw new Error(`unknown token ${name}`);
+        }
+        return `(${token})`;
+      })
+      .replace(/calc\(/g, "(");
+    for (let guard = 0; guard < 20 && /var\(|calc\(/.test(source); guard += 1) {
+      source = source
+        .replace(/var\((--[\w-]+)\)/g, (_, name: string) => `(${known.get(name) ?? "NaN"})`)
+        .replace(/calc\(/g, "(");
+    }
+    source = source
+      .replace(/([\d.]+)px/g, "$1")
+      .replace(/([\d.]+)vh/g, `($1*${STAGE_720P.vh})`)
+      .replace(/([\d.]+)vw/g, `($1*${STAGE_720P.vw})`)
+      .replace(/min\(/g, "Math.min(")
+      .replace(/max\(/g, "Math.max(");
+    expect(source, expression).toMatch(/^[\d.\s()*/+\-,Mathminax]+$/);
+    return Number(new Function(`return ${source};`)());
+  };
+  return evaluate(text);
+}
+
+/** Every `font-size` of a stylesheet, with the selector of its rule. */
+function fontSizes(sheet: string): { selector: string; value: string }[] {
+  const found: { selector: string; value: string }[] = [];
+  for (const match of sheet.matchAll(/font-size:\s*([^;]+);/g)) {
+    const before = sheet.slice(0, match.index);
+    const open = before.lastIndexOf("{");
+    const selector = before
+      .slice(before.lastIndexOf("}", open) + 1, open)
+      .replace(/\/\*[\s\S]*?\*\//g, "")
+      .trim();
+    found.push({ selector, value: match[1]!.trim() });
+  }
+  return found;
+}
+
+describe("the type scale (ADR 0025)", () => {
+  const known = tokens();
+  const minimum = pixels("var(--text-min)", known)!;
+
+  it("measures type in stage units: 1 % of the height of the largest 16:9 stage the window holds", () => {
+    expect(known.get("--su")).toBe("min(1vh, 0.5625vw)");
+    // 3 units: 21.6 px at 720p, a line a class reads from the back of a gym.
+    expect(minimum).toBeCloseTo(21.6, 5);
+  });
+
+  it("orders the type scale from the minimum up, titles and names from 5 units", () => {
+    const sizes = ["--text-min", "--text-s", "--text-m", "--text-l", "--text-name", "--text-xl", "--text-display"].map(
+      (name) => pixels(`var(${name})`, known)!,
+    );
+    for (let index = 1; index < sizes.length; index += 1) {
+      expect(sizes[index], `step ${index}`).toBeGreaterThanOrEqual(sizes[index - 1]!);
+    }
+    expect(pixels("var(--text-name)", known)).toBeGreaterThanOrEqual(5 * STAGE_720P.vh);
+  });
+
+  it("writes no text smaller than the minimum in any stylesheet, the developers' overlay aside", () => {
+    const sheets = { "styles.css": css, "results.css": resultsCss, "replay.css": replayCss };
+    for (const [name, sheet] of Object.entries(sheets)) {
+      const sizes = fontSizes(sheet);
+      expect(sizes.length, name).toBeGreaterThan(0);
+      for (const { selector, value } of sizes) {
+        const size = pixels(value, known);
+        if (size === null) {
+          // Relative to the parent's size: never smaller than it.
+          expect(/^inherit$/.test(value) || Number.parseFloat(value) >= 1, `${name} ${selector}: ${value}`).toBe(
+            true,
+          );
+          continue;
+        }
+        expect(size, `${name} ${selector}: ${value}`).toBeGreaterThanOrEqual(minimum - 1e-9);
+      }
+    }
+    // The `font` shorthand only resets fonts to the parent's, but for the overlay players never see.
+    for (const match of css.matchAll(/(?<![-\w])font:\s*([^;]+);/g)) {
+      const before = css.slice(0, match.index);
+      const selector = before
+        .slice(before.lastIndexOf("}", before.lastIndexOf("{")) + 1, before.lastIndexOf("{"))
+        .replace(/\/\*[\s\S]*?\*\//g, "")
+        .trim();
+      expect(match[1] === "inherit" || selector === ".developer-overlay", selector).toBe(true);
+    }
+  });
+
+  it("makes the titles, the player names, the scores and Si balla! 5 units or more", () => {
+    const five = 5 * STAGE_720P.vh;
+    for (const selector of [".screen-title", ".primary.big", ".score"]) {
+      const value = /font-size:\s*([^;]+);/.exec(rule(selector));
+      expect(value, selector).not.toBeNull();
+      expect(pixels(value![1]!, known), selector).toBeGreaterThanOrEqual(five);
+    }
+    for (const selector of [".player-name", ".final-score"]) {
+      const at = resultsCss.indexOf(`${selector} {`);
+      expect(at, selector).toBeGreaterThan(-1);
+      const value = /font-size:\s*([^;]+);/.exec(block(resultsCss, resultsCss.indexOf("{", at)));
+      expect(pixels(value![1]!, known), selector).toBeGreaterThanOrEqual(five);
+    }
+  });
+
+  it("works the judgement's run label out from the smallest emoji at the minimum or more", () => {
+    expect(pixels("calc(var(--judgement-size) * 0.26)", known, "12.5vh")).toBeGreaterThanOrEqual(minimum);
+  });
+
+  it("evaluates the lengths it checks, and refuses those it cannot", () => {
+    expect(pixels("calc(3 * var(--su))", known)).toBeCloseTo(21.6, 5);
+    expect(pixels("5vh", known)).toBeCloseTo(36, 5);
+    expect(pixels("1.5em", known)).toBeNull();
+    expect(pixels("inherit", known)).toBeNull();
+    expect(() => pixels("var(--no-such-token)", known)).toThrow();
+  });
+
+  it("keeps a band for the prompt bar under every screen but the round's, which it overlays", () => {
+    expect(known.get("--prompt-bar-height")).toMatch(/var\(--su\)/);
+    expect(rule(".screen-layer")).toMatch(/inset:\s*0 0 var\(--prompt-bar-height\)/);
+    expect(rule('#app[data-screen="round"] .screen-layer')).toMatch(/inset:\s*0/);
+    const bar = rule(".prompt-bar");
+    expect(bar).toMatch(/position:\s*absolute/);
+    expect(bar).toMatch(/height:\s*var\(--prompt-bar-height\)/);
+    expect(bar).toMatch(/font-size:\s*var\(--text-s\)/);
+    expect(bar).not.toMatch(/var\(--muted\)/);
+  });
+
+  it("draws the prompt bar's keycaps as light keys, readable on the dark band", () => {
+    const keycap = rule(".keycap");
+    expect(keycap).toMatch(/background:\s*var\(--text\)/);
+    expect(keycap).toMatch(/color:\s*var\(--bg-deep\)/);
+  });
+
+  it("keeps the muted text light enough to read on a projector", () => {
+    const muted = known.get("--muted")!;
+    expect(muted).toMatch(/^#[0-9a-f]{6}$/i);
+    const channels = [1, 3, 5].map((at) => Number.parseInt(muted.slice(at, at + 2), 16));
+    expect(Math.min(...channels), muted).toBeGreaterThanOrEqual(0xc8);
   });
 });
 

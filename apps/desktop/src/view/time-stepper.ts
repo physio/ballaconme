@@ -94,6 +94,7 @@ export class TimeStepper {
       });
     }
     this.root.append(previous, this.input, next);
+    this.input.dataset.promptAdjust = "value";
     onAdjust(this.input, (step) => {
       this.step(step);
       return true;

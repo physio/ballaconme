@@ -156,7 +156,6 @@ export class LibraryView {
   private readonly nextPage: HTMLButtonElement;
   private readonly detailsTitle = el("strong", "library-details-title");
   private readonly detailsFacts = el("p", "library-details-facts");
-  private readonly keys = el("p", "library-keys");
   private readonly dialog = el("div", "dialog-backdrop library-dialog");
   private readonly actions: LibraryActions;
   private readonly host: LibraryHost;
@@ -198,6 +197,8 @@ export class LibraryView {
     this.nextPage = this.pageArrow("library-page-arrow next", "▶", 1);
     // The grid is never an invisible stop of the Tab key.
     this.grid.tabIndex = -1;
+    // Its tiles have options (O), as the prompt bar says.
+    this.grid.dataset.promptOptions = "";
     onMove(this.grid, (direction) => this.move(direction));
     onOptions(this.grid, () => {
       const tile = this.selectedTile();
@@ -235,7 +236,7 @@ export class LibraryView {
     details.setAttribute("aria-live", "polite");
     details.append(this.detailsTitle, this.detailsFacts);
     const bottom = el("div", "library-bottom");
-    bottom.append(details, this.keys);
+    bottom.append(details);
 
     this.dialog.dataset.navScope = "";
     this.dialog.hidden = true;
@@ -408,7 +409,7 @@ export class LibraryView {
     return shown === 0 ? strings.libraryNoMatch : "";
   }
 
-  /** Draws the tiles of the page on show, the page's name, the arrows and the keys. */
+  /** Draws the tiles of the page on show, the page's name and the arrows; tells the prompt bar of pages. */
   private drawGrid(): void {
     const strings = this.strings;
     const entries = visibleEntries(this.state);
@@ -423,11 +424,11 @@ export class LibraryView {
     this.nextPage.classList.toggle("inactive", !several);
     this.previousPage.disabled = !several;
     this.nextPage.disabled = !several;
-    const keys = [strings.libraryKeyDance, strings.libraryKeyOptions];
     if (several) {
-      keys.push(strings.libraryKeyPages);
+      this.root.dataset.promptPages = "pages";
+    } else {
+      delete this.root.dataset.promptPages;
     }
-    setMessage(this.keys, entries.length === 0 ? "" : keys.join(" · "));
   }
 
   /** One tile: a button that dances the entry, and its "⋯" button for the mouse and touch. */
@@ -564,6 +565,8 @@ export class LibraryView {
           ? this.deleteQuestion(dialog.entry, dialog.deleting)
           : this.reanalyseQuestion(dialog.entry);
     this.dialog.replaceChildren(box);
+    // The options menu closes; a question says no.
+    this.dialog.dataset.prompts = dialog.kind === "options" ? "menu" : "question";
     this.dialog.hidden = false;
     const byHand = box.querySelector<HTMLInputElement>(".library-entry-url");
     const same = action === undefined ? null : box.querySelector<HTMLElement>(`[data-action="${action}"]`);

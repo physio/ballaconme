@@ -1,6 +1,7 @@
 /**
- * The home screen: one 16:9 screen that never scrolls (ADR 0024), with the title and the new
- * video's address on top, the library grid in the middle and the footer at the bottom.
+ * The home screen: one 16:9 screen that never scrolls (ADR 0024), with the title, the language and
+ * the new video's address on top and the library grid under them; the keys are on the prompt bar
+ * (ADR 0025).
  *
  * It opens on the video danced last when coming back from it, otherwise on the first tile of the
  * library, and on the address field while the library is empty or when a preparation failed: a
@@ -10,7 +11,8 @@
  * anywhere on the screen.
  *
  * The home screen has no back destination: Escape and Backspace (outside the address field) open
- * the game menu instead (full screen, quit the game), with "Continua" selected (ADR 0027).
+ * the game menu instead (full screen, quit the game), with "Continua" selected (ADR 0027). The
+ * prompt bar's "Esc Menu" opens it for the mouse and touch.
  */
 
 import type { Screen } from "../flow/app-flow";
@@ -62,8 +64,12 @@ export class HomeView {
     row.append(this.input, submit);
     form.append(label, row, this.error);
 
+    // The title and the language: the stage's height goes to the library (ADR 0025).
     const brand = el("div", "home-brand");
-    brand.append(el("h1", "app-title", strings.appName), el("p", "tagline", strings.tagline));
+    brand.append(
+      el("h1", "app-title", strings.appName),
+      button("link-button", strings.otherLanguage, () => actions.switchLanguage()),
+    );
     const top = el("div", "home-top");
     top.append(brand, form);
 
@@ -74,13 +80,11 @@ export class HomeView {
     const librarySlot = el("div", "library-slot");
     librarySlot.append(this.library.root);
 
+    // The keys are on the prompt bar, under the screen, "Esc Menu" opening the game menu for
+    // the mouse and touch too (ADR 0025, ADR 0027).
     this.menu = new GameMenu(strings, actions.game);
-    const footer = el("footer", "screen-footer");
-    footer.append(
-      button("link-button", strings.otherLanguage, () => actions.switchLanguage()),
-      button("link-button game-menu-open", strings.gameMenuOpen, () => this.menu.open()),
-    );
-    this.root.append(top, librarySlot, footer, this.menu.root);
+    this.root.dataset.prompts = "home";
+    this.root.append(top, librarySlot, this.menu.root);
 
     for (const type of ["keydown", "pointerdown", "input"]) {
       this.root.addEventListener(type, () => {

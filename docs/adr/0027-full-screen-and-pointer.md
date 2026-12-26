@@ -1,6 +1,6 @@
 # ADR 0027 — Start in full screen, keep Escape for back, hide the idle pointer
 
-- **Status:** Accepted
+- **Status:** Accepted. The footer's "☰ Menu" button is replaced by the prompt bar's "Esc Menu" of [ADR 0025](0025-prompt-bar-and-type-scale.md)
 - **Date:** 2026-12-25
 
 ## Context

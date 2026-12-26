@@ -18,7 +18,10 @@ screen then became a lobby with a tabbed settings screen (#109, #110, part of #1
 library then became a paged grid of tiles with an options menu (#108, #97, part of #105,
 [ADR 0024](adr/0024-library-grid.md)): see "Home and library" below. The end of a round
 and the results became a game sequence on one screen (#112, part of #105,
-[ADR 0023](adr/0023-results-sequence.md)): see "Results" below.
+[ADR 0023](adr/0023-results-sequence.md)): see "Results" below. Every screen then got a prompt
+bar of the keys that work there (#106), and the whole app a type scale for projector distance
+(#115), [ADR 0025](adr/0025-prompt-bar-and-type-scale.md): see "Prompt bar" and "Readability on
+a projector" below.
 
 ## Principles
 
@@ -30,14 +33,14 @@ The whole app now follows the same few rules:
 2. **Defaults that work.** A video from the library starts with one click on "Si balla!": the
    players, names, bibs, camera and line-up of the last round are kept, and the rarely changed
    settings are folded.
-3. **Readable from the back of the gym.** One type scale (`--text-s` to `--text-xl`) that grows
-   with the window height, high contrast on the dark background, and the round screen sized in
-   `vh` for the projector.
+3. **Readable from the back of the gym.** One type scale in stage units (`--text-min` to
+   `--text-display`, ADR 0025), never under 3 % of the stage's height, high contrast on the dark
+   background, and the round screen sized in `vh` for the projector.
 4. **Mouse, touch and keyboard, like a game.** Every control is a real button or input; touch
    targets are at least `--touch` (2.75–3.75 rem) tall; one selection, moved by the arrow keys
    and the mouse, drawn with one selection highlight (`--select-*`) everywhere; Enter or Space
    confirms, Escape or Backspace goes back (ADR 0021). Each screen selects its primary action, so
-   that Enter does the obvious thing.
+   that Enter does the obvious thing, and the prompt bar shows the keys that work (ADR 0025).
 5. **Nothing is lost by one click.** Deleting a library entry, analysing it again and quitting a
    round all ask first, in the app.
 6. **Calm when asked.** `prefers-reduced-motion` turns every animation into a fade, the
@@ -84,12 +87,14 @@ entry.
 **Done** (#108, #97, part of #105, [ADR 0024](adr/0024-library-grid.md)).
 
 - The home screen is one 16:9 screen that never scrolls: the title and the address on top, the
-  **library grid** in the middle, the footer at the bottom.
+  **library grid** under them. The footer is gone (#106): the language switch sits by the title
+  and the keys are on the prompt bar.
 - The library is pages of four columns of two rows of large **tiles** (picture or skeleton, length,
   title on two lines). The arrows move across tiles and pages (past a row's end or the bottom row
   to the next page, wrapping around), PageUp/PageDown flip pages keeping the row and the column,
   ◀ ▶ do it for the mouse and touch, and "Pagina 2 di 4" names the page.
-- The selected tile's facts show whole, in large type, under the grid, with the keys of the grid.
+- The selected tile's facts show whole, in large type, under the grid; the keys of the grid are on
+  the prompt bar ("↵ Balla · O Opzioni · PagSu PagGiù Pagina", #106).
 - Enter or a click on a tile dances it. The rare actions ("Copia link", "Analizza di nuovo",
   "Elimina") are in the tile's **options menu**: O or the context-menu key, the "⋯" on the tile, a
   right click or a long press. Analysing again and deleting ask in a game dialog with "No"
@@ -205,7 +210,9 @@ no game scrolls vertically.
 **Done** ([ADR 0019](adr/0019-pause-menu.md)).
 
 - **Only Pause during a round**: a Pause button in the corner where Stop was, with the hint
-  "Spazio o Esc". Space and Escape pause.
+  "Spazio o Esc". Space and Escape pause. Since #106 the Pause control is the prompt bar shrunk
+  to a corner, "Spazio Pausa", which a click or a tap presses too; the menu's keys are on the
+  prompt bar instead of the "Spazio o Esc" hint.
 - **The pause menu** over the video: "Pausa", then three big stacked buttons, readable from the
   back of a gym: **Riprendi** (focused, primary), **Ricomincia**, **Esci**. Escape resumes; Tab
   stays in the menu; it is a modal dialog.
@@ -294,9 +301,39 @@ focused "Ricomincia"; in the quit question "No" and "Sì, esci" were two warm fi
 - The results (#112) never scroll either: the end of the round and the results are a sequence of
   steps on one 16:9 stage (ADR 0023).
 
-**Left to the rest of the audit**: no scrolling on the other screens (#105), the prompt bar (#106),
-the title screen (#107), the candidate grid (#111), game dialogs (#116), full screen and Escape (#114),
-gamepads (#118).
+**Left to the rest of the audit**: no scrolling on the other screens (#105), the title screen
+(#107), the candidate grid (#111), game dialogs (#116).
+
+## Prompt bar
+
+**Found** (#103). Only some screens said which keys worked, each its own way and in small grey
+type: the library's facts band, "Spazio o Esc" under the Pause button and in the pause menu, the
+home footer's "F11"; the lobby, the settings, the dialogs and the results said nothing, so a
+player at the keyboard had to guess that PageDown opened the settings or that Escape skipped the
+results.
+
+**Done** (#106, [ADR 0025](adr/0025-prompt-bar-and-type-scale.md)).
+
+- **One prompt bar on every screen**, in a band of its own along the bottom, as console games
+  show their button prompts: home and library, preparation, lobby, settings tabs, the join mode,
+  every dialog and question, the pause menu, the quit question, the resume countdown, the results
+  sequence and the results menu.
+- It shows **only the keys that work now**, labelled for what they do there: "↵ Balla" on a tile
+  and "↵ Scrivi" on a text field, "↵ Invia · Esc Fatto" while typing the address, "← → Cambia" on
+  a cycler, "← → Scheda" on the tab bar, "PagGiù Impostazioni" in the lobby, "O Separa" on a
+  joined candidate, "Esc No" in a question, "Esc Salta" in the results sequence.
+- **Clicking or tapping a prompt does what its key does**, and keeps the selection where it is.
+- **During the dance** the bar shrinks to "Spazio Pausa" in the bottom-left corner, above the
+  progress bar and translucent, as the round's only control: it replaces the Pause button, so the
+  dance shows nothing new. On "Fine!" and while a round stops it hides.
+- The prompts come from a pure function of the place and the selection (`view/prompts.ts`); the
+  keys are drawn by the glyph set of the input device used last (ADR 0026): the keyboard's keys,
+  or a gamepad's buttons by position (a diamond of four dots with the one to press filled, "L"
+  and "R", "Start"), switching as soon as the other device is used.
+- On home, back opens the game menu (#114): the bar says "Esc Menu", which a click opens too, so
+  the footer's "☰ Menu" button is gone; the game menu has its own prompts.
+- The scattered hints are gone: the library's key line, "Spazio o Esc" twice, the home footer
+  with "F11" and the tagline.
 
 ## Readability on a projector
 
@@ -306,8 +343,31 @@ projectors wash dark greys and the muted text (`--muted`) out first.
 **Done.** Hints and summaries use `--muted` only for secondary text; everything the players must
 read is white on dark, large and bold.
 
+**Found again** (#115). Measured at 1280×720, much of the text was 13–18 px: the library's facts
+and keys, the candidates' captions, hints, the progress times, the results' details. From the back
+of a gym on a washed-out projector that is unreadable; at 1920×1080 the screens kept a laptop's
+content width and left the sides empty.
+
+**Done** (#115, [ADR 0025](adr/0025-prompt-bar-and-type-scale.md)).
+
+- **Stage units** (`--su`): 1 % of the height of the largest 16:9 stage the window holds. Every
+  screen is lettered and laid out in them, so a screen looks the same at any size and keeps
+  fitting the stage.
+- **A type scale** of a few tokens: `--text-min`/`--text-s` 3 units (21.6 px at 720p, 32.4 px at
+  1080p), `--text-m` 3.5, `--text-l` 4.2, `--text-name` 5, `--text-xl` 6.5 and `--text-display` 9.
+  No text is under 3 units, in `styles.css`, `results.css` and `replay.css` alike, and titles,
+  player names, scores and "Si balla!" are 5 or more: `styles.test.ts` checks every `font-size`.
+- **Less text, not smaller text**: a candidate's card shows their picture and name, the "🔗 N ✕"
+  badge of a joined card on its corner; their screen time and parts go to the description band.
+- `--muted` is lighter (#e2d9ee), the description band white, the prompt bar's keycaps light keys
+  on the dark band. The screens use the full width at 1080p.
+- Checked in the demo at 1280×720, 1520×783, 1600×900 and 1920×1080 on every screen: no page
+  scrolls, nothing is cut, and the smallest text measures 3 % of the stage.
+
 **Proposed** (follow-up #100): a high-contrast projector theme, switchable on the home screen,
-with a lighter background and stronger outlines, tried in a real gym (#29).
+with a lighter background and stronger outlines, tried in a real gym (#29). The colours are
+tokens (`--bg`, `--bg-deep`, `--text`, `--muted`, `--line`), so the theme only has to set them
+again.
 
 ## Follow-up issues
 

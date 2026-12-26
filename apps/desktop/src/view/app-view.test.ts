@@ -185,6 +185,33 @@ function visibleText(selector: string): string {
   return element.hidden ? "" : (element.textContent ?? "");
 }
 
+/**
+ * The prompt bar as the players read it: each prompt's keys and label, " · " between prompts; ""
+ * while it is hidden.
+ */
+function promptBar(): string {
+  const bar = $(".prompt-bar");
+  if (bar.hidden) {
+    return "";
+  }
+  return [...bar.children]
+    .map((prompt) => {
+      const keys = [...prompt.querySelectorAll(".keycap")].map((key) => key.textContent).join(" ");
+      return `${keys} ${prompt.querySelector(".prompt-label")?.textContent ?? ""}`;
+    })
+    .join(" · ");
+}
+
+/** Clicks the keycap of `command` on the prompt bar, as a mouse or a finger would. */
+function clickPrompt(command: string): void {
+  const key = root.querySelector<HTMLButtonElement>(`.prompt-bar [data-command="${command}"]`);
+  if (key === null) {
+    throw new Error(`no prompt ${command} on the bar: ${promptBar()}`);
+  }
+  key.dispatchEvent(new MouseEvent("mousedown", { bubbles: true, cancelable: true }));
+  key.click();
+}
+
 function click(selector: string, text?: string): void {
   const buttons = [...root.querySelectorAll<HTMLButtonElement>(selector)];
   const target = text === undefined ? buttons[0] : buttons.find((b) => b.textContent === text);
@@ -622,7 +649,7 @@ describe("the library grid on the home screen", () => {
         `${en.libraryDance}: Kids group dance — Level 2`,
       );
       expect($(".library-details-facts").textContent).toContain(" · Danced yesterday");
-      expect(visibleText(".library-keys")).toBe(`${en.libraryKeyDance} · ${en.libraryKeyOptions}`);
+      expect(promptBar()).toBe("↵ Dance · O Options · Esc Menu");
     });
   });
 
@@ -633,7 +660,7 @@ describe("the library grid on the home screen", () => {
       expect($(".library-grid").hidden).toBe(true);
       expect(visibleText(".library-status")).toBe(it_.libraryEmpty);
       expect(document.activeElement).toBe($("#video-url"));
-      expect(visibleText(".library-keys")).toBe("");
+      expect(promptBar()).toBe(`↵ ${it_.prompts.type} · Esc ${it_.prompts.menu}`);
       expect(visibleText(".library-page")).toBe("");
     });
   });
@@ -649,7 +676,7 @@ describe("the library grid on the home screen", () => {
       press("ArrowRight");
       press("ArrowLeft");
       expect(selectedTile()).toBe("youtube:entry-0");
-      expect(visibleText(".library-keys")).toBe(`${it_.libraryKeyDance} · ${it_.libraryKeyOptions}`);
+      expect(promptBar()).toBe("↵ Balla · O Opzioni · Esc Menu");
     });
   });
 
@@ -659,9 +686,7 @@ describe("the library grid on the home screen", () => {
       expect(texts(".library-tile-title")).toEqual(Array.from({ length: 8 }, (_, i) => `Dance ${i + 1}`));
       expect(visibleText(".library-page")).toBe(it_.libraryPage(1, 4));
       expect($(".library-page-arrow.next").classList.contains("inactive")).toBe(false);
-      expect(visibleText(".library-keys")).toBe(
-        `${it_.libraryKeyDance} · ${it_.libraryKeyOptions} · ${it_.libraryKeyPages}`,
-      );
+      expect(promptBar()).toBe("↵ Balla · O Opzioni · PagSu PagGiù Pagina · Esc Menu");
     });
 
     it("moves to the next page on PageDown keeping the column, and back on PageUp", async () => {
@@ -1584,7 +1609,9 @@ describe("choosing the reference dancer", () => {
     expect(cards()).toHaveLength(2);
     expect(first!.textContent).toContain(it_.candidate(1));
     expect(first!.textContent).toContain(it_.proposedCandidate);
-    expect(first!.textContent).toContain(it_.candidateScreenTime("2:51"));
+    // The screen time is the description band's, for the card selected.
+    expect(first!.textContent).not.toContain(it_.candidateScreenTime("2:51"));
+    expect(first!.getAttribute("aria-description")).toContain(it_.candidateScreenTime("2:51"));
     expect(first!.classList.contains("selected")).toBe(true);
     expect(first!.getAttribute("aria-pressed")).toBe("true");
     expect(second!.textContent).toContain(it_.candidate(2));
@@ -1660,8 +1687,10 @@ describe("choosing the reference dancer", () => {
   it("joins the cards the teacher picks as the same person, and separates them again", async () => {
     await toReady();
     click(".candidate-same", it_.samePerson);
-    // The selection goes to the first card, and the description band says how to join.
-    expect(visibleText(".dance-settings .description-band")).toBe(it_.joinHint);
+    // The selection goes to the first card, and the description band says who it is and how to join.
+    expect(visibleText(".dance-settings .description-band")).toBe(
+      `${it_.candidate(1)} · ${it_.candidateScreenTime("2:51")}. ${it_.joinHint}`,
+    );
     expect(($(".candidate-join") as HTMLButtonElement).disabled).toBe(true);
     click(".candidate-toggle");
     cards()[1]!.click();
@@ -1679,17 +1708,17 @@ describe("choosing the reference dancer", () => {
       request: { videoSourceId: samplePreparedChoreography().videoSourceId, trackIds: [0, 5] },
     });
     expect(cards()).toHaveLength(2);
-    expect(cards()[1]!.textContent).toContain(it_.joinedCandidate(2));
+    expect(cards()[1]!.getAttribute("aria-description")).toContain(it_.joinedCandidate(2));
     expect(($("button.primary") as HTMLButtonElement).disabled).toBe(false);
 
     engine.holdSelections = false;
-    click(".candidate-separate", it_.separateCandidate);
+    click(".candidate-separate", it_.joinedBadge(2));
     await settle();
     expect(engine.calls.find((call) => call.command === "separate_candidate")).toEqual({
       command: "separate_candidate",
       request: { videoSourceId: samplePreparedChoreography().videoSourceId, trackId: 0 },
     });
-    expect(root.querySelector(".candidate-joined")).toBeNull();
+    expect(root.querySelector(".candidate-separate")).toBeNull();
     expect(root.querySelectorAll("button.candidate")).toHaveLength(3);
   });
 
@@ -1703,7 +1732,7 @@ describe("choosing the reference dancer", () => {
     await settle();
     expect(visibleText(".error")).toBe(it_.errors.busy);
     expect(cards()).toHaveLength(2);
-    expect(root.querySelector(".candidate-joined")).toBeNull();
+    expect(root.querySelector(".candidate-separate")).toBeNull();
   });
 
   it("explains a refused choice", async () => {
@@ -2047,7 +2076,7 @@ describe("the pause menu", () => {
   async function paused(): Promise<void> {
     await toRound();
     engine.emitRoundEvent({ type: "countdownFinished" });
-    click(".pause-button");
+    clickPrompt("pause");
   }
 
   function menuButtons(): string[] {
@@ -2059,13 +2088,15 @@ describe("the pause menu", () => {
   it("offers only Pause during the round, never Stop", async () => {
     await toRound();
     expect(root.querySelector(".stop-button")).toBeNull();
-    const controls = [...root.querySelectorAll<HTMLButtonElement>(".round-controls button")];
-    expect(controls.map((button) => button.textContent)).toEqual(["⏸" + it_.pauseButton]);
-    expect(visibleText(".pause-hint")).toBe(it_.pauseHint);
+    // The prompt bar shrinks to the pause key, in a corner, and nothing else is a control.
+    expect(promptBar()).toBe("Spazio Pausa");
+    expect($(".prompt-bar").dataset.layout).toBe("corner");
+    const shown = [...root.querySelectorAll(".round-screen button")].filter((button) => !button.closest("[hidden]"));
+    expect(shown).toHaveLength(0);
     expect($(".pause-overlay").hidden).toBe(true);
   });
 
-  it("opens over the video with Riprendi focused, and hides the Pause button", async () => {
+  it("opens over the video with Riprendi focused, its keys on the prompt bar instead of Pause", async () => {
     await paused();
     expect($(".pause-overlay").hidden).toBe(false);
     expect($(".pause-overlay").getAttribute("role")).toBe("dialog");
@@ -2073,7 +2104,8 @@ describe("the pause menu", () => {
     expect(visibleText(".pause-panel:not([hidden]) .pause-title")).toBe(it_.roundPaused);
     expect(menuButtons()).toEqual([it_.resume, it_.restart, it_.quit]);
     expect(document.activeElement?.textContent).toBe(it_.resume);
-    expect($(".round-controls").hidden).toBe(true);
+    expect(promptBar()).toBe("↵ Conferma · Esc Riprendi");
+    expect($(".prompt-bar").dataset.layout).toBe("band");
   });
 
   it("resumes after a 3-2-1 countdown on the projector", async () => {
@@ -2087,7 +2119,7 @@ describe("the pause menu", () => {
     timeouts.shift()?.();
     timeouts.shift()?.();
     expect($(".pause-overlay").hidden).toBe(true);
-    expect($(".round-controls").hidden).toBe(false);
+    expect(promptBar()).toBe("Spazio Pausa");
   });
 
   it("asks in the menu before quitting, with No focused, and stays when the teacher says no", async () => {
@@ -2141,7 +2173,7 @@ describe("the pause menu", () => {
     await toReady();
     click("button.primary", en.start);
     await settle();
-    click(".pause-button");
+    clickPrompt("pause");
     expect(menuButtons()).toEqual(["Resume", "Restart", "Quit"]);
   });
 });
@@ -2233,7 +2265,8 @@ describe("the end of the round and the results sequence", () => {
     expect(root.dataset.screen).toBe("round");
     expect(visibleText(".round-finish")).toBe(it_.roundFinished);
     expect(texts(".player-hud .score")).toEqual(["210", "340"]);
-    expect($(".round-controls").hidden).toBe(true);
+    // Nothing can pause any more: the prompt bar hides, off the last frame.
+    expect(promptBar()).toBe("");
     expect(timeouts).toHaveLength(1);
     timeouts.splice(0)[0]!();
     expect(root.dataset.screen).toBe("results");
@@ -2741,7 +2774,10 @@ describe("each player following their own dancer", () => {
     choosePlayers(2);
     expect($(".own-dancers").hidden).toBe(false);
     expect(root.querySelectorAll(".candidate-separate")).toHaveLength(6);
-    expect($(".candidate-track").classList.contains("has-joined")).toBe(true);
+    // The join badges sit on the cards' corners, so the pictures keep their size.
+    expect([...root.querySelectorAll(".candidate-separate")].every((badge) => badge.closest(".candidate-slot"))).toBe(
+      true,
+    );
     // Whatever the cards hold, the switch comes first and the cards after it.
     expect($(".own-dancers").compareDocumentPosition($(".candidate-row")) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
     click(".candidate-same", it_.samePerson);
@@ -3118,11 +3154,17 @@ describe("the game's navigation", () => {
       expect($(".game-menu").hidden).toBe(false);
     });
 
-    it("opens the game menu from the footer, for the mouse", async () => {
+    it("opens the game menu from the prompt bar's Esc Menu, for the mouse and touch", async () => {
       await settle();
-      click(".game-menu-open");
+      expect(promptBar()).toBe(`↵ ${it_.prompts.dance} · O ${it_.prompts.options} · Esc ${it_.prompts.menu}`);
+      clickPrompt("back");
       expect($(".game-menu").hidden).toBe(false);
       expect(selected()).toBe(it_.gameMenuResume);
+      expect(promptBar()).toBe(`↵ ${it_.prompts.confirm} · Esc ${it_.prompts.close}`);
+      press("ArrowDown");
+      expect(promptBar()).toBe(`← → ${it_.prompts.change} · Esc ${it_.prompts.close}`);
+      clickPrompt("back");
+      expect($(".game-menu").hidden).toBe(true);
     });
 
     it("shows full screen in the game menu and switches it with the arrows, remembering nothing itself", async () => {
@@ -3354,11 +3396,11 @@ describe("the game's navigation", () => {
   });
 
   describe("during a round", () => {
-    it("keeps the arrows off the Pause button while the round plays, and pauses with Escape", async () => {
+    it("keeps the arrows off the pause prompt while the round plays, and pauses with Escape", async () => {
       await toRound();
       engine.emitRoundEvent({ type: "countdownFinished" });
       expect(press("ArrowDown").defaultPrevented).toBe(false);
-      expect(document.activeElement).not.toBe($(".pause-button"));
+      expect(document.activeElement?.closest(".prompt-bar")).toBeFalsy();
       expect(press("Escape").defaultPrevented).toBe(true);
       expect($(".pause-overlay").hidden).toBe(false);
     });
@@ -3422,6 +3464,160 @@ describe("the game's navigation", () => {
       otherDance.dispatchEvent(new PointerEvent("pointermove", { bubbles: true, pointerType: "mouse" }));
       expect(document.activeElement).toBe(otherDance);
     });
+  });
+});
+
+describe("the prompt bar", () => {
+  const p = it_.prompts;
+  const k = it_.keyNames;
+
+  it("sits on every screen, outside the screens, and never takes the selection", async () => {
+    await settle();
+    const bar = $(".prompt-bar");
+    expect(bar.closest(".screen-layer")).toBeNull();
+    expect(bar.getAttribute("aria-label")).toBe(it_.promptBarLabel);
+    const before = document.activeElement;
+    clickPrompt("options");
+    expect(document.activeElement === before || !$(".prompt-bar").contains(document.activeElement)).toBe(true);
+  });
+
+  it("shows submit and done while the address is typed in, and submits it when clicked", async () => {
+    await settle();
+    $("#video-url").focus();
+    expect(promptBar()).toBe(`↵ ${p.type} · Esc ${p.menu}`);
+    press("Enter");
+    expect(promptBar()).toBe(`↵ ${p.submit} · Esc ${p.done}`);
+    ($("#video-url") as HTMLInputElement).value = "https://www.youtube.com/watch?v=abcdefghijk";
+    clickPrompt("submit");
+    await settle();
+    expect(root.dataset.screen).toBe("preparing");
+    expect(promptBar()).toBe(`↵ ${p.confirm} · Esc ${p.cancel}`);
+  });
+
+  it("stops typing with the done prompt, the address kept", async () => {
+    await settle();
+    $("#video-url").focus();
+    press("Enter");
+    clickPrompt("back");
+    expect(document.activeElement).toBe($("#video-url"));
+    expect(promptBar()).toBe(`↵ ${p.type} · Esc ${p.menu}`);
+  });
+
+  it("asks before cancelling the preparation, back saying no", async () => {
+    ($("#video-url") as HTMLInputElement).value = "https://www.youtube.com/watch?v=abcdefghijk";
+    $("form").dispatchEvent(new Event("submit", { cancelable: true }));
+    await settle();
+    clickPrompt("back");
+    expect(promptBar()).toBe(`↵ ${p.confirm} · Esc ${p.no}`);
+    clickPrompt("back");
+    expect(promptBar()).toBe(`↵ ${p.confirm} · Esc ${p.cancel}`);
+    expect(root.dataset.screen).toBe("preparing");
+  });
+
+  it("opens a tile's options and closes them from the bar", async () => {
+    await settle();
+    clickPrompt("options");
+    expect(promptBar()).toBe(`↵ ${p.confirm} · Esc ${p.close}`);
+    clickPrompt("back");
+    expect(promptBar()).toBe(`↵ ${p.dance} · O ${p.options} · Esc ${p.menu}`);
+  });
+
+  it("opens the dance settings from the lobby, switches their tabs and comes back, all from the bar", async () => {
+    await toReady();
+    expect(promptBar()).toBe(`↵ ${p.confirm} · ${k.pageDown} ${p.settings} · Esc ${p.back}`);
+    clickPrompt("nextPage");
+    expect($(".dance-settings").hidden).toBe(false);
+    // On the tab bar, ← → switch tabs: PageUp and PageDown would say it twice.
+    expect(promptBar()).toBe(`← → ${p.tab} · Esc ${p.back}`);
+    const tab = $(".settings-tab.current").textContent;
+    clickPrompt("right");
+    expect($(".settings-tab.current").textContent).not.toBe(tab);
+    press("ArrowDown");
+    expect(promptBar()).toContain(`${k.pageUp} ${k.pageDown} ${p.tab} · Esc ${p.back}`);
+    clickPrompt("previousPage");
+    expect($(".settings-tab.current").textContent).toBe(tab);
+    clickPrompt("back");
+    expect($(".dance-settings").hidden).toBe(true);
+    expect(promptBar()).toBe(`↵ ${p.confirm} · ${k.pageDown} ${p.settings} · Esc ${p.back}`);
+  });
+
+  it("asks before leaving the lobby, back saying no", async () => {
+    await toReady();
+    clickPrompt("back");
+    expect(promptBar()).toBe(`↵ ${p.confirm} · Esc ${p.no}`);
+    clickPrompt("back");
+    expect(root.dataset.screen).toBe("ready");
+    expect(promptBar()).toContain(`Esc ${p.back}`);
+  });
+
+  it("resumes the round from the pause menu's back prompt, then shows back to the menu while counting", async () => {
+    await toRound();
+    engine.emitRoundEvent({ type: "countdownFinished" });
+    clickPrompt("pause");
+    expect(promptBar()).toBe(`↵ ${p.confirm} · Esc ${p.resume}`);
+    clickPrompt("back");
+    expect(visibleText(".resume-label")).toBe(it_.resuming);
+    expect(promptBar()).toBe(`Esc ${p.menu}`);
+    clickPrompt("back");
+    expect(promptBar()).toBe(`↵ ${p.confirm} · Esc ${p.resume}`);
+  });
+
+  it("says no to quitting from the bar", async () => {
+    await toRound();
+    engine.emitRoundEvent({ type: "countdownFinished" });
+    clickPrompt("pause");
+    click(".pause-choice", it_.quit);
+    expect(promptBar()).toBe(`↵ ${p.confirm} · Esc ${p.no}`);
+    clickPrompt("back");
+    expect(promptBar()).toBe(`↵ ${p.confirm} · Esc ${p.resume}`);
+    expect(root.dataset.screen).toBe("round");
+  });
+
+  it("moves the results sequence on, skips it to the menu, and goes to the library from the bar", async () => {
+    await toRound(2);
+    showResults(roundEventSamples.finished[1]!);
+    expect(promptBar()).toBe(`↵ ${p.next} · Esc ${p.skip}`);
+    clickPrompt("confirm");
+    expect($(".results-screen").dataset.step).not.toBe("scores");
+    clickPrompt("back");
+    expect($(".results-menu").hidden).toBe(false);
+    expect(promptBar()).toBe(`↵ ${p.confirm} · Esc ${p.library}`);
+    clickPrompt("back");
+    expect(root.dataset.screen).toBe("home");
+  });
+
+  it("shows a gamepad's buttons once a gamepad is used, and the keys again after a key press", async () => {
+    await toReady();
+    expect(root.dataset.input).toBe("keyboard");
+    view.runGamepad("down");
+    expect(root.dataset.input).toBe("gamepad");
+    const bar = $(".prompt-bar");
+    expect(bar.dataset.device).toBe("gamepad");
+    expect(bar.querySelector<HTMLElement>('[data-command="back"] .keycap')!.dataset.face).toBe("east");
+    expect(bar.querySelector('[data-command="nextPage"] .keycap')!.textContent).toBe("R");
+    press("ArrowUp");
+    expect(bar.dataset.device).toBe("keyboard");
+    expect(promptBar()).toContain(`${k.pageDown} ${p.settings} · Esc ${p.back}`);
+  });
+
+  it("shows Start for the pause while dancing with a gamepad", async () => {
+    await toRound();
+    engine.emitRoundEvent({ type: "countdownFinished" });
+    view.runGamepad("down");
+    expect(promptBar()).toBe(`Start ${p.pause}`);
+    view.runGamepad("start");
+    expect($(".pause-overlay").hidden).toBe(false);
+    expect($(".prompt-bar").querySelector<HTMLElement>('[data-command="back"] .keycap')!.dataset.face).toBe("east");
+  });
+
+  it("speaks the language of the UI, the keys' names included", async () => {
+    await toReady();
+    view.setLanguage("en");
+    expect(promptBar()).toBe(
+      `↵ ${en.prompts.confirm} · ${en.keyNames.pageDown} ${en.prompts.settings} · Esc ${en.prompts.back}`,
+    );
+    view.setLanguage("it");
+    expect(promptBar()).toBe(`↵ ${p.confirm} · ${k.pageDown} ${p.settings} · Esc ${p.back}`);
   });
 });
 
@@ -3557,7 +3753,8 @@ describe("gamepads", () => {
       expect(view.runGamepad(command), command).toBe(false);
     }
     expect(paused()).toBe(false);
-    expect(document.activeElement).not.toBe($(".pause-button"));
+    // Nothing is selected on the round screen, the Pause prompt included.
+    expect(document.activeElement instanceof HTMLButtonElement).toBe(false);
   });
 
   it("skip Fine! with Start, A or B, never pausing", async () => {

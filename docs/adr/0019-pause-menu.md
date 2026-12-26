@@ -1,6 +1,6 @@
 # ADR 0019 — A pause menu instead of a Stop button
 
-- **Status:** Accepted
+- **Status:** Accepted. The Pause button and the "Spazio o Esc" hints are replaced by the prompt bar of [ADR 0025](0025-prompt-bar-and-type-scale.md)
 - **Date:** 2026-12-25
 
 ## Context
