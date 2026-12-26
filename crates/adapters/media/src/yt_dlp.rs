@@ -1,4 +1,5 @@
-//! The yt-dlp video source: downloads a reference video into the temporary cache.
+//! The yt-dlp video source: downloads a reference video into a download folder of the playback
+//! cache.
 
 use std::ffi::OsString;
 use std::path::PathBuf;
@@ -7,7 +8,7 @@ use choreography::{
     Cancellation, DownloadProgress, VideoSource, VideoSourceError, VideoTitle, VideoUrl,
 };
 
-use crate::cache::{CachedVideo, VideoCache};
+use crate::cache::{DownloadedVideo, PlaybackCache};
 use crate::process::{CommandSpec, ProcessRunner, RunError, SystemProcessRunner};
 
 /// The highest resolution downloaded. More is not needed for pose estimation, and it keeps
@@ -31,13 +32,14 @@ const TITLE_MARKER: &str = "ballaconme-title";
 /// with their title and the picture the video site publishes for them (their thumbnail), as it
 /// is published. A thumbnail that cannot be downloaded is left out: yt-dlp only warns.
 ///
-/// Every download goes into its own folder of the [`VideoCache`], which is deleted when the
-/// download fails or is cancelled, or when the returned [`CachedVideo`] is dropped.
+/// Every download goes into its own folder of the [`PlaybackCache`], which is deleted when the
+/// download fails or is cancelled, or when the returned [`DownloadedVideo`] is dropped, unless
+/// the playback cache keeps it ([`PlaybackCache::keep`]).
 #[derive(Debug, Clone)]
 pub struct YtDlpVideoSource<R = SystemProcessRunner> {
     executable: PathBuf,
     ffmpeg_location: Option<PathBuf>,
-    cache: VideoCache,
+    cache: PlaybackCache,
     runner: R,
 }
 
@@ -45,7 +47,7 @@ impl YtDlpVideoSource {
     /// A source that runs the yt-dlp `executable` (a path, or a name looked up on the
     /// `PATH`) and downloads into `cache`.
     #[must_use]
-    pub fn new(executable: impl Into<PathBuf>, cache: VideoCache) -> Self {
+    pub fn new(executable: impl Into<PathBuf>, cache: PlaybackCache) -> Self {
         Self::with_runner(executable, cache, SystemProcessRunner)
     }
 }
@@ -53,7 +55,7 @@ impl YtDlpVideoSource {
 impl<R> YtDlpVideoSource<R> {
     /// Like [`YtDlpVideoSource::new`], with a custom process runner.
     #[must_use]
-    pub fn with_runner(executable: impl Into<PathBuf>, cache: VideoCache, runner: R) -> Self {
+    pub fn with_runner(executable: impl Into<PathBuf>, cache: PlaybackCache, runner: R) -> Self {
         Self {
             executable: executable.into(),
             ffmpeg_location: None,
@@ -123,14 +125,14 @@ impl<R> YtDlpVideoSource<R> {
 }
 
 impl<R: ProcessRunner> VideoSource for YtDlpVideoSource<R> {
-    type Video = CachedVideo;
+    type Video = DownloadedVideo;
 
     fn fetch(
         &self,
         url: &VideoUrl,
         on_progress: &mut dyn FnMut(DownloadProgress),
         cancellation: &Cancellation,
-    ) -> Result<CachedVideo, VideoSourceError> {
+    ) -> Result<DownloadedVideo, VideoSourceError> {
         if cancellation.is_cancelled() {
             return Err(VideoSourceError::Cancelled);
         }
@@ -168,7 +170,7 @@ impl<R: ProcessRunner> VideoSource for YtDlpVideoSource<R> {
             VideoSourceError::Failed("yt-dlp did not report the downloaded file".into())
         })?;
         let thumbnail = find_thumbnail(folder.path());
-        let video = CachedVideo::new(folder, &format!("{FILE_STEM}.{extension}"))
+        let video = DownloadedVideo::new(folder, &format!("{FILE_STEM}.{extension}"))
             .with_title(title)
             .with_thumbnail_file(thumbnail.as_deref());
         if !video.path().is_file() {
@@ -452,7 +454,7 @@ mod tests {
         test: &TestCache,
         fake: FakeYtDlp,
     ) -> (
-        Result<CachedVideo, VideoSourceError>,
+        Result<DownloadedVideo, VideoSourceError>,
         Vec<DownloadProgress>,
         YtDlpVideoSource<FakeYtDlp>,
     ) {
@@ -839,7 +841,7 @@ mod tests {
     fn reports_a_cache_that_cannot_be_created() {
         let test = TestCache::new();
         fs::create_dir_all(test.cache.root()).unwrap();
-        let blocked = VideoCache::new(test.cache.root().join("file"));
+        let blocked = PlaybackCache::new(test.cache.root().join("file"));
         fs::write(blocked.root(), b"not a folder").unwrap();
         let source = YtDlpVideoSource::with_runner("yt-dlp", blocked, FakeYtDlp::success());
         let result = source.fetch(&url(), &mut |_| {}, &Cancellation::new());

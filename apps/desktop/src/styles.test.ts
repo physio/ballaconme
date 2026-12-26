@@ -170,6 +170,23 @@ describe("the stylesheet", () => {
     }
   });
 
+  it("marks a tile ready in its picture's top-left corner, on one line, clear of the ⋯ in the other", () => {
+    const ready = rule(".library-tile-ready");
+    expect(ready).toMatch(/position:\s*absolute/);
+    expect(ready).toMatch(/left:\s*0\.4rem/);
+    expect(ready).toMatch(/top:\s*0\.4rem/);
+    expect(ready).toMatch(/white-space:\s*nowrap/);
+    expect(ready).toMatch(/text-overflow:\s*ellipsis/);
+    expect(ready).toMatch(/max-width:\s*calc\(100% - 8 \* var\(--su\) - 1rem\)/);
+    expect(rule(".library-tile-options")).toMatch(/right:/);
+  });
+
+  it("keeps the game menu's question and status as wide as its choices, never wider than the stage", () => {
+    for (const selector of [".game-menu-question", ".game-menu-status"]) {
+      expect(rule(selector), selector).toMatch(/width:\s*min\(80vw, calc\(70 \* var\(--su\)\)\)/);
+    }
+  });
+
   it("keeps the library's page arrows in place on a single page, so that the tiles keep their size", () => {
     expect(rule(".library-page-arrow.inactive")).toMatch(/visibility:\s*hidden/);
   });

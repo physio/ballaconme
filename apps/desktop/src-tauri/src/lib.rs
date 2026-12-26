@@ -23,15 +23,16 @@ use crate::engine::{Engine, EngineSettings};
 use crate::system::{AppFolders, SystemPorts};
 use crate::tools::ToolSearch;
 
-/// Builds the engine in the app's folders and manages it. Reference videos left behind by a
-/// run that did not end cleanly are deleted first.
+/// Builds the engine in the app's folders and manages it. The partial downloads left behind by
+/// a run that did not end cleanly are deleted first, and the playback cache is cleaned up.
 fn set_up(app: &mut App) -> Result<(), Box<dyn std::error::Error>> {
     let paths = app.path();
     let folders = AppFolders::new(&paths.app_cache_dir()?, &paths.app_local_data_dir()?);
     let ports = SystemPorts::new(&folders, ToolSearch::of_this_process());
     if let Err(error) = ports.purge_videos() {
-        // Not fatal: the videos are purged again at exit and at the next start.
-        eprintln!("cannot delete the reference videos left behind: {error}");
+        // Not fatal: the cache is cleaned up again after each preparation, at exit and at the
+        // next start.
+        eprintln!("cannot clean the playback cache up: {error}");
     }
     let engine: AppEngine = Arc::new(Engine::new(
         ports,
@@ -42,12 +43,12 @@ fn set_up(app: &mut App) -> Result<(), Box<dyn std::error::Error>> {
     Ok(())
 }
 
-/// Stops everything when the app exits: the preparation, the round and the camera, and
-/// deletes the reference videos.
+/// Stops everything when the app exits: the preparation, the round and the camera, and cleans
+/// the playback cache up, which keeps the videos its policy keeps.
 fn shut_down(engine: &AppEngine) {
     engine.shut_down();
     if let Err(error) = engine.ports().purge_videos() {
-        eprintln!("cannot delete the reference videos: {error}");
+        eprintln!("cannot clean the playback cache up: {error}");
     }
 }
 
@@ -72,6 +73,7 @@ pub fn run() {
             commands::load_video_thumbnail,
             commands::load_candidate_snapshot,
             commands::delete_choreography,
+            commands::empty_playback_cache,
             commands::list_cameras,
             commands::start_round,
             commands::report_playback,

@@ -15,6 +15,7 @@ for the pose estimation pipeline, [ADR 0003](adr/0003-desktop-shell-and-ipc.md) 
 [ADR 0015](adr/0015-teacher-joins-candidates.md) for letting the teacher join candidates that are the same person,
 [ADR 0016](adr/0016-identity-swaps-and-reanalysis.md) for holding, repairing and re-analysing identity swaps,
 [ADR 0027](adr/0027-full-screen-and-pointer.md) for full screen, Escape and the idle pointer,
+[ADR 0028](adr/0028-playback-cache.md) for the playback cache of downloaded videos,
 [ipc.md](ipc.md) for the IPC contract and [domain.md](domain.md) for the domain model.
 
 ## Overview
@@ -22,7 +23,7 @@ for the pose estimation pipeline, [ADR 0003](adr/0003-desktop-shell-and-ipc.md) 
 ```
 ┌────────────────────────────── Rust engine ──────────────────────────────┐
 │                                                                          │
-│  URL ──► yt-dlp ──► local video (temporary cache)                        │
+│  URL ──► yt-dlp ──► local video (playback cache, 7 days, 5 GB)           │
 │                          │                                               │
 │                          ▼  ffmpeg (raw frames)                          │
 │   PoseEstimator (YOLOX + RTMPose) ──► tracking ──► stitching ──► Cast    │
@@ -88,7 +89,7 @@ it is domain logic. The UI owns playback and the screens; the engine owns everyt
   event and error to `src/ipc/contract.fixtures.ts`, and the TypeScript type check verifies them
   against the hand-written types of `contract.ts` (see ADR 0003).
 - **The local video** is played by `<video>` through Tauri's asset protocol, which serves only the
-  video cache folder (`$APPCACHE/videos`). The pose models and the choreography store must live
+  playback cache folder (`$APPCACHE/videos`). The pose models and the choreography store must live
   elsewhere.
 - **Lock-down.** The window may call the commands of the contract, switch full screen and close
   itself, nothing else; the CSP allows no remote content.
@@ -243,7 +244,7 @@ On Windows, Tauri's app cache and app local data folders are the same folder
 
 | Folder | What | Lifetime |
 |---|---|---|
-| `<app cache>/videos` | reference videos, one `download-*` folder each; the only folder the asset protocol serves | purged at start and exit; a video is deleted on `discard_choreography`, on the next preparation, or when its preparation fails |
+| `<app cache>/videos` | the playback cache: downloads in progress (`download-*`) and cached videos (`video-*`: the video, its published thumbnail and its record); the only folder the asset protocol serves | partial downloads deleted at start; cached videos kept 7 days after they were last prepared or danced, 5 GB at most, cleaned up at start, after each preparation, discard and stopped round, and at exit; emptied by the game menu's "Libera spazio" |
 | `<app local data>/models` | the model store (YOLOX-nano, YOLOX-tiny, RTMPose-s) | downloaded on first use, kept |
 | `<app local data>/choreographies` | the choreography store: one cast per video (JSON, pose data only), with the teacher's choice of reference dancer | kept |
 
@@ -370,10 +371,26 @@ picture and sound.
   damaged ones, the ones of another format version and a file whose name is not its video source
   id's; `choreography_library` turns each cast into a library entry, in the library order: the
   last danced first, then the videos never danced, the most recently extracted first. Its address is derived from the video source id. Picking an entry prepares that address:
-  the cast comes from the store, so only the video is downloaded again. A download the site refuses
+  the cast comes from the store, so only the video is downloaded again, and not even that when it
+  is in the playback cache (see below). A download the site refuses
   (`VideoSourceError::Refused`, from yt-dlp's HTTP 403/429 and bot-check messages) leaves the store
   untouched. `ChoreographyStore::delete` removes the cast file and its video thumbnail; a missing
   one is not an error.
+- **The playback cache** ([ADR 0028](adr/0028-playback-cache.md)) keeps the downloaded videos,
+  local and private, so that dancing a video again needs no download. The policy is pure
+  (`CacheLimits::clean_up` in `choreography`: 7 days after a video was last used, at most 5 GB
+  together, the least recently used evicted first, a video larger than the limit on its own kept
+  only while in use, never a video in use, a time after now dated now). `media::PlaybackCache`
+  does the file system work: yt-dlp downloads into a `download-*` folder; once finished,
+  `PlaybackCache::keep` writes the video's record (`cache-entry.txt`: source id, file names,
+  video size, last used, title) and renames the folder to `video-<readable id>-<hash>` in one
+  step, so a partial download is never a cached video. `find` checks the record and the video's
+  size: a damaged copy is deleted and missed, so the video is downloaded again. The handle it
+  returns (`CachedVideo`) marks the video in use until it is dropped (the prepared video, a
+  candidate snapshot being cut), and clean-ups and "Libera spazio" leave it alone. The engine
+  reaches it through `EnginePorts` (`cached_video`, `fetch_video`, `mark_video_used` when a round
+  starts, `cached_videos` for the library's `cachedBytes`, `clean_up_video_cache`,
+  `empty_video_cache`, `forget_cached_video` on `delete_choreography`), passing the wall clock in.
 - **Library pictures** ([ADR 0011](adr/0011-library-pictures.md)): yt-dlp writes the thumbnail the
   video site publishes (`--write-thumbnail`) into the download folder; after a successful
   preparation, `FfmpegThumbnailMaker` pipes it through ffmpeg as a JPEG fitted into 320×320 pixels,

@@ -2,7 +2,8 @@
  * The choreography library on the home screen as a **library grid** (ADR 0024): the videos
  * prepared before, in the library order (the last danced first, then the most recently prepared),
  * as large **tiles** (the video thumbnail, or the skeleton
- * of the signature pose, the length and the title), four columns of two rows a page. The arrow
+ * of the signature pose, the length and the title, and a "Pronto" mark when its video is in the
+ * playback cache, ready to dance without a download), four columns of two rows a page. The arrow
  * keys move the selection across tiles and pages (`library-grid.ts`), PageUp and PageDown flip
  * pages, ◀ ▶ do it for the mouse and touch, and the page on show is named ("Pagina 1 di 3"). The
  * selected tile's facts show in large type under the grid.
@@ -444,6 +445,13 @@ export class LibraryView {
     play.setAttribute("aria-label", `${strings.libraryDance}: ${name}`);
     const picture = entryPicture(entry, this.state.thumbnails[entry.videoSourceId]);
     picture.append(el("span", "library-tile-length", formatClock(entry.durationSecs)));
+    if (entry.cachedBytes !== null) {
+      // In the playback cache: dancing it needs no download (ADR 0028).
+      const ready = el("span", "library-tile-ready", strings.libraryReady);
+      ready.setAttribute("aria-hidden", "true");
+      picture.append(ready);
+      play.setAttribute("aria-label", `${strings.libraryDance}: ${name}, ${strings.libraryReadyHint}`);
+    }
     const title = el("strong", "library-tile-title", name);
     title.title = name;
     play.append(picture, title);

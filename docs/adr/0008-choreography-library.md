@@ -1,6 +1,6 @@
 # ADR 0008 — The choreography library keeps poses and downloads the video again
 
-- **Status:** Accepted
+- **Status:** Accepted. Downloading the video again on every preparation, and the consequences of keeping pose data only for replaying, are superseded by the playback cache of [ADR 0028](0028-playback-cache.md); the rest stands
 - **Date:** 2026-12-23
 
 ## Context

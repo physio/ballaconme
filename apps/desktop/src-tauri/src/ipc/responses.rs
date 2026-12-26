@@ -4,9 +4,10 @@ use std::path::Path;
 
 use body::{Confidence, Pose};
 use choreography::{
-    BriefCandidates, CandidateSnapshot, CarriedOver, Cast, ChoreographyLibrary,
+    BriefCandidates, CacheEntry, CandidateSnapshot, CarriedOver, Cast, ChoreographyLibrary,
     ChoreographyStoreError, DanceSegment, DanceSegmentDetector, DanceSegments, LibraryEntry, Move,
     ObtainedCast, SnapshotHighlight, StagePosition, TrackId, VideoSourceId, VideoThumbnail,
+    total_bytes,
 };
 use media::CaptureFormat;
 use serde::{Deserialize, Serialize};
@@ -415,9 +416,24 @@ pub struct LibraryEntryDto {
     /// When the last round of the video started, in milliseconds since 1970-01-01 UTC, or
     /// `None` when the video was never danced (or not since this date was kept).
     pub last_danced_at: Option<u64>,
+    /// How many bytes the video takes in the playback cache, or `None` when it is not there:
+    /// dancing a cached video needs no download.
+    pub cached_bytes: Option<u64>,
+}
+
+impl LibraryEntryDto {
+    /// The same entry, whose video takes `cached_bytes` in the playback cache, or is not there.
+    #[must_use]
+    pub fn with_cached_bytes(self, cached_bytes: Option<u64>) -> Self {
+        Self {
+            cached_bytes,
+            ..self
+        }
+    }
 }
 
 impl From<&LibraryEntry> for LibraryEntryDto {
+    /// The entry, its video not in the playback cache.
     fn from(entry: &LibraryEntry) -> Self {
         let count = |value: usize| u32::try_from(value).unwrap_or(u32::MAX);
         Self {
@@ -438,6 +454,7 @@ impl From<&LibraryEntry> for LibraryEntryDto {
             last_danced_at: entry
                 .last_danced()
                 .map(|time| time.unix_secs().saturating_mul(1000)),
+            cached_bytes: None,
         }
     }
 }
@@ -452,18 +469,46 @@ pub struct ChoreographyLibraryDto {
     /// The choreography store failures met while listing, in English: entries that could not
     /// be read and are left out. Informational.
     pub store_problems: Vec<String>,
+    /// How many bytes the playback cache takes, every cached video counted: what emptying it
+    /// would free.
+    pub playback_cache_bytes: u64,
 }
 
-impl From<&ChoreographyLibrary> for ChoreographyLibraryDto {
-    fn from(library: &ChoreographyLibrary) -> Self {
+impl ChoreographyLibraryDto {
+    /// The `library`, with the playback cache holding `cached`.
+    #[must_use]
+    pub fn new(library: &ChoreographyLibrary, cached: &[CacheEntry]) -> Self {
         Self {
             entries: library
                 .entries()
                 .iter()
-                .map(LibraryEntryDto::from)
+                .map(|entry| {
+                    let bytes = cached
+                        .iter()
+                        .find(|video| video.source() == entry.source())
+                        .map(CacheEntry::bytes);
+                    LibraryEntryDto::from(entry).with_cached_bytes(bytes)
+                })
                 .collect(),
             store_problems: problems(library.problems()),
+            playback_cache_bytes: total_bytes(cached),
         }
+    }
+}
+
+/// `empty_playback_cache`: what emptying the playback cache freed.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+pub struct PlaybackCacheEmptied {
+    /// The bytes the deleted videos took.
+    pub freed_bytes: u64,
+}
+
+impl PlaybackCacheEmptied {
+    /// Emptying freed `freed_bytes`.
+    #[must_use]
+    pub const fn new(freed_bytes: u64) -> Self {
+        Self { freed_bytes }
     }
 }
 
@@ -648,9 +693,10 @@ mod tests {
 
     use body::{Keypoint, Pose};
     use choreography::{
-        ChoreographyStore, DanceSegmentDetector, ExtractionTime, FrameRate, LastDanced, MoveLength,
-        PersonTrack, ReferenceMirroring, ScreenTimeThreshold, StoredCasts, Timestamp, TrackId,
-        TrackStitching, VideoInfo, VideoTitle, VideoUrl, choreography_library, obtain_cast,
+        CacheTime, ChoreographyStore, DanceSegmentDetector, ExtractionTime, FrameRate, LastDanced,
+        MoveLength, PersonTrack, ReferenceMirroring, ScreenTimeThreshold, StoredCasts, Timestamp,
+        TrackId, TrackStitching, VideoInfo, VideoTitle, VideoUrl, choreography_library,
+        obtain_cast,
     };
     use serde_json::json;
 
@@ -798,13 +844,19 @@ mod tests {
             .with_reference_mirroring(ReferenceMirroring::AsIs);
         cast.choose_reference_dancer(TrackId::new(1)).unwrap();
         let library = choreography_library(
-            &ListedStore(vec![(source, cast)]),
+            &ListedStore(vec![(source.clone(), cast)]),
             detector(),
             &stitching(),
             ScreenTimeThreshold::default(),
         );
-        let dto = ChoreographyLibraryDto::from(&library);
+        let cached = [CacheEntry::new(
+            source,
+            73_400_320,
+            CacheTime::from_unix_secs(1_798_600_000),
+        )];
+        let dto = ChoreographyLibraryDto::new(&library, &cached);
         assert_eq!(dto.store_problems, Vec::<String>::new());
+        assert_eq!(dto.playback_cache_bytes, 73_400_320);
         assert_eq!(
             serde_json::to_value(&dto.entries[0]).unwrap(),
             json!({
@@ -819,7 +871,8 @@ mod tests {
                 "mirroring": "asIs",
                 "danceSegmentCount": 0,
                 "extractedAt": 1_798_000_000_000_u64,
-                "lastDancedAt": 1_798_600_000_000_u64
+                "lastDancedAt": 1_798_600_000_000_u64,
+                "cachedBytes": 73_400_320
             })
         );
     }
@@ -841,6 +894,69 @@ mod tests {
         assert_eq!(value["videoUrl"], json!("https://example.com/dance.mp4"));
         assert_eq!(value["referenceDancerRank"], json!(1));
         assert_eq!(value["mirroring"], json!("mirrored"));
+        assert_eq!(value["cachedBytes"], json!(null), "not cached");
+    }
+
+    #[test]
+    fn marks_only_the_cached_entries_and_counts_every_cached_video() {
+        let source = |url: &str| VideoSourceId::from_url(&VideoUrl::parse(url).unwrap());
+        let cached_one = source("https://example.com/cached.mp4");
+        let not_cached = source("https://example.com/not-cached.mp4");
+        let library = choreography_library(
+            &ListedStore(vec![(cached_one.clone(), cast()), (not_cached, cast())]),
+            detector(),
+            &stitching(),
+            ScreenTimeThreshold::default(),
+        );
+        let used = CacheTime::from_unix_secs(1_798_000_000);
+        let cached = [
+            CacheEntry::new(cached_one, 1_000, used),
+            // A cached video whose library entry was deleted still takes space.
+            CacheEntry::new(source("https://example.com/deleted.mp4"), 500, used),
+        ];
+        let dto = ChoreographyLibraryDto::new(&library, &cached);
+        let mut flags: Vec<(String, Option<u64>)> = dto
+            .entries
+            .iter()
+            .map(|entry| (entry.video_source_id.clone(), entry.cached_bytes))
+            .collect();
+        flags.sort();
+        assert_eq!(
+            flags,
+            [
+                ("url:https://example.com/cached.mp4".to_owned(), Some(1_000)),
+                ("url:https://example.com/not-cached.mp4".to_owned(), None),
+            ]
+        );
+        assert_eq!(dto.playback_cache_bytes, 1_500);
+    }
+
+    #[test]
+    fn counts_no_space_for_an_empty_playback_cache() {
+        let library = choreography_library(
+            &ListedStore(vec![(
+                VideoSourceId::from_url(&VideoUrl::parse("https://example.com/a.mp4").unwrap()),
+                cast(),
+            )]),
+            detector(),
+            &stitching(),
+            ScreenTimeThreshold::default(),
+        );
+        let dto = ChoreographyLibraryDto::new(&library, &[]);
+        assert_eq!(dto.entries[0].cached_bytes, None);
+        assert_eq!(dto.playback_cache_bytes, 0);
+    }
+
+    #[test]
+    fn tells_the_space_freed_by_emptying_the_playback_cache() {
+        assert_eq!(
+            serde_json::to_value(PlaybackCacheEmptied::new(1_234_567_890)).unwrap(),
+            json!({ "freedBytes": 1_234_567_890_u64 })
+        );
+        assert_eq!(
+            serde_json::to_value(PlaybackCacheEmptied::new(0)).unwrap(),
+            json!({ "freedBytes": 0 })
+        );
     }
 
     /// A pose with distinct keypoints, its shoulders above its hips: eligible as a signature
@@ -985,17 +1101,21 @@ mod tests {
 
     #[test]
     fn describes_an_empty_library_with_the_store_problems() {
-        let dto = ChoreographyLibraryDto::from(&choreography_library(
-            &BrokenStore,
-            detector(),
-            &stitching(),
-            ScreenTimeThreshold::default(),
-        ));
+        let dto = ChoreographyLibraryDto::new(
+            &choreography_library(
+                &BrokenStore,
+                detector(),
+                &stitching(),
+                ScreenTimeThreshold::default(),
+            ),
+            &[],
+        );
         assert_eq!(
             serde_json::to_value(dto).unwrap(),
             json!({
                 "entries": [],
-                "storeProblems": ["the choreography storage is not available: disk unplugged"]
+                "storeProblems": ["the choreography storage is not available: disk unplugged"],
+                "playbackCacheBytes": 0
             })
         );
     }

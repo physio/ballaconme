@@ -324,6 +324,33 @@ describe("FakeEngine choreography library", () => {
     expect(engine.library.entries).toHaveLength(2);
   });
 
+  it("lowers the playback cache's size by the cached video of an entry it deletes", async () => {
+    const engine = new FakeEngine();
+    const before = engine.library.playbackCacheBytes;
+    const cached = engine.library.entries.find((entry) => entry.cachedBytes !== null)!;
+    await engine.deleteChoreography({ videoSourceId: cached.videoSourceId });
+    expect(engine.library.playbackCacheBytes).toBe(before - cached.cachedBytes!);
+  });
+
+  it("empties the playback cache, answering the space freed, and keeps the entries", async () => {
+    const engine = new FakeEngine();
+    const before = engine.library.playbackCacheBytes;
+    expect(before).toBeGreaterThan(0);
+    await expect(engine.emptyPlaybackCache()).resolves.toEqual({ freedBytes: before });
+    expect(engine.library.playbackCacheBytes).toBe(0);
+    expect(engine.library.entries.map((entry) => entry.cachedBytes)).toEqual([null, null]);
+    await expect(engine.emptyPlaybackCache()).resolves.toEqual({ freedBytes: 0 });
+    expect(engine.calls).toEqual([{ command: "empty_playback_cache" }, { command: "empty_playback_cache" }]);
+  });
+
+  it("keeps the playback cache when emptying it fails", async () => {
+    const engine = new FakeEngine();
+    const before = engine.library.playbackCacheBytes;
+    engine.failNext("empty_playback_cache", "busy");
+    await expect(engine.emptyPlaybackCache()).rejects.toMatchObject({ code: "busy" });
+    expect(engine.library.playbackCacheBytes).toBe(before);
+  });
+
   it("answers the sample thumbnail of the first entry and none for the others", async () => {
     const engine = new FakeEngine();
     const [first, second] = engine.library.entries;
@@ -394,8 +421,8 @@ describe("FakeEngine choreography library", () => {
 
   it("answers with an empty library when told to", async () => {
     const engine = new FakeEngine();
-    engine.library = { entries: [], storeProblems: [] };
-    await expect(engine.listChoreographies()).resolves.toEqual({ entries: [], storeProblems: [] });
+    engine.library = { entries: [], storeProblems: [], playbackCacheBytes: 0 };
+    await expect(engine.listChoreographies()).resolves.toEqual({ entries: [], storeProblems: [], playbackCacheBytes: 0 });
   });
 });
 

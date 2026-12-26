@@ -104,10 +104,12 @@ fn start(
     (started, sink)
 }
 
-/// Starts a preparation whose download runs until cancelled, on its own thread.
+/// Starts a preparation whose download runs until cancelled, on its own thread, the playback
+/// cache emptied first so that the video must be downloaded.
 fn prepare_until_cancelled(
     engine: &Arc<Engine<FakePorts>>,
 ) -> thread::JoinHandle<Result<PreparedChoreography, IpcError>> {
+    engine.ports().cache.lock().unwrap().clear();
     *engine.ports().download.lock().unwrap() = Download::UntilCancelled;
     let preparing = Arc::clone(engine);
     let handle = thread::spawn(move || prepare(&preparing));
@@ -825,6 +827,7 @@ fn lists_a_prepared_choreography_with_its_title_date_and_choices() {
             dance_segment_count: prepared.dance_segments.len().try_into().unwrap(),
             extracted_at: Some(NOW_UNIX_SECS * 1000),
             last_danced_at: None,
+            cached_bytes: Some(super::fakes::VIDEO_BYTES),
         }]
     );
 }
@@ -843,6 +846,7 @@ fn prepares_a_library_entry_from_its_url_without_extracting_again() {
     mirror(&engine, MirroringDto::AsIs).unwrap();
     engine.discard().unwrap();
     let entry = library_entries(&engine).remove(0);
+    assert_eq!(entry.cached_bytes, Some(super::fakes::VIDEO_BYTES));
     assert_eq!(entry.reference_dancer, other);
     assert_eq!(entry.reference_dancer_rank, 2);
 
@@ -856,6 +860,26 @@ fn prepares_a_library_entry_from_its_url_without_extracting_again() {
     assert!(again.from_store);
     assert_eq!(again.reference_dancer, other, "the stored choice is kept");
     assert_eq!(again.mirroring, MirroringDto::AsIs);
+    assert_eq!(
+        progress.events(),
+        [],
+        "nothing to extract, and the video comes from the playback cache"
+    );
+    assert_eq!(engine.ports().videos(), 1);
+    assert_eq!(engine.ports().downloads(), 1, "downloaded once");
+}
+
+#[test]
+fn prepares_a_library_entry_downloading_only_its_video_once_out_of_the_cache() {
+    let engine = engine();
+    prepare(&engine).unwrap();
+    engine.discard().unwrap();
+    engine.ports().cache.lock().unwrap().clear();
+    *engine.ports().reference_models_error.lock().unwrap() = Some(
+        PoseEstimatorError::ModelUnavailable("extraction must not be needed".into()),
+    );
+    let progress = RecordingSink::new();
+    assert!(engine.prepare(&request(URL), &progress).unwrap().from_store);
     assert!(
         progress
             .events()
@@ -863,7 +887,11 @@ fn prepares_a_library_entry_from_its_url_without_extracting_again() {
             .all(|event| matches!(event, PreparationProgress::Downloading { .. })),
         "only the download is reported"
     );
-    assert_eq!(engine.ports().videos(), 1, "the video is downloaded again");
+    assert_eq!(
+        engine.ports().downloads(),
+        2,
+        "the video is downloaded again"
+    );
 }
 
 #[test]
@@ -874,6 +902,8 @@ fn gives_a_choreography_stored_without_a_title_the_one_the_download_reports() {
     assert_eq!(library_entries(&engine)[0].title, None);
 
     *engine.ports().video_title.lock().unwrap() = Some(VideoTitle::new("Now named").unwrap());
+    // Downloaded again, out of the playback cache: the site reports the title now.
+    engine.ports().cache.lock().unwrap().clear();
     assert!(prepare(&engine).unwrap().from_store);
     let entry = library_entries(&engine).remove(0);
     assert_eq!(entry.title.as_deref(), Some("Now named"));
@@ -889,6 +919,8 @@ fn keeps_the_stored_choreography_when_the_video_site_refuses_the_download() {
     let engine = engine();
     prepare(&engine).unwrap();
     engine.discard().unwrap();
+    // Out of the playback cache: the video must be downloaded again.
+    engine.ports().cache.lock().unwrap().clear();
     let before = library_entries(&engine);
     *engine.ports().download.lock().unwrap() = Download::Fails(VideoSourceError::Refused(
         "HTTP Error 403: Forbidden".into(),
@@ -958,8 +990,11 @@ fn reanalyses_a_library_entry_and_keeps_the_teachers_choices() {
         })
     );
     let events = progress.events();
-    assert!(matches!(events[0], PreparationProgress::Downloading { .. }));
-    assert!(events.contains(&PreparationProgress::PreparingPoseModels));
+    assert_eq!(
+        events[0],
+        PreparationProgress::PreparingPoseModels,
+        "the video comes from the playback cache"
+    );
     assert!(
         events
             .iter()
@@ -1032,6 +1067,8 @@ fn keeps_the_stored_choreography_when_the_video_site_refuses_a_reanalysis() {
     let engine = engine();
     prepare(&engine).unwrap();
     engine.discard().unwrap();
+    // Out of the playback cache: the video must be downloaded again.
+    engine.ports().cache.lock().unwrap().clear();
     let before = library_entries(&engine);
     *engine.ports().download.lock().unwrap() = Download::Fails(VideoSourceError::Refused(
         "HTTP Error 429: Too Many Requests".into(),
@@ -1061,6 +1098,8 @@ fn cancels_a_reanalysis_and_keeps_the_stored_choreography() {
     let engine = engine();
     prepare(&engine).unwrap();
     engine.discard().unwrap();
+    // Out of the playback cache: the video must be downloaded again.
+    engine.ports().cache.lock().unwrap().clear();
     let before = library_entries(&engine);
     *engine.ports().download.lock().unwrap() = Download::UntilCancelled;
     let reanalysing = Arc::clone(&engine);
@@ -2733,4 +2772,275 @@ fn shuts_down_a_preparation_in_progress() {
     engine.shut_down();
     assert_eq!(code(preparing.join().unwrap()), ErrorCode::Cancelled);
     assert_eq!(engine.ports().videos(), 0);
+}
+
+// Playback cache.
+
+/// The fake wall clock's time now.
+fn fake_now(engine: &Engine<FakePorts>) -> std::time::SystemTime {
+    *engine.ports().now.lock().unwrap()
+}
+
+#[test]
+fn keeps_a_downloaded_video_in_the_playback_cache() {
+    let engine = engine();
+    prepare(&engine).unwrap();
+    assert_eq!(engine.ports().downloads(), 1);
+    let cache = engine.ports().cache.lock().unwrap().clone();
+    assert_eq!(cache.len(), 1);
+    assert_eq!(cache[&source_of(URL)].last_used, fake_now(&engine));
+}
+
+#[test]
+fn prepares_a_cached_video_without_any_download() {
+    let engine = engine();
+    engine.ports().cache_video(URL, fake_now(&engine));
+    let progress = RecordingSink::new();
+    let prepared = engine.prepare(&request(URL), &progress).unwrap();
+    assert_eq!(engine.ports().downloads(), 0, "a cache hit");
+    assert!(
+        progress
+            .events()
+            .iter()
+            .all(|event| !matches!(event, PreparationProgress::Downloading { .. })),
+        "no download progress"
+    );
+    assert_eq!(
+        prepared.video_path,
+        "C:/cache/videos/video-cached/video.mp4"
+    );
+    assert_eq!(prepared.video_source_id, SOURCE);
+    assert_eq!(engine.ports().videos(), 1, "in use while prepared");
+}
+
+#[test]
+fn dances_a_video_again_without_downloading_it_again() {
+    let engine = engine();
+    prepare(&engine).unwrap();
+    engine.discard().unwrap();
+    let progress = RecordingSink::new();
+    let again = engine.prepare(&request(URL), &progress).unwrap();
+    assert!(again.from_store);
+    assert_eq!(engine.ports().downloads(), 1, "downloaded once");
+    assert_eq!(progress.events(), [], "nothing to download or extract");
+}
+
+#[test]
+fn downloads_a_video_again_when_the_cache_no_longer_holds_it() {
+    let engine = engine();
+    prepare(&engine).unwrap();
+    engine.discard().unwrap();
+    // Expired, evicted or damaged: the cache misses it.
+    engine.ports().cache.lock().unwrap().clear();
+    let progress = RecordingSink::new();
+    engine.prepare(&request(URL), &progress).unwrap();
+    assert_eq!(engine.ports().downloads(), 2);
+    assert!(matches!(
+        progress.events()[0],
+        PreparationProgress::Downloading { .. }
+    ));
+    assert!(
+        engine
+            .ports()
+            .cache
+            .lock()
+            .unwrap()
+            .contains_key(&source_of(URL))
+    );
+}
+
+#[test]
+fn dates_a_cached_video_when_it_is_prepared_again() {
+    let engine = engine();
+    let a_day_ago = fake_now(&engine) - Duration::from_hours(24);
+    engine.ports().cache_video(URL, a_day_ago);
+    prepare(&engine).unwrap();
+    assert_eq!(
+        engine.ports().cache.lock().unwrap()[&source_of(URL)].last_used,
+        fake_now(&engine)
+    );
+}
+
+#[test]
+fn reanalyses_a_cached_video_without_downloading_it() {
+    let engine = engine();
+    prepare(&engine).unwrap();
+    engine.discard().unwrap();
+    let progress = RecordingSink::new();
+    let reanalysed = reanalyse(&engine, SOURCE, &progress).unwrap();
+    assert!(!reanalysed.from_store);
+    assert_eq!(engine.ports().downloads(), 1, "the cached video is reused");
+    assert_eq!(
+        progress.events()[0],
+        PreparationProgress::PreparingPoseModels,
+        "no download first"
+    );
+}
+
+#[test]
+fn marks_the_video_used_when_a_round_starts() {
+    let engine = engine();
+    prepare(&engine).unwrap();
+    wait_secs(&engine, 3600);
+    start_and_stop(&engine, None).unwrap();
+    assert_eq!(
+        *engine.ports().marked_used.lock().unwrap(),
+        [source_of(URL)]
+    );
+    assert_eq!(
+        engine.ports().cache.lock().unwrap()[&source_of(URL)].last_used,
+        fake_now(&engine),
+        "seven days from the last dance"
+    );
+}
+
+#[test]
+fn marks_nothing_used_when_a_round_fails_to_start() {
+    let engine = engine();
+    prepare(&engine).unwrap();
+    *engine.ports().cameras.lock().unwrap() = Ok(Vec::new());
+    let (started, _events) = start(&engine, no_countdown());
+    assert!(started.is_err());
+    assert_eq!(*engine.ports().marked_used.lock().unwrap(), []);
+}
+
+#[test]
+fn cleans_the_cache_up_after_preparations_discards_and_stopped_rounds() {
+    let engine = engine();
+    assert_eq!(engine.ports().clean_ups(), 0);
+    prepare(&engine).unwrap();
+    assert_eq!(engine.ports().clean_ups(), 1, "after the preparation");
+    start_and_stop(&engine, None).unwrap();
+    assert_eq!(engine.ports().clean_ups(), 2, "after the round");
+    engine.discard().unwrap();
+    assert_eq!(engine.ports().clean_ups(), 3, "after the discard");
+    engine.discard().unwrap();
+    engine.stop_round();
+    assert_eq!(
+        engine.ports().clean_ups(),
+        3,
+        "nothing discarded or stopped: nothing to clean up"
+    );
+}
+
+#[test]
+fn cleans_the_cache_up_after_a_failed_or_cancelled_preparation_too() {
+    let engine = engine();
+    *engine.ports().download.lock().unwrap() =
+        Download::Fails(VideoSourceError::Network("timed out".into()));
+    assert_eq!(code(prepare(&engine)), ErrorCode::Network);
+    assert_eq!(engine.ports().clean_ups(), 1);
+    let preparing = prepare_until_cancelled(&engine);
+    engine.cancel_preparation();
+    assert_eq!(code(preparing.join().unwrap()), ErrorCode::Cancelled);
+    assert_eq!(engine.ports().clean_ups(), 2);
+    assert_eq!(
+        engine.ports().cache.lock().unwrap().len(),
+        0,
+        "nothing partial cached"
+    );
+}
+
+#[test]
+fn tells_which_library_entries_are_cached_and_how_much_the_cache_takes() {
+    let engine = engine();
+    prepare(&engine).unwrap();
+    engine
+        .prepare(&request(OTHER_URL), &RecordingSink::new())
+        .unwrap();
+    engine.discard().unwrap();
+    engine
+        .ports()
+        .cache
+        .lock()
+        .unwrap()
+        .remove(&source_of(OTHER_URL));
+    // A cached video whose library entry is gone still takes space.
+    engine.ports().cache_video(
+        "https://www.youtube.com/watch?v=zzzzzzzzzzz",
+        fake_now(&engine),
+    );
+    let library = engine.list_choreographies();
+    let cached: Vec<(String, Option<u64>)> = library
+        .entries
+        .iter()
+        .map(|entry| (entry.video_source_id.clone(), entry.cached_bytes))
+        .collect();
+    assert_eq!(
+        cached,
+        [
+            ("url:https://example.com/other.mp4".to_owned(), None),
+            (SOURCE.to_owned(), Some(super::fakes::VIDEO_BYTES)),
+        ]
+    );
+    assert_eq!(library.playback_cache_bytes, 2 * super::fakes::VIDEO_BYTES);
+}
+
+#[test]
+fn tells_an_empty_cache_with_an_empty_library() {
+    let library = engine().list_choreographies();
+    assert_eq!(library.entries, []);
+    assert_eq!(library.playback_cache_bytes, 0);
+}
+
+#[test]
+fn empties_the_playback_cache_and_tells_the_space_freed() {
+    let engine = engine();
+    prepare(&engine).unwrap();
+    engine.ports().cache_video(OTHER_URL, fake_now(&engine));
+    let emptied = engine.empty_playback_cache().unwrap();
+    assert_eq!(emptied.freed_bytes, 2 * super::fakes::VIDEO_BYTES);
+    assert_eq!(engine.ports().cache.lock().unwrap().len(), 0);
+    assert_eq!(
+        engine.ports().videos(),
+        0,
+        "the prepared video is discarded"
+    );
+    assert_eq!(
+        code(start(&engine, no_countdown()).0),
+        ErrorCode::NoChoreography
+    );
+    assert_eq!(library_entries(&engine).len(), 1, "the library stays");
+    assert_eq!(library_entries(&engine)[0].cached_bytes, None);
+}
+
+#[test]
+fn empties_an_empty_playback_cache() {
+    let engine = engine();
+    assert_eq!(engine.empty_playback_cache().unwrap().freed_bytes, 0);
+}
+
+#[test]
+fn refuses_to_empty_the_playback_cache_while_preparing_or_during_a_round() {
+    let engine = engine();
+    let preparing = prepare_until_cancelled(&engine);
+    assert_eq!(code(engine.empty_playback_cache()), ErrorCode::Busy);
+    engine.cancel_preparation();
+    let _ = preparing.join().unwrap();
+
+    *engine.ports().download.lock().unwrap() = Download::Succeeds;
+    prepare(&engine).unwrap();
+    let (started, _events) = start(&engine, no_countdown());
+    started.unwrap();
+    assert_eq!(code(engine.empty_playback_cache()), ErrorCode::Busy);
+    assert_eq!(
+        engine.ports().cache.lock().unwrap().len(),
+        1,
+        "nothing changed"
+    );
+    engine.stop_round();
+    assert!(engine.empty_playback_cache().is_ok());
+}
+
+#[test]
+fn deletes_the_cached_video_with_its_library_entry() {
+    let engine = engine();
+    prepare(&engine).unwrap();
+    engine
+        .prepare(&request(OTHER_URL), &RecordingSink::new())
+        .unwrap();
+    delete(&engine, SOURCE).unwrap();
+    let cache = engine.ports().cache.lock().unwrap().clone();
+    assert!(!cache.contains_key(&source_of(URL)));
+    assert!(cache.contains_key(&source_of(OTHER_URL)), "the others stay");
 }

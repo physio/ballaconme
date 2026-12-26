@@ -15,7 +15,7 @@ use std::path::PathBuf;
 use std::{env, fs};
 
 use choreography::{Cancellation, VideoSource, VideoSourceError, VideoUrl};
-use media::{VideoCache, YtDlpVideoSource};
+use media::{PlaybackCache, YtDlpVideoSource};
 
 struct Live {
     source: YtDlpVideoSource,
@@ -28,7 +28,7 @@ impl Live {
         let url = env::var("BALLACONME_LIVE_URL").expect("set BALLACONME_LIVE_URL");
         let root = env::temp_dir().join(format!("ballaconme-live-{name}-{}", std::process::id()));
         let executable = env::var_os("BALLACONME_YT_DLP").unwrap_or_else(|| "yt-dlp".into());
-        let mut source = YtDlpVideoSource::new(executable, VideoCache::new(&root));
+        let mut source = YtDlpVideoSource::new(executable, PlaybackCache::new(&root));
         if let Some(location) = env::var_os("BALLACONME_FFMPEG_LOCATION") {
             source = source.with_ffmpeg_location(location);
         }
