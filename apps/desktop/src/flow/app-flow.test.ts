@@ -8,6 +8,7 @@ import {
   sampleChoreographyLibrary,
   samplePreparedChoreography,
   sampleReanalysedChoreography,
+  sampleThumbnailDataUrl,
 } from "../ipc/fake-engine";
 import { NO_SNAPSHOTS } from "./candidate-snapshots";
 import { JUDGEMENT_EMOJI, MISS_RUN_EMOJI } from "../feedback/emoji";
@@ -159,7 +160,8 @@ describe("preparing a video of the library", () => {
     const preparing = flow.prepareFromLibrary(entry!);
     expect(screen("preparing").title).toBe(entry!.title);
     expect(screen("preparing").url).toBe(entry!.videoUrl);
-    expect(screen("preparing").reanalysis).toBe(false);
+    expect(screen("preparing").kind).toBe("libraryDance");
+    expect(screen("preparing").loading.plan).toBe("short");
     expect(engine.calls).toEqual([
       { command: "prepare_choreography", request: { url: entry!.videoUrl } },
     ]);
@@ -169,6 +171,30 @@ describe("preparing a video of the library", () => {
     const ready = screen("ready");
     expect(ready.setup.prepared.fromStore).toBe(true);
     expect(ready.setup.prepared.mirroring).toBe("asIs");
+  });
+
+  it("shows the entry's picture while it loads: its thumbnail once the library has it, else its signature pose", async () => {
+    const [withThumbnail, withoutThumbnail] = sampleChoreographyLibrary().entries;
+    // Before the library loaded its thumbnails: the signature pose.
+    void flow.prepareFromLibrary(withThumbnail!);
+    expect(screen("preparing").picture).toEqual({ thumbnail: null, signaturePose: withThumbnail!.signaturePose });
+    create();
+    await flow.library.refresh();
+    void flow.prepareFromLibrary(withThumbnail!);
+    expect(screen("preparing").picture.thumbnail).toBe(sampleThumbnailDataUrl());
+    create();
+    await flow.library.refresh();
+    void flow.prepareFromLibrary(withoutThumbnail!);
+    expect(screen("preparing").picture).toEqual({ thumbnail: null, signaturePose: withoutThumbnail!.signaturePose });
+  });
+
+  it("keeps the library's thumbnail and title when the fetched video has none", async () => {
+    await flow.library.refresh();
+    const [entry] = sampleChoreographyLibrary().entries;
+    void flow.prepareFromLibrary(entry!);
+    engine.emitPreparationProgress({ type: "videoFetched", title: null, thumbnail: null });
+    expect(screen("preparing").title).toBe(entry!.title);
+    expect(screen("preparing").picture.thumbnail).toBe(sampleThumbnailDataUrl());
   });
 
   it("shows the address of an entry without a title while preparing", () => {
@@ -220,7 +246,12 @@ describe("analysing a video of the library again", () => {
     const reanalysing = flow.reanalyseConfirmed();
     expect(flow.library.state.confirmingReanalysis).toBeNull();
     const preparing = screen("preparing");
-    expect(preparing.reanalysis).toBe(true);
+    expect(preparing.kind).toBe("reanalysis");
+    expect(preparing.loading.plan).toBe("analysis");
+    expect(preparing.picture).toEqual({
+      thumbnail: sampleThumbnailDataUrl(),
+      signaturePose: entry.signaturePose,
+    });
     expect(preparing.title).toBe(entry.title);
     expect(preparing.url).toBe(entry.videoUrl);
     expect(engine.calls).toEqual([
@@ -282,14 +313,19 @@ describe("preparing a video", () => {
       command: "prepare_choreography",
       request: { url: "https://www.youtube.com/watch?v=abcdefghijk" },
     });
+    expect(screen("preparing").kind).toBe("newVideo");
+    expect(screen("preparing").picture).toEqual({ thumbnail: null, signaturePose: null });
+    expect(screen("preparing").loading).toMatchObject({ phase: "starting", overall: 0 });
     for (const progress of [
       ...preparationProgressSamples.downloading,
+      ...preparationProgressSamples.videoFetched,
       ...preparationProgressSamples.preparingPoseModels,
       ...preparationProgressSamples.extracting,
     ]) {
       engine.emitPreparationProgress(progress);
       expect(screen("preparing").progress).toEqual(progress);
     }
+    expect(screen("preparing").loading.phase).toBe("studying");
     engine.finishPreparation();
     await preparing;
     const ready = screen("ready");
@@ -299,6 +335,28 @@ describe("preparing a video", () => {
     expect(ready.camerasLoading).toBe(false);
     expect(video.calls).toEqual([`load asset://${samplePreparedChoreography().videoPath}`]);
     expect(screens).toEqual(["preparing", "ready"]);
+  });
+
+  it("shows the title and the thumbnail of the fetched video, and keeps them when told of none", () => {
+    void flow.prepare("https://www.youtube.com/watch?v=abcdefghijk");
+    const [named, unnamed] = preparationProgressSamples.videoFetched;
+    engine.emitPreparationProgress(named!);
+    const fetched = named as Extract<typeof named, { type: "videoFetched" }>;
+    expect(screen("preparing").title).toBe(fetched.title);
+    expect(screen("preparing").picture.thumbnail).toBe(fetched.thumbnail);
+    engine.emitPreparationProgress(unnamed!);
+    expect(screen("preparing").title).toBe(fetched.title);
+    expect(screen("preparing").picture.thumbnail).toBe(fetched.thumbnail);
+  });
+
+  it("moves the loading bar with the progress, never back", () => {
+    void flow.prepare("https://example.org/x");
+    engine.emitPreparationProgress({ type: "downloading", downloadedBytes: 100, totalBytes: 100 });
+    expect(screen("preparing").loading.overall).toBe(0.15);
+    engine.emitPreparationProgress({ type: "downloading", downloadedBytes: 1, totalBytes: 100 });
+    expect(screen("preparing").loading.overall).toBe(0.15);
+    engine.emitPreparationProgress({ type: "extracting", reachedSecs: 180, durationSecs: 180 });
+    expect(screen("preparing").loading.overall).toBe(1);
   });
 
   it("goes back home with the URL and a friendly error code when preparation fails", async () => {

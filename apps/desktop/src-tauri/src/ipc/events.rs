@@ -3,17 +3,20 @@
 use core::time::Duration;
 
 use body::{Keypoint, Landmark, Pose};
-use choreography::{DownloadProgress, ExtractionProgress, Move, Timestamp};
+use choreography::{
+    DownloadProgress, ExtractionProgress, Move, Timestamp, VideoThumbnail, VideoTitle,
+};
 use scoring::{Judgement, Scorecard};
 use serde::{Deserialize, Serialize};
 use session::{BestMoment, BestMoments, Player, RoundEvent, Scorecards};
 
+use super::responses::jpeg_data_url;
 use super::{IpcError, MirroringDto, MoveDto};
 
 /// `prepare_choreography`: how far the preparation has got.
 ///
 /// On the wire: `{ "type": "extracting", "reachedSecs": 12.0, "durationSecs": 180.0 }`.
-#[derive(Debug, Clone, Copy, PartialEq, Serialize, Deserialize)]
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 #[serde(
     tag = "type",
     rename_all = "camelCase",
@@ -29,6 +32,15 @@ pub enum PreparationProgress {
         /// The size of the current file, when known.
         total_bytes: Option<u64>,
     },
+    /// The reference video is here: what the loading screen shows of it, once, right after the
+    /// download (or at once when no download is needed).
+    VideoFetched {
+        /// The video title, as the video source reported it, when known.
+        title: Option<String>,
+        /// The video thumbnail as a `data:image/jpeg;base64,…` URL, when the video site
+        /// published a picture that could be made into one. Never a frame of the video.
+        thumbnail: Option<String>,
+    },
     /// The pose models are being checked, and downloaded on first use.
     PreparingPoseModels,
     /// The choreography is being extracted from the video.
@@ -38,6 +50,17 @@ pub enum PreparationProgress {
         /// How long the video lasts, in seconds.
         duration_secs: f64,
     },
+}
+
+impl PreparationProgress {
+    /// The video fetched, with its `title` and its video `thumbnail` when known.
+    #[must_use]
+    pub fn video_fetched(title: Option<&VideoTitle>, thumbnail: Option<&VideoThumbnail>) -> Self {
+        Self::VideoFetched {
+            title: title.map(|title| title.as_str().to_owned()),
+            thumbnail: thumbnail.map(|thumbnail| jpeg_data_url(thumbnail.as_jpeg())),
+        }
+    }
 }
 
 impl From<DownloadProgress> for PreparationProgress {
@@ -593,6 +616,35 @@ mod tests {
                 reached_secs: 12.5,
                 duration_secs: 180.0
             }
+        );
+    }
+
+    #[test]
+    fn tells_the_fetched_video_by_its_title_and_thumbnail_as_a_data_url() {
+        let title = VideoTitle::new("Kids group dance").unwrap();
+        // The headers of a 320×180 JPEG, without picture data.
+        let jpeg = vec![
+            0xFF, 0xD8, 0xFF, 0xC0, 0x00, 0x0B, 0x08, 0x00, 0xB4, 0x01, 0x40, 0x01, 0x01, 0x11,
+            0x00, 0xFF, 0xD9,
+        ];
+        let thumbnail = VideoThumbnail::from_jpeg(jpeg).unwrap();
+        let event = PreparationProgress::video_fetched(Some(&title), Some(&thumbnail));
+        let wire = serde_json::to_value(&event).unwrap();
+        assert_eq!(wire["type"], "videoFetched");
+        assert_eq!(wire["title"], "Kids group dance");
+        assert!(
+            wire["thumbnail"]
+                .as_str()
+                .unwrap()
+                .starts_with("data:image/jpeg;base64,/9j/")
+        );
+    }
+
+    #[test]
+    fn tells_a_fetched_video_without_title_or_thumbnail_with_nulls() {
+        assert_eq!(
+            serde_json::to_value(PreparationProgress::video_fetched(None, None)).unwrap(),
+            json!({ "type": "videoFetched", "title": null, "thumbnail": null })
         );
     }
 

@@ -3,6 +3,7 @@
  */
 
 import type { DanceSegment, PreparationProgress } from "../ipc/contract";
+import type { Loading } from "../flow/loading";
 import type { Strings } from "./strings";
 
 /** A time as `m:ss` (or `h:mm:ss` from one hour). Negative or non-finite times show as `0:00`. */
@@ -109,53 +110,80 @@ export function formatLastDanced(
   return date === "" ? "" : strings.libraryDancedOn(date);
 }
 
-/** How the preparation screen shows a progress event. */
-export interface ProgressView {
+/** How the loading screen names the phase on show, with a detail. */
+export interface LoadingText {
   readonly label: string;
   /** Extra detail, or `""`. */
   readonly detail: string;
-  /** From 0 to 1, or `null` when the progress is unknown. */
-  readonly fraction: number | null;
 }
 
-function fractionOf(part: number, whole: number | null): number | null {
-  if (whole === null || !Number.isFinite(whole) || whole <= 0 || !Number.isFinite(part)) {
-    return null;
-  }
-  return Math.min(Math.max(part / whole, 0), 1);
-}
-
-/** What the preparation screen shows for `progress`; `null` before the first event. */
-export function progressView(progress: PreparationProgress | null, strings: Strings): ProgressView {
-  if (progress === null) {
-    return { label: strings.preparationStarting, detail: "", fraction: null };
-  }
-  switch (progress.type) {
+/**
+ * What the loading screen says of `loading`, the last event being `progress`: the phase in plain
+ * words, and how far it has got when the engine tells it (the megabytes downloaded, the time of
+ * the video studied). The pose models' "the first time it can take minutes" is for an analysis
+ * only: a short load says nothing more.
+ */
+export function loadingText(
+  loading: Loading,
+  progress: PreparationProgress | null,
+  strings: Strings,
+): LoadingText {
+  switch (loading.phase) {
+    case "starting":
+      return { label: strings.preparationStarting, detail: "" };
     case "downloading": {
+      if (progress?.type !== "downloading") {
+        return { label: strings.downloading, detail: "" };
+      }
       const downloaded = formatMegabytes(progress.downloadedBytes, strings);
-      const fraction = fractionOf(progress.downloadedBytes, progress.totalBytes);
       const detail =
-        fraction === null || progress.totalBytes === null
+        loading.phaseFraction === null || progress.totalBytes === null
           ? downloaded
           : strings.downloadedOf(downloaded, formatMegabytes(progress.totalBytes, strings));
-      return { label: strings.downloading, detail, fraction };
+      return { label: strings.downloading, detail };
     }
-    case "preparingPoseModels":
+    case "poseModels":
       return {
         label: strings.preparingPoseModels,
-        detail: strings.preparingPoseModelsDetail,
-        fraction: null,
+        detail: loading.plan === "analysis" ? strings.preparingPoseModelsDetail : "",
       };
-    case "extracting": {
-      const fraction = fractionOf(progress.reachedSecs, progress.durationSecs);
+    case "studying": {
+      if (progress?.type !== "extracting") {
+        return { label: strings.extracting, detail: "" };
+      }
       const detail =
-        fraction === null
+        loading.phaseFraction === null
           ? formatClock(progress.reachedSecs)
-          : strings.extractedOf(
-              formatClock(progress.reachedSecs),
-              formatClock(progress.durationSecs),
-            );
-      return { label: strings.extracting, detail, fraction };
+          : strings.extractedOf(formatClock(progress.reachedSecs), formatClock(progress.durationSecs));
+      return { label: strings.extracting, detail };
     }
   }
+}
+
+/** Up to how many seconds left the loading screen says it is almost ready. */
+export const ALMOST_READY_SECS = 10;
+
+/**
+ * The time left as the loading screen says it, from `secs` (`null` without an estimate): almost
+ * ready, under a minute, about so many minutes (rounded up, so that it is rather done early), or
+ * over an hour. Without an estimate, or with one that is not a number, it is being worked out.
+ */
+export function formatTimeLeft(
+  secs: number | null,
+  strings: Pick<
+    Strings,
+    "timeLeftEstimating" | "timeLeftAlmost" | "timeLeftUnderMinute" | "timeLeftMinutes" | "timeLeftOverHour"
+  >,
+): string {
+  if (secs === null || Number.isNaN(secs)) {
+    return strings.timeLeftEstimating;
+  }
+  if (secs <= ALMOST_READY_SECS) {
+    return strings.timeLeftAlmost;
+  }
+  if (secs < 60) {
+    return strings.timeLeftUnderMinute;
+  }
+  const minutes = Math.ceil(secs / 60);
+  return minutes > 60 ? strings.timeLeftOverHour : strings.timeLeftMinutes(minutes);
 }

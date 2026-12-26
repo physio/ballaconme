@@ -546,7 +546,7 @@ impl From<Option<&CandidateSnapshot>> for CandidateSnapshotDto {
 }
 
 /// `jpeg` as a `data:image/jpeg;base64,…` URL.
-fn jpeg_data_url(jpeg: &[u8]) -> String {
+pub(crate) fn jpeg_data_url(jpeg: &[u8]) -> String {
     format!("data:image/jpeg;base64,{}", base64(jpeg))
 }
 

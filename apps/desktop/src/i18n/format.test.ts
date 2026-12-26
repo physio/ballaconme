@@ -10,9 +10,13 @@ import {
   formatMegabytes,
   formatRemainingClock,
   formatSegments,
-  progressView,
+  loadingText,
+  formatTimeLeft,
+  ALMOST_READY_SECS,
 } from "./format";
-import { stringsFor } from "./strings";
+import { stringsFor, type Strings } from "./strings";
+import type { PreparationProgress } from "../ipc/contract";
+import { advanceLoading, startLoading, type Loading, type LoadingKind } from "../flow/loading";
 
 const en = stringsFor("en");
 const it_ = stringsFor("it");
@@ -172,54 +176,91 @@ describe("formatLastDanced", () => {
   });
 });
 
-describe("progressView", () => {
-  it("shows a starting label before the first progress", () => {
-    expect(progressView(null, en)).toEqual({
-      label: en.preparationStarting,
-      detail: "",
-      fraction: null,
-    });
+describe("loadingText", () => {
+  /** The loading of a new video (or `kind`) after `events`. */
+  function loaded(events: PreparationProgress[], kind: LoadingKind = "newVideo"): Loading {
+    return events.reduce(advanceLoading, startLoading(kind));
+  }
+
+  /** What the loading screen says after `events`. */
+  function textAfter(strings: Strings, events: PreparationProgress[], kind: LoadingKind = "newVideo") {
+    return loadingText(loaded(events, kind), events.at(-1) ?? null, strings);
+  }
+
+  it("says it is starting before the first progress", () => {
+    expect(textAfter(en, [])).toEqual({ label: en.preparationStarting, detail: "" });
   });
 
-  it("shows the download fraction when the total is known", () => {
+  it("shows the megabytes of the download out of its total when known", () => {
     const [known] = preparationProgressSamples.downloading;
-    const view = progressView(known!, en);
-    expect(view.label).toBe(en.downloading);
-    expect(view.fraction).toBeCloseTo(0.05);
-    expect(view.detail).toBe("1.0 MB of 20.0 MB");
+    expect(textAfter(en, [known!])).toEqual({ label: en.downloading, detail: "1.0 MB of 20.0 MB" });
   });
 
-  it("shows only the bytes downloaded when the total is unknown or zero", () => {
-    const view = progressView({ type: "downloading", downloadedBytes: 2097152, totalBytes: null }, en);
-    expect(view).toEqual({ label: en.downloading, detail: "2.0 MB", fraction: null });
-    const zero = progressView({ type: "downloading", downloadedBytes: 0, totalBytes: 0 }, en);
-    expect(zero.fraction).toBeNull();
+  it("shows only the megabytes downloaded when the total is unknown or zero", () => {
+    const unknown: PreparationProgress = { type: "downloading", downloadedBytes: 2097152, totalBytes: null };
+    expect(textAfter(en, [unknown])).toEqual({ label: en.downloading, detail: "2.0 MB" });
+    const zero: PreparationProgress = { type: "downloading", downloadedBytes: 0, totalBytes: 0 };
+    expect(textAfter(en, [zero]).detail).toBe("0.0 MB");
   });
 
-  it("caps a download that overshoots its total", () => {
-    const view = progressView({ type: "downloading", downloadedBytes: 30, totalBytes: 20 }, en);
-    expect(view.fraction).toBe(1);
+  it("keeps naming the download, without a detail, once the video is fetched", () => {
+    const [known] = preparationProgressSamples.downloading;
+    const [fetched] = preparationProgressSamples.videoFetched;
+    expect(textAfter(it_, [known!, fetched!])).toEqual({ label: it_.downloading, detail: "" });
   });
 
-  it("shows pose model preparation as unknown progress", () => {
-    const view = progressView({ type: "preparingPoseModels" }, it_);
-    expect(view).toEqual({
+  it("says the first time takes minutes while the pose models load for an analysis", () => {
+    expect(textAfter(it_, [{ type: "preparingPoseModels" }])).toEqual({
       label: it_.preparingPoseModels,
       detail: it_.preparingPoseModelsDetail,
-      fraction: null,
     });
   });
 
-  it("shows extraction as the share of the video timeline reached", () => {
-    const [sample] = preparationProgressSamples.extracting;
-    const view = progressView(sample!, en);
-    expect(view.label).toBe(en.extracting);
-    expect(view.fraction).toBeCloseTo(42.5 / 180);
-    expect(view.detail).toBe("0:42 of 3:00");
+  it("says nothing more while the pose models load for a library dance, a short load", () => {
+    expect(textAfter(it_, [{ type: "preparingPoseModels" }], "libraryDance")).toEqual({
+      label: it_.preparingPoseModels,
+      detail: "",
+    });
   });
 
-  it("shows only the time reached when the duration is unknown", () => {
-    const view = progressView({ type: "extracting", reachedSecs: 12, durationSecs: 0 }, en);
-    expect(view).toEqual({ label: en.extracting, detail: "0:12", fraction: null });
+  it("shows the study as the time of the video reached out of its length", () => {
+    const [sample] = preparationProgressSamples.extracting;
+    expect(textAfter(en, [sample!])).toEqual({ label: en.extracting, detail: "0:42 of 3:00" });
+  });
+
+  it("shows only the time reached when the length is unknown", () => {
+    const unknown: PreparationProgress = { type: "extracting", reachedSecs: 12, durationSecs: 0 };
+    expect(textAfter(en, [unknown])).toEqual({ label: en.extracting, detail: "0:12" });
+  });
+
+  it("names the phase without a detail when the last event is another one's", () => {
+    const studying = loaded([{ type: "extracting", reachedSecs: 12, durationSecs: 60 }]);
+    expect(loadingText(studying, null, en)).toEqual({ label: en.extracting, detail: "" });
+  });
+});
+
+describe("formatTimeLeft", () => {
+  it("tells the minutes left, rounded up", () => {
+    expect(formatTimeLeft(61, it_)).toBe("Mancano circa 2 minuti");
+    expect(formatTimeLeft(180, en)).toBe("About 3 minutes left");
+    expect(formatTimeLeft(60, it_)).toBe("Manca circa un minuto");
+  });
+
+  it("says almost ready at ten seconds or less, and less than a minute below a minute", () => {
+    expect(formatTimeLeft(0, it_)).toBe(it_.timeLeftAlmost);
+    expect(formatTimeLeft(ALMOST_READY_SECS, it_)).toBe(it_.timeLeftAlmost);
+    expect(formatTimeLeft(10.5, it_)).toBe(it_.timeLeftUnderMinute);
+    expect(formatTimeLeft(59.9, en)).toBe(en.timeLeftUnderMinute);
+  });
+
+  it("says more than an hour rather than counting a hundred minutes", () => {
+    expect(formatTimeLeft(3600, en)).toBe("About 60 minutes left");
+    expect(formatTimeLeft(3601, en)).toBe(en.timeLeftOverHour);
+    expect(formatTimeLeft(Number.POSITIVE_INFINITY, it_)).toBe(it_.timeLeftOverHour);
+  });
+
+  it("says it is working the time out without an estimate", () => {
+    expect(formatTimeLeft(null, it_)).toBe(it_.timeLeftEstimating);
+    expect(formatTimeLeft(Number.NaN, en)).toBe(en.timeLeftEstimating);
   });
 });

@@ -4947,6 +4947,18 @@ export const preparationProgressSamples = {
     {
       "type": "preparingPoseModels"
     }
+  ],
+  "videoFetched": [
+    {
+      "thumbnail": "data:image/jpeg;base64,/9j/2wBDAAMCAgMCAgMDAwMEAwMEBQgFBQQEBQoHBwYIDAoMDAsKCwsNDhIQDQ4RDgsLEBYQERMUFRUVDA8XGBYUGBIUFRT/2Q==",
+      "title": "Kids group dance — Level 2",
+      "type": "videoFetched"
+    },
+    {
+      "thumbnail": null,
+      "title": null,
+      "type": "videoFetched"
+    }
   ]
 } satisfies SamplesByType<PreparationProgress>;
 

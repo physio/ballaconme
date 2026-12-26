@@ -35,8 +35,8 @@ The decision behind it is [ADR 0003](adr/0003-desktop-shell-and-ipc.md); the ter
   chooses what to show from the code; the message is an English explanation for logs.
 - **Privacy:** only keypoints, judgements and scores cross the boundary. No command or event
   carries a camera image, and none ever will. The only pictures that cross it are the video
-  thumbnail the video site published for a library entry (`load_video_thumbnail`), never a frame
-  of the video, and the candidate snapshots (`load_candidate_snapshot`): small crops of frames of
+  thumbnail the video site published for a library entry (`load_video_thumbnail`), or for the
+  video being prepared (`videoFetched`), never a frame of the video, and the candidate snapshots (`load_candidate_snapshot`): small crops of frames of
   the prepared reference video, cut for the answer and held by the UI in memory only, never
   stored, logged or sent anywhere. Player names do not cross it either: the engine
   knows players by number, and only the UI, in memory, knows their names.
@@ -96,9 +96,15 @@ and detects its dance segments.
 - Progress, through `onProgress`, in this order (each stage may be skipped):
   1. `{ type: "downloading", downloadedBytes, totalBytes }`, repeatedly. `totalBytes` is `null`
      when unknown. The video may arrive as several files, so `downloadedBytes` can restart from 0.
-  2. `{ type: "preparingPoseModels" }`, once, while the pose models are checked (and downloaded on
+  2. `{ type: "videoFetched", title, thumbnail }`, once, when the video is here (right after the
+     download), for the loading screen: `title` is the video title as the video site reported
+     it, or `null`; `thumbnail` the video thumbnail made from the picture the site published, as
+     a `data:image/jpeg;base64,…` URL like `load_video_thumbnail`'s, or `null` when there is
+     none or it cannot be made. Never a frame of the video. It is sent whether or not the
+     choreography comes from the store.
+  3. `{ type: "preparingPoseModels" }`, once, while the pose models are checked (and downloaded on
      first use). Skipped when the choreography comes from the store.
-  3. `{ type: "extracting", reachedSecs, durationSecs }`, repeatedly. Skipped when the
+  4. `{ type: "extracting", reachedSecs, durationSecs }`, repeatedly. Skipped when the
      choreography comes from the store.
   No progress is sent after the command settles.
 - Result `PreparedChoreography`:
@@ -247,8 +253,8 @@ the stored one, with the teacher's choices carried over where they can be (choic
 video.
 
 - `request.videoSourceId`: the `videoSourceId` of a `LibraryEntry`.
-- Progress, through `onProgress`: `downloading`, `preparingPoseModels`, then `extracting`, as for
-  `prepare_choreography`; none is skipped for the store.
+- Progress, through `onProgress`: `downloading`, `videoFetched`, `preparingPoseModels`, then
+  `extracting`, as for `prepare_choreography`; none is skipped for the store.
 - Result `PreparedChoreography`, as for `prepare_choreography`, with `fromStore: false` and
   `carriedOver: { referenceDancer, joinsKept, joinsDropped, playerDancersDropped }`:
   - `referenceDancer`: whether the reference dancer was found again among the fresh candidates;

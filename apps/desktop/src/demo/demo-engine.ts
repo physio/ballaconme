@@ -163,6 +163,12 @@ export function demoBestMoments(cards: readonly Scorecard[]): BestMoment[] {
     });
 }
 
+/** The demo preparation's steps, 200 ms each: the video fetched after a 2 s download. */
+const DEMO_FETCHED_STEP = 11;
+/** The pose models until this step, then the study until the next. */
+const DEMO_STUDY_START_STEP = 14;
+const DEMO_STUDY_END_STEP = 74;
+
 /** A pretend engine for the demo. */
 export class DemoEngine implements Engine {
   private preparation: { timer: unknown; reject: (error: EngineError) => void } | undefined;
@@ -197,11 +203,20 @@ export class DemoEngine implements Engine {
     private readonly now: () => number = Date.now,
   ) {}
 
+  /**
+   * Prepares the sample choreography. A video of the demo's library comes from its store: only
+   * the download, as the engine does; any other address is downloaded and studied.
+   */
   prepareChoreography(
-    _request: PrepareChoreographyRequest,
+    request: PrepareChoreographyRequest,
     onProgress: (progress: PreparationProgress) => void,
   ): Promise<PreparedChoreography> {
-    return this.simulatePreparation(onProgress, (prepared) => prepared);
+    const stored = this.library.entries.find((entry) => entry.videoUrl === request.url.trim());
+    return this.simulatePreparation(
+      onProgress,
+      (prepared) => ({ ...prepared, fromStore: stored !== undefined }),
+      stored === undefined,
+    );
   }
 
   /** Prepares the sample choreography again, every choice carried over. */
@@ -219,23 +234,36 @@ export class DemoEngine implements Engine {
     }));
   }
 
+  /**
+   * Simulates a preparation, a step every 200 ms: the download (2 s), the video fetched, then,
+   * when it `studies` the video, the pose models (0.6 s) and the study (12 s, long enough for the
+   * loading screen to tell the time left).
+   */
   private simulatePreparation(
     onProgress: (progress: PreparationProgress) => void,
     answer: (prepared: PreparedChoreography) => PreparedChoreography,
+    studies = true,
   ): Promise<PreparedChoreography> {
     if (this.preparation || this.round) {
       return Promise.reject(new EngineError("busy", "the demo is busy"));
     }
+    const sample = commandSamples.prepare_choreography.results[0]!;
+    const title = this.library.entries.find((entry) => entry.videoSourceId === sample.videoSourceId)?.title ?? null;
+    const lastStep = studies ? DEMO_STUDY_END_STEP : DEMO_FETCHED_STEP;
     return new Promise((resolve, reject) => {
       let step = 0;
       const timer = this.timers.setInterval(() => {
         step += 1;
-        if (step <= 10) {
+        if (step < DEMO_FETCHED_STEP) {
           onProgress({ type: "downloading", downloadedBytes: step * 2097152, totalBytes: 20971520 });
-        } else if (step <= 13) {
+        } else if (step === DEMO_FETCHED_STEP) {
+          // The demo has no thumbnail: the loading screen shows its empty frame.
+          onProgress({ type: "videoFetched", title, thumbnail: null });
+        } else if (step <= lastStep && step <= DEMO_STUDY_START_STEP) {
           onProgress({ type: "preparingPoseModels" });
-        } else if (step <= 23) {
-          onProgress({ type: "extracting", reachedSecs: (step - 13) * 18, durationSecs: 180 });
+        } else if (step <= lastStep) {
+          const studied = (step - DEMO_STUDY_START_STEP) / (DEMO_STUDY_END_STEP - DEMO_STUDY_START_STEP);
+          onProgress({ type: "extracting", reachedSecs: studied * 180, durationSecs: 180 });
         } else {
           this.timers.clearInterval(timer);
           this.preparation = undefined;
