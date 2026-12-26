@@ -55,7 +55,7 @@ describe("stringsFor", () => {
   it("fills in the numbers of parametrised texts", () => {
     expect(stringsFor("it").player(2)).toBe("Giocatore 2");
     expect(stringsFor("en").downloadedOf("1 MB", "2 MB")).toBe("1 MB of 2 MB");
-    expect(stringsFor("it").candidate(3)).toBe("Persona 3");
+    expect(stringsFor("it").candidate(3)).toBe("Ballerino 3");
     expect(stringsFor("it").autoJoinedCandidate(3)).toBe("🔗 3 inquadrature unite");
     expect(stringsFor("en").autoJoinedCandidate(2)).toBe("🔗 2 shots joined");
     expect(stringsFor("en").candidateScreenTime("2:30")).toBe("On screen for 2:30");
@@ -74,10 +74,10 @@ describe("stringsFor", () => {
   it("describes a library entry in each language", () => {
     const it_ = stringsFor("it");
     const en = stringsFor("en");
-    expect(it_.libraryPeople(1, 1)).toBe("1 persona");
-    expect(it_.libraryPeople(3, 2)).toBe("Segue la Persona 2 di 3");
-    expect(en.libraryPeople(1, 1)).toBe("1 person");
-    expect(en.libraryPeople(4, 1)).toBe("Follows Person 1 of 4");
+    expect(it_.libraryPeople(1, 1)).toBe("1 ballerino");
+    expect(it_.libraryPeople(3, 2)).toBe("Segue il Ballerino 2 di 3");
+    expect(en.libraryPeople(1, 1)).toBe("1 dancer");
+    expect(en.libraryPeople(4, 1)).toBe("Follows Dancer 1 of 4");
     expect(it_.libraryParts(0)).toBe("Nessuna parte da ballare trovata");
     expect(it_.libraryParts(1)).toBe("1 parte da ballare");
     expect(it_.libraryParts(5)).toBe("5 parti da ballare");
@@ -126,11 +126,42 @@ describe("stringsFor", () => {
     expect(it_.reanalysingTitle).not.toBe(it_.preparingTitle);
     expect(en.reanalysingTitle).not.toBe(en.preparingTitle);
     expect(it_.carriedOverJoinsDropped(1)).toBe(
-      "Un'unione di carte non è stata ritrovata: controlla le carte della stessa persona",
+      "Un'unione di carte non è stata ritrovata: controlla le carte dello stesso ballerino",
     );
     expect(it_.carriedOverJoinsDropped(2)).toMatch(/^2 unioni/);
     expect(en.carriedOverJoinsDropped(1)).toMatch(/^A join of cards was/);
     expect(en.carriedOverJoinsDropped(3)).toMatch(/^3 joins of cards were/);
+  });
+
+  it("calls the candidates dancers, Ballerino N and Dancer N, and never people", () => {
+    expect(stringsFor("it").candidate(2)).toBe("Ballerino 2");
+    expect(stringsFor("en").candidate(2)).toBe("Dancer 2");
+    expect(stringsFor("it").ownDancers).toBe("Ognuno segue un ballerino diverso");
+    expect(stringsFor("it").restedThroughout).toBe("Il tuo ballerino non balla in questa parte del video");
+    /** Every text of `value`, the parametrised ones filled in with a few sample arguments. */
+    const texts = (value: unknown): string[] => {
+      if (typeof value === "string") {
+        return [value];
+      }
+      if (typeof value === "function") {
+        const samples: unknown[][] = [[2, 3], [["Luca"]], [["Luca", "Anna"]], ["1:00", "2:00"]];
+        return samples.flatMap((args) => {
+          try {
+            const text: unknown = (value as (...args: unknown[]) => unknown)(...args);
+            return typeof text === "string" ? [text] : [];
+          } catch {
+            return [];
+          }
+        });
+      }
+      return value !== null && typeof value === "object" ? Object.values(value).flatMap(texts) : [];
+    };
+    const italian = texts(stringsFor("it"));
+    const english = texts(stringsFor("en"));
+    expect(italian.length).toBeGreaterThan(100);
+    expect(italian.filter((text) => /\bperson[ae]\b/i.test(text))).toEqual([]);
+    expect(english.filter((text) => /\b(person|people)\b/i.test(text))).toEqual([]);
+    expect(italian).toContain("Il ballerino seguito da Luca non balla in questa parte del video: Luca starà a guardare. Cambia il ballerino da seguire o dove iniziare e finire.");
   });
 
   it("tells the teacher that a refused download keeps the saved moves", () => {

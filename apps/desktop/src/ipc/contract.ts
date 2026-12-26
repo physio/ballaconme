@@ -167,8 +167,9 @@ export interface StartRoundRequest {
   /**
    * The dancer line-up: the `trackId` of the candidate each player follows, from player 1, one
    * per player, the same one possibly more than once. Every player follows the reference dancer
-   * when left out. The engine keeps it with the choreography once the round has started (and
-   * forgets the one it kept when it is left out or gives everyone the reference dancer).
+   * when left out. The engine keeps it with the choreography once the round has started, even
+   * when it gives everyone the same dancer (and forgets the one it kept when it is left out; a
+   * round of one player leaves it as it is).
    */
   dancers?: number[];
   trim?: DanceTrim;
@@ -262,8 +263,9 @@ export interface PreparedChoreography {
   /** How players copy the reference dancer: `mirrored`, unless the teacher chose otherwise before. */
   mirroring: Mirroring;
   /**
-   * The dancer line-up of the last round started of this video: the `trackId` each player
-   * followed, from player 1; `null` when every player followed the reference dancer.
+   * The dancer line-up of the last round of two players or more started of this video: the
+   * `trackId` each player followed, from player 1, possibly one and the same for everyone (the
+   * teacher chose that everyone follows the same dancer); `null` when there is none (never chosen).
    */
   dancerLineup: number[] | null;
   /** Choreography store failures that were worked around, in English. Informational. */

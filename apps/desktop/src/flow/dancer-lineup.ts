@@ -1,12 +1,14 @@
 /**
  * The dancer line-up of the ready screen: which candidate each player follows when the reference
- * video shows several dancers with different parts. The engine keeps the line-up of the last
- * round started; the line-up proposal is made here, from the candidates' stage positions. It
- * knows nothing about the DOM.
+ * video shows several dancers with different parts. Each player follows their own dancer by
+ * default, as proposed, whenever the video shows several dancers and several players dance; the
+ * teacher may let everyone follow the same dancer instead. The engine keeps the line-up of the
+ * last round started, which tells those apart from a video never danced; the line-up proposal is
+ * made here, from the candidates' stage positions. It knows nothing about the DOM.
  */
 
 import type { Candidate, Mirroring } from "../ipc/contract";
-import { playerCount } from "./round-choice";
+import { playerCount, type DancerChoice } from "./round-choice";
 
 /**
  * The line-up proposal for `players` players: the reference dancer and the next offered
@@ -73,20 +75,28 @@ export function followCandidates(
 }
 
 /**
- * The line-up a prepared video starts with: the one the engine kept, when every dancer in it is
- * still a candidate, else `null` (every player follows the reference dancer).
+ * Whom the players of a prepared video follow at first, from the line-up the engine kept for it:
+ * - `null` when it kept none, an empty one, or one with a dancer who is no candidate any more:
+ *   nothing was chosen, and each player follows their own dancer by default (see
+ *   `followsOwnDancers`);
+ * - `"same"` when every player of it follows one and the same dancer: the teacher chose that
+ *   everyone follows one dancer, the reference dancer, which they may have chosen again since;
+ * - else the line-up, the teacher's own dancer for each player.
  */
-export function keptLineup(
+export function keptChoice(
   dancerLineup: readonly number[] | null,
   candidates: readonly Candidate[],
-): number[] | null {
+): DancerChoice {
   if (dancerLineup === null || dancerLineup.length === 0) {
     return null;
   }
   const known = dancerLineup.every((dancer) =>
     candidates.some((candidate) => candidate.trackId === dancer),
   );
-  return known ? [...dancerLineup] : null;
+  if (!known) {
+    return null;
+  }
+  return dancerLineup.every((dancer) => dancer === dancerLineup[0]) ? "same" : [...dancerLineup];
 }
 
 /** Whether two line-ups give every player the same dancer. */
@@ -97,4 +107,29 @@ export function sameLineup(a: readonly number[], b: readonly number[]): boolean 
 /** Whether `candidates` offer several dancers to choose from: two or more candidates. */
 export function offersSeveralDancers(candidates: readonly Candidate[]): boolean {
   return candidates.length >= 2;
+}
+
+/**
+ * Whether `candidates` show several dancers without asking to see everyone: two or more
+ * candidates that are not brief, so that the line-up proposal gives the players different ones.
+ */
+export function showsSeveralDancers(candidates: readonly Candidate[]): boolean {
+  return candidates.filter((candidate) => !candidate.hidden).length >= 2;
+}
+
+/**
+ * Whether each of `players` players follows their own dancer of `candidates`: never with one
+ * player or one candidate; else as the teacher chose (`"own"`, or `"same"` for everyone following
+ * the reference dancer), or, when they have not chosen (`null`), whenever the video shows several
+ * dancers that are not brief.
+ */
+export function followsOwnDancers(
+  chosen: "own" | "same" | null,
+  players: number,
+  candidates: readonly Candidate[],
+): boolean {
+  if (playerCount(players) < 2 || !offersSeveralDancers(candidates)) {
+    return false;
+  }
+  return chosen === null ? showsSeveralDancers(candidates) : chosen === "own";
 }

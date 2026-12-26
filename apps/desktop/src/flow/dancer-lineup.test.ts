@@ -4,10 +4,12 @@ import type { Candidate } from "../ipc/contract";
 import {
   fitLineup,
   followCandidates,
-  keptLineup,
+  followsOwnDancers,
+  keptChoice,
   offersSeveralDancers,
   proposeLineup,
   sameLineup,
+  showsSeveralDancers,
 } from "./dancer-lineup";
 
 /** A candidate `trackId` standing at `stagePosition`, brief when `hidden`, joining `parts`. */
@@ -123,18 +125,65 @@ describe("followCandidates", () => {
   });
 });
 
-describe("keptLineup", () => {
+describe("keptChoice", () => {
   it("starts with the line-up the engine kept", () => {
-    expect(keptLineup([9, 2], trio)).toEqual([9, 2]);
+    expect(keptChoice([9, 2], trio)).toEqual([9, 2]);
+    expect(keptChoice([9, 9, 2], trio)).toEqual([9, 9, 2]);
   });
 
-  it("starts without a line-up when the engine kept none or an empty one", () => {
-    expect(keptLineup(null, trio)).toBeNull();
-    expect(keptLineup([], trio)).toBeNull();
+  it("starts unchosen when the engine kept none or an empty one, as for an old cast", () => {
+    expect(keptChoice(null, trio)).toBeNull();
+    expect(keptChoice([], trio)).toBeNull();
   });
 
-  it("starts without a line-up when one of its dancers is no candidate", () => {
-    expect(keptLineup([9, 5], trio)).toBeNull();
+  it("starts unchosen when one of its dancers is no candidate", () => {
+    expect(keptChoice([9, 5], trio)).toBeNull();
+    expect(keptChoice([5, 5], trio)).toBeNull();
+  });
+
+  it("reads a line-up of one dancer for every player as everyone following the same dancer", () => {
+    expect(keptChoice([7, 7], trio)).toBe("same");
+    // The reference dancer may have been chosen again since: everyone follows the new one.
+    expect(keptChoice([9, 9, 9, 9], trio)).toBe("same");
+    expect(keptChoice([2], trio)).toBe("same");
+  });
+});
+
+describe("showsSeveralDancers", () => {
+  it("shows several dancers from two candidates that are not brief", () => {
+    expect(showsSeveralDancers(trio)).toBe(true);
+  });
+
+  it("does not count brief candidates, nor a single candidate or none", () => {
+    expect(showsSeveralDancers([candidate(1, 0.5), candidate(2, 0.5, true)])).toBe(false);
+    expect(showsSeveralDancers([candidate(1, 0.5)])).toBe(false);
+    expect(showsSeveralDancers([])).toBe(false);
+  });
+});
+
+describe("followsOwnDancers", () => {
+  it("gives each player their own dancer by default with two players or more and several dancers", () => {
+    expect(followsOwnDancers(null, 2, trio)).toBe(true);
+    expect(followsOwnDancers(null, 4, trio)).toBe(true);
+  });
+
+  it("lets everyone follow the same dancer when the teacher chose so", () => {
+    expect(followsOwnDancers("same", 3, trio)).toBe(false);
+    expect(followsOwnDancers("own", 3, trio)).toBe(true);
+  });
+
+  it("never gives a single player, or a video with one candidate, their own dancer", () => {
+    expect(followsOwnDancers(null, 1, trio)).toBe(false);
+    expect(followsOwnDancers("own", 1, trio)).toBe(false);
+    expect(followsOwnDancers(null, 2, [candidate(1, 0.5)])).toBe(false);
+    expect(followsOwnDancers("own", 2, [candidate(1, 0.5)])).toBe(false);
+    expect(followsOwnDancers(null, Number.NaN, trio)).toBe(false);
+  });
+
+  it("does not default to own dancers when the others are brief, but lets the teacher choose them", () => {
+    const withPoster = [candidate(1, 0.5), candidate(2, 0.5, true)];
+    expect(followsOwnDancers(null, 2, withPoster)).toBe(false);
+    expect(followsOwnDancers("own", 2, withPoster)).toBe(true);
   });
 });
 

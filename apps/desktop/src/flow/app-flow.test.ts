@@ -1474,9 +1474,14 @@ describe("each player following their own dancer", () => {
     expect(screen("ready").setup.choice.dancers).toEqual([3, 0]);
   });
 
-  it("starts a video where everyone follows the reference dancer without a kept line-up", async () => {
+  it("starts a video unchosen without a kept line-up, as an old cast, for the default to apply", async () => {
     await preparedWithLineup(null);
     expect(screen("ready").setup.choice.dancers).toBeNull();
+  });
+
+  it("starts a video where everyone follows the same dancer when the kept line-up gives them all one", async () => {
+    await preparedWithLineup([3, 3]);
+    expect(screen("ready").setup.choice.dancers).toBe("same");
   });
 
   it("starts a video without a kept line-up whose dancers are no candidates", async () => {
@@ -1522,12 +1527,15 @@ describe("each player following their own dancer", () => {
     expect(screen("results").resting).toEqual([]);
   });
 
-  it("lets everyone follow the reference dancer when the line-up gives them all the reference dancer", async () => {
-    await preparedWithLineup(null);
-    await flow.startRound({ ...DEFAULT_ROUND_CHOICE, players: 2, dancers: [3, 3] });
-    expect(engine.calls.at(-1)).toEqual({ command: "start_round", request: { players: 2 } });
-    finish(roundEventSamples.finished[1]!);
-    expect(screen("results").dancers).toBeNull();
+  it("asks the engine to keep that everyone follows the reference dancer, without different parts", async () => {
+    for (const dancers of [[3, 3], "same"] as const) {
+      await preparedWithLineup(null);
+      await flow.startRound({ ...DEFAULT_ROUND_CHOICE, players: 2, dancers });
+      expect(engine.calls.at(-1)).toEqual({ command: "start_round", request: { players: 2, dancers: [3, 3] } });
+      finish(roundEventSamples.finished[1]!);
+      expect(screen("results").dancers).toEqual([3, 3]);
+      await flow.newVideo();
+    }
   });
 
   it("logs the problems met remembering the line-up, and plays on", async () => {

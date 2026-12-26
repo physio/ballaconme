@@ -15,6 +15,14 @@ import {
 /** How the players are told apart: by the column they dance in, or by the colour of their bib. */
 export type Identification = "zones" | "bibs";
 
+/**
+ * Whom the players follow, as the teacher chose: each their own dancer, by a dancer line-up (the
+ * `trackId` of the candidate each player follows, from player 1); everyone the reference dancer
+ * (`"same"`); or `null`, not chosen, so that each player follows their own dancer, as proposed,
+ * when the video shows several dancers and several players dance (see `followsOwnDancers`).
+ */
+export type DancerChoice = readonly number[] | "same" | null;
+
 /** The choices of the ready screen, as typed. */
 export interface RoundChoice {
   /** A camera index from `list_cameras`, or `null` for the engine's default. */
@@ -35,11 +43,11 @@ export interface RoundChoice {
    */
   readonly names: readonly string[];
   /**
-   * The dancer line-up when each player follows their own dancer: the `trackId` of the candidate
-   * each player follows, from player 1, at least one per player who dances; `null` when every
-   * player follows the reference dancer, as by default.
+   * Whom the players follow: the dancer line-up when each player follows their own dancer, at
+   * least one per player who dances; `"same"` when the teacher chose that everyone follows the
+   * reference dancer; `null` when they did not choose.
    */
-  readonly dancers: readonly number[] | null;
+  readonly dancers: DancerChoice;
   /** The dance trim start as typed (`m:ss`, `h:mm:ss` or seconds), or `""`. */
   readonly trimStart: string;
   /** The dance trim end as typed, or `""`. */
@@ -140,7 +148,8 @@ export function freeBibs(bibs: readonly BibColour[], index: number, players: num
 /**
  * The `start_round` request for `choice`, or `undefined` when a typed time cannot be read.
  * Player names are never part of it: the engine knows players by number. The dancer line-up is,
- * for two players or more, unless every player follows `referenceDancer`: the engine then
+ * for two players or more, even when every player follows one dancer, so that the engine keeps
+ * that choice: `"same"` gives every player `referenceDancer`. Without one (not chosen), the engine
  * forgets the line-up it kept.
  */
 export function startRoundRequest(
@@ -160,13 +169,13 @@ export function startRoundRequest(
   if (choice.cameraIndex !== null) {
     request.cameraIndex = choice.cameraIndex;
   }
-  const dancers = choice.dancers?.slice(0, players);
-  if (
-    dancers !== undefined &&
-    players >= 2 &&
-    dancers.length === players &&
-    dancers.some((dancer) => dancer !== referenceDancer)
-  ) {
+  const dancers =
+    choice.dancers === "same"
+      ? referenceDancer === undefined
+        ? undefined
+        : Array.from({ length: players }, () => referenceDancer)
+      : choice.dancers?.slice(0, players);
+  if (dancers !== undefined && players >= 2 && dancers.length === players) {
     request.dancers = dancers;
   }
   if (startSecs !== null || endSecs !== null) {

@@ -139,10 +139,15 @@ and detects its dance segments.
     move the arm they see on their side of the screen) or `"asIs"` (with the same arm as the
     dancer). `"mirrored"` unless the teacher chose otherwise for this video before (remembered
     in the choreography store). Every round of the video uses it;
-  - `dancerLineup: number[] | null`: the dancer line-up of the last round started of this video:
-    the `trackId` of the candidate each player followed, from player 1 (1 to 4 of them, each a
-    candidate, the same one possibly more than once), remembered in the choreography store; `null`
-    when every player followed the reference dancer. The ready screen starts from it;
+  - `dancerLineup: number[] | null`: the dancer line-up of the last round of two players or more
+    started of this video: the `trackId` of the candidate each player followed, from player 1 (1 to
+    4 of them, each a candidate, the same one possibly more than once), remembered in the
+    choreography store; `null` when no such round was started with a line-up (never danced by
+    several players, a cast stored before line-ups were kept this way, or a round without one).
+    The ready screen starts from it: a line-up that gives every player one and the same dancer
+    means that the teacher chose that everyone follows the same dancer (the reference dancer);
+    another line-up gives each player their own; `null` lets each player follow their own dancer
+    by default when the video shows several dancers;
   - `storeProblems: string[]`: choreography store failures that were worked around. Informational;
   - `carriedOver`: `null`; see `reanalyse_choreography`.
 - Rejects with `busy` while another preparation or a round runs, and with `cancelled` after
@@ -390,9 +395,11 @@ choreography, which starts counting down.
     candidate each player follows, from player 1, one per player (the same one possibly more than
     once). Every player follows the reference dancer when left out. A number of dancers other than
     `players` is `invalidSettings`; a `trackId` that is no candidate is `invalidRequest`. Once the
-    round has started, the engine keeps the line-up with the choreography, for
-    `PreparedChoreography.dancerLineup`, or forgets the one it kept when `dancers` is left out or
-    gives every player the reference dancer;
+    round has started, the engine keeps the line-up with the choreography as it is given, even
+    when it gives every player the same dancer (the ready screen sends the reference dancer for
+    every player when the teacher chose that everyone follows the same dancer), for
+    `PreparedChoreography.dancerLineup`, or forgets the one it kept when `dancers` is left out. A
+    round of one player leaves the kept line-up as it is;
   - once the round has started, the engine also keeps with the choreography when it started, as
     when the video was last danced (`LibraryEntry.lastDancedAt`), so that `list_choreographies`
     lists it first;

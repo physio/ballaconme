@@ -103,12 +103,12 @@ describe("PlayerCard", () => {
       dancer: {
         trackIds: [3, 0],
         current: 3,
-        name: (trackId) => `Persona ${trackId}`,
+        name: (trackId) => `Ballerino ${trackId}`,
         picture: (trackId) => (trackId === 3 ? picture : null),
       },
     });
     expect(shown.dancer.root.hidden).toBe(false);
-    expect(shown.dancer.root.textContent).toContain("Persona 3");
+    expect(shown.dancer.root.textContent).toContain("Ballerino 3");
     expect(shown.dancer.root.contains(picture)).toBe(true);
     shown.dancer.root.click();
     expect(dancers).toEqual([[1, 0]]);

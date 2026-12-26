@@ -1,6 +1,6 @@
 # ADR 0022 — The ready screen as a lobby, with the dance settings on a tabbed screen
 
-- **Status:** Accepted
+- **Status:** Accepted; the players' own dancers are on the cards by default since 2026-12-26 (#135)
 - **Date:** 2026-12-25
 
 ## Context
@@ -107,3 +107,13 @@ The tab is now laid out from the top down, with one part that gives way:
 - **One line of actions** under the row: "È la stessa persona" (or "Unisci" and "Annulla" while
   picking), "Mostra tutti", the page and the status. The joining hint moved to the description
   band, which says it while the teacher picks the cards.
+
+## Note (2026-12-26, #135): the dancer cyclers are on the cards by default
+
+Each player now follows their own dancer by default when the video shows several dancers (ADR
+0017, note of #135), so the lobby's player cards show a dancer cycler, "◀ Ballerino N ▶" with
+its snapshot, from the start with two players or more, without a visit to the settings. The
+"Chi seguiamo" tab keeps the switch, renamed "Ognuno segue un ballerino diverso", as the place
+to let everyone follow the same dancer; its description says so. The lobby layout is unchanged:
+the cards already fitted a dancer cycler with four players, and the lobby still never scrolls at
+1280×720 and 1920×1080 with four players and their dancers.

@@ -17,7 +17,7 @@ const it_ = stringsFor("it");
 const en = stringsFor("en");
 
 const DEFAULTS: DanceSettings = {
-  referenceName: "Persona 1",
+  referenceName: "Ballerino 1",
   ownDancers: false,
   mirroring: "mirrored",
   identification: "zones",
@@ -29,7 +29,7 @@ const DEFAULTS: DanceSettings = {
 describe("settingsSummary", () => {
   it("sums the defaults up in a few words each, in the order of the settings", () => {
     expect(settingsSummary(it_, DEFAULTS)).toEqual([
-      "Segue: Persona 1",
+      "Segue: Ballerino 1",
       "Specchio acceso",
       "Ognuno nella sua colonna",
       "Tutto il video",
@@ -41,13 +41,13 @@ describe("settingsSummary", () => {
     expect(
       settingsSummary(en, {
         ...DEFAULTS,
-        referenceName: "Person 2",
+        referenceName: "Dancer 2",
         mirroring: "asIs",
         identification: "bibs",
         trimStart: " 0:30 ",
         trimEnd: "2:40",
       }),
-    ).toEqual(["Follows: Person 2", "Mirror off", "With bibs", "From 0:30 to 2:40", "Integrated Camera"]);
+    ).toEqual(["Follows: Dancer 2", "Mirror off", "With bibs", "From 0:30 to 2:40", "Integrated Camera"]);
   });
 
   it("says that each player follows their own dancer instead of naming one", () => {
@@ -185,8 +185,8 @@ describe("restingWarning", () => {
 
   it("names the resting player by the name typed for them", () => {
     expect(restingWarning(it_, [1], ["Anna", "Luca"])).toBe(
-      "La persona seguita da Luca non balla in questa parte del video: Luca starà a guardare. " +
-        "Cambia la persona da seguire o dove iniziare e finire.",
+      "Il ballerino seguito da Luca non balla in questa parte del video: Luca starà a guardare. " +
+        "Cambia il ballerino da seguire o dove iniziare e finire.",
     );
     expect(restingWarning(en, [0], ["Anna"])).toBe(
       "The dancer Anna follows does not dance in this part of the video: Anna will watch. " +
@@ -196,8 +196,8 @@ describe("restingWarning", () => {
 
   it("calls a player without a name by their number, and lists several players", () => {
     expect(restingWarning(it_, [0, 2], ["", "Luca", "  "])).toBe(
-      "Le persone seguite da Giocatore 1 e Giocatore 3 non ballano in questa parte del video: " +
-        "staranno a guardare. Cambia le persone da seguire o dove iniziare e finire.",
+      "I ballerini seguiti da Giocatore 1 e Giocatore 3 non ballano in questa parte del video: " +
+        "staranno a guardare. Cambia i ballerini da seguire o dove iniziare e finire.",
     );
     expect(restingWarning(en, [1, 3], [])).toContain("Player 2 and Player 4 follow do not dance");
   });

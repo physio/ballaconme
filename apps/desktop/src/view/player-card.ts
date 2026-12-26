@@ -33,7 +33,7 @@ export interface DancerChoice {
   /** The candidates the player may follow, in the picker's order. */
   readonly trackIds: readonly number[];
   readonly current: number;
-  /** A candidate's name: "Persona 2". */
+  /** A candidate's name: "Ballerino 2". */
   readonly name: (trackId: number) => string;
   /** A candidate's snapshot, if one is loaded. */
   readonly picture: (trackId: number) => Node | null;

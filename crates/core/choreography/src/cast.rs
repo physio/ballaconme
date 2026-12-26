@@ -402,8 +402,9 @@ impl Cast {
         Ok(self)
     }
 
-    /// The teacher's dancer line-up: the candidate each player follows, from player 1, or
-    /// `None` when every player follows the reference dancer.
+    /// The teacher's dancer line-up: the candidate each player follows, from player 1 (one and
+    /// the same for everyone when the teacher chose that everyone follows the same dancer), or
+    /// `None` when every player follows the reference dancer, nothing having been chosen.
     #[must_use]
     pub const fn dancer_lineup(&self) -> Option<&DancerLineup> {
         self.dancer_lineup.as_ref()

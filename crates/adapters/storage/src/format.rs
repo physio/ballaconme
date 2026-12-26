@@ -64,8 +64,10 @@
 //! when writing) joins nothing.
 //!
 //! `dancer_lineup` is the teacher's dancer line-up: the track id of the candidate each player
-//! follows, from player 1, one to four of them. It came later too: a file without it (it is left
-//! out when there is none) has every player follow the reference dancer. A line-up that is empty,
+//! follows, from player 1, one to four of them; one and the same for every player when the
+//! teacher chose that everyone follows the same dancer. It came later too: a file without it (it
+//! is left out when there is none) has no line-up: every player follows the reference dancer in
+//! the engine, and the ready screen proposes one by default. A line-up that is empty,
 //! too long or names no candidate breaks the cast's invariants, as a bad join does.
 //!
 //! `camera_cuts`, `clothing` and `kept_apart` came later too, with camera cuts (each left out when
