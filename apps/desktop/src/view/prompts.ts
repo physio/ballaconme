@@ -7,9 +7,10 @@
  * (pausing a round, submitting the field typed in), with a label. The prompts are worked out from
  * the same state that decides what the keys do: the place (a screen, its dialog or its mode, as
  * the screen declares it) and the kind of element selected. The bar draws them with the glyphs of
- * the input device in use: the keyboard's today; a gamepad's set can take its place (#118).
+ * the input device used last: the keyboard's keys, or a gamepad's buttons (ADR 0026).
  */
 
+import type { InputDevice } from "../input/input-device";
 import type { NavigationCommand } from "./navigation";
 
 /**
@@ -58,7 +59,7 @@ export interface Prompt {
  * of it. Screens declare theirs with `data-prompts`; the round screen's come from the flow.
  */
 export const PROMPT_PLACES = [
-  /** The home screen: the address field and the library grid. Nothing goes back from it (yet). */
+  /** The home screen: the address field and the library grid. Back opens the game menu. */
   "home",
   /** The preparation: back asks to cancel it. */
   "preparing",
@@ -129,7 +130,7 @@ export interface PromptState {
 
 /** What back does in each place, or `null` where it does nothing worth a prompt. */
 const BACK: Readonly<Record<PromptPlace, PromptLabel | null>> = {
-  home: null,
+  home: "menu",
   preparing: "cancel",
   lobby: "back",
   settings: "back",
@@ -250,14 +251,20 @@ export function samePrompts(a: readonly Prompt[], b: readonly Prompt[]): boolean
   );
 }
 
-/** The input devices whose keys the bar can show. Only the keyboard has its glyphs yet (#118). */
-export type InputDevice = "keyboard";
+/** A gamepad's face button, by its position in the diamond: bottom, right or left. */
+export type FaceButton = "south" | "east" | "west";
 
-/** How the keys of one input device are drawn on the bar's keycaps. */
+/** How the keys (or buttons) of one input device are drawn on the bar's keycaps. */
 export interface GlyphSet {
   readonly device: InputDevice;
-  /** The keycap of `command`: "↵", "Esc", "PagGiù". */
+  /**
+   * The keycap of `command`: "↵", "Esc", "PagGiù" on a keyboard; "L", "Start" on a gamepad. For a
+   * face button, the name of its position ("pulsante in basso"), for assistive technologies: the
+   * keycap draws it (`face`).
+   */
   glyph(command: PromptCommand): string;
+  /** The face button of `command`, drawn as a diamond of four dots with its own filled; else `null`. */
+  face(command: PromptCommand): FaceButton | null;
   /** Every key that gives `command`, for assistive technologies (`aria-keyshortcuts`). */
   shortcuts(command: PromptCommand): string;
 }
@@ -319,6 +326,67 @@ export function keyboardGlyphs(names: KeyboardKeyNames): GlyphSet {
           return KEYBOARD[command];
       }
     },
+    face: () => null,
     shortcuts: (command) => KEYBOARD_SHORTCUTS[command],
   };
+}
+
+/** The names of a gamepad's face buttons by position, in the language of the UI. */
+export type GamepadButtonNames = Readonly<Record<FaceButton, string>>;
+
+/**
+ * The face button of each command on a gamepad, after the standard layout's buttons
+ * (`input/gamepad-mapping.ts`): the bottom one confirms, the right one goes back, the left one
+ * opens the options.
+ */
+const FACE: Partial<Readonly<Record<PromptCommand, FaceButton>>> = {
+  confirm: "south",
+  submit: "south",
+  back: "east",
+  options: "west",
+};
+
+/**
+ * The keycap of the other commands on a gamepad: the D-pad's arrows, "L" and "R" for the left and
+ * right shoulder buttons, which switch pages, and Start, which pauses a round. Tab and Shift+Tab
+ * have no button: they keep the keyboard's names.
+ */
+const GAMEPAD: Readonly<Record<Exclude<PromptCommand, "confirm" | "submit" | "back" | "options">, string>> = {
+  up: "↑",
+  down: "↓",
+  left: "←",
+  right: "→",
+  previousPage: "L",
+  nextPage: "R",
+  pause: "Start",
+  next: "Tab",
+  previous: "⇧ Tab",
+};
+
+/**
+ * A gamepad's glyphs (ADR 0026): its buttons by position, never by a brand's letters or symbols.
+ * The keyboard's keys still work while a gamepad is used, so assistive technologies are told the
+ * same keys as on a keyboard.
+ */
+export function gamepadGlyphs(names: GamepadButtonNames): GlyphSet {
+  return {
+    device: "gamepad",
+    glyph(command) {
+      const face = FACE[command];
+      if (face !== undefined) {
+        return names[face];
+      }
+      return GAMEPAD[command as keyof typeof GAMEPAD];
+    },
+    face: (command) => FACE[command] ?? null,
+    shortcuts: (command) => KEYBOARD_SHORTCUTS[command],
+  };
+}
+
+/** The glyphs of `device`: the keyboard's keys, or the gamepad's buttons, as the language names them. */
+export function glyphsFor(
+  device: InputDevice,
+  names: { readonly keyNames: KeyboardKeyNames; readonly padButtons: GamepadButtonNames },
+): GlyphSet {
+  return device === "gamepad" ? gamepadGlyphs(names.padButtons) : keyboardGlyphs(names.keyNames);
 }

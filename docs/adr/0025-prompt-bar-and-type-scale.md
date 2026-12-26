@@ -25,8 +25,8 @@ a game: the arrow keys must work too."
 The two issues change the same pixels at the bottom of every screen and the same stylesheet, so
 they are decided together. They build on the navigation model (ADR 0021), the lobby and settings
 screen (ADR 0022), the results sequence (ADR 0023) and the library grid (ADR 0024). Gamepads
-(#118) and full screen and Escape on the home screen (#114) are decided apart. This decision
-leaves them a place to plug in.
+(#118, ADR 0026) and full screen and Escape on the home screen (#114, ADR 0027) were decided
+apart, in parallel; this decision draws their buttons and their game menu on the prompt bar.
 
 ## Decision
 
@@ -49,7 +49,8 @@ leaves them a place to plug in.
    - PageUp and PageDown: "Pagina" in the grid, "Scheda" in the settings, "PagGiù Impostazioni" in
      the lobby.
    - Escape: named after where back goes: "Annulla", "Indietro", "No", "Chiudi", "Riprendi",
-     "Menu", "Salta", "Libreria".
+     "Menu", "Salta", "Libreria". On home, where nothing goes back, "Esc Menu" opens the game menu
+     (ADR 0027); a click on it does too, so the home screen needs no footer button for it.
 
    The order is always confirm, options, pages, back.
 3. **Declared next to the keys.** The screens declare their place with `data-prompts`, and their
@@ -70,14 +71,21 @@ leaves them a place to plug in.
    ("Esc Menu" only) get the full band over the veil. On "Fine!" and while a round stops, nothing
    works, so the bar hides.
 6. **A glyph set per input device.** A `GlyphSet` draws a command's keycap and names its keys for
-   `aria-keyshortcuts`. Only the keyboard's is built: "↵", "Esc", "O", the arrows, and PageUp,
-   PageDown and Space named in the language of the UI ("PagSu", "PagGiù", "Spazio"; "PgUp",
-   "PgDn", "Space"). Gamepad input (#118) adds its set and calls `PromptBar.setGlyphs` when a
-   gamepad is used. Glyphs are generic shapes, never a console brand's button names.
+   `aria-keyshortcuts`:
+   - the keyboard's: "↵", "Esc", "O", the arrows, and PageUp, PageDown and Space named in the
+     language of the UI ("PagSu", "PagGiù", "Spazio"; "PgUp", "PgDn", "Space");
+   - a gamepad's, by position as ADR 0026 names the buttons, never by a brand's letters or
+     symbols: the face buttons as a diamond of four dots with the one to press filled (bottom:
+     confirm, right: back, left: options; named "Pulsante in basso" and so on for assistive
+     technologies), "L" and "R" for the shoulder buttons, the D-pad's arrows and "Start", which
+     pauses a round.
+
+   `AppView` follows `inputDevice` (ADR 0026): the bar switches to the gamepad's buttons at the
+   pad's first command and back to the keys at the next key press.
 7. **The scattered hints go.** The library's line of keys, "Spazio o Esc" under the Pause button
    and in the pause menu, and the home footer with "F11" and the tagline are removed. The language
-   switch moves next to the title. The F11 hint does not come back: full screen is #114's, which
-   makes it the default.
+   switch moves next to the title. The F11 hint does not come back: the game starts full screen
+   (ADR 0027).
 
 ### Type scale (#115)
 

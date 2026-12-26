@@ -6,7 +6,7 @@
 import { ERROR_CODES, type BibColour, type ErrorCode, type Judgement } from "../ipc/contract";
 import type { FunTitle } from "../round/fun-title";
 import { MAX_PLAYER_NAME_LENGTH } from "../round/player-name";
-import type { KeyboardKeyNames, PromptLabel } from "../view/prompts";
+import type { GamepadButtonNames, KeyboardKeyNames, PromptLabel } from "../view/prompts";
 
 /** The languages of the UI. */
 export const LANGUAGES = ["it", "en"] as const;
@@ -39,6 +39,13 @@ export interface Strings {
   readonly prompts: Readonly<Record<PromptLabel, string>>;
   /** The keyboard keys whose names differ between languages, for the prompt bar's keycaps. */
   readonly keyNames: KeyboardKeyNames;
+  /** A gamepad's face buttons named by position, for assistive technologies (ADR 0026). */
+  readonly padButtons: GamepadButtonNames;
+  readonly gameMenuTitle: string;
+  readonly gameMenuResume: string;
+  /** The game menu's full-screen row: "Schermo intero ◀ Sì ▶". */
+  readonly fullscreenSetting: string;
+  readonly quitGame: string;
 
   readonly urlLabel: string;
   readonly urlPlaceholder: string;
@@ -323,6 +330,11 @@ const italian: Strings = {
     pause: "Pausa",
   },
   keyNames: { pageUp: "PagSu", pageDown: "PagGiù", space: "Spazio" },
+  padButtons: { south: "Pulsante in basso", east: "Pulsante a destra", west: "Pulsante a sinistra" },
+  gameMenuTitle: "Menu",
+  gameMenuResume: "Continua",
+  fullscreenSetting: "Schermo intero",
+  quitGame: "Esci dal gioco",
 
   urlLabel: "Incolla l'indirizzo del video",
   urlPlaceholder: "https://www.youtube.com/watch?v=…",
@@ -636,6 +648,11 @@ const english: Strings = {
     pause: "Pause",
   },
   keyNames: { pageUp: "PgUp", pageDown: "PgDn", space: "Space" },
+  padButtons: { south: "Bottom button", east: "Right button", west: "Left button" },
+  gameMenuTitle: "Menu",
+  gameMenuResume: "Continue",
+  fullscreenSetting: "Full screen",
+  quitGame: "Quit the game",
 
   urlLabel: "Paste the address of the video",
   urlPlaceholder: "https://www.youtube.com/watch?v=…",

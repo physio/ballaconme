@@ -5,8 +5,8 @@
  * One cursor, the selection, is always on one element of the screen or of its open dialog. The
  * arrow keys move it to the nearest element in that direction, Enter and Space confirm it, Escape
  * and Backspace go back, PageUp and PageDown switch pages or tabs, and Tab and Shift+Tab walk the
- * elements in reading order. `navigator.ts` applies these to the page; gamepads and presentation
- * remotes can feed the same commands later.
+ * elements in reading order. `navigator.ts` applies these to the page; gamepads
+ * (`input/gamepad-mapping.ts`) feed the same commands, and presentation remotes send keys.
  */
 
 /** A direction of the arrow keys. */
@@ -87,7 +87,8 @@ export type KeyPress = Pick<
  * In a text field that is selected but not edited, the arrows move on, Enter and Space start
  * editing, and Backspace still deletes, so that a hurried Backspace never throws a video away.
  * O and the context-menu key open the options of the selection, except in a text field, where O is
- * typed and the context-menu key opens the field's own menu (to paste).
+ * typed and the context-menu key opens the field's own menu (to paste). F5 and Shift+F5, which a
+ * presentation remote sends to start a slide show, confirm (ADR 0026).
  */
 export function navigationCommand(press: KeyPress, selection: SelectionKind): NavigationCommand | null | undefined {
   if (press.isComposing || press.altKey || press.ctrlKey || press.metaKey) {
@@ -97,6 +98,10 @@ export function navigationCommand(press: KeyPress, selection: SelectionKind): Na
   const inTextField = selection.kind === "textField";
   if (press.key === "Tab") {
     return press.shiftKey ? "previous" : "next";
+  }
+  if (press.key === "F5") {
+    // A presentation remote's "start the slide show", with or without Shift.
+    return press.repeat ? null : "confirm";
   }
   if (press.shiftKey) {
     // Shift+arrows select text, Shift+Space types; none of them navigates.

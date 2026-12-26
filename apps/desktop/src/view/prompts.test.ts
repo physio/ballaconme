@@ -3,6 +3,8 @@ import { describe, expect, it } from "vitest";
 import { DIRECTIONS } from "./navigation";
 import {
   PROMPT_PLACES,
+  gamepadGlyphs,
+  glyphsFor,
   isPromptPlace,
   keyboardGlyphs,
   promptsFor,
@@ -24,9 +26,9 @@ function read(state: Partial<PromptState> & Pick<PromptState, "place">): string 
 
 describe("promptsFor", () => {
   it("shows dance and options on a library tile, and the pages when the grid has several", () => {
-    expect(read({ place: "home", selection: "tile" })).toBe("↵ dance · O options");
+    expect(read({ place: "home", selection: "tile" })).toBe("↵ dance · O options · Esc menu");
     expect(read({ place: "home", selection: "tile", pages: "pages" })).toBe(
-      "↵ dance · O options · PagSu PagGiù page",
+      "↵ dance · O options · PagSu PagGiù page · Esc menu",
     );
   });
 
@@ -36,13 +38,13 @@ describe("promptsFor", () => {
     }
   });
 
-  it("promises nothing for back on the home screen, where back does nothing", () => {
-    expect(read({ place: "home", selection: "control" })).toBe("↵ confirm");
-    expect(read({ place: "home" })).toBe("");
+  it("opens the game menu with back on the home screen, where there is nothing to go back to", () => {
+    expect(read({ place: "home", selection: "control" })).toBe("↵ confirm · Esc menu");
+    expect(read({ place: "home" })).toBe("Esc menu");
   });
 
   it("invites to type on a text field selected but not typed in", () => {
-    expect(read({ place: "home", selection: "field" })).toBe("↵ type");
+    expect(read({ place: "home", selection: "field" })).toBe("↵ type · Esc menu");
     expect(read({ place: "lobby", selection: "field", pages: "settings" })).toBe(
       "↵ type · PagGiù settings · Esc back",
     );
@@ -221,5 +223,56 @@ describe("keyboardGlyphs", () => {
     const blank = keyboardGlyphs({ pageUp: "", pageDown: "", space: "" });
     expect(blank.glyph("nextPage")).toBe("");
     expect(blank.glyph("confirm")).toBe("↵");
+  });
+});
+
+describe("gamepadGlyphs", () => {
+  const PAD = { south: "bottom", east: "right", west: "left" };
+  const pad = gamepadGlyphs(PAD);
+
+  it("draws confirm, back and options as the face buttons of the standard layout, by position", () => {
+    expect(pad.device).toBe("gamepad");
+    expect([pad.face("confirm"), pad.face("submit"), pad.face("back"), pad.face("options")]).toEqual([
+      "south",
+      "south",
+      "east",
+      "west",
+    ]);
+    // Named by position for assistive technologies, never by a brand's letters.
+    expect([pad.glyph("confirm"), pad.glyph("back"), pad.glyph("options")]).toEqual(["bottom", "right", "left"]);
+  });
+
+  it("draws the shoulder buttons, the D-pad and Start as most pads print them", () => {
+    expect([pad.glyph("previousPage"), pad.glyph("nextPage"), pad.glyph("pause")]).toEqual(["L", "R", "Start"]);
+    expect([pad.glyph("left"), pad.glyph("right")]).toEqual(["←", "→"]);
+    for (const command of ["previousPage", "nextPage", "pause", "left", "up"] as const) {
+      expect(pad.face(command), command).toBeNull();
+    }
+  });
+
+  it("keeps the keyboard's shortcuts, which still work while a gamepad is used", () => {
+    expect(pad.shortcuts("confirm")).toBe(keyboardGlyphs(NAMES).shortcuts("confirm"));
+    expect(pad.shortcuts("pause")).toBe("Space Escape");
+  });
+
+  it("never uses a face button for the keyboard", () => {
+    for (const command of ["confirm", "back", "options", "submit"] as const) {
+      expect(glyphs.face(command), command).toBeNull();
+    }
+  });
+
+  it("has a glyph for every command, even those no button gives", () => {
+    expect(pad.glyph("next")).toBe("Tab");
+    expect(pad.glyph("previous")).toBe("⇧ Tab");
+  });
+});
+
+describe("glyphsFor", () => {
+  const names = { keyNames: NAMES, padButtons: { south: "s", east: "e", west: "w" } };
+
+  it("gives the glyphs of the input device used last", () => {
+    expect(glyphsFor("keyboard", names).glyph("nextPage")).toBe("PagGiù");
+    expect(glyphsFor("gamepad", names).glyph("nextPage")).toBe("R");
+    expect(glyphsFor("gamepad", names).glyph("confirm")).toBe("s");
   });
 });

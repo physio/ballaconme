@@ -95,7 +95,8 @@ the real JSON, need no extra dependency, and also give the UI realistic samples 
   must keep the pose models and the choreography store outside `videos/` (on Windows,
   `$APPCACHE` and `$APPLOCALDATA` are the same folder).
 - **Full screen.** The UI toggles it with F11 (and leaves it with Escape) through the window API,
-  so that the whole window, not just an element, fills the projector.
+  so that the whole window, not just an element, fills the projector. Since ADR 0027 the window
+  starts full screen and Escape never leaves it: it is "back".
 
 ### CI
 

@@ -6,7 +6,7 @@ import { OPEN_PAUSE_MENU } from "../flow/pause-menu";
 import { stringsFor } from "../i18n/strings";
 import { EDITING_CLASS } from "./navigator";
 import { PromptBar, promptSelection, readPromptState, roundPromptPlace } from "./prompt-bar";
-import { keyboardGlyphs, promptsFor, type PromptCommand } from "./prompts";
+import { gamepadGlyphs, keyboardGlyphs, promptsFor, type PromptCommand } from "./prompts";
 
 const it_ = stringsFor("it");
 const en = stringsFor("en");
@@ -232,6 +232,38 @@ describe("PromptBar", () => {
     const before = bar.root.querySelector("button");
     bar.show([{ commands: ["confirm"], label: "confirm" }], "home");
     expect(bar.root.querySelector("button")).toBe(before);
+  });
+
+  it("draws a gamepad's face buttons as a diamond, the one to press filled, and its other buttons as text", () => {
+    bar.setGlyphs(gamepadGlyphs(it_.padButtons));
+    bar.show(promptsFor({ place: "home", selection: "tile", pages: "pages" }), "home");
+    expect(bar.root.dataset.device).toBe("gamepad");
+    const keycap = (command: string) =>
+      bar.root.querySelector<HTMLElement>(`[data-command="${command}"] .keycap`)!;
+    expect(keycap("confirm").dataset.face).toBe("south");
+    expect(keycap("options").dataset.face).toBe("west");
+    expect(keycap("back").dataset.face).toBe("east");
+    expect([...keycap("confirm").querySelectorAll(".face-dot")].map((dot) => (dot as HTMLElement).dataset.at)).toEqual([
+      "north",
+      "east",
+      "south",
+      "west",
+    ]);
+    expect(keycap("confirm").title).toBe(it_.padButtons.south);
+    expect(bar.root.querySelector('[data-command="confirm"]')!.getAttribute("aria-label")).toBe(
+      `${it_.padButtons.south} ${it_.prompts.dance}`,
+    );
+    expect([keycap("previousPage").textContent, keycap("nextPage").textContent]).toEqual(["L", "R"]);
+    expect(keycap("nextPage").classList.contains("face-button")).toBe(false);
+  });
+
+  it("switches back to the keyboard's keys", () => {
+    bar.show([{ commands: ["confirm"], label: "confirm" }], "home");
+    bar.setGlyphs(gamepadGlyphs(it_.padButtons));
+    bar.setGlyphs(glyphs);
+    expect(bar.root.dataset.device).toBe("keyboard");
+    expect(bar.root.querySelector(".face-button")).toBeNull();
+    expect(text()).toBe(`↵${it_.prompts.confirm}`);
   });
 
   it("switches the labels and the key names with the language", () => {

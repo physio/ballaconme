@@ -284,7 +284,9 @@ focused "Ricomincia"; in the quit question "No" and "Sì, esci" were two warm fi
   asks to go back to the library ("No, resta" selected, #109); settings screen → lobby (#110);
   results → the results menu, then the library (#112); pause menu → resume; quit question, library menu and questions → close; join mode →
   cancel. Home has no back: Escape still leaves full
-  screen there, until #114.
+  screen there, until #114. Since #114 (ADR 0027) back on home opens the game menu (Continua,
+  Schermo intero ◀ Sì ▶, Esci dal gioco), the game starts full screen and Escape never leaves it,
+  and the idle pointer hides.
 - **Text fields do not trap the keys**: selected without a caret, Enter or typing starts typing,
   ↑ ↓ leave, Escape stops typing and keeps the text, Backspace only ever deletes.
 - **One selection highlight** (`--select-*`): a thick bright yellow outline, a glow and a slight
@@ -300,8 +302,7 @@ focused "Ricomincia"; in the quit question "No" and "Sì, esci" were two warm fi
   steps on one 16:9 stage (ADR 0023).
 
 **Left to the rest of the audit**: no scrolling on the other screens (#105), the title screen
-(#107), the candidate grid (#111), game dialogs (#116), full screen and Escape (#114), gamepads
-(#118).
+(#107), the candidate grid (#111), game dialogs (#116).
 
 ## Prompt bar
 
@@ -326,7 +327,11 @@ results.
   progress bar and translucent, as the round's only control: it replaces the Pause button, so the
   dance shows nothing new. On "Fine!" and while a round stops it hides.
 - The prompts come from a pure function of the place and the selection (`view/prompts.ts`); the
-  keys are drawn by a glyph set, the keyboard's for now, a gamepad's with #118.
+  keys are drawn by the glyph set of the input device used last (ADR 0026): the keyboard's keys,
+  or a gamepad's buttons by position (a diamond of four dots with the one to press filled, "L"
+  and "R", "Start"), switching as soon as the other device is used.
+- On home, back opens the game menu (#114): the bar says "Esc Menu", which a click opens too, so
+  the footer's "☰ Menu" button is gone; the game menu has its own prompts.
 - The scattered hints are gone: the library's key line, "Spazio o Esc" twice, the home footer
   with "F11" and the tagline.
 

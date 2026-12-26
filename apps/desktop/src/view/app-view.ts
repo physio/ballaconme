@@ -7,10 +7,11 @@
  * opens with its default selection, and going back has a destination on every screen: the
  * preparation asks to cancel, the lobby asks before going back to the library and its dance
  * settings go back to it, the results skip their sequence to its end and then go back to the
- * library (on the video danced last), the pause menu resumes, dialogs close.
+ * library (on the video danced last), the pause menu resumes, dialogs close. The home screen has
+ * nothing to go back to: there back opens the game menu (full screen, quit the game; ADR 0027).
  *
- * Under every screen the prompt bar shows the keys that work there (ADR 0025); during the dance
- * it shrinks to the pause key in a corner.
+ * Under every screen the prompt bar shows the keys that work there (ADR 0025), with the glyphs of
+ * the input device used last (ADR 0026); during the dance it shrinks to the pause key in a corner.
  */
 
 import type { AppFlow, Screen } from "../flow/app-flow";
@@ -18,13 +19,16 @@ import { otherLanguage, stringsFor, type Language, type Strings } from "../i18n/
 import { el } from "./dom";
 import type { Repeat } from "./candidate-picker";
 import type { ProgressSource } from "../playback/follow-playback";
-import { roundKeyCommand, skipsFinish } from "./keys";
+import { keepsFromBrowser, pageKeyFallback, roundKeyCommand, skipsFinish } from "./keys";
 import { Navigator, isTextField, onBack, type Measure } from "./navigator";
+import { gamepadAction, type GamepadCommand } from "../input/gamepad-mapping";
+import { LastInputDevice } from "../input/input-device";
 import { PromptBar, readPromptState, roundPromptPlace } from "./prompt-bar";
-import { keyboardGlyphs, promptsFor, type PromptCommand, type PromptState } from "./prompts";
+import { glyphsFor, promptsFor, type GlyphSet, type PromptCommand, type PromptState } from "./prompts";
 import { isRoundOver } from "../round/round-state";
 import { RoundView, type FrameScheduler } from "./round-view";
 import { HomeView } from "./home-view";
+import type { GameMenuActions } from "./game-menu";
 import { PreparingView } from "./setup-views";
 import { ReadyView, type LobbySelection, type VideoFacts } from "./ready-view";
 import { entryPicture } from "./library-view";
@@ -68,7 +72,15 @@ export interface AppViewOptions {
   readonly reducedMotion?: () => boolean;
   /** Where an element is on the screen, for the arrow keys; `getBoundingClientRect` by default. */
   readonly measure?: Measure;
+  /** Full screen and quitting, for the game menu; a window that never changes by default. */
+  readonly game?: GameMenuActions;
 }
+
+/** The game menu's actions when the app is given no window to change, as in the tests. */
+const NO_WINDOW: GameMenuActions = {
+  fullscreen: { fullscreen: false, set: () => undefined, subscribe: () => () => undefined },
+  quit: () => undefined,
+};
 
 /** The whole UI. */
 export class AppView {
@@ -81,6 +93,7 @@ export class AppView {
   private readonly now: () => number;
   private readonly reducedMotion: (() => boolean) | undefined;
   private readonly playback: ProgressSource;
+  private readonly game: GameMenuActions;
   private strings: Strings;
   private shown: ShownScreen | undefined;
   /** Whether the developer overlay is on, across rounds. Off by default. */
@@ -90,6 +103,11 @@ export class AppView {
   private lastDanced: string | null = null;
   /** Where the next lobby opens its selection: the first player card after "Cambia giocatori". */
   private lobbySelection: LobbySelection = "start";
+  /**
+   * The input device used last (ADR 0026), also on the root as `data-input`, so that the button
+   * prompts can show the keys or the gamepad's buttons.
+   */
+  readonly inputDevice = new LastInputDevice();
   /** The keys that work on the screen on show, under it. */
   private readonly promptBar: PromptBar;
 
@@ -104,8 +122,9 @@ export class AppView {
     this.now = options.now ?? (() => performance.now());
     this.reducedMotion = options.reducedMotion;
     this.playback = options.playback ?? options.video;
+    this.game = options.game ?? NO_WINDOW;
     options.video.classList.add("stage-video");
-    this.promptBar = new PromptBar(this.strings, keyboardGlyphs(this.strings.keyNames), (command) =>
+    this.promptBar = new PromptBar(this.strings, this.glyphs(), (command) =>
       this.runPrompt(command),
     );
     this.root.replaceChildren(options.video, this.layer, this.promptBar.root);
@@ -116,6 +135,12 @@ export class AppView {
     });
     this.watchPrompts();
     document.documentElement.lang = this.strings.language;
+    this.root.dataset.input = this.inputDevice.current;
+    this.inputDevice.subscribe((device) => {
+      this.root.dataset.input = device;
+      // The prompts show the keys, or the gamepad's buttons, of the device used last.
+      this.promptBar.setGlyphs(this.glyphs());
+    });
     this.flow.subscribe((screen) => this.render(screen));
     this.render(this.flow.screen);
   }
@@ -134,9 +159,11 @@ export class AppView {
   /**
    * Handles a key press, and returns whether it did something, so that the page does not act on
    * it as well. During a round Space and Escape act on the pause (ADR 0019) and F3 shows the
-   * developer overlay; everywhere else, and in the pause menu, the keys navigate (ADR 0021).
+   * developer overlay; everywhere else, and in the pause menu, the keys navigate (ADR 0021). A
+   * presentation remote's keys do the same (ADR 0026, `keys.ts`).
    */
   handleKey(event: KeyboardEvent): boolean {
+    this.inputDevice.use("keyboard");
     const handled = this.handleGameKey(event);
     this.refreshPrompts();
     return handled;
@@ -168,13 +195,65 @@ export class AppView {
         return true;
       }
       if (roundCommand === "escape") {
-        // During a round Escape never leaves full screen, even when it does nothing.
+        // During a round Escape is the pause key only, even when it does nothing.
         event.preventDefault();
         return true;
       }
       // Space on a button of the pause menu presses it.
     }
-    return this.navigator.handleKey(event);
+    if (this.navigator.handleKey(event)) {
+      return true;
+    }
+    // A presentation remote with only "next" and "previous": where no page or tab takes them,
+    // PageDown confirms and PageUp goes back (ADR 0026).
+    const fallback = pageKeyFallback(event, this.flow.screen.name, isTextField(document.activeElement));
+    if (fallback !== undefined && this.navigator.run(fallback)) {
+      event.preventDefault();
+      return true;
+    }
+    if (keepsFromBrowser(event)) {
+      // F5 never loads the page again in the middle of the game.
+      event.preventDefault();
+      return true;
+    }
+    return false;
+  }
+
+  /**
+   * Runs a gamepad's command (ADR 0026), and returns whether it did something. In the menus it is
+   * the navigation command of the same key, Start confirming; during a round Start and back act
+   * on the pause as Escape does and the rest moves through the pause menu; on "Fine!" Start,
+   * confirm and back skip it. A gamepad never reaches the scoring.
+   */
+  runGamepad(command: GamepadCommand): boolean {
+    this.inputDevice.use("gamepad");
+    const handled = this.runGamepadCommand(command);
+    this.refreshPrompts();
+    return handled;
+  }
+
+  /** A gamepad's command, by what it does where the players are. */
+  private runGamepadCommand(command: GamepadCommand): boolean {
+    const { screen } = this.flow;
+    const context = screen.name !== "round" ? "menus" : screen.finish !== null ? "finish" : "round";
+    const action = gamepadAction(command, context);
+    switch (action?.kind) {
+      case undefined:
+        return false;
+      case "skipFinish":
+        return this.flow.skipFinish();
+      case "pause": {
+        const focused = document.activeElement;
+        return this.flow.pressPauseKey("escape", focused instanceof HTMLButtonElement);
+      }
+      case "navigate":
+        return this.navigator.run(action.command);
+    }
+  }
+
+  /** The glyphs of the input device used last, in the language on show. */
+  private glyphs(): GlyphSet {
+    return glyphsFor(this.inputDevice.current, this.strings);
   }
 
   /** Switches to `language` and draws the screen again. */
@@ -182,7 +261,7 @@ export class AppView {
     this.strings = stringsFor(language);
     document.documentElement.lang = language;
     this.promptBar.setStrings(this.strings);
-    this.promptBar.setGlyphs(keyboardGlyphs(this.strings.keyNames));
+    this.promptBar.setGlyphs(this.glyphs());
     this.shown?.dispose?.();
     this.shown = undefined;
     this.render(this.flow.screen);
@@ -322,6 +401,7 @@ export class AppView {
             cancelReanalyse: () => library.cancelReanalyse(),
             copyLink: (id) => void library.copyLink(id),
           },
+          game: this.game,
         });
         const stopListening = library.subscribe((state) => view.library.update(strings, state));
         void library.refresh();
@@ -332,7 +412,10 @@ export class AppView {
           update: (next) => next.name === "home" && view.update(strings, next),
           // The video danced last, when coming back from it; the first tile otherwise.
           focus: () => view.open(screen, lastDanced),
-          dispose: () => stopListening(),
+          dispose: () => {
+            stopListening();
+            view.dispose();
+          },
         };
       }
       case "preparing": {

@@ -9,10 +9,12 @@ for the pose estimation pipeline, [ADR 0003](adr/0003-desktop-shell-and-ipc.md) 
 [ADR 0008](adr/0008-choreography-library.md) for the choreography library,
 [ADR 0011](adr/0011-library-pictures.md) for the pictures of the library entries,
 [ADR 0024](adr/0024-library-grid.md) for the library grid on the home screen,
+[ADR 0026](adr/0026-gamepad-and-remote-input.md) for gamepads and presentation remotes,
 [ADR 0012](adr/0012-brief-candidates.md) for hiding the candidates seen only briefly,
 [ADR 0014](adr/0014-identity-when-dancers-come-close.md) for keeping each dancer's track when dancers come close,
 [ADR 0015](adr/0015-teacher-joins-candidates.md) for letting the teacher join candidates that are the same person,
 [ADR 0016](adr/0016-identity-swaps-and-reanalysis.md) for holding, repairing and re-analysing identity swaps,
+[ADR 0027](adr/0027-full-screen-and-pointer.md) for full screen, Escape and the idle pointer,
 [ipc.md](ipc.md) for the IPC contract and [domain.md](domain.md) for the domain model.
 
 ## Overview
@@ -88,22 +90,37 @@ it is domain logic. The UI owns playback and the screens; the engine owns everyt
 - **The local video** is played by `<video>` through Tauri's asset protocol, which serves only the
   video cache folder (`$APPCACHE/videos`). The pose models and the choreography store must live
   elsewhere.
-- **Lock-down.** The window may call the commands of the contract and set full screen, nothing
-  else; the CSP allows no remote content. Full screen (F11) fills the projector.
+- **Lock-down.** The window may call the commands of the contract, switch full screen and close
+  itself, nothing else; the CSP allows no remote content.
+- **Full screen.** The window is created full screen and fills the monitor it is on, the
+  projector (ADR 0027). F11 and the game menu's "Schermo intero" row switch it; the teacher's
+  choice is remembered on this computer (`fullscreen.ts`, local storage). Escape never leaves it.
+- **Idle pointer.** `pointer-idle.ts` hides the mouse pointer (`cursor: none` under the root's
+  `pointer-idle` class) after 2.5 s without movement and as each round starts, never while a
+  button is held or the teacher types; movement shows it again.
 - **Keys.** Every key press goes to `AppView.handleKey`: during a round Space and Escape act on the
   pause (ADR 0019); everywhere else, and in the pause menu, the game's navigation model applies
   (ADR 0021): one selection, moved by the arrows (spatial navigation over the elements' bounding
   boxes, `view/navigation.ts`) and by the mouse, confirmed with Enter or Space; Escape and
-  Backspace go back. Only the keys it leaves reach full screen: F11, and Escape where nothing goes
-  back (the home screen).
+  Backspace go back. The home screen has nothing to go back to: there back opens the game menu
+  (full screen, quit the game). Only F11 reaches full screen.
+- **Gamepads and presentation remotes** (ADR 0026). `input/gamepad-input.ts` reads the pads
+  through the Gamepad API on animation frames, only while one is connected (`gamepadconnected`
+  starts the frames, the last pad gone stops them; without the API it does nothing), and
+  `input/gamepad-mapping.ts` turns their buttons, D-pad and left stick into commands as pure
+  functions (dead zone, held-direction repeat, several pads). `AppView.runGamepad` runs them: the
+  navigator's `run(command)` in the menus, the pause and "Fine!" during a round. A presentation
+  remote is a keyboard: `view/keys.ts` gives its PageDown, PageUp, F5, B and "." their meaning.
+  `AppView.inputDevice` (and `data-input` on the root) says whether the keyboard or a gamepad was
+  used last, for the button prompts. Nothing a pad does reaches the engine or the scoring.
 - **Prompt bar.** `view/prompt-bar.ts` draws, under every screen, the keys that work there (ADR
   0025). The prompts are a pure function of the place and the selection (`view/prompts.ts`); the
   screens declare their place with `data-prompts` (and their pages, values and options with
   `data-prompt-pages`, `data-prompt-adjust` and `data-prompt-options`) next to their key
   handlers, and the round screen's place comes from the flow. `AppView` refreshes the bar after
   every key, focus change and render, and runs a clicked prompt's command through the navigator,
-  or the flow's pause keys during a round. The keys are drawn by a glyph set, the keyboard's for
-  now; a gamepad's set plugs in with #118.
+  or the flow's pause keys during a round. The keys are drawn by the glyph set of
+  `AppView.inputDevice`: the keyboard's keys, or a gamepad's buttons by position (ADR 0026).
 - **Type scale.** `styles.css` letters and lays out every screen in stage units (`--su`, 1 % of the
   height of the largest 16:9 stage the window holds) with a few text-size tokens, none under
   `--text-min` (3 units); `styles.test.ts` checks every `font-size` of `styles.css`,

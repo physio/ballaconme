@@ -202,6 +202,26 @@ export class PromptBar {
     return group;
   }
 
+  /**
+   * The keycap of `command`: its glyph, or for a gamepad's face button a diamond of four dots, the
+   * one to press filled, named by its position for assistive technologies.
+   */
+  private keycap(command: PromptCommand, glyph: string): HTMLElement {
+    const face = this.glyphs.face(command);
+    if (face === null) {
+      return el("kbd", "keycap", glyph);
+    }
+    const keycap = el("kbd", "keycap face-button");
+    keycap.dataset.face = face;
+    keycap.title = glyph;
+    for (const at of ["north", "east", "south", "west"]) {
+      const dot = el("span", "face-dot");
+      dot.dataset.at = at;
+      keycap.append(dot);
+    }
+    return keycap;
+  }
+
   /** A keycap button that runs `command`. */
   private key(command: PromptCommand, label: string, className: string): HTMLButtonElement {
     const glyph = this.glyphs.glyph(command);
@@ -211,7 +231,7 @@ export class PromptBar {
     button.dataset.command = command;
     button.setAttribute("aria-label", `${glyph} ${label}`);
     button.setAttribute("aria-keyshortcuts", this.glyphs.shortcuts(command));
-    button.append(el("kbd", "keycap", glyph));
+    button.append(this.keycap(command, glyph));
     button.addEventListener("click", () => this.run(command));
     return button;
   }

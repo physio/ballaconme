@@ -216,6 +216,55 @@ body {
   line-height: 1.2;
 }
 
+/*
+ * A gamepad's face button, by position (ADR 0026): a diamond of four dots, the one to press
+ * filled, never a brand's letter or symbol.
+ */
+.keycap.face-button {
+  position: relative;
+  min-width: 0;
+  width: 1.5em;
+  height: 1.5em;
+  padding: 0;
+  border-radius: 50%;
+}
+
+.face-dot {
+  position: absolute;
+  width: 0.36em;
+  height: 0.36em;
+  border-radius: 50%;
+  border: 2px solid var(--bg-deep);
+  translate: -50% -50%;
+}
+
+.face-dot[data-at="north"] {
+  left: 50%;
+  top: 24%;
+}
+
+.face-dot[data-at="east"] {
+  left: 76%;
+  top: 50%;
+}
+
+.face-dot[data-at="south"] {
+  left: 50%;
+  top: 76%;
+}
+
+.face-dot[data-at="west"] {
+  left: 24%;
+  top: 50%;
+}
+
+.face-button[data-face="south"] .face-dot[data-at="south"],
+.face-button[data-face="east"] .face-dot[data-at="east"],
+.face-button[data-face="west"] .face-dot[data-at="west"] {
+  background: var(--bg-deep);
+  scale: 1.35;
+}
+
 .prompt-label {
   color: var(--text);
 }
@@ -1358,6 +1407,25 @@ button:disabled {
 .game-dialog-text {
   margin: 0;
   font-size: var(--text-m);
+}
+
+/* The game menu of the home screen (ADR 0027): one choice a line, full screen as a setting row. */
+.game-menu-choices {
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-1);
+  width: min(80vw, calc(70 * var(--su)));
+}
+
+.game-menu-choices > button,
+.game-menu-choices > .setting-row {
+  width: 100%;
+}
+
+/* The idle pointer hides, as in games (ADR 0027): nothing floats over the video. */
+html.pointer-idle,
+html.pointer-idle * {
+  cursor: none !important;
 }
 
 /*
