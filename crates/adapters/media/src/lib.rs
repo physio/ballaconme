@@ -1,6 +1,6 @@
 //! Infrastructure adapters.
 //!
-//! Implements the ports of the core crates: video download (yt-dlp), frame
+//! Implements the ports of the core crates: video download (yt-dlp, and its updates), frame
 //! decoding, video thumbnails and candidate snapshots (ffmpeg), the frame histograms and
 //! clothing samples of reference video frames, camera capture and pose estimation (ONNX
 //! Runtime).
@@ -20,6 +20,7 @@ mod snapshot;
 mod thumbnail;
 mod webcam;
 mod yt_dlp;
+mod yt_dlp_update;
 
 pub use appearance::FrameAppearance;
 pub use cache::{CachedVideo, DownloadFolder, VideoCache};
@@ -44,3 +45,7 @@ pub use thumbnail::{FfmpegThumbnailMaker, THUMBNAIL_BOX, ThumbnailError};
 pub use webcam::Webcam;
 pub use webcam::{CaptureFormat, InvalidCaptureFormat, camera_name};
 pub use yt_dlp::{MAX_HEIGHT, YtDlpVideoSource};
+pub use yt_dlp_update::{
+    InvalidYtDlpVersion, UpdatedYtDlp, YtDlpUpdate, YtDlpUpdateError, YtDlpUpdater, YtDlpVersion,
+    may_be_fixed_by_an_update,
+};

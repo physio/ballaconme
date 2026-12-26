@@ -23,12 +23,19 @@ use crate::engine::{Engine, EngineSettings};
 use crate::system::{AppFolders, SystemPorts};
 use crate::tools::ToolSearch;
 
-/// Builds the engine in the app's folders and manages it. Reference videos left behind by a
-/// run that did not end cleanly are deleted first.
+/// The folder of the app's resources where the installer puts the pose models.
+pub const SHIPPED_MODELS_FOLDER: &str = "models";
+
+/// Builds the engine in the app's folders and manages it, with the pose models the installer
+/// ships in its resource folder. Reference videos left behind by a run that did not end
+/// cleanly are deleted first.
 fn set_up(app: &mut App) -> Result<(), Box<dyn std::error::Error>> {
     let paths = app.path();
     let folders = AppFolders::new(&paths.app_cache_dir()?, &paths.app_local_data_dir()?);
-    let ports = SystemPorts::new(&folders, ToolSearch::of_this_process());
+    let mut ports = SystemPorts::new(&folders, ToolSearch::of_this_process());
+    if let Ok(resources) = paths.resource_dir() {
+        ports = ports.with_shipped_models(&resources.join(SHIPPED_MODELS_FOLDER));
+    }
     if let Err(error) = ports.purge_videos() {
         // Not fatal: the videos are purged again at exit and at the next start.
         eprintln!("cannot delete the reference videos left behind: {error}");
@@ -147,6 +154,44 @@ mod tests {
                 "core:window:allow-close",
             ]
         );
+    }
+
+    #[test]
+    fn takes_the_app_version_from_the_workspace() {
+        let config: serde_json::Value =
+            serde_json::from_str(include_str!("../tauri.conf.json")).unwrap();
+        assert_eq!(config.get("version"), None);
+        assert_eq!(
+            config["bundle"]["active"], false,
+            "plain builds bundle nothing"
+        );
+    }
+
+    #[test]
+    fn bundles_a_per_user_installer_with_the_fetched_tools_and_models() {
+        let bundle: serde_json::Value =
+            serde_json::from_str(include_str!("../tauri.bundle.conf.json")).unwrap();
+        assert_eq!(bundle["mainBinaryName"], "Ballaconme");
+        let bundle = &bundle["bundle"];
+        assert_eq!(bundle["active"], true);
+        assert_eq!(bundle["targets"], serde_json::json!(["nsis"]));
+        assert_eq!(bundle["resources"], serde_json::json!({ "bundled/": "" }));
+        let windows = &bundle["windows"];
+        assert_eq!(windows["nsis"]["installMode"], "currentUser");
+        assert_eq!(windows["bundleVCRuntime"], true);
+        assert_eq!(windows["webviewInstallMode"]["type"], "embedBootstrapper");
+        assert_eq!(
+            bundle.get("createUpdaterArtifacts"),
+            None,
+            "updater artifacts only when the release workflow has the signing key"
+        );
+    }
+
+    #[test]
+    fn puts_the_shipped_models_where_the_bundle_installs_them() {
+        // `bundled/` is installed into the resource folder as it is laid out.
+        assert_eq!(super::SHIPPED_MODELS_FOLDER, "models");
+        assert_eq!(crate::tools::SHIPPED_TOOLS_FOLDER, "tools");
     }
 
     #[test]
