@@ -35,8 +35,9 @@ The players are minors, so privacy is a requirement, not an option:
 - **No images are stored.** Each webcam frame is turned into body poses in memory and dropped at
   once. Frames are never written to disk and never shown on screen.
 - **Nothing is sent over the internet.** The game uses the network only to download the videos
-  the teacher chooses (and, when a download fails, to update the video download tool). There are
-  no accounts, no analytics and no telemetry.
+  the teacher chooses, to update the video download tool when a download fails, and to check
+  for (and, if the teacher says yes, download) a new version of the game. There are no accounts,
+  no analytics and no telemetry.
 - **Only poses and scores, only in memory.** They are gone at the end of the round. The replay of
   the best moves is drawn as stick figures from those poses and is never saved.
 - **Player names are never saved.** They are optional and forgotten when the game closes.

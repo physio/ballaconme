@@ -44,6 +44,7 @@ export const ERROR_CODES = [
   "cameraUnavailable",
   "cameraFailed",
   "internal",
+  "updateFailed",
 ] as const;
 
 /** Why a command failed. See `docs/ipc.md` for the meaning of each code. */
@@ -390,6 +391,14 @@ export interface PlaybackCacheEmptied {
   freedBytes: number;
 }
 
+/**
+ * `check_for_update`: whether a newer version of the app is published (ADR 0031). `notes` are the
+ * release notes, trimmed and at most 2000 characters long, or `null` when there are none.
+ */
+export type UpdateCheck =
+  | { type: "upToDate"; currentVersion: string }
+  | { type: "available"; currentVersion: string; version: string; notes: string | null };
+
 /** `load_video_thumbnail`: the picture the video site published for a library entry's video. */
 export interface VideoThumbnail {
   /**
@@ -484,6 +493,17 @@ export type PreparationProgress =
     }
   | { type: "preparingPoseModels" }
   | { type: "extracting"; reachedSecs: number; durationSecs: number };
+
+/** `install_update`: how far the installation of the update has got. */
+export type UpdateProgress =
+  | {
+      type: "downloading";
+      downloadedBytes: number;
+      /** The size of the installer, when the server tells it. */
+      totalBytes: number | null;
+    }
+  /** Downloaded and its signature verified: the installer runs, and the app starts again. */
+  | { type: "installing" };
 
 /** The verdict on one move. */
 export type Judgement = "perfect" | "good" | "ok" | "miss";
@@ -643,6 +663,9 @@ export interface Commands {
   start_round: { args: { request: StartRoundRequest }; result: RoundStarted };
   report_playback: { args: { report: PlaybackReport }; result: null };
   stop_round: { args: Record<string, never>; result: null };
+  check_for_update: { args: Record<string, never>; result: UpdateCheck };
+  install_update: { args: Record<string, never>; result: null };
+  cancel_update: { args: Record<string, never>; result: null };
 }
 
 /** The name of a command, as `invoke` takes it. */
@@ -653,6 +676,7 @@ export interface CommandChannels {
   prepare_choreography: { onProgress: PreparationProgress };
   reanalyse_choreography: { onProgress: PreparationProgress };
   start_round: { onEvent: RoundEvent };
+  install_update: { onProgress: UpdateProgress };
 }
 
 /** Every command name, in the order of `docs/ipc.md`. */
@@ -674,6 +698,9 @@ export const COMMAND_NAMES = [
   "start_round",
   "report_playback",
   "stop_round",
+  "check_for_update",
+  "install_update",
+  "cancel_update",
 ] as const satisfies readonly CommandName[];
 
 // ---------------------------------------------------------------------------------------------

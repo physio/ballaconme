@@ -264,6 +264,7 @@ Nella schermata iniziale premi **Esc** per aprire il **Menu**:
 | **«Continua»** | Chiude il menu |
 | **«Schermo intero ◀ Sì ▶»** | Schermo intero o finestra. Il gioco ricorda la scelta |
 | **«Libera spazio (…)»** | Cancella i video salvati sul computer e mostra quanto spazio occupano. I balli preparati restano: ogni video si scarica di nuovo la prossima volta che lo balli |
+| **«Cerca aggiornamenti»** | Controlla se c'è una versione nuova del gioco (vedi [Aggiornare](#aggiornare-e-disinstallare)) |
 | **«Esci dal gioco»** | Chiude il gioco |
 
 Il gioco tiene al massimo circa 5 GB di video e li cancella da solo dopo 7 giorni senza
@@ -281,8 +282,9 @@ I giocatori sono minorenni. Il gioco è costruito per proteggerli:
 - **Nessuna immagine viene mostrata.** L'immagine della webcam non compare sullo schermo né sul
   proiettore. Il replay mostra solo una figura fatta di linee.
 - **Niente viene inviato su internet.** Il gioco usa internet solo per scaricare i video che
-  scegli tu e, se serve, per aggiornare il programma che li scarica. Nessun dato dei ragazzi
-  esce dal computer.
+  scegli tu, per aggiornare il programma che li scarica e per controllare se esiste una
+  versione nuova del gioco (e scaricarla, se dici di sì). Nessun dato dei ragazzi, nessuna
+  statistica d'uso esce dal computer.
 - **Solo pose e punteggi, solo in memoria.** Durante la partita il gioco conosce la posizione
   delle articolazioni (spalle, gomiti, ginocchia…) e i punteggi. Spariscono a fine partita.
 - **I nomi non vengono salvati.** Sono facoltativi (vanno bene anche i soprannomi) e si
@@ -294,10 +296,31 @@ Non fotografare e non filmare i ragazzi per segnalare un problema: descrivilo a 
 
 ## Aggiornare e disinstallare
 
-**Aggiornare.** In una prossima versione il gioco ti proporrà da solo di aggiornarsi. Per ora:
-scarica il nuovo file di installazione dalla
+**Aggiornare.** Quando il computer è collegato a internet, all'avvio il gioco controlla se è
+uscita una versione nuova. Se c'è, nella schermata iniziale compare **«È disponibile la
+versione …»** con le novità in breve:
+
+| Scelta | Cosa fa |
+|---|---|
+| **«Sì, aggiorna»** | Scarica la nuova versione (una barra mostra a che punto è; **«Annulla»** la ferma), la controlla e la installa. Il gioco si chiude e si riapre da solo, già aggiornato. Non servono permessi di amministratore |
+| **«Più tardi»** | Non fa niente adesso: te lo richiede al prossimo avvio |
+| **«Salta questa versione»** | Non te la propone più su questo computer. Te ne proporrà solo una ancora più nuova |
+
+La domanda non compare mai durante la preparazione di un video, una partita o i risultati:
+aspetta che tu torni alla schermata iniziale. Senza internet (in palestra capita) il gioco non
+dice niente e funziona come sempre.
+
+Per controllare quando vuoi: **Esc → «Cerca aggiornamenti»**. Il menu risponde «Hai già l'ultima
+versione» oppure «Non riesco a controllare: sei offline?»; se c'è una versione nuova, compare la
+domanda qui sopra (anche se l'avevi saltata).
+
+Se l'aggiornamento non riesce (per esempio si interrompe la connessione), il gioco te lo dice e
+resta la versione di prima: puoi continuare a giocare e riprovare più tardi. I balli preparati
+restano sempre.
+
+Si può anche aggiornare a mano: scarica il nuovo file di installazione dalla
 [pagina dei download](https://github.com/physio/ballaconme/releases) e installalo sopra quello
-vecchio. I balli preparati restano.
+vecchio.
 
 **Che versione ho?** Il gioco per ora non la mostra. La trovi nel nome del file di installazione
 oppure in Windows: **Impostazioni → App → App installate → Ballaconme**.
@@ -322,7 +345,8 @@ preparati e i video salvati.
 - **I siti dei video cambiano spesso.** A volte un download non riesce o il sito lo rifiuta per
   qualche minuto. Il gioco prova da solo ad aggiornare il programma che scarica i video.
 - **Il gioco non mostra il suo numero di versione** (vedi sopra dove trovarlo).
-- **Nessun aggiornamento automatico** per ora.
+- **Aggiornamenti:** il gioco li cerca da solo, ma la rete della scuola potrebbe bloccare
+  GitHub, da dove arrivano. In quel caso aggiorna a mano dalla pagina dei download.
 
 ## Se qualcosa non va
 

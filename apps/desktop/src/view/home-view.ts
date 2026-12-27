@@ -14,6 +14,9 @@
  * the game menu instead (full screen, free up space, quit the game), with "Continua" selected
  * (ADR 0027, ADR 0028). The
  * prompt bar's "Esc Menu" opens it for the mouse and touch.
+ *
+ * The app's own updates show here only (ADR 0031): the update offer, once no other dialog or menu
+ * of the screen is open, and the progress of the update over the whole stage.
  */
 
 import type { Screen } from "../flow/app-flow";
@@ -23,6 +26,8 @@ import { button, el, setMessage } from "./dom";
 import { LibraryView, type LibraryActions } from "./library-view";
 import { GameMenu, type GameMenuActions, type PlaybackCacheSpace } from "./game-menu";
 import { EDITING_CLASS, isTextField, onBack, onPage } from "./navigator";
+import type { UpdateFlow } from "../update/update-flow";
+import { UpdateView } from "./update-view";
 
 type HomeScreen = Extract<Screen, { name: "home" }>;
 
@@ -34,6 +39,8 @@ export interface HomeActions {
   readonly game: GameMenuActions;
   /** The playback cache, for the game menu's "Libera spazio" (ADR 0028). */
   readonly space?: PlaybackCacheSpace;
+  /** The app's own updates (ADR 0031): the update offer, and "Cerca aggiornamenti". */
+  readonly updates?: UpdateFlow;
 }
 
 /** The home screen: paste a video URL, or pick a video of the library. */
@@ -41,6 +48,8 @@ export class HomeView {
   readonly root = el("section", "screen home-screen");
   readonly library: LibraryView;
   readonly menu: GameMenu;
+  /** The update offer and its progress, when the app can update itself. */
+  readonly updates: UpdateView | null = null;
   private readonly input = el("input", "url-input");
   private readonly error = el("p", "error");
   /** Whether the teacher did anything on the screen: then the library keeps off the selection. */
@@ -85,9 +94,25 @@ export class HomeView {
 
     // The keys are on the prompt bar, under the screen, "Esc Menu" opening the game menu for
     // the mouse and touch too (ADR 0025, ADR 0027).
-    this.menu = new GameMenu(strings, actions.game, actions.space);
+    const updates = actions.updates;
+    this.menu = new GameMenu(
+      strings,
+      actions.game,
+      actions.space,
+      updates === undefined ? undefined : { check: () => updates.checkByHand() },
+    );
     this.root.dataset.prompts = "home";
     this.root.append(top, librarySlot, this.menu.root);
+    if (updates !== undefined) {
+      // The offer waits while another dialog or menu of the screen is open (the game menu, a
+      // tile's options or questions), and shows once the selection moves out of it.
+      this.updates = new UpdateView(strings, updates, {
+        blocked: () => this.otherDialogOpen(),
+        fallback: () => this.focus(),
+      });
+      this.root.append(...this.updates.parts);
+      this.root.addEventListener("focusin", () => this.updates?.refresh());
+    }
 
     for (const type of ["keydown", "pointerdown", "input"]) {
       this.root.addEventListener(type, () => {
@@ -123,11 +148,22 @@ export class HomeView {
     if (screen.error === null) {
       this.library.selectEntry(lastDanced);
     }
+    // An update offer waiting since a round takes the selection over (ADR 0031).
+    this.updates?.focus();
   }
 
   /** Lets go of what the screen follows outside its elements. */
   dispose(): void {
     this.menu.dispose();
+    this.updates?.dispose();
+  }
+
+  /** Whether a dialog or a menu of the screen other than the update's is open. */
+  private otherDialogOpen(): boolean {
+    const own = this.updates?.parts ?? [];
+    return [...this.root.querySelectorAll<HTMLElement>("[data-nav-scope]")].some(
+      (scope) => !own.includes(scope) && scope.closest("[hidden]") === null,
+    );
   }
 
   /** Whether the library may still select a tile: the teacher has done nothing on the screen yet. */
@@ -145,7 +181,7 @@ export class HomeView {
 
   /** A paste anywhere but in a text field goes into the address field, typing in it. */
   private paste(event: ClipboardEvent): void {
-    if (isTextField(event.target as Element | null)) {
+    if (isTextField(event.target as Element | null) || this.updates?.isOpen === true) {
       return;
     }
     const text = event.clipboardData?.getData("text") ?? "";

@@ -1586,6 +1586,43 @@ button:disabled {
   color: var(--muted);
 }
 
+/*
+ * The app's own updates (ADR 0031): the offer as a game dialog with one choice a line, as the game
+ * menu's; the progress over the whole stage, the home screen out of sight.
+ */
+.update-dialog {
+  width: min(90vw, calc(100 * var(--su)));
+  text-align: center;
+}
+
+.update-choices {
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-1);
+  width: min(80vw, calc(70 * var(--su)));
+}
+
+.update-choices > button {
+  width: 100%;
+}
+
+.update-notes,
+.update-progress-hint {
+  color: var(--muted);
+}
+
+.update-progress {
+  background: var(--bg);
+}
+
+.update-progress .progress-track {
+  width: 100%;
+}
+
+.update-progress-detail {
+  font-variant-numeric: tabular-nums;
+}
+
 /* The idle pointer hides, as in games (ADR 0027): nothing floats over the video. */
 html.pointer-idle,
 html.pointer-idle * {

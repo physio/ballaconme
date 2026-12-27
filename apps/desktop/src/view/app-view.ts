@@ -11,6 +11,9 @@
  * dialogs close. The home screen has
  * nothing to go back to: there back opens the game menu (full screen, quit the game; ADR 0027).
  *
+ * The app's own updates (ADR 0031) show on the home screen only: an update found during a
+ * preparation, a round or the results is offered once the teacher is back home.
+ *
  * Under every screen the prompt bar shows the keys that work there (ADR 0025), with the glyphs of
  * the input device used last (ADR 0026); during the dance it shrinks to the pause key in a corner.
  */
@@ -35,6 +38,7 @@ import { ReadyView, type LobbySelection, type VideoFacts } from "./ready-view";
 import { entryPicture } from "./library-view";
 import { hasReplay, prefersReducedMotion, replayForResults } from "../replay/replay-view";
 import { ResultsView } from "../results/results-view";
+import type { UpdateFlow } from "../update/update-flow";
 
 /** A screen on show: its name, its root element and how to update it. */
 interface ShownScreen {
@@ -77,6 +81,8 @@ export interface AppViewOptions {
   readonly game?: GameMenuActions;
   /** The loading screen's clock, for the time left; the browser's by default. */
   readonly loadingClock?: LoadingClock;
+  /** The app's own updates (ADR 0031), offered on the home screen; none by default. */
+  readonly updates?: UpdateFlow;
 }
 
 /** The game menu's actions when the app is given no window to change, as in the tests. */
@@ -98,6 +104,7 @@ export class AppView {
   private readonly playback: ProgressSource;
   private readonly game: GameMenuActions;
   private readonly loadingClock: LoadingClock;
+  private readonly updates: UpdateFlow | undefined;
   private strings: Strings;
   private shown: ShownScreen | undefined;
   /** Whether the developer overlay is on, across rounds. Off by default. */
@@ -128,6 +135,7 @@ export class AppView {
     this.playback = options.playback ?? options.video;
     this.game = options.game ?? NO_WINDOW;
     this.loadingClock = options.loadingClock ?? BROWSER_CLOCK;
+    this.updates = options.updates;
     options.video.classList.add("stage-video");
     this.promptBar = new PromptBar(this.strings, this.glyphs(), (command) =>
       this.runPrompt(command),
@@ -286,6 +294,8 @@ export class AppView {
     }
     const loaded = this.shown?.key === "preparing" && screen.name === "ready";
     this.shown?.dispose?.();
+    // Updates are offered and installed on the home screen only (ADR 0031).
+    this.updates?.setAtHome(screen.name === "home");
     this.shown = this.create(screen);
     // Never an invisible stop of the Tab key, though the screen may scroll.
     this.shown.root.tabIndex = -1;
@@ -415,6 +425,7 @@ export class AppView {
             subscribe: (listener) => library.subscribe(() => listener()),
             free: () => library.freeSpace(),
           },
+          ...(this.updates === undefined ? {} : { updates: this.updates }),
         });
         const stopListening = library.subscribe((state) => view.library.update(strings, state));
         void library.refresh();

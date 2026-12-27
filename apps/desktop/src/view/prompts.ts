@@ -85,6 +85,8 @@ export const PROMPT_PLACES = [
   "resultsSequence",
   /** The results menu: back goes to the library. */
   "resultsMenu",
+  /** The download of an update of the app (ADR 0031): back cancels it. */
+  "updating",
   /** Nowhere the keys do anything: "Fine!", a round stopping. The bar hides. */
   "none",
 ] as const;
@@ -143,6 +145,7 @@ const BACK: Readonly<Record<PromptPlace, PromptLabel | null>> = {
   resuming: "menu",
   resultsSequence: "skip",
   resultsMenu: "library",
+  updating: "cancel",
   none: null,
 };
 

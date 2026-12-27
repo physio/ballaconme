@@ -101,7 +101,8 @@ a yes, a no or a note.
   updates its video download tool by itself when a download fails.
 - **The game does not show its version**: it is in Windows' installed apps and in the installer's
   file name.
-- **No in-app update** in this version: install the next one over it; the prepared dances are kept.
+- **Updates**: the game offers newer versions by itself (or Esc → Cerca aggiornamenti), but a
+  school network that blocks GitHub blocks them too: then install the next version over it by
+  hand; the prepared dances are kept.
 
-Edit this list for the actual release: drop what later pull requests fix (the update prompt,
-#138), and add what the clean-PC test of #142 finds.
+Edit this list for the actual release: drop what later pull requests fix, and add what the clean-PC test of #142 finds.

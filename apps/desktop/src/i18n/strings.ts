@@ -295,6 +295,8 @@ export interface Strings {
   readonly otherDance: string;
   /** The replay of each player's best move on the results. */
   readonly replay: ReplayStrings;
+  /** The app's own updates: the game menu's check, the update dialog and its progress (ADR 0031). */
+  readonly updates: UpdateStrings;
   readonly levels: Readonly<Record<Judgement, string>>;
   readonly funTitles: Readonly<Record<FunTitle, string>>;
 
@@ -320,6 +322,41 @@ export interface ReplayStrings {
   readonly you: string;
   /** The button that hides the replay. */
   readonly skip: string;
+}
+
+/** The texts of the app's own updates (ADR 0031). */
+export interface UpdateStrings {
+  /** The game menu's entry. */
+  readonly check: string;
+  /** The game menu's entry while it checks. */
+  readonly checking: string;
+  /** The newest version is installed, `version`. */
+  readonly upToDate: (version: string | null) => string;
+  /** The check found no network. */
+  readonly offline: string;
+  /** The check failed for another reason. */
+  readonly checkFailed: string;
+  /** The update dialog's title. */
+  readonly offerTitle: (version: string) => string;
+  /** The update dialog's question, with the installed version. */
+  readonly offerQuestion: (currentVersion: string) => string;
+  readonly accept: string;
+  readonly later: string;
+  readonly skip: string;
+  /** The progress screen's title. */
+  readonly downloadingTitle: (version: string) => string;
+  /** Under the bar while it downloads. */
+  readonly downloadingHint: string;
+  /** Once downloaded and verified. */
+  readonly installing: string;
+  readonly cancel: string;
+  /** The title of a failed installation. */
+  readonly failedTitle: string;
+  /** Why it failed: the network, or anything else; the installed version stays. */
+  readonly failedNetwork: (currentVersion: string) => string;
+  readonly failedOther: (currentVersion: string) => string;
+  /** Closes the message of a failed installation. */
+  readonly failedClose: string;
 }
 
 const italian: Strings = {
@@ -613,6 +650,30 @@ const italian: Strings = {
     you: "Tu",
     skip: "Salta il replay",
   },
+  updates: {
+    check: "Cerca aggiornamenti",
+    checking: "Cerco aggiornamenti…",
+    upToDate: (version) =>
+      version === null ? "Hai già l'ultima versione." : `Hai già l'ultima versione (${version}).`,
+    offline: "Non riesco a controllare: sei offline?",
+    checkFailed: "Non riesco a controllare gli aggiornamenti adesso. Riprova più tardi.",
+    offerTitle: (version) => `È disponibile la versione ${version}`,
+    offerQuestion: (currentVersion) =>
+      `Aggiornare ora? Hai la ${currentVersion}: alla fine il gioco si riapre da solo.`,
+    accept: "Sì, aggiorna",
+    later: "Più tardi",
+    skip: "Salta questa versione",
+    downloadingTitle: (version) => `Scarico la versione ${version}…`,
+    downloadingHint: "Lascia acceso il computer: alla fine il gioco si chiude e si riapre da solo.",
+    installing: "Installo la nuova versione: il gioco si riapre tra poco…",
+    cancel: "Annulla",
+    failedTitle: "Aggiornamento non riuscito",
+    failedNetwork: (currentVersion) =>
+      `Il download si è interrotto: controlla la connessione e riprova più tardi dal menu. Intanto resta la versione ${currentVersion} e puoi giocare.`,
+    failedOther: (currentVersion) =>
+      `Non sono riuscito a installare l'aggiornamento. Nessun problema: resta la versione ${currentVersion} e puoi giocare.`,
+    failedClose: "Ok",
+  },
   levels: { perfect: "Perfetto", good: "Bene", ok: "Ok", miss: "Mancato" },
   funTitles: {
     flawless: "Nessuna mossa persa",
@@ -654,6 +715,7 @@ const italian: Strings = {
     cameraUnavailable: "La webcam è occupata da un altro programma. Chiudilo e riprova.",
     cameraFailed: "La webcam ha smesso di funzionare. Controlla il cavo e riprova.",
     internal: "C'è stato un errore imprevisto. Riprova.",
+    updateFailed: "Non sono riuscito ad aggiornare il gioco: resta la versione di prima.",
     emptyUrl: "Incolla prima l'indirizzo di un video.",
     trimText: "Scrivi i tempi come 1:30 oppure in secondi, come 90.",
     nameTooLong: `Un nome è troppo lungo: al massimo ${MAX_PLAYER_NAME_LENGTH} caratteri.`,
@@ -948,6 +1010,30 @@ const english: Strings = {
     you: "You",
     skip: "Skip the replay",
   },
+  updates: {
+    check: "Check for updates",
+    checking: "Checking for updates…",
+    upToDate: (version) =>
+      version === null ? "You have the latest version." : `You have the latest version (${version}).`,
+    offline: "I can't check: are you offline?",
+    checkFailed: "I can't check for updates right now. Try again later.",
+    offerTitle: (version) => `Version ${version} is available`,
+    offerQuestion: (currentVersion) =>
+      `Update now? You have ${currentVersion}: the game opens again by itself when done.`,
+    accept: "Yes, update",
+    later: "Later",
+    skip: "Skip this version",
+    downloadingTitle: (version) => `Downloading version ${version}…`,
+    downloadingHint: "Keep the computer on: when done, the game closes and opens again by itself.",
+    installing: "Installing the new version: the game opens again shortly…",
+    cancel: "Cancel",
+    failedTitle: "The update did not work",
+    failedNetwork: (currentVersion) =>
+      `The download broke off: check the connection and try again later from the menu. Meanwhile version ${currentVersion} stays and you can play.`,
+    failedOther: (currentVersion) =>
+      `I could not install the update. No problem: version ${currentVersion} stays and you can play.`,
+    failedClose: "OK",
+  },
   levels: { perfect: "Perfect", good: "Good", ok: "OK", miss: "Miss" },
   funTitles: {
     flawless: "Not a move missed",
@@ -989,6 +1075,7 @@ const english: Strings = {
     cameraUnavailable: "Another program is using the webcam. Close it and try again.",
     cameraFailed: "The webcam stopped working. Check its cable and try again.",
     internal: "Something unexpected went wrong. Try again.",
+    updateFailed: "The game could not be updated: the version you had stays.",
     emptyUrl: "Paste the address of a video first.",
     trimText: "Write times like 1:30, or in seconds, like 90.",
     nameTooLong: `A name is too long: ${MAX_PLAYER_NAME_LENGTH} characters at most.`,

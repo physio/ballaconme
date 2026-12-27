@@ -3,7 +3,8 @@
  * screens, and handles the keyboard, full screen and the idle pointer (ADR 0027).
  *
  * In development, `?demo` in the address runs a pretend engine and a pretend video clock, to try
- * the UI in a browser.
+ * the UI in a browser; `&update=available` (or `failing`, `broken`, `offline`) pretends an update
+ * of the app (ADR 0031).
  */
 
 import { getCurrentWindow } from "@tauri-apps/api/window";
@@ -19,12 +20,14 @@ import { AppFlow } from "./flow/app-flow";
 import { GamepadInput, browserGamepads } from "./input/gamepad-input";
 import { chooseLanguage } from "./i18n/strings";
 import { TauriEngine, type Engine } from "./ipc/engine";
+import { TauriUpdater } from "./ipc/tauri-updater";
 import type { ProgressSource } from "./playback/follow-playback";
 import { attachPlaybackReporter } from "./playback/playback-reporter";
 import { watchPointer } from "./pointer-idle";
 import { AppView } from "./view/app-view";
 import { EDITING_CLASS } from "./view/navigator";
 import { HtmlVideoPort, type VideoElement } from "./view/video-port";
+import { UpdateFlow, storageSkippedVersion, type Updater } from "./update/update-flow";
 import "./styles.css";
 import "./results/results.css";
 import "./replay/replay.css";
@@ -36,15 +39,27 @@ type PlaybackElement = VideoElement & ProgressSource;
 
 async function createEngine(): Promise<{
   engine: Engine;
+  updater: Updater;
   demo: boolean;
   demoPlayback: PlaybackElement | undefined;
 }> {
   if (import.meta.env.DEV && new URLSearchParams(window.location.search).has("demo")) {
     const { DemoEngine } = await import("./demo/demo-engine");
     const { demoVideo } = await import("./demo/demo-video");
-    return { engine: new DemoEngine(), demo: true, demoPlayback: demoVideo() };
+    const { DemoUpdater, demoUpdateScenario } = await import("./demo/demo-updater");
+    return {
+      engine: new DemoEngine(),
+      updater: new DemoUpdater(demoUpdateScenario(window.location.search)),
+      demo: true,
+      demoPlayback: demoVideo(),
+    };
   }
-  return { engine: new TauriEngine(), demo: false, demoPlayback: undefined };
+  return {
+    engine: new TauriEngine(),
+    updater: new TauriUpdater(),
+    demo: false,
+    demoPlayback: undefined,
+  };
 }
 
 function storedLanguage(): string | null {
@@ -86,7 +101,7 @@ async function start(): Promise<void> {
   if (!root) {
     throw new Error("the page has no #app element");
   }
-  const { engine, demo, demoPlayback } = await createEngine();
+  const { engine, updater, demo, demoPlayback } = await createEngine();
   const video = document.createElement("video");
   video.preload = "auto";
   video.playsInline = true;
@@ -113,6 +128,13 @@ async function start(): Promise<void> {
   const warn = (what: string) => (reason: unknown) => console.warn(what, reason);
   fullscreen.start().catch(warn("full screen could not be restored"));
 
+  // The app's own updates (ADR 0031): the skipped version is kept on this computer only.
+  const updates = new UpdateFlow({
+    updater,
+    skipped: storageSkippedVersion(() => window.localStorage),
+    online: () => navigator.onLine,
+  });
+
   const view = new AppView({
     root,
     flow,
@@ -131,7 +153,10 @@ async function start(): Promise<void> {
       // As Alt+F4: the window closes and the engine shuts down with the app.
       quit: () => void appWindow.close().catch(warn("the window could not be closed")),
     },
+    updates,
   });
+  // Once per start, silently: offered on the home screen when a newer version is published.
+  void updates.checkAtStart();
 
   // The idle pointer hides, and hides at once as each round's countdown starts.
   const pointer = watchPointer({

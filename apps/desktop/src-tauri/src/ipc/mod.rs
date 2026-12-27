@@ -22,6 +22,7 @@ mod fixtures;
 mod requests;
 mod responses;
 mod sink;
+mod updates;
 
 pub use command_names::COMMAND_NAMES;
 pub use error::{ErrorCode, IpcError};
@@ -45,3 +46,4 @@ pub use responses::{
 #[cfg(test)]
 pub use sink::RecordingSink;
 pub use sink::{EventSink, SinkClosed};
+pub use updates::{MAX_NOTES_CHARS, UpdateCheck, UpdateProgress};

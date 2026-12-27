@@ -25,7 +25,8 @@ use super::{
     PreparedChoreography, ReanalyseChoreographyRequest, ReferenceDancerSelected,
     ReferenceMirroringSelected, RoundEventDto, RoundSettingsRequest, RoundStarted, ScorecardDto,
     SelectReferenceDancerRequest, SelectReferenceMirroringRequest, SeparateCandidateRequest,
-    SnapshotHighlightDto, StartRoundRequest, TimedPoseDto, VideoThumbnailDto,
+    SnapshotHighlightDto, StartRoundRequest, TimedPoseDto, UpdateCheck, UpdateProgress,
+    VideoThumbnailDto,
 };
 
 const UPDATE_VARIABLE: &str = "BALLACONME_UPDATE_IPC_FIXTURES";
@@ -769,6 +770,37 @@ fn round_events() -> Vec<RoundEventDto> {
     ]
 }
 
+fn update_checks() -> Vec<UpdateCheck> {
+    vec![
+        UpdateCheck::available(
+            "0.1.0-alpha.1",
+            "0.1.0-alpha.2",
+            Some(
+                "- Il gioco ti chiede se aggiornarlo quando esce una nuova versione.\n\
+                 - Il menu mostra la versione installata.",
+            ),
+        ),
+        UpdateCheck::available("0.1.0-alpha.2", "0.1.0", None),
+        UpdateCheck::UpToDate {
+            current_version: "0.1.0".into(),
+        },
+    ]
+}
+
+fn update_progress() -> Vec<UpdateProgress> {
+    vec![
+        UpdateProgress::Downloading {
+            downloaded_bytes: 1_342_177,
+            total_bytes: Some(134_217_728),
+        },
+        UpdateProgress::Downloading {
+            downloaded_bytes: 1_048_576,
+            total_bytes: None,
+        },
+        UpdateProgress::Installing,
+    ]
+}
+
 fn error_samples() -> Vec<IpcError> {
     ErrorCode::ALL
         .iter()
@@ -890,6 +922,12 @@ fn command_samples() -> Value {
         command(&args("report", &playback_reports()), &void()),
     );
     commands.insert("stop_round".into(), command(&none(), &void()));
+    commands.insert(
+        "check_for_update".into(),
+        command(&none(), &results(&update_checks())),
+    );
+    commands.insert("install_update".into(), command(&none(), &void()));
+    commands.insert("cancel_update".into(), command(&none(), &void()));
     Value::Object(commands)
 }
 
@@ -943,6 +981,11 @@ fn fixtures_source() -> String {
             by_type(&round_events()),
         ),
         (
+            "updateProgressSamples",
+            "SamplesByType<UpdateProgress>",
+            by_type(&update_progress()),
+        ),
+        (
             "playbackReportSamples",
             "SamplesByType<PlaybackReport>",
             by_type(&playback_reports()),
@@ -976,7 +1019,7 @@ fn fixtures_source() -> String {
          // sample against the types of contract.ts.\n\n\
          import type {\n  BibColour,\n  CommandSamples,\n  ErrorSamples,\n  Judgement,\n  Mirroring,\n  \
          PlaybackReport,\n  PreparationProgress,\n  RoundEvent,\n  SamplesByType,\n  \
-         UnitSamples,\n} from \"./contract\";\n",
+         UnitSamples,\n  UpdateProgress,\n} from \"./contract\";\n",
     );
     for (name, type_name, value) in constants {
         let value = pretty(&value);
@@ -1044,6 +1087,8 @@ fn every_sample_reads_back_on_the_rust_side() {
     assert_round_trips(&rounds_started());
     assert_round_trips(&preparation_progress());
     assert_round_trips(&round_events());
+    assert_round_trips(&update_checks());
+    assert_round_trips(&update_progress());
     assert_round_trips(&error_samples());
 }
 
@@ -1083,6 +1128,14 @@ fn there_is_a_sample_of_every_variant() {
     assert_eq!(
         tags(&playback_reports()),
         variant_names::<PlaybackReport>(unknown_tag())
+    );
+    assert_eq!(
+        tags(&update_checks()),
+        variant_names::<UpdateCheck>(unknown_tag())
+    );
+    assert_eq!(
+        tags(&update_progress()),
+        variant_names::<UpdateProgress>(unknown_tag())
     );
     let judgements: BTreeSet<String> = round_events()
         .iter()

@@ -1,7 +1,7 @@
 {
   "$schema": "../gen/schemas/desktop-schema.json",
   "identifier": "default",
-  "description": "What the main window may do: the IPC commands of the contract (docs/ipc.md), full screen for the projector and closing itself (the game menu's quit). Nothing else: no file system, shell, HTTP or event plugins.",
+  "description": "What the main window may do: the IPC commands of the contract (docs/ipc.md), including the app's own updates (ADR 0031), full screen for the projector and closing itself (the game menu's quit). Nothing else: no file system, shell, HTTP or event plugins.",
   "windows": ["main"],
   "permissions": [
     "core:window:allow-set-fullscreen",
@@ -23,6 +23,9 @@
     "allow-list-cameras",
     "allow-start-round",
     "allow-report-playback",
-    "allow-stop-round"
+    "allow-stop-round",
+    "allow-check-for-update",
+    "allow-install-update",
+    "allow-cancel-update"
   ]
 }

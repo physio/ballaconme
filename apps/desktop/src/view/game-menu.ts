@@ -9,10 +9,15 @@
  * "Libera spazio" asks first, in the menu itself, with the size and "No" selected; Escape says no.
  * Once the space is freed, the menu says how much, and stays open on "Libera spazio". With nothing
  * cached it says so at once, without asking.
+ *
+ * "Cerca aggiornamenti" checks for a newer version of the app by hand (ADR 0031): the menu says
+ * that the newest version is installed, or why it could not check, and stays open on it; when an
+ * update is found, the menu closes and the update dialog offers it.
  */
 
 import { formatSize } from "../i18n/format";
 import type { Strings } from "../i18n/strings";
+import type { CheckAnswer } from "../update/update-flow";
 import { Cycler } from "./cycler";
 import { button, el, setMessage } from "./dom";
 import { onBack } from "./navigator";
@@ -42,6 +47,12 @@ export interface PlaybackCacheSpace {
   free(): Promise<number | null>;
 }
 
+/** The check for updates by hand, as the game menu sees it (ADR 0031). */
+export interface UpdateCheckAction {
+  /** Checks; an update found is offered by the update dialog once the menu closes. */
+  check(): Promise<CheckAnswer>;
+}
+
 /** The game menu of the home screen, hidden until it opens. */
 export class GameMenu {
   readonly root = el("div", "dialog-backdrop game-menu");
@@ -61,10 +72,19 @@ export class GameMenu {
   private readonly confirm: HTMLButtonElement;
   /** Whether the cache is being emptied: the answers wait. */
   private freeing = false;
+  /** "Cerca aggiornamenti", when the app can update itself. */
+  private readonly checkUpdates: HTMLButtonElement | null = null;
+  /** Whether a check by hand runs: a second press waits for it. */
+  private checking = false;
   /** What was selected when the menu opened, selected again when it closes. */
   private before: HTMLElement | null = null;
 
-  constructor(strings: Strings, actions: GameMenuActions, space?: PlaybackCacheSpace) {
+  constructor(
+    strings: Strings,
+    actions: GameMenuActions,
+    space?: PlaybackCacheSpace,
+    private readonly updates?: UpdateCheckAction,
+  ) {
     this.strings = strings;
     this.space = space;
     const box = el("div", "game-dialog");
@@ -93,6 +113,12 @@ export class GameMenu {
       this.freeSpace = button("secondary game-menu-free-space", "", () => this.askToFreeSpace());
       this.choices.append(this.freeSpace);
       stopSpace = space.subscribe(() => this.showSpace());
+    }
+    if (updates !== undefined) {
+      this.checkUpdates = button("secondary game-menu-check-updates", strings.updates.check, () =>
+        void this.checkForUpdates(),
+      );
+      this.choices.append(this.checkUpdates);
     }
     this.choices.append(quit);
 
@@ -190,6 +216,40 @@ export class GameMenu {
     this.question.hidden = true;
     this.choices.hidden = false;
     this.root.dataset.prompts = "menu";
+  }
+
+  /**
+   * Checks for updates by hand, the entry saying so meanwhile; then says what it found, or closes
+   * for the update dialog.
+   */
+  private async checkForUpdates(): Promise<void> {
+    if (this.updates === undefined || this.checkUpdates === null || this.checking) {
+      return;
+    }
+    const texts = this.strings.updates;
+    this.checking = true;
+    this.checkUpdates.textContent = texts.checking;
+    this.checkUpdates.setAttribute("aria-busy", "true");
+    setMessage(this.status, "");
+    const answer = await this.updates.check();
+    this.checking = false;
+    this.checkUpdates.textContent = texts.check;
+    this.checkUpdates.removeAttribute("aria-busy");
+    switch (answer.outcome) {
+      case "offered":
+        // The update dialog offers it, over the home screen.
+        this.close();
+        return;
+      case "upToDate":
+        setMessage(this.status, texts.upToDate(answer.currentVersion));
+        return;
+      case "offline":
+        setMessage(this.status, texts.offline);
+        return;
+      case "failed":
+        setMessage(this.status, texts.checkFailed);
+        return;
+    }
   }
 
   /** Asks before freeing up space, with the size; says at once that nothing is cached. */

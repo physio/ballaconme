@@ -62,8 +62,19 @@ from yt-dlp's official releases, and tries again; it takes a few more seconds. T
 copy goes into the game's data folder, never into the installation. Without internet the game
 simply reports the download error, as before.
 
-A new version of the game also brings a newer yt-dlp. Install it over the old one: the
-prepared choreographies are kept.
+A new version of the game also brings a newer yt-dlp.
+
+## Updating the game
+
+When the computer is online, the game checks at start-up whether a newer version is published
+on the Releases page, and asks on its home screen whether to install it ("Sì, aggiorna", "Più
+tardi", "Salta questa versione"); the game menu's **Cerca aggiornamenti** checks by hand. The
+update is verified with the project's signature, installs for the current user without
+administrator rights, and the game opens again by itself; the prepared choreographies are
+kept. Only the update manifest and the installer are downloaded: nothing about the players or
+the use of the game is sent. Without a network, or when the school's network blocks GitHub,
+the game says nothing at start-up: install the new version over the old one by hand. See
+[ADR 0031](adr/0031-in-app-updates.md).
 
 ## Uninstall
 

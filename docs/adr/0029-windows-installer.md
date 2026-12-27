@@ -98,7 +98,8 @@ would stop working long before the next release of the game.
    `TAURI_SIGNING_PRIVATE_KEY_PASSWORD`, it adds `tauri.updater.conf.json`
    (`createUpdaterArtifacts`), and attaches the installer's `.sig` and a `latest.json` in the
    static manifest format of the Tauri updater; without them it builds the same installer
-   without updater artifacts. The app does not contain the updater plugin yet.
+   without updater artifacts. The app does not contain the updater plugin yet (it does since
+   ADR 0031, which also writes the tag's message as the manifest's notes).
 10. **No code signing for now.** The installer is unsigned, so Windows SmartScreen shows
     "Windows protected your PC" for a new download: *More info* → *Run anyway*.
     docs/install.md explains it for the teacher's guide (#30). Signing can be added later

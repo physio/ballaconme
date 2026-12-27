@@ -11,6 +11,7 @@ The decision behind it is [ADR 0003](adr/0003-desktop-shell-and-ipc.md); the ter
 | TypeScript types | `apps/desktop/src/ipc/contract.ts` |
 | Typed client (`Engine`, `TauriEngine`, `EngineError`, `videoSource`) | `apps/desktop/src/ipc/engine.ts` |
 | Fake engine for UI tests (`FakeEngine`) | `apps/desktop/src/ipc/fake-engine.ts` |
+| The app's updates: Rust side (`AppUpdates`), typed client (`TauriUpdater`) | `apps/desktop/src-tauri/src/updates.rs`, `apps/desktop/src/ipc/tauri-updater.ts` |
 | Samples of everything below, generated from Rust | `apps/desktop/src/ipc/contract.fixtures.ts` |
 
 ## Conventions
@@ -33,7 +34,8 @@ The decision behind it is [ADR 0003](adr/0003-desktop-shell-and-ipc.md); the ter
 - **Results** of commands without one are `null` on the wire and `void` in the client.
 - **Errors**: every command rejects with `{ "code": ErrorCode, "message": string }`. The UI
   chooses what to show from the code; the message is an English explanation for logs.
-- **Privacy:** only keypoints, judgements and scores cross the boundary. No command or event
+- **Privacy:** only keypoints, judgements and scores cross the boundary (and, for the app's own
+  updates, version numbers and release notes). No command or event
   carries a camera image, and none ever will. The only pictures that cross it are the video
   thumbnail the video site published for a library entry (`load_video_thumbnail`), or for the
   video being prepared (`videoFetched`), never a frame of the video, and the candidate snapshots
@@ -85,6 +87,9 @@ download, until the cache's policy deletes it or `empty_playback_cache` empties 
 | `start_round` | `request: StartRoundRequest`, `onEvent: Channel<RoundEvent>` | `RoundStarted` | `noChoreography`, `busy`, `invalidTrim`, `invalidSettings`, `invalidRequest`, `noDanceSegment`, `cameraNotFound`, `cameraUnavailable`, `cameraFailed`, `poseModelUnavailable` |
 | `report_playback` | `report: PlaybackReport` | `null` | `invalidRequest` |
 | `stop_round` | — | `null` | — |
+| `check_for_update` | — | `UpdateCheck` | `network`, `updateFailed` |
+| `install_update` | `onProgress: Channel<UpdateProgress>` | `null` (never, on success: the app restarts) | `invalidRequest`, `busy`, `cancelled`, `network`, `updateFailed` |
+| `cancel_update` | — | `null` | — |
 
 Any command may also reject with `invalidRequest` (malformed arguments) or `internal` (a bug).
 No command rejects with `notImplemented` any more; the code is kept for commands added later.
@@ -502,6 +507,44 @@ because separate invokes may otherwise be handled out of order.
 Stops the round: the channel receives `stopped` with the scorecards so far, then nothing more, and
 the camera is released. Does nothing, successfully, when no round runs.
 
+### `check_for_update`
+
+Asks the update manifest on GitHub Releases whether a newer version of the app is published
+([ADR 0031](adr/0031-in-app-updates.md)). The request carries nothing about the players or the use
+of the game, nor the installed version: the manifest's address is fixed. A release is newer by
+semantic versioning precedence (`0.1.0-alpha.2` > `0.1.0-alpha.1`, `0.1.0` > `0.1.0-alpha.2`,
+build metadata ignored); the engine never offers the installed version or an older one. The
+engine remembers the update it found for `install_update`.
+
+- `{ "type": "upToDate", "currentVersion": "0.1.0" }`: nothing newer is published.
+- `{ "type": "available", "currentVersion", "version", "notes" }`: `notes` are the release notes,
+  trimmed and at most 2000 characters, or `null`.
+- Rejects with `network` when the manifest cannot be reached (offline, a blocked network, a
+  timeout after 15 s), and `updateFailed` otherwise (no manifest published, none for this
+  platform). The UI says nothing about a failure at start-up.
+
+### `install_update`
+
+Downloads the installer of the update the last `check_for_update` found, verifies its signature
+against the app's public key (and that it was signed for the announced version), and runs it
+passively, per user: the app exits, and the installer starts the new version when it is done. The
+UI calls it from the home screen only. Progress goes to `onProgress`:
+
+| `type` | Fields | When |
+|---|---|---|
+| `downloading` | `downloadedBytes`, `totalBytes` (or `null` when unknown) | at the first chunk, then every hundredth of the installer (every MiB when its size is unknown) |
+| `installing` | — | downloaded and verified: the installer runs now |
+
+- Rejects with `invalidRequest` when no update was found, `busy` while another download runs,
+  `cancelled` after `cancel_update`, `network` when the download fails, `updateFailed` when the
+  installer is missing, its signature does not match or it cannot start. The installed version
+  stays in every case.
+
+### `cancel_update`
+
+Stops the download of `install_update`, which then rejects with `cancelled`. Does nothing,
+successfully, when nothing downloads; an installer already running cannot be stopped.
+
 ## Round events
 
 Sent through the `onEvent` channel of `start_round`, in the order they happen.
@@ -596,7 +639,7 @@ Sent through the `onEvent` channel of `start_round`, in the order they happen.
 | `cancelled` | the preparation was cancelled |
 | `videoUnsupported` | the address does not point to a supported video |
 | `videoUnavailable` | the video is private, removed, blocked or age-restricted |
-| `network` | the network failed during the download |
+| `network` | the network failed during the download of the video, or while checking for or downloading an update of the app |
 | `downloadRefused` | the video site refused the download for now (HTTP 403 or 429, bot check): try again later |
 | `toolMissing` | yt-dlp or ffmpeg is not installed |
 | `downloadFailed` | the download failed for another reason |
@@ -612,6 +655,7 @@ Sent through the `onEvent` channel of `start_round`, in the order they happen.
 | `cameraUnavailable` | the camera cannot be opened, e.g. another app uses it |
 | `cameraFailed` | the camera failed or was disconnected |
 | `internal` | a bug or an unexpected failure |
+| `updateFailed` | no update of the app could be found, downloaded, verified or installed, for another reason than the network: the installed version stays |
 
 The Rust side maps the domain errors to these codes (`From` implementations in
 `src-tauri/src/ipc/error.rs`).

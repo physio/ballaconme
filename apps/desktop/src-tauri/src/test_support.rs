@@ -72,3 +72,86 @@ pub fn eventually(timeout: Duration, mut condition: impl FnMut() -> bool) -> boo
         std::thread::sleep(Duration::from_millis(5));
     }
 }
+
+/// One answer of a [`TestServer`]: the path it answers, the HTTP status and the body.
+pub struct Route {
+    pub path: String,
+    pub status: u16,
+    pub body: Vec<u8>,
+}
+
+/// A tiny HTTP server on the loopback interface, answering fixed routes (404 otherwise), for as
+/// long as the test process runs.
+pub struct TestServer {
+    address: std::net::SocketAddr,
+}
+
+impl TestServer {
+    /// Starts serving `routes` on a free port.
+    pub fn start(routes: Vec<Route>) -> Self {
+        Self::serve(
+            std::net::TcpListener::bind("127.0.0.1:0").unwrap(),
+            routes,
+            None,
+        )
+    }
+
+    /// Serves `routes` on `listener`; the route at `stall`, if any, sends its headers and a
+    /// first byte, then never the rest.
+    pub fn serve(
+        listener: std::net::TcpListener,
+        routes: Vec<Route>,
+        stall: Option<&'static str>,
+    ) -> Self {
+        let address = listener.local_addr().unwrap();
+        let routes = std::sync::Arc::new(routes);
+        std::thread::spawn(move || {
+            for stream in listener.incoming() {
+                let Ok(stream) = stream else { continue };
+                let routes = std::sync::Arc::clone(&routes);
+                std::thread::spawn(move || answer(stream, &routes, stall));
+            }
+        });
+        Self { address }
+    }
+
+    /// The address of `path` on the server.
+    pub fn url(&self, path: &str) -> String {
+        format!("http://{}{path}", self.address)
+    }
+}
+
+/// Answers one request on `stream` from `routes`.
+fn answer(mut stream: std::net::TcpStream, routes: &[Route], stall: Option<&str>) {
+    use std::io::{BufRead, BufReader, Write};
+
+    let mut reader = BufReader::new(stream.try_clone().unwrap());
+    let mut request_line = String::new();
+    if reader.read_line(&mut request_line).is_err() {
+        return;
+    }
+    // Skip the headers.
+    let mut line = String::new();
+    while reader.read_line(&mut line).is_ok_and(|read| read > 2) {
+        line.clear();
+    }
+    let path = request_line.split_whitespace().nth(1).unwrap_or("/");
+    let (status, body) = routes
+        .iter()
+        .find(|route| route.path == path)
+        .map_or((404, &b"not found"[..]), |route| {
+            (route.status, route.body.as_slice())
+        });
+    let head = format!(
+        "HTTP/1.1 {status} X\r\nContent-Length: {}\r\nConnection: close\r\n\r\n",
+        body.len()
+    );
+    let _ = stream.write_all(head.as_bytes());
+    if stall == Some(path) {
+        let _ = stream.write_all(&body[..1]);
+        let _ = stream.flush();
+        std::thread::sleep(Duration::from_secs(60));
+        return;
+    }
+    let _ = stream.write_all(body);
+}
