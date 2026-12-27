@@ -69,6 +69,7 @@ impl Real {
             videos: root.join("videos"),
             models: models.into(),
             choreographies: root.join("choreographies"),
+            tools: root.join("tools"),
         };
         let engine = Engine::new(
             SystemPorts::new(&folders, ToolSearch::of_this_process()),

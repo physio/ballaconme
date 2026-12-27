@@ -1,7 +1,9 @@
 //! Where the external tools the engine runs are: yt-dlp, ffmpeg and ffprobe.
 //!
-//! The app does not bundle them yet. They are looked up, in this order:
-//! 1. the folder of the app's executable, where bundled copies will go;
+//! The Windows installer ships them in the `tools` folder next to the app's executable. They
+//! are looked up, in this order:
+//! 1. the `tools` folder next to the app's executable, where the installer puts them, then the
+//!    folder of the executable itself;
 //! 2. the folders of the `PATH`;
 //! 3. winget's links folder (`%LOCALAPPDATA%\Microsoft\WinGet\Links`), which is on the `PATH`
 //!    only in shells started after the install;
@@ -13,6 +15,9 @@
 //! ffprobe is looked up next to ffmpeg first, so that the two come from the same build. A tool
 //! that is not found is run by its bare name, which fails with `toolMissing`. The tools are
 //! looked up again for every preparation, so installing one does not need a restart.
+//!
+//! yt-dlp may also have been updated into the user's own folder: see [`media::YtDlpUpdater`]
+//! and [`SHIPPED_YT_DLP_VERSION`].
 
 use std::env;
 use std::ffi::OsString;
@@ -21,6 +26,13 @@ use std::path::{Path, PathBuf};
 
 /// How many folder levels inside a winget package folder are searched.
 const PACKAGE_DEPTH: usize = 3;
+
+/// The folder next to the app's executable where the installer puts the tools.
+pub const SHIPPED_TOOLS_FOLDER: &str = "tools";
+
+/// The version of the yt-dlp the installer ships, as pinned in `packaging/bundle-inputs.json`.
+/// An updated copy of yt-dlp is run instead only when it is newer.
+pub const SHIPPED_YT_DLP_VERSION: &str = "2026.12.12";
 
 /// An external tool the engine runs.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -101,6 +113,8 @@ pub struct Tools {
     pub ffprobe: PathBuf,
     /// Whether ffmpeg was found, so that yt-dlp can be told where it is.
     pub ffmpeg_found: bool,
+    /// Whether yt-dlp is the copy the installer ships, of [`SHIPPED_YT_DLP_VERSION`].
+    pub yt_dlp_shipped: bool,
 }
 
 /// Looks the tools up in an environment.
@@ -133,12 +147,27 @@ impl ToolSearch {
             .filter(|path| path.is_file());
         let ffprobe = next_to_ffmpeg.or_else(|| self.find(Tool::Ffprobe));
         let bare = |tool: Tool| PathBuf::from(tool.name());
+        let yt_dlp = self.find(Tool::YtDlp);
+        let shipped_folder = self.shipped_folder();
         Tools {
-            yt_dlp: self.find(Tool::YtDlp).unwrap_or_else(|| bare(Tool::YtDlp)),
+            yt_dlp_shipped: yt_dlp
+                .as_deref()
+                .and_then(Path::parent)
+                .zip(shipped_folder.as_deref())
+                .is_some_and(|(found, shipped)| found == shipped),
+            yt_dlp: yt_dlp.unwrap_or_else(|| bare(Tool::YtDlp)),
             ffmpeg_found: ffmpeg.is_some(),
             ffmpeg: ffmpeg.unwrap_or_else(|| bare(Tool::Ffmpeg)),
             ffprobe: ffprobe.unwrap_or_else(|| bare(Tool::Ffprobe)),
         }
+    }
+
+    /// The folder where the installer puts the tools, next to the app's executable.
+    fn shipped_folder(&self) -> Option<PathBuf> {
+        self.environment
+            .executable_folder
+            .as_ref()
+            .map(|folder| folder.join(SHIPPED_TOOLS_FOLDER))
     }
 
     /// The path of `tool`, or `None` when it is in none of the places searched.
@@ -152,7 +181,8 @@ impl ToolSearch {
             .as_ref()
             .map(|folder| folder.join("Microsoft").join("WinGet"));
 
-        let mut folders: Vec<PathBuf> = environment.executable_folder.iter().cloned().collect();
+        let mut folders: Vec<PathBuf> = self.shipped_folder().into_iter().collect();
+        folders.extend(environment.executable_folder.iter().cloned());
         if let Some(path) = &environment.path {
             folders.extend(env::split_paths(path).filter(|folder| !folder.as_os_str().is_empty()));
         }
@@ -285,6 +315,61 @@ mod tests {
     }
 
     #[test]
+    fn prefers_the_tools_the_installer_ships_and_knows_their_yt_dlp() {
+        let root = TempFolder::new();
+        let app = root.path().join("app");
+        let shipped = app.join(SHIPPED_TOOLS_FOLDER);
+        let yt_dlp = touch(&shipped, &exe(Tool::YtDlp));
+        let ffmpeg = touch(&shipped, &exe(Tool::Ffmpeg));
+        let ffprobe = touch(&shipped, &exe(Tool::Ffprobe));
+        touch(&app, &exe(Tool::Ffmpeg));
+        touch(&root.path().join("path"), &exe(Tool::YtDlp));
+        let tools = search(ToolEnvironment {
+            executable_folder: Some(app),
+            path: Some(root.path().join("path").into_os_string()),
+            ..ToolEnvironment::default()
+        })
+        .locate();
+        assert_eq!(
+            tools,
+            Tools {
+                yt_dlp,
+                ffmpeg,
+                ffprobe,
+                ffmpeg_found: true,
+                yt_dlp_shipped: true,
+            }
+        );
+    }
+
+    #[test]
+    fn does_not_take_a_yt_dlp_found_elsewhere_for_the_shipped_one() {
+        let root = TempFolder::new();
+        let app = root.path().join("app");
+        touch(&app.join(SHIPPED_TOOLS_FOLDER), &exe(Tool::Ffmpeg));
+        let yt_dlp = touch(&app, &exe(Tool::YtDlp));
+        let tools = search(ToolEnvironment {
+            executable_folder: Some(app),
+            ..ToolEnvironment::default()
+        })
+        .locate();
+        assert_eq!(tools.yt_dlp, yt_dlp);
+        assert!(!tools.yt_dlp_shipped);
+    }
+
+    #[test]
+    fn pins_the_shipped_yt_dlp_version_of_the_bundle_inputs() {
+        let inputs: serde_json::Value =
+            serde_json::from_str(include_str!("../../../../packaging/bundle-inputs.json")).unwrap();
+        assert_eq!(inputs["ytDlp"]["version"], SHIPPED_YT_DLP_VERSION);
+        assert!(
+            SHIPPED_YT_DLP_VERSION
+                .parse::<media::YtDlpVersion>()
+                .is_ok()
+        );
+    }
+
+    #[test]
     fn finds_a_tool_in_winget_links_off_the_path() {
         let root = TempFolder::new();
         let link = touch(
@@ -335,7 +420,8 @@ mod tests {
                 yt_dlp,
                 ffmpeg,
                 ffprobe,
-                ffmpeg_found: true
+                ffmpeg_found: true,
+                yt_dlp_shipped: false,
             }
         );
     }
@@ -416,7 +502,8 @@ mod tests {
                 yt_dlp: PathBuf::from("yt-dlp"),
                 ffmpeg: PathBuf::from("ffmpeg"),
                 ffprobe: PathBuf::from("ffprobe"),
-                ffmpeg_found: false
+                ffmpeg_found: false,
+                yt_dlp_shipped: false,
             }
         );
     }

@@ -1,6 +1,6 @@
 # ADR 0002 — Pose estimation pipeline: top-down YOLOX + RTMPose on the CPU
 
-- **Status:** Accepted
+- **Status:** Accepted. Item 6 (models downloaded on first run) is superseded by [ADR 0029](0029-windows-installer.md): the installer ships them, and the download is the fallback
 - **Date:** 2026-12-23
 - **Supersedes:** the pose model and execution provider choices of [ADR 0001](0001-language-and-stack.md)
 
