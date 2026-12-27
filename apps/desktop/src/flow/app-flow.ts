@@ -8,6 +8,7 @@ import type {
   BestMoment,
   BibColour,
   CameraInfo,
+  CandidatePose,
   CandidatesChanged,
   LibraryEntry,
   Mirroring,
@@ -41,6 +42,7 @@ import {
   type PauseMenu,
 } from "./pause-menu";
 import { FINISH_MS } from "../results/results-sequence";
+import { advanceLoading, startLoading, type Loading, type LoadingKind } from "./loading";
 
 /** What the flow needs from the `<video>` element. */
 export interface VideoPort {
@@ -66,18 +68,37 @@ export interface Setup {
   readonly choice: RoundChoice;
 }
 
+/**
+ * The picture of the video on the loading screen: its video thumbnail as a data URL, else the
+ * skeleton of its signature pose; neither for a new video until the engine fetches it.
+ */
+export interface LoadingPicture {
+  readonly thumbnail: string | null;
+  readonly signaturePose: CandidatePose | null;
+}
+
+/** No picture yet. */
+const NO_PICTURE: LoadingPicture = { thumbnail: null, signaturePose: null };
+
 /** The screen on show, with everything it needs. */
 export type Screen =
   | { readonly name: "home"; readonly url: string; readonly error: UiErrorCode | null }
   | {
       readonly name: "preparing";
       readonly url: string;
-      /** The video's title, when it was picked from the library and has one, or `null`. */
+      /**
+       * The video's title, when it was picked from the library and has one, or once the engine
+       * fetched the video and reported it; `null` until then.
+       */
       readonly title: string | null;
-      /** Whether a library entry is analysed again, instead of prepared. */
-      readonly reanalysis: boolean;
+      /** What is loaded: a new video, a library dance, or a library entry analysed again. */
+      readonly kind: LoadingKind;
+      /** The video's picture. */
+      readonly picture: LoadingPicture;
       /** The last progress, or `null` before the first. */
       readonly progress: PreparationProgress | null;
+      /** How far the loading has got, for the bar, the time left and cancelling. */
+      readonly loading: Loading;
       readonly cancelling: boolean;
     }
   | {
@@ -277,6 +298,16 @@ export class AppFlow {
    * is shown while preparing, when known.
    */
   async prepare(url: string, title: string | null = null): Promise<void> {
+    await this.prepareAs("newVideo", url, title, NO_PICTURE);
+  }
+
+  /** Prepares the video at `url` as `kind`, showing `title` and `picture` while it loads. */
+  private async prepareAs(
+    kind: LoadingKind,
+    url: string,
+    title: string | null,
+    picture: LoadingPicture,
+  ): Promise<void> {
     if (this.current.name !== "home") {
       return;
     }
@@ -285,29 +316,58 @@ export class AppFlow {
       this.show({ name: "home", url, error: "emptyUrl" });
       return;
     }
-    await this.runPreparation(trimmed, title, false, (onProgress) =>
+    await this.runPreparation(trimmed, title, kind, picture, (onProgress) =>
       this.engine.prepareChoreography({ url: trimmed }, onProgress),
     );
   }
 
+  /** The picture the library has of `entry`, for its loading screen. */
+  private pictureOf(entry: LibraryEntry): LoadingPicture {
+    return {
+      thumbnail: this.library.state.thumbnails[entry.videoSourceId] ?? null,
+      signaturePose: entry.signaturePose,
+    };
+  }
+
   /**
-   * Shows the preparing screen while `start` prepares the video at `url`, then the ready
-   * screen; back on the home screen, with why, when it fails.
+   * Shows the loading screen while `start` prepares the video at `url`, then the ready
+   * screen; back on the home screen, with why, when it fails. The video fetched gives the screen
+   * its title and its video thumbnail, when the engine has them.
    */
   private async runPreparation(
     url: string,
     title: string | null,
-    reanalysis: boolean,
+    kind: LoadingKind,
+    picture: LoadingPicture,
     start: (onProgress: (progress: PreparationProgress) => void) => Promise<PreparedChoreography>,
   ): Promise<void> {
     const generation = this.nextGeneration();
     this.snapshots.forget();
-    this.show({ name: "preparing", url, title, reanalysis, progress: null, cancelling: false });
+    this.show({
+      name: "preparing",
+      url,
+      title,
+      kind,
+      picture,
+      progress: null,
+      loading: startLoading(kind),
+      cancelling: false,
+    });
     try {
       const prepared = await start((progress) => {
-        if (generation === this.generation && this.current.name === "preparing") {
-          this.show({ ...this.current, progress });
+        if (generation !== this.generation || this.current.name !== "preparing") {
+          return;
         }
+        const current = this.current;
+        const fetched = progress.type === "videoFetched" ? progress : null;
+        this.show({
+          ...current,
+          progress,
+          loading: advanceLoading(current.loading, progress),
+          title: fetched?.title ?? current.title,
+          picture:
+            fetched?.thumbnail != null ? { ...current.picture, thumbnail: fetched.thumbnail } : current.picture,
+        });
       });
       if (generation !== this.generation) {
         return;
@@ -355,7 +415,7 @@ export class AppFlow {
    * keeps it. When the download fails, the entry stays in the library.
    */
   async prepareFromLibrary(entry: LibraryEntry): Promise<void> {
-    await this.prepare(entry.videoUrl, entry.title);
+    await this.prepareAs("libraryDance", entry.videoUrl, entry.title, this.pictureOf(entry));
   }
 
   /**
@@ -373,7 +433,7 @@ export class AppFlow {
     if (entry === undefined) {
       return;
     }
-    await this.runPreparation(entry.videoUrl, entry.title, true, (onProgress) =>
+    await this.runPreparation(entry.videoUrl, entry.title, "reanalysis", this.pictureOf(entry), (onProgress) =>
       this.engine.reanalyseChoreography({ videoSourceId: entry.videoSourceId }, onProgress),
     );
   }

@@ -130,7 +130,7 @@ fn prepares_a_video_reporting_each_stage_in_order() {
 
     let events = progress.events();
     assert_eq!(
-        events[..3],
+        events[..4],
         [
             PreparationProgress::Downloading {
                 downloaded_bytes: 50,
@@ -140,11 +140,15 @@ fn prepares_a_video_reporting_each_stage_in_order() {
                 downloaded_bytes: 100,
                 total_bytes: Some(100)
             },
+            PreparationProgress::video_fetched(
+                Some(&VideoTitle::new("Fake dance").unwrap()),
+                Some(&thumbnail_of(320, 180))
+            ),
             PreparationProgress::PreparingPoseModels,
         ]
     );
     // 10 s sampled at 10 fps.
-    assert_eq!(events.len(), 3 + 100);
+    assert_eq!(events.len(), 4 + 100);
     assert_eq!(
         events.last(),
         Some(&PreparationProgress::Extracting {
@@ -173,9 +177,14 @@ fn takes_a_stored_choreography_without_extracting_but_still_downloads_the_video(
     assert!(second.from_store);
     assert_eq!(second.dance_segments, first.dance_segments);
     assert_ne!(second.video_path, first.video_path);
+    let events = progress.events();
+    // The download, then the video fetched for the loading screen, and nothing to study.
+    assert!(matches!(
+        events.last(),
+        Some(PreparationProgress::VideoFetched { .. })
+    ));
     assert!(
-        progress
-            .events()
+        events[..events.len() - 1]
             .iter()
             .all(|event| matches!(event, PreparationProgress::Downloading { .. }))
     );
@@ -860,10 +869,10 @@ fn prepares_a_library_entry_from_its_url_without_extracting_again() {
     assert!(again.from_store);
     assert_eq!(again.reference_dancer, other, "the stored choice is kept");
     assert_eq!(again.mirroring, MirroringDto::AsIs);
-    assert_eq!(
-        progress.events(),
-        [],
-        "nothing to extract, and the video comes from the playback cache"
+    let events = progress.events();
+    assert!(
+        events.len() == 1 && matches!(events[0], PreparationProgress::VideoFetched { .. }),
+        "nothing to extract, and the video comes from the playback cache: {events:?}"
     );
     assert_eq!(engine.ports().videos(), 1);
     assert_eq!(engine.ports().downloads(), 1, "downloaded once");
@@ -881,11 +890,11 @@ fn prepares_a_library_entry_downloading_only_its_video_once_out_of_the_cache() {
     let progress = RecordingSink::new();
     assert!(engine.prepare(&request(URL), &progress).unwrap().from_store);
     assert!(
-        progress
-            .events()
-            .iter()
-            .all(|event| matches!(event, PreparationProgress::Downloading { .. })),
-        "only the download is reported"
+        progress.events().iter().all(|event| matches!(
+            event,
+            PreparationProgress::Downloading { .. } | PreparationProgress::VideoFetched { .. }
+        )),
+        "only the download and the video fetched are reported"
     );
     assert_eq!(
         engine.ports().downloads(),
@@ -990,11 +999,11 @@ fn reanalyses_a_library_entry_and_keeps_the_teachers_choices() {
         })
     );
     let events = progress.events();
-    assert_eq!(
-        events[0],
-        PreparationProgress::PreparingPoseModels,
+    assert!(
+        matches!(events[0], PreparationProgress::VideoFetched { .. }),
         "the video comes from the playback cache"
     );
+    assert_eq!(events[1], PreparationProgress::PreparingPoseModels);
     assert!(
         events
             .iter()
@@ -1325,6 +1334,71 @@ fn keeps_the_published_thumbnail_of_a_prepared_video_and_shows_it_as_a_data_url(
         data_url.starts_with("data:image/jpeg;base64,/9j/"),
         "{data_url}"
     );
+}
+
+#[test]
+fn makes_the_thumbnail_once_and_shows_it_on_the_loading_screen_before_the_study() {
+    let engine = engine();
+    let progress = RecordingSink::new();
+    engine.prepare(&request(URL), &progress).unwrap();
+    let events = progress.events();
+    let fetched = events
+        .iter()
+        .position(|event| matches!(event, PreparationProgress::VideoFetched { .. }))
+        .unwrap();
+    let models = events
+        .iter()
+        .position(|event| *event == PreparationProgress::PreparingPoseModels)
+        .unwrap();
+    assert!(fetched < models);
+    let PreparationProgress::VideoFetched { title, thumbnail } = &events[fetched] else {
+        unreachable!()
+    };
+    assert_eq!(title.as_deref(), Some("Fake dance"));
+    assert!(
+        thumbnail
+            .as_deref()
+            .unwrap()
+            .starts_with("data:image/jpeg;base64,/9j/")
+    );
+    assert_eq!(engine.ports().thumbnails_made_from.lock().unwrap().len(), 1);
+    assert_eq!(stored_thumbnail(&engine), Some(thumbnail_of(320, 180)));
+}
+
+#[test]
+fn tells_the_loading_screen_of_a_video_without_title_or_thumbnail() {
+    let engine = engine();
+    *engine.ports().video_title.lock().unwrap() = None;
+    engine
+        .ports()
+        .publishes_thumbnail
+        .store(false, std::sync::atomic::Ordering::SeqCst);
+    let progress = RecordingSink::new();
+    engine.prepare(&request(URL), &progress).unwrap();
+    assert!(
+        progress
+            .events()
+            .contains(&PreparationProgress::VideoFetched {
+                title: None,
+                thumbnail: None
+            })
+    );
+}
+
+#[test]
+fn tells_the_loading_screen_of_no_thumbnail_when_it_cannot_be_made() {
+    let engine = engine();
+    *engine.ports().thumbnail_made.lock().unwrap() =
+        Err(media::ThumbnailError::Failed("Invalid data found".into()));
+    let progress = RecordingSink::new();
+    engine.prepare(&request(URL), &progress).unwrap();
+    assert!(progress.events().iter().any(|event| matches!(
+        event,
+        PreparationProgress::VideoFetched {
+            title: Some(_),
+            thumbnail: None
+        }
+    )));
 }
 
 #[test]
@@ -2805,6 +2879,14 @@ fn prepares_a_cached_video_without_any_download() {
             .all(|event| !matches!(event, PreparationProgress::Downloading { .. })),
         "no download progress"
     );
+    // The loading screen still gets the video's title and thumbnail, first.
+    assert!(matches!(
+        &progress.events()[0],
+        PreparationProgress::VideoFetched {
+            title: Some(_),
+            thumbnail: Some(_)
+        }
+    ));
     assert_eq!(
         prepared.video_path,
         "C:/cache/videos/video-cached/video.mp4"
@@ -2822,7 +2904,16 @@ fn dances_a_video_again_without_downloading_it_again() {
     let again = engine.prepare(&request(URL), &progress).unwrap();
     assert!(again.from_store);
     assert_eq!(engine.ports().downloads(), 1, "downloaded once");
-    assert_eq!(progress.events(), [], "nothing to download or extract");
+    let events = progress.events();
+    assert_eq!(
+        events.len(),
+        1,
+        "nothing to download or extract: {events:?}"
+    );
+    assert!(
+        matches!(events[0], PreparationProgress::VideoFetched { .. }),
+        "only the video fetched, for the loading screen"
+    );
 }
 
 #[test]
@@ -2870,11 +2961,12 @@ fn reanalyses_a_cached_video_without_downloading_it() {
     let reanalysed = reanalyse(&engine, SOURCE, &progress).unwrap();
     assert!(!reanalysed.from_store);
     assert_eq!(engine.ports().downloads(), 1, "the cached video is reused");
-    assert_eq!(
-        progress.events()[0],
-        PreparationProgress::PreparingPoseModels,
-        "no download first"
+    let events = progress.events();
+    assert!(
+        matches!(events[0], PreparationProgress::VideoFetched { .. }),
+        "no download first, the video fetched at once"
     );
+    assert_eq!(events[1], PreparationProgress::PreparingPoseModels);
 }
 
 #[test]

@@ -71,6 +71,18 @@ describe("figureShapes", () => {
     expect(figureShapes(point)).toBeNull();
   });
 
+  it("frames the pose by the box it is given, so that the frames of an animation keep their place", () => {
+    const own = figureShapes(pose())!;
+    // A box twice as tall as the pose's own: the figure is smaller, and sits in its upper half.
+    const framed = figureShapes(pose(), FIGURE_WIDTH, FIGURE_HEIGHT, { left: 0.24, top: 0.09, right: 0.76, bottom: 1.71 })!;
+    expect(framed.head!.r).toBeLessThan(own.head!.r);
+    expect(framed.head!.cy).toBeLessThan(FIGURE_HEIGHT / 2);
+  });
+
+  it("draws nothing without a box to frame it", () => {
+    expect(figureShapes(pose(), FIGURE_WIDTH, FIGURE_HEIGHT, null)).toBeNull();
+  });
+
   it("draws a figure only from keypoints that span some room", () => {
     const face = figureShapes(pose((landmark) => (landmark === "nose" ? 0.9 : 0)));
     expect(face).toBeNull();

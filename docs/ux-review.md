@@ -111,8 +111,31 @@ menu (#107); type-to-search; the prompt bar (#106).
 
 **Done.** The title uses the type scale.
 
-**Proposed** (follow-up #99): show the video's picture and an estimate of the time left while
-the moves are studied, which can take as long as the video.
+**Found again** (#103, as a game). Nothing had the focus, so Enter did nothing and Escape did not
+cancel; "Annulla" threw minutes of study away at one click; a bare bar, restarting at each stage,
+with no picture of the video and no time left; opening a library dance looked like a new analysis;
+the ready screen came in with a cut.
+
+**Done** (#99, [ADR 0030](adr/0030-loading-screen.md)). The preparation is a game's **loading
+screen**, one 16:9 screen that never scrolls:
+
+- the video's picture (its published thumbnail, else its signature pose, else an empty frame until
+  the engine fetches the video and tells its title and thumbnail: the new `videoFetched` progress
+  event) and title, with the **loading dancer**, a stick figure dancing a loop of four hand-drawn
+  poses (still with reduced motion);
+- the phase in plain words, one bar for the whole preparation that never goes back, and the **time
+  left** of the study, worked out from its progress so far ("Mancano circa 3 minuti"), counted down
+  between events and dropped while the study stalls;
+- "Puoi lasciare l'app aperta e fare altro. La prossima volta il video sarà subito pronto nella
+  libreria.";
+- a library dance reads as a short load: "Carico il ballo…", its bar the download, "I passi sono già
+  studiati: manca poco.";
+- "Annulla" is selected; Escape and Backspace cancel at once before the study, and once the study
+  is under way a game dialog asks first, "No, continua" selected;
+- the lobby rises in when the loading is done (a fade only with reduced motion).
+
+**Left**: the sounds of the finish (#117); an estimate of the whole preparation from its start,
+which needs to know how fast this computer studies (see ADR 0030).
 
 ## Ready screen
 
@@ -280,7 +303,8 @@ focused "Ricomincia"; in the quit question "No" and "Sì, esci" were two warm fi
   lobby "Si balla!"; the results "Avanti", then "Balla ancora" (#112); the pause menu "Riprendi", and "Esci" again
   after saying no to quitting; questions select the safe answer; a closed library question or
   options menu selects the tile that opened it.
-- **Back everywhere**: preparation → asks to cancel, in the app ("No, continua" selected); lobby →
+- **Back everywhere**: preparation → cancels, asking first in the app once the study is under way
+  ("No, continua" selected, #99); lobby →
   asks to go back to the library ("No, resta" selected, #109); settings screen → lobby (#110);
   results → the results menu, then the library (#112); pause menu → resume; quit question, library menu and questions → close; join mode →
   cancel. Home has no back: Escape still leaves full

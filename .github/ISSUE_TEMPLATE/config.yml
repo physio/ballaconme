@@ -1,0 +1,5 @@
+blank_issues_enabled: false
+contact_links:
+  - name: "Teacher's guide · Guida rapida per l'insegnante"
+    url: https://github.com/physio/ballaconme/blob/main/docs/guida-rapida.md
+    about: "How to install and use the game, and what to do when something goes wrong (in Italian) · Come installare e usare il gioco, e cosa fare se qualcosa non va"
