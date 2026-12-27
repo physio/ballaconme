@@ -1,6 +1,6 @@
 # ADR 0027 — Start in full screen, keep Escape for back, hide the idle pointer
 
-- **Status:** Accepted. The footer's "☰ Menu" button is replaced by the prompt bar's "Esc Menu" of [ADR 0025](0025-prompt-bar-and-type-scale.md)
+- **Status:** Accepted. The footer's "☰ Menu" button is replaced by the prompt bar's "Esc Menu" of [ADR 0025](0025-prompt-bar-and-type-scale.md); the game menu gains "Libera spazio" in [ADR 0028](0028-playback-cache.md) and the app version (decision 9)
 - **Date:** 2026-12-25
 
 ## Context
@@ -68,6 +68,16 @@ GPU, wired to a projector that either duplicates its screen or extends the deskt
    outside it is never seen. One timer at a time, set again only when it fires early: moving the
    mouse costs no timer. Mouse hover still moves the selection (ADR 0021), and hover only happens
    after a movement, which shows the pointer.
+9. **The app version at the menu's foot** (#143, added later). Testers reporting a problem must
+   say which version they run, and the game showed it nowhere. The game menu shows it under its
+   choices, "Versione 0.1.0", in the smallest text (`--text-min`, 3 stage units) and the muted
+   colour, never selected. It is the version the app was built with, as Tauri tells it
+   (`getVersion`), read once (`app-version.ts`) and given to the menu as
+   `GameMenuActions.version`, beside full screen and quitting. An IPC command was rejected: the
+   version is the window's business, like full screen, not the engine's, and it would have added
+   a command, a DTO and a fixture for a string Tauri already has. The window's capability gains
+   `core:app:allow-version` and nothing else. When the version cannot be read, nothing shows and
+   the menu works as before. The demo (`?demo`) shows a fixed `0.1.0-demo`.
 
 ## Consequences
 

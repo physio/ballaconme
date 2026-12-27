@@ -66,8 +66,8 @@ body:
     attributes:
       label: "Ballaconme version · Versione di Ballaconme"
       description: |
-        The game does not show its version yet. Find it in Windows: Settings → Apps → Installed apps → Ballaconme, or in the installer's file name (Ballaconme_0.1.0-alpha.1_x64-setup.exe → 0.1.0-alpha.1).
-        Il gioco non mostra ancora la versione. La trovi in Windows: Impostazioni → App → App installate → Ballaconme, oppure nel nome del file di installazione (Ballaconme_0.1.0-alpha.1_x64-setup.exe → 0.1.0-alpha.1).
+        On the home screen press Esc: the version is at the foot of the Menu ("Version 0.1.0-alpha.1" → 0.1.0-alpha.1). It is also in Windows: Settings → Apps → Installed apps → Ballaconme.
+        Nella schermata iniziale premi Esc: la versione è in fondo al Menu («Versione 0.1.0-alpha.1» → 0.1.0-alpha.1). La trovi anche in Windows: Impostazioni → App → App installate → Ballaconme.
       placeholder: "0.1.0-alpha.1"
     validations:
       required: true

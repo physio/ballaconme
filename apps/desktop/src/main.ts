@@ -6,6 +6,7 @@
  * the UI in a browser.
  */
 
+import { getVersion } from "@tauri-apps/api/app";
 import { getCurrentWindow } from "@tauri-apps/api/window";
 
 import {
@@ -15,6 +16,7 @@ import {
   type FullscreenWindow,
   type PreferenceStore,
 } from "./fullscreen";
+import { appVersion } from "./app-version";
 import { AppFlow } from "./flow/app-flow";
 import { GamepadInput, browserGamepads } from "./input/gamepad-input";
 import { chooseLanguage } from "./i18n/strings";
@@ -38,13 +40,20 @@ async function createEngine(): Promise<{
   engine: Engine;
   demo: boolean;
   demoPlayback: PlaybackElement | undefined;
+  /** Reads the app version: Tauri's, or the demo's fixed one. */
+  readVersion: () => Promise<string>;
 }> {
   if (import.meta.env.DEV && new URLSearchParams(window.location.search).has("demo")) {
-    const { DemoEngine } = await import("./demo/demo-engine");
+    const { DemoEngine, DEMO_APP_VERSION } = await import("./demo/demo-engine");
     const { demoVideo } = await import("./demo/demo-video");
-    return { engine: new DemoEngine(), demo: true, demoPlayback: demoVideo() };
+    return {
+      engine: new DemoEngine(),
+      demo: true,
+      demoPlayback: demoVideo(),
+      readVersion: async () => DEMO_APP_VERSION,
+    };
   }
-  return { engine: new TauriEngine(), demo: false, demoPlayback: undefined };
+  return { engine: new TauriEngine(), demo: false, demoPlayback: undefined, readVersion: getVersion };
 }
 
 function storedLanguage(): string | null {
@@ -86,7 +95,7 @@ async function start(): Promise<void> {
   if (!root) {
     throw new Error("the page has no #app element");
   }
-  const { engine, demo, demoPlayback } = await createEngine();
+  const { engine, demo, demoPlayback, readVersion } = await createEngine();
   const video = document.createElement("video");
   video.preload = "auto";
   video.playsInline = true;
@@ -130,6 +139,8 @@ async function start(): Promise<void> {
       },
       // As Alt+F4: the window closes and the engine shuts down with the app.
       quit: () => void appWindow.close().catch(warn("the window could not be closed")),
+      // At the menu's foot, for bug reports (#143): asked once.
+      version: appVersion(readVersion, warn("the app version could not be read")),
     },
   });
 

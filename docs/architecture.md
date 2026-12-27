@@ -91,8 +91,12 @@ it is domain logic. The UI owns playback and the screens; the engine owns everyt
 - **The local video** is played by `<video>` through Tauri's asset protocol, which serves only the
   playback cache folder (`$APPCACHE/videos`). The pose models and the choreography store must live
   elsewhere.
-- **Lock-down.** The window may call the commands of the contract, switch full screen and close
-  itself, nothing else; the CSP allows no remote content.
+- **Lock-down.** The window may call the commands of the contract, switch full screen, close
+  itself and read the app version, nothing else; the CSP allows no remote content.
+- **App version.** The game menu shows it at its foot ("Versione 0.1.0"), for bug reports. It is
+  Tauri's (`getVersion`, the `core:app:allow-version` permission), read once by `app-version.ts`
+  and given to the game menu as `GameMenuActions.version`, as full screen and quitting are: it is
+  the window's business, not an engine command. The demo (`?demo`) shows a fixed `0.1.0-demo`.
 - **Full screen.** The window is created full screen and fills the monitor it is on, the
   projector (ADR 0027). F11 and the game menu's "Schermo intero" row switch it; the teacher's
   choice is remembered on this computer (`fullscreen.ts`, local storage). Escape never leaves it.
@@ -104,7 +108,7 @@ it is domain logic. The UI owns playback and the screens; the engine owns everyt
   (ADR 0021): one selection, moved by the arrows (spatial navigation over the elements' bounding
   boxes, `view/navigation.ts`) and by the mouse, confirmed with Enter or Space; Escape and
   Backspace go back. The home screen has nothing to go back to: there back opens the game menu
-  (full screen, quit the game). Only F11 reaches full screen.
+  (full screen, free up space, quit the game, and the app version). Only F11 reaches full screen.
 - **Gamepads and presentation remotes** (ADR 0026). `input/gamepad-input.ts` reads the pads
   through the Gamepad API on animation frames, only while one is connected (`gamepadconnected`
   starts the frames, the last pad gone stops them; without the API it does nothing), and

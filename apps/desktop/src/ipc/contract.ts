@@ -64,8 +64,8 @@ export interface PrepareChoreographyRequest {
 }
 
 /**
- * `reanalyse_choreography`: the library entry the teacher wants analysed again, its video
- * downloaded again and its choreography extracted again.
+ * `reanalyse_choreography`: the library entry the teacher wants analysed again, its video taken
+ * from the playback cache or downloaded again, and its choreography extracted again.
  */
 export interface ReanalyseChoreographyRequest {
   /** The `videoSourceId` of a `LibraryEntry`. */

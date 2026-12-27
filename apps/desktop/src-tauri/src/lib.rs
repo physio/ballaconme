@@ -131,7 +131,7 @@ mod tests {
     }
 
     #[test]
-    fn lets_the_window_only_switch_full_screen_and_close_itself() {
+    fn lets_the_window_only_switch_full_screen_close_itself_and_read_the_version() {
         let capability: serde_json::Value =
             serde_json::from_str(include_str!("../capabilities/default.json")).unwrap();
         let window: Vec<&str> = capability["permissions"]
@@ -147,6 +147,7 @@ mod tests {
                 "core:window:allow-set-fullscreen",
                 "core:window:allow-is-fullscreen",
                 "core:window:allow-close",
+                "core:app:allow-version",
             ]
         );
     }

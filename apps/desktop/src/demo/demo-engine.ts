@@ -38,6 +38,9 @@ import type {
   VideoThumbnail,
 } from "../ipc/contract";
 import { commandSamples, roundEventSamples } from "../ipc/contract.fixtures";
+
+/** The app version the demo's game menu shows: fixed, and plainly not a release's. */
+export const DEMO_APP_VERSION = "0.1.0-demo";
 import { EngineError, type Engine } from "../ipc/engine";
 import { SimulatedJoins, type SimulatedCandidates } from "../ipc/simulated-joins";
 import type { Random } from "../feedback/emoji";

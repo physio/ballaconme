@@ -195,9 +195,16 @@ describe("the stylesheet", () => {
   });
 
   it("keeps the game menu's question and status as wide as its choices, never wider than the stage", () => {
-    for (const selector of [".game-menu-question", ".game-menu-status"]) {
+    for (const selector of [".game-menu-question", ".game-menu-status", ".game-menu-version"]) {
       expect(rule(selector), selector).toMatch(/width:\s*min\(80vw, calc\(70 \* var\(--su\)\)\)/);
     }
+  });
+
+  it("shows the app version in the game menu at the smallest readable size, breaking a long one", () => {
+    const version = rule(".game-menu-version");
+    expect(version).toMatch(/font-size:\s*var\(--text-min\)/);
+    expect(version).toMatch(/overflow-wrap:\s*anywhere/);
+    expect(version).toMatch(/color:\s*var\(--muted\)/);
   });
 
   it("keeps the library's page arrows in place on a single page, so that the tiles keep their size", () => {
