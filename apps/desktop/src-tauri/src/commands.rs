@@ -7,8 +7,8 @@
 //!
 //! The commands that wait (`prepare_choreography`, `reanalyse_choreography`,
 //! `select_reference_dancer`, `select_reference_mirroring`, `join_candidates`, `separate_candidate`, `discard_choreography`, `list_choreographies`,
-//! `load_video_thumbnail`, `load_candidate_snapshot`, `delete_choreography`, `list_cameras`,
-//! `start_round`, `stop_round`) are `async` and run their work on Tauri's blocking thread pool,
+//! `load_video_thumbnail`, `load_candidate_snapshot`, `delete_choreography`,
+//! `empty_playback_cache`, `list_cameras`, `start_round`, `stop_round`) are `async` and run their work on Tauri's blocking thread pool,
 //! never on the main thread. The quick ones (`cancel_preparation`, `report_playback`) run on the main
 //! thread. Separate invokes may be handled out of order, so the UI client sends playback
 //! reports one at a time, and waits for a choice of the ready screen to be answered before
@@ -23,11 +23,11 @@ use crate::engine::Engine;
 use crate::ipc::{
     CameraInfo, CandidateSnapshotDto, CandidatesChanged, ChoreographyLibraryDto,
     DeleteChoreographyRequest, IpcError, JoinCandidatesRequest, LoadCandidateSnapshotRequest,
-    LoadVideoThumbnailRequest, PlaybackReport, PreparationProgress, PrepareChoreographyRequest,
-    PreparedChoreography, ReanalyseChoreographyRequest, ReferenceDancerSelected,
-    ReferenceMirroringSelected, RoundEventDto, RoundStarted, SelectReferenceDancerRequest,
-    SelectReferenceMirroringRequest, SeparateCandidateRequest, StartRoundRequest,
-    VideoThumbnailDto,
+    LoadVideoThumbnailRequest, PlaybackCacheEmptied, PlaybackReport, PreparationProgress,
+    PrepareChoreographyRequest, PreparedChoreography, ReanalyseChoreographyRequest,
+    ReferenceDancerSelected, ReferenceMirroringSelected, RoundEventDto, RoundStarted,
+    SelectReferenceDancerRequest, SelectReferenceMirroringRequest, SeparateCandidateRequest,
+    StartRoundRequest, VideoThumbnailDto,
 };
 use crate::system::SystemPorts;
 
@@ -222,6 +222,20 @@ pub async fn delete_choreography(
     blocking(move || engine.delete_choreography(&request)).await
 }
 
+/// Empties the playback cache: every downloaded video is deleted, the choreography library is
+/// kept. Answers the space freed.
+///
+/// # Errors
+///
+/// Rejects with the error codes listed for it in `docs/ipc.md`.
+#[tauri::command]
+pub async fn empty_playback_cache(
+    engine: State<'_, AppEngine>,
+) -> Result<PlaybackCacheEmptied, IpcError> {
+    let engine = Arc::clone(&engine);
+    blocking(move || engine.empty_playback_cache()).await
+}
+
 /// The cameras the players can be filmed with.
 ///
 /// # Errors
@@ -322,6 +336,7 @@ mod tests {
                 load_video_thumbnail,
                 load_candidate_snapshot,
                 delete_choreography,
+                empty_playback_cache,
                 list_cameras,
                 start_round,
                 report_playback,
@@ -379,7 +394,7 @@ mod tests {
         let (_app, window) = app(&root);
         assert_eq!(
             invoke(&window, "list_choreographies", json!({})),
-            Ok(json!({ "entries": [], "storeProblems": [] }))
+            Ok(json!({ "entries": [], "storeProblems": [], "playbackCacheBytes": 0 }))
         );
         let body = json!({ "request": { "videoSourceId": "youtube:abcdefghijk" } });
         assert_eq!(

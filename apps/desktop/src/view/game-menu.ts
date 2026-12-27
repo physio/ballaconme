@@ -1,14 +1,20 @@
 /**
  * The game menu (ADR 0027): what Escape or Backspace opens on the home screen, where there is
  * nothing to go back to, as on a console game's title screen. It holds what a game keeps out of
- * the way: full screen ("Schermo intero ◀ Sì ▶") and quitting the game. "Continua" is selected,
- * so that a stray Escape costs nothing; Escape again, or "Continua", closes it. The prompt bar's
- * "Esc Menu" opens it for the mouse and touch (ADR 0025).
+ * the way: full screen ("Schermo intero ◀ Sì ▶"), freeing up the space of the playback cache
+ * ("Libera spazio (1,2 GB)", ADR 0028) and quitting the game. "Continua" is selected, so that a
+ * stray Escape costs nothing; Escape again, or "Continua", closes it. The prompt bar's "Esc Menu"
+ * opens it for the mouse and touch (ADR 0025).
+ *
+ * "Libera spazio" asks first, in the menu itself, with the size and "No" selected; Escape says no.
+ * Once the space is freed, the menu says how much, and stays open on "Libera spazio". With nothing
+ * cached it says so at once, without asking.
  */
 
+import { formatSize } from "../i18n/format";
 import type { Strings } from "../i18n/strings";
 import { Cycler } from "./cycler";
-import { button, el } from "./dom";
+import { button, el, setMessage } from "./dom";
 import { onBack } from "./navigator";
 import { settingRow } from "./settings-tabs";
 
@@ -26,16 +32,41 @@ export interface GameMenuActions {
   quit(): void;
 }
 
+/** The playback cache as the game menu sees it: its size, hearing of its changes, emptying it. */
+export interface PlaybackCacheSpace {
+  /** How many bytes the playback cache takes now. */
+  bytes(): number;
+  /** Calls `listener` when the size may have changed; returns a function that stops it. */
+  subscribe(listener: () => void): () => void;
+  /** Empties the cache: resolves with the bytes freed, or `null` when it could not. */
+  free(): Promise<number | null>;
+}
+
 /** The game menu of the home screen, hidden until it opens. */
 export class GameMenu {
   readonly root = el("div", "dialog-backdrop game-menu");
   private readonly resume: HTMLButtonElement;
   private readonly fullscreen: Cycler<boolean>;
   private readonly stopListening: () => void;
+  private readonly strings: Strings;
+  private readonly space: PlaybackCacheSpace | undefined;
+  private readonly choices = el("div", "game-menu-choices");
+  private readonly freeSpace: HTMLButtonElement | null = null;
+  /** What the menu last did, under its choices: the space freed, or why not. */
+  private readonly status = el("p", "game-dialog-text game-menu-status");
+  /** The question before freeing up space, in place of the choices. */
+  private readonly question = el("div", "game-menu-question");
+  private readonly questionText = el("p", "game-dialog-text game-menu-question-text");
+  private readonly keep: HTMLButtonElement;
+  private readonly confirm: HTMLButtonElement;
+  /** Whether the cache is being emptied: the answers wait. */
+  private freeing = false;
   /** What was selected when the menu opened, selected again when it closes. */
   private before: HTMLElement | null = null;
 
-  constructor(strings: Strings, actions: GameMenuActions) {
+  constructor(strings: Strings, actions: GameMenuActions, space?: PlaybackCacheSpace) {
+    this.strings = strings;
+    this.space = space;
     const box = el("div", "game-dialog");
     box.setAttribute("role", "dialog");
     box.setAttribute("aria-modal", "true");
@@ -55,16 +86,49 @@ export class GameMenu {
     this.stopListening = actions.fullscreen.subscribe((on) => this.fullscreen.show([true, false], on));
     const quit = button("danger game-menu-quit", strings.quitGame, () => actions.quit());
 
-    const choices = el("div", "game-menu-choices");
-    choices.dataset.navWrap = "";
-    choices.append(this.resume, settingRow(strings.fullscreenSetting, this.fullscreen.root), quit);
-    box.append(title, choices);
+    this.choices.dataset.navWrap = "";
+    this.choices.append(this.resume, settingRow(strings.fullscreenSetting, this.fullscreen.root));
+    let stopSpace = (): void => undefined;
+    if (space !== undefined) {
+      this.freeSpace = button("secondary game-menu-free-space", "", () => this.askToFreeSpace());
+      this.choices.append(this.freeSpace);
+      stopSpace = space.subscribe(() => this.showSpace());
+    }
+    this.choices.append(quit);
+
+    this.keep = button("secondary game-menu-keep", strings.freeSpaceNo, () => this.cancelQuestion());
+    this.keep.dataset.navDefault = "";
+    this.confirm = button("danger game-menu-confirm-free", strings.freeSpaceYes, () => void this.confirmFreeSpace());
+    const answers = el("div", "button-row");
+    answers.dataset.navWrap = "";
+    answers.append(this.keep, this.confirm);
+    this.question.append(this.questionText, answers);
+    this.question.hidden = true;
+    this.question.setAttribute("role", "alertdialog");
+    this.question.setAttribute("aria-labelledby", title.id);
+
+    this.status.setAttribute("aria-live", "polite");
+    setMessage(this.status, "");
+    box.append(title, this.choices, this.question, this.status);
     this.root.append(box);
     this.root.dataset.navScope = "";
     // A menu over the home screen, for the prompt bar: back closes it (ADR 0025).
     this.root.dataset.prompts = "menu";
     this.root.hidden = true;
-    onBack(this.root, () => this.close());
+    const stopFullscreen = this.stopListening;
+    this.stopListening = () => {
+      stopFullscreen();
+      stopSpace();
+    };
+    this.showSpace();
+    // Back says no to the question, then closes the menu.
+    onBack(this.root, () => {
+      if (!this.question.hidden) {
+        this.cancelQuestion();
+        return true;
+      }
+      return this.close();
+    });
     // A click beside the menu closes it, as Escape does.
     this.root.addEventListener("click", (event) => {
       if (event.target === this.root) {
@@ -85,6 +149,8 @@ export class GameMenu {
     }
     const active = document.activeElement;
     this.before = active instanceof HTMLElement && active !== document.body ? active : null;
+    setMessage(this.status, "");
+    this.showChoices();
     this.root.hidden = false;
     this.resume.focus();
     return true;
@@ -92,9 +158,10 @@ export class GameMenu {
 
   /** Closes the menu, on what was selected before it. Returns whether it was open. */
   close(): boolean {
-    if (!this.isOpen) {
+    if (!this.isOpen || this.freeing) {
       return false;
     }
+    this.showChoices();
     this.root.hidden = true;
     const back = this.before;
     this.before = null;
@@ -104,8 +171,77 @@ export class GameMenu {
     return true;
   }
 
-  /** Stops following full screen. */
+  /** Stops following full screen and the playback cache. */
   dispose(): void {
     this.stopListening();
+  }
+
+  /** The size of the playback cache, on "Libera spazio": none when it is empty. */
+  private showSpace(): void {
+    if (this.freeSpace === null || this.space === undefined) {
+      return;
+    }
+    const bytes = this.space.bytes();
+    this.freeSpace.textContent = this.strings.freeSpace(bytes > 0 ? formatSize(bytes, this.strings) : null);
+  }
+
+  /** The menu's choices, the question hidden. */
+  private showChoices(): void {
+    this.question.hidden = true;
+    this.choices.hidden = false;
+    this.root.dataset.prompts = "menu";
+  }
+
+  /** Asks before freeing up space, with the size; says at once that nothing is cached. */
+  private askToFreeSpace(): void {
+    if (this.space === undefined) {
+      return;
+    }
+    const bytes = this.space.bytes();
+    if (bytes <= 0) {
+      setMessage(this.status, this.strings.freeSpaceNothing);
+      return;
+    }
+    setMessage(this.status, "");
+    this.questionText.textContent = this.strings.freeSpaceQuestion(formatSize(bytes, this.strings));
+    this.confirm.textContent = this.strings.freeSpaceYes;
+    this.choices.hidden = true;
+    this.question.hidden = false;
+    // A question with a safe answer, for the prompt bar: back says no.
+    this.root.dataset.prompts = "question";
+    this.keep.focus();
+  }
+
+  /** Says no: back to the choices, on "Libera spazio". */
+  private cancelQuestion(): void {
+    if (this.freeing) {
+      return;
+    }
+    this.showChoices();
+    this.freeSpace?.focus();
+  }
+
+  /** Empties the cache, the answers waiting meanwhile, then says how much was freed. */
+  private async confirmFreeSpace(): Promise<void> {
+    if (this.space === undefined || this.freeing) {
+      return;
+    }
+    this.freeing = true;
+    this.keep.disabled = true;
+    this.confirm.disabled = true;
+    this.confirm.textContent = this.strings.freeSpaceWorking;
+    const freed = await this.space.free();
+    this.freeing = false;
+    this.keep.disabled = false;
+    this.confirm.disabled = false;
+    setMessage(
+      this.status,
+      freed === null ? this.strings.freeSpaceFailed : this.strings.freeSpaceDone(formatSize(freed, this.strings)),
+    );
+    this.showSpace();
+    if (this.isOpen) {
+      this.showChoices();
+      this.freeSpace?.focus();
+    }
   }
 }

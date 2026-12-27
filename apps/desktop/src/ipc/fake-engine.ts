@@ -18,6 +18,7 @@ import type {
   JoinCandidatesRequest,
   LoadCandidateSnapshotRequest,
   LoadVideoThumbnailRequest,
+  PlaybackCacheEmptied,
   PlaybackReport,
   PreparationProgress,
   PrepareChoreographyRequest,
@@ -51,6 +52,7 @@ export type EngineCall =
   | { command: "load_video_thumbnail"; request: LoadVideoThumbnailRequest }
   | { command: "load_candidate_snapshot"; request: LoadCandidateSnapshotRequest }
   | { command: "delete_choreography"; request: DeleteChoreographyRequest }
+  | { command: "empty_playback_cache" }
   | { command: "list_cameras" }
   | { command: "start_round"; request: StartRoundRequest }
   | { command: "report_playback"; report: PlaybackReport }
@@ -417,12 +419,28 @@ export class FakeEngine implements Engine {
     this.calls.push({ command: "delete_choreography", request });
     return this.settle("delete_choreography").then(() => {
       this.thumbnails.delete(request.videoSourceId);
+      const deleted = this.library.entries.find((entry) => entry.videoSourceId === request.videoSourceId);
       this.library = {
         ...this.library,
         entries: this.library.entries.filter(
           (entry) => entry.videoSourceId !== request.videoSourceId,
         ),
+        playbackCacheBytes: Math.max(0, this.library.playbackCacheBytes - (deleted?.cachedBytes ?? 0)),
       };
+    });
+  }
+
+  /** Empties the playback cache of `library`: no entry is cached any more. */
+  emptyPlaybackCache(): Promise<PlaybackCacheEmptied> {
+    this.calls.push({ command: "empty_playback_cache" });
+    return this.settle("empty_playback_cache").then(() => {
+      const freedBytes = this.library.playbackCacheBytes;
+      this.library = {
+        ...this.library,
+        entries: this.library.entries.map((entry) => ({ ...entry, cachedBytes: null })),
+        playbackCacheBytes: 0,
+      };
+      return { freedBytes };
     });
   }
 

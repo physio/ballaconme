@@ -8,7 +8,8 @@ This page is the technical base of the teacher's guide (#30). The decisions behi
 - A Windows 10 or Windows 11 laptop, 64-bit. No dedicated graphics card is needed.
 - No administrator rights: the game installs for the current Windows user only.
 - An internet connection to download the installer and the videos. Once a video is
-  downloaded and prepared, the game runs without the network.
+  downloaded and prepared, the game runs without the network while the video stays in the
+  playback cache.
 - A webcam (built in or USB) and, ideally, a projector.
 
 ## Install
@@ -49,7 +50,7 @@ for WebView2 (x64) from <https://developer.microsoft.com/microsoft-edge/webview2
 | Folder | What |
 |---|---|
 | `%LOCALAPPDATA%\Ballaconme` | The game, its tools (`tools\`), pose models (`models\`) and licences. Replaced by every installation. |
-| `%LOCALAPPDATA%\io.github.physio.ballaconme` | What the game keeps: the prepared choreographies (pose data only, never a video), updated copies of yt-dlp (`tools\`), and the videos while they play (deleted at every exit). |
+| `%LOCALAPPDATA%\io.github.physio.ballaconme` | What the game keeps: the prepared choreographies (pose data only), updated copies of yt-dlp (`tools\`), and the playback cache (`videos\`): downloaded videos, kept for 7 days after they were last danced and 5 GB at most, so that a class can dance them again offline. The game menu's "Libera spazio" empties it. |
 
 Webcam images are never written to disk and never sent anywhere.
 
@@ -67,8 +68,8 @@ prepared choreographies are kept.
 ## Uninstall
 
 Settings → Apps → Installed apps → **Ballaconme** → Uninstall. The uninstaller asks whether
-to delete the game's data too: choose it to remove the prepared choreographies and the
-updated yt-dlp as well.
+to delete the game's data too: choose it to remove the prepared choreographies, the cached
+videos and the updated yt-dlp as well.
 
 ## Licences
 

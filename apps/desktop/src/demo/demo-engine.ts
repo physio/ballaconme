@@ -20,6 +20,7 @@ import type {
   LoadCandidateSnapshotRequest,
   LoadVideoThumbnailRequest,
   Person,
+  PlaybackCacheEmptied,
   PlaybackReport,
   PreparationProgress,
   PrepareChoreographyRequest,
@@ -162,6 +163,9 @@ export function demoBestMoments(cards: readonly Scorecard[]): BestMoment[] {
       };
     });
 }
+
+/** The size the demo gives a video it puts in the playback cache: 73 MB, about a 3-minute video. */
+const DEMO_VIDEO_BYTES = 73_400_320;
 
 /** A pretend engine for the demo. */
 export class DemoEngine implements Engine {
@@ -321,11 +325,24 @@ export class DemoEngine implements Engine {
   }
 
   deleteChoreography(request: DeleteChoreographyRequest): Promise<void> {
+    const deleted = this.library.entries.find((entry) => entry.videoSourceId === request.videoSourceId);
     this.library = {
       ...this.library,
       entries: this.library.entries.filter((entry) => entry.videoSourceId !== request.videoSourceId),
+      playbackCacheBytes: Math.max(0, this.library.playbackCacheBytes - (deleted?.cachedBytes ?? 0)),
     };
     return Promise.resolve();
+  }
+
+  /** Empties the demo's pretend playback cache: no entry is ready any more. */
+  emptyPlaybackCache(): Promise<PlaybackCacheEmptied> {
+    const freedBytes = this.library.playbackCacheBytes;
+    this.library = {
+      ...this.library,
+      entries: this.library.entries.map((entry) => ({ ...entry, cachedBytes: null })),
+      playbackCacheBytes: 0,
+    };
+    return Promise.resolve({ freedBytes });
   }
 
   listCameras(): Promise<CameraInfo[]> {
@@ -356,14 +373,22 @@ export class DemoEngine implements Engine {
     return Promise.resolve({ ...structuredClone(commandSamples.start_round.results[0]!), players });
   }
 
-  /** Dates the library entry `videoSourceId` as danced now, first in the library. */
+  /**
+   * Dates the library entry `videoSourceId` as danced now, first in the library, its video in the
+   * playback cache (of a sample size when it was not there yet).
+   */
   private markDanced(videoSourceId: string): void {
     const entry = this.library.entries.find((shown) => shown.videoSourceId === videoSourceId);
     if (entry === undefined) {
       return;
     }
     const others = this.library.entries.filter((shown) => shown !== entry);
-    this.library = { ...this.library, entries: [{ ...entry, lastDancedAt: this.now() }, ...others] };
+    const cachedBytes = entry.cachedBytes ?? DEMO_VIDEO_BYTES;
+    this.library = {
+      entries: [{ ...entry, lastDancedAt: this.now(), cachedBytes }, ...others],
+      storeProblems: this.library.storeProblems,
+      playbackCacheBytes: this.library.playbackCacheBytes + cachedBytes - (entry.cachedBytes ?? 0),
+    };
   }
 
   /**

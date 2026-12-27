@@ -46,6 +46,15 @@ export interface Strings {
   /** The game menu's full-screen row: "Schermo intero ◀ Sì ▶". */
   readonly fullscreenSetting: string;
   readonly quitGame: string;
+  /** The game menu's "Libera spazio": empties the playback cache (ADR 0028), with the size. */
+  readonly freeSpace: (size: string | null) => string;
+  readonly freeSpaceQuestion: (size: string) => string;
+  readonly freeSpaceYes: string;
+  readonly freeSpaceNo: string;
+  readonly freeSpaceWorking: string;
+  readonly freeSpaceDone: (size: string) => string;
+  readonly freeSpaceNothing: string;
+  readonly freeSpaceFailed: string;
 
   readonly urlLabel: string;
   readonly urlPlaceholder: string;
@@ -67,6 +76,9 @@ export interface Strings {
   readonly libraryDancedDaysAgo: (days: number) => string;
   readonly libraryDancedOn: (date: string) => string;
   readonly libraryDance: string;
+  /** The mark of a tile whose video is in the playback cache, and what it means (ADR 0028). */
+  readonly libraryReady: string;
+  readonly libraryReadyHint: string;
   readonly libraryDelete: string;
   readonly libraryConfirmDelete: (title: string) => string;
   readonly libraryConfirmYes: string;
@@ -335,6 +347,15 @@ const italian: Strings = {
   gameMenuResume: "Continua",
   fullscreenSetting: "Schermo intero",
   quitGame: "Esci dal gioco",
+  freeSpace: (size) => (size === null ? "Libera spazio" : `Libera spazio (${size})`),
+  freeSpaceQuestion: (size) =>
+    `Eliminare i video salvati su questo computer (${size})? I balli preparati restano: ogni video si scarica di nuovo quando lo balli.`,
+  freeSpaceYes: "Sì, libera",
+  freeSpaceNo: "No, tienili",
+  freeSpaceWorking: "Libero spazio…",
+  freeSpaceDone: (size) => `Liberati ${size}.`,
+  freeSpaceNothing: "Nessun video salvato: lo spazio è già libero.",
+  freeSpaceFailed: "Non riesco a liberare lo spazio. Riprova più tardi.",
 
   urlLabel: "Incolla l'indirizzo del video",
   urlPlaceholder: "https://www.youtube.com/watch?v=…",
@@ -362,6 +383,8 @@ const italian: Strings = {
   libraryDancedDaysAgo: (days) => `Ballato ${days} giorni fa`,
   libraryDancedOn: (date) => `Ballato il ${date}`,
   libraryDance: "Balla",
+  libraryReady: "Pronto",
+  libraryReadyHint: "pronto, senza download",
   libraryDelete: "Elimina",
   libraryConfirmDelete: (title) =>
     `Eliminare «${title}»? I passi studiati andranno persi: per ballarlo di nuovo andranno studiati da capo.`,
@@ -653,6 +676,15 @@ const english: Strings = {
   gameMenuResume: "Continue",
   fullscreenSetting: "Full screen",
   quitGame: "Quit the game",
+  freeSpace: (size) => (size === null ? "Free up space" : `Free up space (${size})`),
+  freeSpaceQuestion: (size) =>
+    `Delete the videos saved on this computer (${size})? The prepared dances stay: each video is downloaded again when you dance it.`,
+  freeSpaceYes: "Yes, free it",
+  freeSpaceNo: "No, keep them",
+  freeSpaceWorking: "Freeing up space…",
+  freeSpaceDone: (size) => `${size} freed.`,
+  freeSpaceNothing: "No videos saved: the space is already free.",
+  freeSpaceFailed: "The space could not be freed. Try again later.",
 
   urlLabel: "Paste the address of the video",
   urlPlaceholder: "https://www.youtube.com/watch?v=…",
@@ -680,6 +712,8 @@ const english: Strings = {
   libraryDancedDaysAgo: (days) => `Danced ${days} days ago`,
   libraryDancedOn: (date) => `Danced on ${date}`,
   libraryDance: "Dance",
+  libraryReady: "Ready",
+  libraryReadyHint: "ready, no download",
   libraryDelete: "Delete",
   libraryConfirmDelete: (title) =>
     `Delete “${title}”? The learnt moves will be lost: dancing it again means learning them from scratch.`,

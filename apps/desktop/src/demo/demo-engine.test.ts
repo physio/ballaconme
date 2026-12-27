@@ -349,6 +349,41 @@ describe("DemoEngine", () => {
     await fresh.stopRound();
   });
 
+  it("empties its playback cache, telling the space freed, and frees nothing the second time", async () => {
+    const engine = new DemoEngine(() => 0, new ManualTimers());
+    const before = await engine.listChoreographies();
+    expect(before.playbackCacheBytes).toBeGreaterThan(0);
+    await expect(engine.emptyPlaybackCache()).resolves.toEqual({ freedBytes: before.playbackCacheBytes });
+    const after = await engine.listChoreographies();
+    expect(after.playbackCacheBytes).toBe(0);
+    expect(after.entries.map((entry) => entry.cachedBytes)).toEqual([null, null]);
+    expect(after.entries).toHaveLength(before.entries.length);
+    await expect(engine.emptyPlaybackCache()).resolves.toEqual({ freedBytes: 0 });
+  });
+
+  it("frees the cached video of an entry it deletes", async () => {
+    const engine = new DemoEngine(() => 0, new ManualTimers());
+    const before = await engine.listChoreographies();
+    const cached = before.entries.find((entry) => entry.cachedBytes !== null)!;
+    await engine.deleteChoreography({ videoSourceId: cached.videoSourceId });
+    const after = await engine.listChoreographies();
+    expect(after.playbackCacheBytes).toBe(before.playbackCacheBytes - cached.cachedBytes!);
+  });
+
+  it("puts the video of a round started in the playback cache", async () => {
+    const engine = new DemoEngine(() => 0, new ManualTimers(), () => 1_798_200_000_000);
+    await engine.emptyPlaybackCache();
+    await engine.startRound({}, () => undefined);
+    const library = await engine.listChoreographies();
+    expect(library.entries[0]!.cachedBytes).toBe(73_400_320);
+    expect(library.playbackCacheBytes).toBe(73_400_320);
+    await engine.stopRound();
+    // Danced again: counted once.
+    await engine.startRound({}, () => undefined);
+    expect((await engine.listChoreographies()).playbackCacheBytes).toBe(73_400_320);
+    await engine.stopRound();
+  });
+
   it("has no video thumbnails, so that the library draws the signature poses", async () => {
     const engine = new DemoEngine(() => 0, new ManualTimers());
     const library = await engine.listChoreographies();

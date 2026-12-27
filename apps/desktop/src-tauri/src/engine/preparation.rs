@@ -17,7 +17,8 @@ use session::{Part, PlayerCount, PlayerParts};
 use super::EnginePorts;
 use crate::ipc::{EventSink, IpcError, PreparationProgress, PreparedChoreography};
 
-/// A local copy of a reference video. Dropping it deletes the copy.
+/// A local copy of a reference video: a cached video, in use while it lives, or a temporary
+/// copy, deleted when it is dropped.
 pub trait LocalVideo {
     /// Where the video file is.
     fn path(&self) -> &Path;
@@ -26,7 +27,7 @@ pub trait LocalVideo {
     fn title(&self) -> Option<&VideoTitle>;
 
     /// The picture the video site publishes for the video, as the video source downloaded it,
-    /// when there is one. It is deleted with the video.
+    /// when there is one. It is kept and deleted with the video.
     fn thumbnail_file(&self) -> Option<&Path>;
 }
 
@@ -58,7 +59,7 @@ pub fn extraction_time(now: SystemTime) -> ExtractionTime {
 /// choreography and detected dance segments of its reference dancer.
 #[derive(Debug)]
 pub struct Prepared<V> {
-    /// The local copy, deleted when the preparation is dropped and no candidate snapshot is
+    /// The local copy, in use until the preparation is dropped and no candidate snapshot is
     /// being taken from it any more.
     pub video: Arc<V>,
     /// The video source id, under which the cast is stored.
@@ -151,7 +152,8 @@ impl<V> Prepared<V> {
     }
 }
 
-/// Prepares the reference video at `url`: downloads it, gets its cast from the choreography
+/// Prepares the reference video at `url`: takes it from the playback cache, or downloads it
+/// (into the cache) when the cache does not hold it whole, gets its cast from the choreography
 /// store or by extraction, detects the dance segments of its reference dancer, and finds its
 /// brief candidates with the default screen time threshold, for the picker to hide. Keypoints
 /// are reliable from `threshold` up. Progress goes to `progress`.
@@ -161,16 +163,16 @@ impl<V> Prepared<V> {
 /// made into a video thumbnail, is kept with it, replacing any earlier one, so that preparing a
 /// library entry again fills in a missing thumbnail; a thumbnail that cannot be made or kept
 /// never fails the preparation. A stored cast is never extracted again:
-/// preparing a library entry only downloads the video. A stored cast whose candidates are the
-/// same person is stitched and saved again. When the download fails (the video site
-/// refusing it, for example), the stored cast is left as it is.
+/// preparing a library entry only downloads the video, and not even that when it is cached. A
+/// stored cast whose candidates are the same person is stitched and saved again. When the
+/// download fails (the video site refusing it, for example), the stored cast is left as it is.
 ///
 /// The UI no longer listening cancels the preparation, since nobody would get its result.
 ///
 /// # Errors
 ///
 /// Returns the error of the step that failed, or `cancelled` once `cancellation` is
-/// cancelled. Nothing is kept then: the local copy is deleted.
+/// cancelled. Nothing is prepared then; a video downloaded whole stays in the playback cache.
 pub fn prepare<P: EnginePorts + ?Sized>(
     ports: &P,
     url: &VideoUrl,
@@ -180,7 +182,7 @@ pub fn prepare<P: EnginePorts + ?Sized>(
 ) -> Result<(Prepared<P::Video>, PreparedChoreography), IpcError> {
     let send = sender(progress, cancellation);
     let source = VideoSourceId::from_url(url);
-    let video = ports.fetch_video(url, &mut |downloaded| send(downloaded.into()), cancellation)?;
+    let video = local_video(ports, &source, url, &send, cancellation)?;
     if cancellation.is_cancelled() {
         return Err(IpcError::cancelled());
     }
@@ -195,17 +197,16 @@ pub fn prepare<P: EnginePorts + ?Sized>(
     finish(ports, source, video, obtained, threshold, cancellation)
 }
 
-/// Re-analyses the library entry of `source`: downloads its video again, extracts a fresh
-/// cast, carries the teacher's choices over to it from the stored cast and replaces that, then
-/// gets it ready to dance as [`prepare`] does. Progress goes to `progress`: the download, the
-/// pose models, the extraction.
+/// Re-analyses the library entry of `source`: takes its video from the playback cache, or
+/// downloads it again, extracts a fresh cast, carries the teacher's choices over to it from the
+/// stored cast and replaces that, then gets it ready to dance as [`prepare`] does. Progress goes
+/// to `progress`: the download (none for a cached video), the pose models, the extraction.
 ///
 /// # Errors
 ///
 /// Returns `noChoreography` when nothing is stored for `source`, `storeUnavailable` when the
 /// stored cast cannot be read, the error of the step that failed, or `cancelled` once
-/// `cancellation` is cancelled. The stored cast is left as it was then, and the local copy is
-/// deleted.
+/// `cancellation` is cancelled. The stored cast is left as it was then.
 pub fn reanalyse<P: EnginePorts + ?Sized>(
     ports: &P,
     source: &VideoSourceId,
@@ -218,12 +219,7 @@ pub fn reanalyse<P: EnginePorts + ?Sized>(
         .choreography_store()
         .load(source)?
         .ok_or_else(IpcError::no_choreography)?;
-    let url = source.video_url();
-    let video = ports.fetch_video(
-        &url,
-        &mut |downloaded| send(downloaded.into()),
-        cancellation,
-    )?;
+    let video = local_video(ports, source, &source.video_url(), &send, cancellation)?;
     if cancellation.is_cancelled() {
         return Err(IpcError::cancelled());
     }
@@ -253,6 +249,21 @@ pub fn reanalyse<P: EnginePorts + ?Sized>(
         cancellation,
     )?;
     Ok((prepared, answer.with_carried_over(carried_over)))
+}
+
+/// The reference video of `source`, at `url`: from the playback cache, without any download,
+/// when it holds it whole; downloaded into it otherwise, sending the download progress.
+fn local_video<P: EnginePorts + ?Sized>(
+    ports: &P,
+    source: &VideoSourceId,
+    url: &VideoUrl,
+    send: &dyn Fn(PreparationProgress),
+    cancellation: &Cancellation,
+) -> Result<P::Video, IpcError> {
+    if let Some(video) = ports.cached_video(source) {
+        return Ok(video);
+    }
+    Ok(ports.fetch_video(url, &mut |downloaded| send(downloaded.into()), cancellation)?)
 }
 
 /// Sends progress to `progress`, cancelling `cancellation` once nobody listens any more.

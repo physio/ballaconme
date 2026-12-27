@@ -10,10 +10,10 @@ use std::time::{SystemTime, UNIX_EPOCH};
 
 use body::{Frame, Keypoint, Landmark, Pose, PoseEstimator, PoseEstimatorError};
 use choreography::{
-    Cancellation, Cast, ChoreographyStore, ChoreographyStoreError, DecodedFrame, DownloadProgress,
-    FrameDecoder, FrameDecoderError, FrameRate, FrameSize, SnapshotCrop, SnapshotError,
-    SnapshotPicture, SnapshotTaker, StoredCasts, Timestamp, VideoInfo, VideoSourceError,
-    VideoSourceId, VideoThumbnail, VideoTitle, VideoUrl,
+    CacheEntry, Cancellation, Cast, ChoreographyStore, ChoreographyStoreError, DecodedFrame,
+    DownloadProgress, FrameDecoder, FrameDecoderError, FrameRate, FrameSize, SnapshotCrop,
+    SnapshotError, SnapshotPicture, SnapshotTaker, StoredCasts, Timestamp, VideoInfo,
+    VideoSourceError, VideoSourceId, VideoThumbnail, VideoTitle, VideoUrl,
 };
 use media::{CaptureFormat, ThumbnailError};
 use session::{Camera, CameraError};
@@ -26,13 +26,28 @@ pub const CAMERA_FORMAT: (u32, u32, u32) = (640, 480, 30);
 /// The wall-clock time of the fake ports: 2026-12-23 12:00 UTC.
 pub const NOW_UNIX_SECS: u64 = 1_798_027_200;
 
-/// A downloaded video that counts how many copies exist.
+/// A local copy of a video that counts how many copies are in use.
 #[derive(Debug)]
 pub struct FakeVideo {
     path: PathBuf,
     title: Option<VideoTitle>,
     thumbnail: Option<PathBuf>,
+    source: VideoSourceId,
     alive: Arc<AtomicUsize>,
+}
+
+/// The size of every video the fake downloads, in bytes.
+pub const VIDEO_BYTES: u64 = 100;
+
+/// A video in the fake playback cache.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct FakeCached {
+    /// What it takes.
+    pub bytes: u64,
+    /// When it was last prepared or danced.
+    pub last_used: SystemTime,
+    /// Its title.
+    pub title: Option<VideoTitle>,
 }
 
 impl LocalVideo for FakeVideo {
@@ -135,9 +150,17 @@ pub struct FakePorts {
     pub download: Mutex<Download>,
     /// Set while a download reports progress.
     pub downloading: AtomicBool,
-    /// How many downloaded videos exist.
+    /// How many local copies of videos are in use.
     pub videos_alive: Arc<AtomicUsize>,
     downloads: AtomicUsize,
+    /// The fake playback cache, by video source id.
+    pub cache: Mutex<HashMap<VideoSourceId, FakeCached>>,
+    /// Whether the cache keeps the downloads.
+    pub caches_downloads: AtomicBool,
+    /// How many times the playback cache was cleaned up.
+    pub cache_clean_ups: AtomicUsize,
+    /// The videos marked as used when a round started, in order.
+    pub marked_used: Mutex<Vec<VideoSourceId>>,
     /// The casts stored.
     pub store: Mutex<HashMap<VideoSourceId, Cast>>,
     /// Why saving in the store fails, if it does.
@@ -199,6 +222,10 @@ impl FakePorts {
             downloading: AtomicBool::new(false),
             videos_alive: Arc::new(AtomicUsize::new(0)),
             downloads: AtomicUsize::new(0),
+            cache: Mutex::new(HashMap::new()),
+            caches_downloads: AtomicBool::new(true),
+            cache_clean_ups: AtomicUsize::new(0),
+            marked_used: Mutex::new(Vec::new()),
             store: Mutex::new(HashMap::new()),
             store_save_error: Mutex::new(None),
             store_list_error: Mutex::new(None),
@@ -229,9 +256,47 @@ impl FakePorts {
         }
     }
 
-    /// How many downloaded videos exist.
+    /// How many local copies of videos are in use.
     pub fn videos(&self) -> usize {
         self.videos_alive.load(Ordering::SeqCst)
+    }
+
+    /// How many videos were downloaded.
+    pub fn downloads(&self) -> usize {
+        self.downloads.load(Ordering::SeqCst)
+    }
+
+    /// How many times the playback cache was cleaned up.
+    pub fn clean_ups(&self) -> usize {
+        self.cache_clean_ups.load(Ordering::SeqCst)
+    }
+
+    /// Puts the video of `url` in the playback cache, last used at `last_used`.
+    pub fn cache_video(&self, url: &str, last_used: SystemTime) {
+        let source = VideoSourceId::from_url(&VideoUrl::parse(url).unwrap());
+        self.cache.lock().unwrap().insert(
+            source,
+            FakeCached {
+                bytes: VIDEO_BYTES,
+                last_used,
+                title: self.video_title.lock().unwrap().clone(),
+            },
+        );
+    }
+
+    /// The local copy of the video of `source`, in use, as `folder` holds it.
+    fn video(&self, source: VideoSourceId, folder: &str, title: Option<VideoTitle>) -> FakeVideo {
+        self.videos_alive.fetch_add(1, Ordering::SeqCst);
+        FakeVideo {
+            path: PathBuf::from(format!("{folder}/video.mp4")),
+            title,
+            thumbnail: self
+                .publishes_thumbnail
+                .load(Ordering::SeqCst)
+                .then(|| PathBuf::from(format!("{folder}/thumbnail.webp"))),
+            source,
+            alive: Arc::clone(&self.videos_alive),
+        }
     }
 
     /// How many cameras are open.
@@ -247,7 +312,7 @@ impl EnginePorts for FakePorts {
 
     fn fetch_video(
         &self,
-        _url: &VideoUrl,
+        url: &VideoUrl,
         on_progress: &mut dyn FnMut(DownloadProgress),
         cancellation: &Cancellation,
     ) -> Result<FakeVideo, VideoSourceError> {
@@ -269,17 +334,73 @@ impl EnginePorts for FakePorts {
             }
         }
         let number = self.downloads.fetch_add(1, Ordering::SeqCst);
-        self.videos_alive.fetch_add(1, Ordering::SeqCst);
-        let folder = format!("C:/cache/videos/download-{number}");
-        Ok(FakeVideo {
-            path: PathBuf::from(format!("{folder}/video.mp4")),
-            title: self.video_title.lock().unwrap().clone(),
-            thumbnail: self
-                .publishes_thumbnail
-                .load(Ordering::SeqCst)
-                .then(|| PathBuf::from(format!("{folder}/thumbnail.webp"))),
-            alive: Arc::clone(&self.videos_alive),
-        })
+        let source = VideoSourceId::from_url(url);
+        let title = self.video_title.lock().unwrap().clone();
+        if self.caches_downloads.load(Ordering::SeqCst) {
+            self.cache.lock().unwrap().insert(
+                source.clone(),
+                FakeCached {
+                    bytes: VIDEO_BYTES,
+                    last_used: self.now(),
+                    title: title.clone(),
+                },
+            );
+        }
+        Ok(self.video(source, &format!("C:/cache/videos/download-{number}"), title))
+    }
+
+    fn cached_video(&self, source: &VideoSourceId) -> Option<FakeVideo> {
+        let now = self.now();
+        let title = {
+            let mut cache = self.cache.lock().unwrap();
+            let cached = cache.get_mut(source)?;
+            cached.last_used = now;
+            cached.title.clone()
+        };
+        Some(self.video(source.clone(), "C:/cache/videos/video-cached", title))
+    }
+
+    fn mark_video_used(&self, video: &FakeVideo) {
+        let now = self.now();
+        if let Some(cached) = self.cache.lock().unwrap().get_mut(&video.source) {
+            cached.last_used = now;
+        }
+        self.marked_used.lock().unwrap().push(video.source.clone());
+    }
+
+    fn cached_videos(&self) -> Vec<CacheEntry> {
+        let mut entries: Vec<CacheEntry> = self
+            .cache
+            .lock()
+            .unwrap()
+            .iter()
+            .map(|(source, cached)| {
+                CacheEntry::new(
+                    source.clone(),
+                    cached.bytes,
+                    media::cache_time(cached.last_used),
+                )
+            })
+            .collect();
+        entries.sort_by(|a, b| a.source().cmp(b.source()));
+        entries
+    }
+
+    fn clean_up_video_cache(&self) {
+        self.cache_clean_ups.fetch_add(1, Ordering::SeqCst);
+    }
+
+    fn empty_video_cache(&self) -> u64 {
+        self.cache
+            .lock()
+            .unwrap()
+            .drain()
+            .map(|(_, cached)| cached.bytes)
+            .sum()
+    }
+
+    fn forget_cached_video(&self, source: &VideoSourceId) {
+        self.cache.lock().unwrap().remove(source);
     }
 
     fn choreography_store(&self) -> &dyn ChoreographyStore {

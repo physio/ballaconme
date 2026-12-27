@@ -441,6 +441,7 @@ describe("the library grid on the home screen", () => {
         title: `Dance ${index + 1}`,
       })),
       storeProblems: [],
+      playbackCacheBytes: engine.library.playbackCacheBytes,
     };
     // The view loaded the sample library on creation; it loads again on the next home screen.
     view.setLanguage("it");
@@ -462,7 +463,7 @@ describe("the library grid on the home screen", () => {
       expect(texts(".library-tile-title")).toEqual(["Kids group dance — Level 2", "https://example.org/dance.mp4"]);
       expect(texts(".library-tile-length")).toEqual(["3:00", "1:05"]);
       expect(play("youtube:abcdefghijk").getAttribute("aria-label")).toBe(
-        `${it_.libraryDance}: Kids group dance — Level 2`,
+        `${it_.libraryDance}: Kids group dance — Level 2, ${it_.libraryReadyHint}`,
       );
       expect(root.querySelector(".library-entry-url")).toBeNull();
       expect(tiles()[0]!.textContent).not.toContain("youtube.com");
@@ -486,6 +487,22 @@ describe("the library grid on the home screen", () => {
       view.setLanguage(language);
       await settle();
     }
+
+    it("mark the tiles whose video is in the playback cache as ready, and only those", async () => {
+      await settle();
+      const mark = (id: string) => play(id).querySelector<HTMLElement>(".library-tile-ready");
+      expect(mark("youtube:abcdefghijk")?.textContent).toBe(it_.libraryReady);
+      expect(mark("youtube:abcdefghijk")?.getAttribute("aria-hidden")).toBe("true");
+      expect(mark("url:https://example.org/dance.mp4")).toBeNull();
+      expect(play("url:https://example.org/dance.mp4").getAttribute("aria-label")).toBe(
+        `${it_.libraryDance}: https://example.org/dance.mp4`,
+      );
+    });
+
+    it("show no ready mark once nothing is cached", async () => {
+      await sampleLibraryWith((entry) => ({ ...entry, cachedBytes: null }));
+      expect(root.querySelectorAll(".library-tile-ready")).toHaveLength(0);
+    });
 
     it("show the selected tile's facts in large type under the grid, whole", async () => {
       // Never danced: when it was prepared.
@@ -646,7 +663,7 @@ describe("the library grid on the home screen", () => {
       await sampleLibraryWith((entry) => ({ ...entry, lastDancedAt: daysAgo(1) }), "en");
       expect($(".library-title").textContent).toBe(en.libraryTitle);
       expect(play("youtube:abcdefghijk").getAttribute("aria-label")).toBe(
-        `${en.libraryDance}: Kids group dance — Level 2`,
+        `${en.libraryDance}: Kids group dance — Level 2, ${en.libraryReadyHint}`,
       );
       expect($(".library-details-facts").textContent).toContain(" · Danced yesterday");
       expect(promptBar()).toBe("↵ Dance · O Options · Esc Menu");
@@ -3202,6 +3219,8 @@ describe("the game's navigation", () => {
       press("ArrowDown");
       expect(document.activeElement).toBe($(".game-menu-fullscreen"));
       press("ArrowDown");
+      expect(selected()).toBe(it_.freeSpace("1,2 GB"));
+      press("ArrowDown");
       expect(selected()).toBe(it_.quitGame);
       press("ArrowDown");
       expect(selected()).toBe(it_.gameMenuResume);
@@ -3265,6 +3284,101 @@ describe("the game's navigation", () => {
       await settle();
       press("Escape");
       expect($(".game-menu-fullscreen").dataset.value).toBe("false");
+    });
+
+    describe("freeing up space", () => {
+      /** Opens the game menu on "Libera spazio". */
+      async function toFreeSpace(): Promise<void> {
+        await settle();
+        press("Escape");
+        press("ArrowUp");
+        press("ArrowUp");
+        expect(selected()).toBe(it_.freeSpace("1,2 GB"));
+      }
+
+      it("asks first, with the size and No selected, in the menu itself", async () => {
+        await toFreeSpace();
+        press("Enter");
+        expect($(".game-menu").hidden).toBe(false);
+        expect($(".game-menu-choices").hidden).toBe(true);
+        expect(visibleText(".game-menu-question-text")).toBe(it_.freeSpaceQuestion("1,2 GB"));
+        expect(selected()).toBe(it_.freeSpaceNo);
+        expect(promptBar()).toBe(`↵ ${it_.prompts.confirm} · Esc ${it_.prompts.no}`);
+        expect(engine.calls.some((call) => call.command === "empty_playback_cache")).toBe(false);
+      });
+
+      it("says no with Escape, back on Libera spazio, the cache as it was", async () => {
+        await toFreeSpace();
+        press("Enter");
+        expect(press("Escape").defaultPrevented).toBe(true);
+        expect($(".game-menu").hidden).toBe(false);
+        expect($(".game-menu-question").hidden).toBe(true);
+        expect(selected()).toBe(it_.freeSpace("1,2 GB"));
+        expect(promptBar()).toBe(`↵ ${it_.prompts.confirm} · Esc ${it_.prompts.close}`);
+        expect(engine.calls.some((call) => call.command === "empty_playback_cache")).toBe(false);
+        press("Escape");
+        expect($(".game-menu").hidden).toBe(true);
+      });
+
+      it("empties the cache once confirmed, says how much was freed, and no tile is ready any more", async () => {
+        await toFreeSpace();
+        press("Enter");
+        // The arrows move between the answers, as in every question.
+        press("ArrowDown");
+        expect(selected()).toBe(it_.freeSpaceYes);
+        press("Enter");
+        expect(visibleText(".game-menu-confirm-free")).toBe(it_.freeSpaceWorking);
+        // Emptied, then the library loaded again.
+        await settle();
+        await settle();
+        expect(engine.calls.filter((call) => call.command === "empty_playback_cache")).toHaveLength(1);
+        expect(visibleText(".game-menu-status")).toBe(it_.freeSpaceDone("1,2 GB"));
+        expect(selected()).toBe(it_.freeSpace(null));
+        expect(root.querySelectorAll(".library-tile-ready")).toHaveLength(0);
+        // Closed and opened again, the menu says nothing of it any more.
+        press("Escape");
+        press("Escape");
+        expect(visibleText(".game-menu-status")).toBe("");
+      });
+
+      it("says at once that nothing is saved when the cache is empty, without asking", async () => {
+        engine.library = {
+          ...engine.library,
+          entries: engine.library.entries.map((entry) => ({ ...entry, cachedBytes: null })),
+          playbackCacheBytes: 0,
+        };
+        view.setLanguage("it");
+        await settle();
+        press("Escape");
+        press("ArrowUp");
+        press("ArrowUp");
+        expect(selected()).toBe(it_.freeSpace(null));
+        press("Enter");
+        expect($(".game-menu-question").hidden).toBe(true);
+        expect(visibleText(".game-menu-status")).toBe(it_.freeSpaceNothing);
+        expect(engine.calls.some((call) => call.command === "empty_playback_cache")).toBe(false);
+      });
+
+      it("tells when the space could not be freed, and keeps the ready marks", async () => {
+        await toFreeSpace();
+        engine.failNext("empty_playback_cache", "busy");
+        press("Enter");
+        press("ArrowDown");
+        press("Enter");
+        await settle();
+        expect(visibleText(".game-menu-status")).toBe(it_.freeSpaceFailed);
+        expect(selected()).toBe(it_.freeSpace("1,2 GB"));
+        expect(root.querySelectorAll(".library-tile-ready")).toHaveLength(1);
+      });
+
+      it("frees up space in English too", async () => {
+        view.setLanguage("en");
+        await settle();
+        press("Escape");
+        press("ArrowUp");
+        press("ArrowUp");
+        expect(selected()).toBe(en.freeSpace("1.2 GB"));
+      });
     });
 
     it("quits the game from the game menu", async () => {
@@ -3736,6 +3850,8 @@ describe("gamepads", () => {
     expect(document.activeElement).toBe($(".game-menu-fullscreen"));
     view.runGamepad("right");
     expect(fullscreenChoices).toEqual([false]);
+    view.runGamepad("down");
+    expect(selected()).toBe(it_.freeSpace("1,2 GB"));
     view.runGamepad("down");
     expect(selected()).toBe(it_.quitGame);
     expect(quits).toBe(0);

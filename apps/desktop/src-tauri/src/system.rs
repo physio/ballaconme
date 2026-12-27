@@ -1,6 +1,6 @@
-//! The real ports of the engine: yt-dlp, ffmpeg (frames, video thumbnails and candidate
-//! snapshots), the JSON choreography store, the ONNX pose estimator and the webcam, in the
-//! app's folders, with the tools and pose models the installer ships.
+//! The real ports of the engine: yt-dlp and the playback cache, ffmpeg (frames, video
+//! thumbnails and candidate snapshots), the JSON choreography store, the ONNX pose estimator and
+//! the webcam, in the app's folders, with the tools and pose models the installer ships.
 
 use std::io;
 use std::path::{Path, PathBuf};
@@ -8,13 +8,13 @@ use std::time::SystemTime;
 
 use body::PoseEstimatorError;
 use choreography::{
-    Cancellation, ChoreographyStore, DownloadProgress, FrameDecoder, SnapshotTaker, VideoSource,
-    VideoSourceError, VideoThumbnail, VideoUrl,
+    CacheEntry, Cancellation, ChoreographyStore, DownloadProgress, FrameDecoder, SnapshotTaker,
+    VideoSource, VideoSourceError, VideoSourceId, VideoThumbnail, VideoUrl,
 };
 use media::{
     CachedVideo, CaptureFormat, FfmpegFrameDecoder, FfmpegSnapshotTaker, FfmpegThumbnailMaker,
-    ModelStore, OnnxPoseEstimator, PoseEstimatorConfig, ThumbnailError, VideoCache, YtDlpUpdater,
-    YtDlpVersion, YtDlpVideoSource,
+    ModelStore, OnnxPoseEstimator, PlaybackCache, PoseEstimatorConfig, ThumbnailError,
+    YtDlpUpdater, YtDlpVersion, YtDlpVideoSource,
 };
 use session::CameraError;
 use storage::JsonChoreographyStore;
@@ -26,10 +26,12 @@ use crate::tools::{SHIPPED_YT_DLP_VERSION, ToolSearch};
 ///
 /// On Windows the app cache and app local data folders are the same folder, so the folders
 /// are distinct subfolders: the asset protocol serves only the video folder to the UI, which
-/// must therefore hold nothing but reference videos.
+/// must therefore hold nothing but the playback cache: reference videos, the pictures their
+/// sites publish and their cache records.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct AppFolders {
-    /// The reference videos, while they are prepared or played: `<app cache>/videos`.
+    /// The playback cache, which keeps the downloaded reference videos for a while:
+    /// `<app cache>/videos`.
     pub videos: PathBuf,
     /// The model store: `<app local data>/models`.
     pub models: PathBuf,
@@ -55,7 +57,7 @@ impl AppFolders {
 /// The real ports of the engine.
 #[derive(Debug)]
 pub struct SystemPorts {
-    videos: VideoCache,
+    videos: PlaybackCache,
     store: JsonChoreographyStore,
     models: ModelStore,
     tools: ToolSearch,
@@ -67,7 +69,7 @@ impl SystemPorts {
     #[must_use]
     pub fn new(folders: &AppFolders, tools: ToolSearch) -> Self {
         Self {
-            videos: VideoCache::new(&folders.videos),
+            videos: PlaybackCache::new(&folders.videos),
             store: JsonChoreographyStore::new(&folders.choreographies),
             models: ModelStore::new(&folders.models),
             tools,
@@ -84,14 +86,16 @@ impl SystemPorts {
         self
     }
 
-    /// Deletes every reference video in the video cache: the ones left by a run that did not
-    /// end cleanly at start, and any left at exit.
+    /// Deletes the partial downloads left by a run that did not end cleanly, then cleans the
+    /// playback cache up now: at start, before any download, and at exit.
     ///
     /// # Errors
     ///
     /// Returns the first operating system error.
     pub fn purge_videos(&self) -> io::Result<()> {
-        self.videos.purge()
+        self.videos.purge_downloads()?;
+        let freed = self.videos.clean_up(self.now());
+        freed.errors.into_iter().next().map_or(Ok(()), Err)
     }
 }
 
@@ -116,14 +120,44 @@ impl EnginePorts for SystemPorts {
             .preferred(&tools.yt_dlp, shipped_version);
         // yt-dlp breaks when video sites change: a failure a newer yt-dlp may fix updates it
         // into the user's folder once per run, and the download is tried again with it.
-        self.yt_dlp_updates
-            .fetch_updating_once(&yt_dlp, cancellation, &mut |executable| {
-                let mut source = YtDlpVideoSource::new(executable, self.videos.clone());
-                if tools.ffmpeg_found {
-                    source = source.with_ffmpeg_location(&tools.ffmpeg);
-                }
-                source.fetch(url, on_progress, cancellation)
-            })
+        let downloaded =
+            self.yt_dlp_updates
+                .fetch_updating_once(&yt_dlp, cancellation, &mut |executable| {
+                    let mut source = YtDlpVideoSource::new(executable, self.videos.clone());
+                    if tools.ffmpeg_found {
+                        source = source.with_ffmpeg_location(&tools.ffmpeg);
+                    }
+                    source.fetch(url, on_progress, cancellation)
+                })?;
+        Ok(self
+            .videos
+            .keep(&VideoSourceId::from_url(url), downloaded, self.now()))
+    }
+
+    fn cached_video(&self, source: &VideoSourceId) -> Option<CachedVideo> {
+        self.videos.find(source, self.now())
+    }
+
+    fn mark_video_used(&self, video: &CachedVideo) {
+        // Not dated is not fatal: the video is only deleted a little earlier.
+        let _ = video.mark_used(self.now());
+    }
+
+    fn cached_videos(&self) -> Vec<CacheEntry> {
+        self.videos.cached_videos()
+    }
+
+    fn clean_up_video_cache(&self) {
+        // What cannot be deleted now (a file still open) is deleted by a later clean-up.
+        let _ = self.videos.clean_up(self.now());
+    }
+
+    fn empty_video_cache(&self) -> u64 {
+        self.videos.empty().bytes
+    }
+
+    fn forget_cached_video(&self, source: &VideoSourceId) {
+        let _ = self.videos.forget(source);
     }
 
     fn choreography_store(&self) -> &dyn ChoreographyStore {
@@ -252,7 +286,7 @@ mod tests {
     }
 
     #[test]
-    fn purges_leftover_videos_but_nothing_else() {
+    fn purges_leftover_downloads_but_nothing_else() {
         let root = TempFolder::new();
         let (ports, folders) = ports(root.path());
         fs::create_dir_all(folders.videos.join("download-1-0")).unwrap();
@@ -261,6 +295,19 @@ mod tests {
         ports.purge_videos().unwrap();
         assert!(!folders.videos.join("download-1-0").exists());
         assert!(folders.models.exists());
+    }
+
+    #[test]
+    fn starts_with_an_empty_playback_cache() {
+        let root = TempFolder::new();
+        let (ports, _folders) = ports(root.path());
+        let url = VideoUrl::parse("https://youtu.be/abcdefghijk").unwrap();
+        let source = VideoSourceId::from_url(&url);
+        assert_eq!(ports.cached_videos(), []);
+        assert!(ports.cached_video(&source).is_none());
+        assert_eq!(ports.empty_video_cache(), 0);
+        ports.clean_up_video_cache();
+        ports.forget_cached_video(&source);
     }
 
     #[test]

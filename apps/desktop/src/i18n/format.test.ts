@@ -8,6 +8,7 @@ import {
   formatDate,
   formatLastDanced,
   formatMegabytes,
+  formatSize,
   formatRemainingClock,
   formatSegments,
   progressView,
@@ -88,6 +89,32 @@ describe("formatMegabytes", () => {
     expect(formatMegabytes(0, en)).toBe("0.0 MB");
     expect(formatMegabytes(-5, en)).toBe("0.0 MB");
     expect(formatMegabytes(Number.NaN, en)).toBe("0.0 MB");
+  });
+});
+
+describe("formatSize", () => {
+  it("shows gigabytes with one decimal from one gigabyte, in the locale", () => {
+    expect(formatSize(1_234_567_890, en)).toBe("1.2 GB");
+    expect(formatSize(1_234_567_890, it_)).toBe("1,2 GB");
+    expect(formatSize(5_000_000_000, en)).toBe("5.0 GB");
+  });
+
+  it("shows whole megabytes under a gigabyte, never rounding up to 1000 MB", () => {
+    expect(formatSize(73_400_320, en)).toBe("73 MB");
+    expect(formatSize(999_499_999, en)).toBe("999 MB");
+    expect(formatSize(999_500_000, en)).toBe("1.0 GB");
+  });
+
+  it("shows at least one megabyte for any byte", () => {
+    expect(formatSize(1, en)).toBe("1 MB");
+    expect(formatSize(400_000, it_)).toBe("1 MB");
+  });
+
+  it("shows zero for an empty, negative or non-finite size", () => {
+    expect(formatSize(0, en)).toBe("0 MB");
+    expect(formatSize(-5, en)).toBe("0 MB");
+    expect(formatSize(Number.NaN, en)).toBe("0 MB");
+    expect(formatSize(Number.POSITIVE_INFINITY, en)).toBe("0 MB");
   });
 });
 

@@ -39,8 +39,8 @@ pub use requests::{
 pub use responses::{
     CameraFormatDto, CameraInfo, CandidateDto, CandidatePoseDto, CandidateSnapshotDto,
     CandidatesChanged, CarriedOverDto, ChoreographyLibraryDto, DanceSegmentDto, LibraryEntryDto,
-    MoveDto, PreparedChoreography, ReferenceDancerSelected, ReferenceMirroringSelected,
-    RoundStarted, SnapshotHighlightDto, VideoThumbnailDto,
+    MoveDto, PlaybackCacheEmptied, PreparedChoreography, ReferenceDancerSelected,
+    ReferenceMirroringSelected, RoundStarted, SnapshotHighlightDto, VideoThumbnailDto,
 };
 #[cfg(test)]
 pub use sink::RecordingSink;

@@ -1,7 +1,7 @@
 //! Infrastructure adapters.
 //!
-//! Implements the ports of the core crates: video download (yt-dlp, and its updates), frame
-//! decoding, video thumbnails and candidate snapshots (ffmpeg), the frame histograms and
+//! Implements the ports of the core crates: video download (yt-dlp, and its updates) and the
+//! playback cache, frame decoding, video thumbnails and candidate snapshots (ffmpeg), the frame histograms and
 //! clothing samples of reference video frames, camera capture and pose estimation (ONNX
 //! Runtime).
 //!
@@ -10,6 +10,7 @@
 
 mod appearance;
 mod cache;
+mod cache_entry;
 mod ffmpeg;
 mod live;
 mod model_store;
@@ -23,7 +24,9 @@ mod yt_dlp;
 mod yt_dlp_update;
 
 pub use appearance::FrameAppearance;
-pub use cache::{CachedVideo, DownloadFolder, VideoCache};
+pub use cache::{
+    CachedVideo, DownloadFolder, DownloadedVideo, Freed, PlaybackCache, RECORD_FILE, cache_time,
+};
 pub use ffmpeg::FfmpegFrameDecoder;
 pub use live::{
     InvalidStallTimeout, LiveError, LiveEvent, LivePosePipeline, LiveSettings, LiveStats,

@@ -692,6 +692,28 @@ button:disabled {
   font-variant-numeric: tabular-nums;
 }
 
+/*
+ * The "Pronto" mark of a video in the playback cache (ADR 0028): in the picture's top-left
+ * corner, opposite the length and clear of the "⋯" button, one short word that never wraps.
+ */
+.library-tile-ready {
+  position: absolute;
+  left: 0.4rem;
+  top: 0.4rem;
+  /* Never under the "⋯" button in the top-right corner. */
+  max-width: calc(100% - 8 * var(--su) - 1rem);
+  padding: 0.1em 0.45em;
+  border-radius: var(--radius-s);
+  background: rgba(0, 0, 0, 0.78);
+  border: 2px solid var(--accent-2);
+  color: var(--text);
+  font-size: var(--text-s);
+  font-weight: 800;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
 /* Long titles take two lines, then end with an ellipsis; the facts below show them whole. */
 .library-tile-title {
   flex: none;
@@ -1420,6 +1442,22 @@ button:disabled {
 .game-menu-choices > button,
 .game-menu-choices > .setting-row {
   width: 100%;
+}
+
+/* "Libera spazio" asks in the menu itself, in the menu's width (ADR 0028). */
+.game-menu-question {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: var(--space-2);
+  width: min(80vw, calc(70 * var(--su)));
+  text-align: center;
+}
+
+.game-menu-status {
+  width: min(80vw, calc(70 * var(--su)));
+  text-align: center;
+  color: var(--muted);
 }
 
 /* The idle pointer hides, as in games (ADR 0027): nothing floats over the video. */

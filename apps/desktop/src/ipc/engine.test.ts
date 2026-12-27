@@ -221,6 +221,17 @@ describe("TauriEngine", () => {
     await expect(rejection).rejects.toMatchObject({ code: "storeUnavailable" });
   });
 
+  it("empties the playback cache without arguments and resolves to the space freed", async () => {
+    const { bindings, invocations } = fakeBindings(async () => ({ freedBytes: 1_234_567_890 }));
+    await expect(new TauriEngine(bindings).emptyPlaybackCache()).resolves.toEqual({ freedBytes: 1_234_567_890 });
+    expect(invocations).toEqual([{ command: "empty_playback_cache", args: {} }]);
+  });
+
+  it("rejects emptying the playback cache during a round with the engine's error", async () => {
+    const { bindings } = fakeBindings(() => Promise.reject({ code: "busy", message: "a round runs" }));
+    await expect(new TauriEngine(bindings).emptyPlaybackCache()).rejects.toMatchObject({ code: "busy" });
+  });
+
   it("invokes the commands without arguments with an empty object", async () => {
     const { bindings, invocations } = fakeBindings(async ({ command }) =>
       command === "list_cameras" ? [] : null,

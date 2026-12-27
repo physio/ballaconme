@@ -60,7 +60,9 @@ The decision behind it is [ADR 0003](adr/0003-desktop-shell-and-ipc.md); the ter
 
 There is at most one preparation or one round at a time. A prepared choreography (and its local
 video) stays available for any number of rounds, so that several groups of students can dance the
-same video, until it is discarded or another video is prepared.
+same video, until it is discarded or another video is prepared. Its video stays in the playback
+cache afterwards ([ADR 0028](adr/0028-playback-cache.md)), so that preparing it again needs no
+download, until the cache's policy deletes it or `empty_playback_cache` empties the cache.
 
 ## Commands
 
@@ -78,6 +80,7 @@ same video, until it is discarded or another video is prepared.
 | `load_video_thumbnail` | `request: { videoSourceId }` | `VideoThumbnail` | `invalidRequest` |
 | `load_candidate_snapshot` | `request: { videoSourceId, trackId }` | `CandidateSnapshot` | `invalidRequest` |
 | `delete_choreography` | `request: { videoSourceId }` | `null` | `invalidRequest`, `busy`, `storeUnavailable` |
+| `empty_playback_cache` | — | `PlaybackCacheEmptied` | `busy` |
 | `list_cameras` | — | `CameraInfo[]` | `cameraFailed` |
 | `start_round` | `request: StartRoundRequest`, `onEvent: Channel<RoundEvent>` | `RoundStarted` | `noChoreography`, `busy`, `invalidTrim`, `invalidSettings`, `invalidRequest`, `noDanceSegment`, `cameraNotFound`, `cameraUnavailable`, `cameraFailed`, `poseModelUnavailable` |
 | `report_playback` | `report: PlaybackReport` | `null` | `invalidRequest` |
@@ -88,9 +91,10 @@ No command rejects with `notImplemented` any more; the code is kept for commands
 
 ### `prepare_choreography`
 
-Gets the reference video ready to dance: discards any prepared choreography (and deletes its
-video), downloads the video, gets its choreography from the choreography store or by extraction,
-and detects its dance segments.
+Gets the reference video ready to dance: discards any prepared choreography, takes the video from
+the playback cache or, when the cache does not hold it whole, downloads it into the cache, gets its
+choreography from the choreography store or by extraction, and detects its dance segments. A video
+taken from the cache sends no `downloading` progress.
 
 - `request.url`: the video URL as the teacher pasted it.
 - Progress, through `onProgress`, in this order (each stage may be skipped):
@@ -248,7 +252,8 @@ video.
 
 - `request.videoSourceId`: the `videoSourceId` of a `LibraryEntry`.
 - Progress, through `onProgress`: `downloading`, `preparingPoseModels`, then `extracting`, as for
-  `prepare_choreography`; none is skipped for the store.
+  `prepare_choreography`; none is skipped for the store. A video in the playback cache is not
+  downloaded again, so `downloading` is skipped for it.
 - Result `PreparedChoreography`, as for `prepare_choreography`, with `fromStore: false` and
   `carriedOver: { referenceDancer, joinsKept, joinsDropped, playerDancersDropped }`:
   - `referenceDancer`: whether the reference dancer was found again among the fresh candidates;
@@ -281,9 +286,11 @@ Does nothing, successfully, when nothing is being prepared.
 
 ### `discard_choreography`
 
-Forgets the prepared choreography and deletes the local copy of its video. Does nothing when none
-is prepared. Rejects with `busy` while a round runs. Closing the app has the same effect, and the
-engine purges leftover videos at start.
+Forgets the prepared choreography. Its video stays in the playback cache, unless the cache's
+policy deletes it now (a video larger than the size limit, kept only while it was in use). Does
+nothing when none is prepared. Rejects with `busy` while a round runs. Closing the app has the
+same effect; the engine deletes partial downloads left behind at start, and cleans the playback
+cache up at start, after each preparation, discard and `stop_round`, and at exit.
 
 ### `list_choreographies`
 
@@ -316,9 +323,15 @@ a problem.
       `null` for choreographies stored before it was kept;
     - `lastDancedAt`: when the last round of the video started (`start_round`), in milliseconds
       since 1970-01-01 UTC, or `null` when it was never danced (or not since this date was kept).
-      A date per video only: nothing about the players.
+      A date per video only: nothing about the players;
+    - `cachedBytes`: how many bytes the video takes in the playback cache, or `null` when it is
+      not there. A cached video is **ready**: preparing it needs no download, and the tile shows a
+      "Pronto" mark.
   - `storeProblems: string[]`: stored choreographies that could not be read (damaged, another
     format version) and are left out, or why the store could not be listed. Informational.
+  - `playbackCacheBytes`: how many bytes the playback cache takes, every whole cached video
+    counted (one whose library entry was deleted too): what `empty_playback_cache` would free. The
+    game menu shows it on "Libera spazio".
 
 ### `load_video_thumbnail`
 
@@ -363,14 +376,27 @@ prepared video, forgetting them with it. The picker stays usable meanwhile, show
 
 ### `delete_choreography`
 
-Deletes a choreography from the store, with its video thumbnail, after the teacher confirmed it
-in the UI. Deleting one that is not stored does nothing, successfully. When it is the prepared
-choreography, it is discarded too (with its video), as by `discard_choreography`.
+Deletes a choreography from the store, with its video thumbnail and its video in the playback
+cache, after the teacher confirmed it in the UI. Deleting one that is not stored does nothing,
+successfully. When it is the prepared choreography, it is discarded too, as by
+`discard_choreography`.
 
 - `request.videoSourceId`: an entry's `videoSourceId`. Anything that is not a video source id is
   `invalidRequest`.
 - Rejects with `busy` while a preparation or a round runs, and with `storeUnavailable` when the
   stored file cannot be deleted. The library is unchanged when it rejects.
+
+### `empty_playback_cache`
+
+Empties the playback cache, after the teacher confirmed it in the game menu ("Libera spazio",
+[ADR 0028](adr/0028-playback-cache.md)): discards the prepared choreography, if any, and deletes
+every cached video, whole or damaged. The choreography library is unchanged: each video is
+downloaded again the next time it is danced. A video still in use (a candidate snapshot finishing)
+or a file the system refuses to delete is left for the next clean-up.
+
+- Result `PlaybackCacheEmptied`: `freedBytes`, the bytes the deleted videos took (0 for an empty
+  cache).
+- Rejects with `busy` while a preparation or a round runs. Nothing changes then.
 
 ### `list_cameras`
 
@@ -587,8 +613,9 @@ The Rust side maps the domain errors to these codes (`From` implementations in
 
 The `<video>` element plays the local copy through Tauri's asset protocol
 (`http://asset.localhost/…` on Windows), which only serves files under `$APPCACHE/videos/`, the
-engine's video cache. The engine must therefore download into `<app cache dir>/videos` and keep
-nothing else there; the pose models and the choreography store live elsewhere. The asset protocol
+engine's playback cache. The engine must therefore download into `<app cache dir>/videos` and keep
+nothing else there but the cache's own files (the published thumbnail and the small record of each
+cached video); the pose models and the choreography store live elsewhere. The asset protocol
 serves byte ranges, so seeking works without loading the whole file. The CSP allows media from the
 asset protocol only.
 
