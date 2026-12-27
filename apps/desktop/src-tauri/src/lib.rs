@@ -12,16 +12,18 @@ pub mod system;
 #[cfg(test)]
 mod test_support;
 pub mod tools;
+pub mod updates;
 
 use std::sync::Arc;
 
 use media::SystemMonotonicClock;
-use tauri::{App, Manager, RunEvent};
+use tauri::{App, Manager, RunEvent, Wry};
 
 use crate::commands::AppEngine;
 use crate::engine::{Engine, EngineSettings};
 use crate::system::{AppFolders, SystemPorts};
 use crate::tools::ToolSearch;
+use crate::updates::{AppUpdates, endpoint_from_environment, plugin_installer};
 
 /// The folder of the app's resources where the installer puts the pose models.
 pub const SHIPPED_MODELS_FOLDER: &str = "models";
@@ -47,6 +49,11 @@ fn set_up(app: &mut App) -> Result<(), Box<dyn std::error::Error>> {
         Arc::new(SystemMonotonicClock::new()),
     ));
     app.manage(engine);
+    // The app's own updates (ADR 0031): the configured manifest, or a development build's.
+    app.manage(AppUpdates::<Wry>::new(
+        endpoint_from_environment(),
+        plugin_installer(),
+    ));
     Ok(())
 }
 
@@ -66,6 +73,7 @@ fn shut_down(engine: &AppEngine) {
 /// Panics when the window cannot be created, for example when `WebView2` is missing.
 pub fn run() {
     let app = tauri::Builder::default()
+        .plugin(tauri_plugin_updater::Builder::new().build())
         .setup(set_up)
         .invoke_handler(tauri::generate_handler![
             commands::prepare_choreography,
@@ -85,6 +93,9 @@ pub fn run() {
             commands::start_round,
             commands::report_playback,
             commands::stop_round,
+            commands::check_for_update,
+            commands::install_update,
+            commands::cancel_update,
         ])
         .build(tauri::generate_context!())
         .expect("the app could not start");
@@ -187,6 +198,30 @@ mod tests {
             bundle.get("createUpdaterArtifacts"),
             None,
             "updater artifacts only when the release workflow has the signing key"
+        );
+    }
+
+    #[test]
+    fn updates_only_from_installers_signed_by_the_projects_key_on_github_releases() {
+        use base64::Engine as _;
+        let config: serde_json::Value =
+            serde_json::from_str(include_str!("../tauri.conf.json")).unwrap();
+        let updater = &config["plugins"]["updater"];
+        assert_eq!(
+            updater["endpoints"],
+            serde_json::json!([
+                "https://github.com/physio/ballaconme/releases/latest/download/latest.json"
+            ])
+        );
+        assert_eq!(updater["requireSignedVersion"], true);
+        assert_eq!(updater["windows"]["installMode"], "passive");
+        let key = base64::engine::general_purpose::STANDARD
+            .decode(updater["pubkey"].as_str().unwrap())
+            .unwrap();
+        let key = String::from_utf8(key).unwrap();
+        assert!(
+            key.starts_with("untrusted comment: minisign public key: 7842F8272D0E115A\n"),
+            "the product owner's key (docs/releasing.md), never a test key: {key}"
         );
     }
 

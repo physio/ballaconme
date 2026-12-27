@@ -113,9 +113,18 @@ jobs:
           INSTALLER: ${{ steps.collect.outputs.installer }}
         run: |
           $version = $env:GITHUB_REF_NAME.TrimStart('v')
+          # The notes the update dialog summarises (ADR 0031): the body of the tag's annotation,
+          # written for the teachers. The checkout may hold the tag as a lightweight one: fetch
+          # the annotated tag itself first. Git prints UTF-8: read it as UTF-8.
+          [Console]::OutputEncoding = [System.Text.UTF8Encoding]::new()
+          git fetch --force --no-tags origin "refs/tags/${env:GITHUB_REF_NAME}:refs/tags/${env:GITHUB_REF_NAME}"
+          $notes = ''
+          if ((git cat-file -t "refs/tags/$env:GITHUB_REF_NAME") -eq 'tag') {
+            $notes = ((git tag -l --format='%(contents:body)' $env:GITHUB_REF_NAME) -join "`n").Trim()
+          }
           $manifest = [ordered]@{
             version   = $version
-            notes     = "https://github.com/$env:GITHUB_REPOSITORY/releases/tag/$env:GITHUB_REF_NAME"
+            notes     = $notes
             pub_date  = (Get-Date).ToUniversalTime().ToString('yyyy-MM-ddTHH:mm:ssZ')
             platforms = [ordered]@{
               'windows-x86_64' = [ordered]@{

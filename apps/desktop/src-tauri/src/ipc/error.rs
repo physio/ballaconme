@@ -37,7 +37,8 @@ pub enum ErrorCode {
     VideoUnsupported,
     /// The video is private, removed, blocked or age-restricted.
     VideoUnavailable,
-    /// The network failed while downloading the video.
+    /// The network failed: while downloading the video, or while checking for or downloading an
+    /// update of the app.
     Network,
     /// The video site refused the download for now, for example after the same video was
     /// downloaded many times in a row. Trying again later often works; a stored choreography
@@ -71,11 +72,14 @@ pub enum ErrorCode {
     CameraFailed,
     /// A bug or an unexpected failure in the engine.
     Internal,
+    /// No update of the app could be found, downloaded, verified or installed, for another
+    /// reason than the network: the installed version stays.
+    UpdateFailed,
 }
 
 impl ErrorCode {
     /// Every error code, in declaration order.
-    pub const ALL: [Self; 25] = [
+    pub const ALL: [Self; 26] = [
         Self::NotImplemented,
         Self::InvalidRequest,
         Self::InvalidUrl,
@@ -101,6 +105,7 @@ impl ErrorCode {
         Self::CameraUnavailable,
         Self::CameraFailed,
         Self::Internal,
+        Self::UpdateFailed,
     ];
 }
 

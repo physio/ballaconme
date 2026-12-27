@@ -9,15 +9,17 @@
 //! `select_reference_dancer`, `select_reference_mirroring`, `join_candidates`, `separate_candidate`, `discard_choreography`, `list_choreographies`,
 //! `load_video_thumbnail`, `load_candidate_snapshot`, `delete_choreography`,
 //! `empty_playback_cache`, `list_cameras`, `start_round`, `stop_round`) are `async` and run their work on Tauri's blocking thread pool,
-//! never on the main thread. The quick ones (`cancel_preparation`, `report_playback`) run on the main
-//! thread. Separate invokes may be handled out of order, so the UI client sends playback
+//! never on the main thread. The quick ones (`cancel_preparation`, `report_playback`,
+//! `cancel_update`) run on the main thread. The app's own updates (`check_for_update`,
+//! `install_update`, `cancel_update`) go to [`AppUpdates`] instead of the engine, and wait on the
+//! network asynchronously. Separate invokes may be handled out of order, so the UI client sends playback
 //! reports one at a time, and waits for a choice of the ready screen to be answered before
 //! starting a round.
 
 use std::sync::Arc;
 
-use tauri::State;
 use tauri::ipc::Channel;
+use tauri::{AppHandle, Runtime, State};
 
 use crate::engine::Engine;
 use crate::ipc::{
@@ -27,9 +29,10 @@ use crate::ipc::{
     PrepareChoreographyRequest, PreparedChoreography, ReanalyseChoreographyRequest,
     ReferenceDancerSelected, ReferenceMirroringSelected, RoundEventDto, RoundStarted,
     SelectReferenceDancerRequest, SelectReferenceMirroringRequest, SeparateCandidateRequest,
-    StartRoundRequest, VideoThumbnailDto,
+    StartRoundRequest, UpdateCheck, UpdateProgress, VideoThumbnailDto,
 };
 use crate::system::SystemPorts;
+use crate::updates::AppUpdates;
 
 /// The engine, as Tauri manages it.
 pub type AppEngine = Arc<Engine<SystemPorts>>;
@@ -294,6 +297,54 @@ pub async fn stop_round(engine: State<'_, AppEngine>) -> Result<(), IpcError> {
         Ok(())
     })
     .await
+}
+
+/// Asks the update manifest on GitHub Releases whether a newer version of the app is published
+/// (ADR 0031). Sends nothing about the players or the use of the game.
+///
+/// # Errors
+///
+/// Rejects with the error codes listed for it in `docs/ipc.md`.
+#[tauri::command]
+pub async fn check_for_update<R: Runtime>(
+    app: AppHandle<R>,
+    updates: State<'_, AppUpdates<R>>,
+) -> Result<UpdateCheck, IpcError> {
+    updates.check(&app).await
+}
+
+/// Downloads the update the last `check_for_update` found, telling `on_progress`, verifies its
+/// signature and runs its installer: the app closes and starts again in the new version. The UI
+/// calls it only from the home screen, never during a preparation or a round.
+///
+/// # Errors
+///
+/// Rejects with the error codes listed for it in `docs/ipc.md`; the installed version stays.
+#[tauri::command]
+pub async fn install_update<R: Runtime>(
+    on_progress: Channel<UpdateProgress>,
+    app: AppHandle<R>,
+    updates: State<'_, AppUpdates<R>>,
+) -> Result<(), IpcError> {
+    updates.install(&app, &on_progress).await
+}
+
+/// Stops the download of the update, if any: its `install_update` rejects with `cancelled`.
+///
+/// # Errors
+///
+/// Never fails.
+#[tauri::command]
+#[expect(
+    clippy::needless_pass_by_value,
+    reason = "Tauri hands managed state over by value"
+)]
+pub fn cancel_update<R: Runtime>(
+    _app: AppHandle<R>,
+    updates: State<'_, AppUpdates<R>>,
+) -> Result<(), IpcError> {
+    updates.cancel();
+    Ok(())
 }
 
 #[cfg(test)]

@@ -12,6 +12,7 @@ import {
   playbackReportSamples,
   preparationProgressSamples,
   roundEventSamples,
+  updateProgressSamples,
 } from "./contract.fixtures";
 
 describe("the contract fixtures", () => {
@@ -24,7 +25,12 @@ describe("the contract fixtures", () => {
   });
 
   it("file every tagged sample under its own type", () => {
-    const groups = [preparationProgressSamples, roundEventSamples, playbackReportSamples];
+    const groups = [
+      preparationProgressSamples,
+      roundEventSamples,
+      playbackReportSamples,
+      updateProgressSamples,
+    ];
     for (const group of groups) {
       for (const [type, samples] of Object.entries(group)) {
         expect(samples.length).toBeGreaterThan(0);
@@ -76,9 +82,19 @@ describe("the contract fixtures", () => {
       roundEventSamples,
       preparationProgressSamples,
       playbackReportSamples,
+      updateProgressSamples,
       errorSamples,
     };
     expect(JSON.parse(JSON.stringify(all))).toEqual(all);
+  });
+
+  it("check for updates with an answer of each kind, versions and notes as the dialog reads them", () => {
+    const answers = commandSamples.check_for_update.results;
+    expect(answers.map((answer) => answer.type).sort()).toEqual(["available", "available", "upToDate"]);
+    for (const answer of answers) {
+      expect(answer.currentVersion).toMatch(/^\d+\.\d+\.\d+/);
+    }
+    expect(answers.some((answer) => answer.type === "available" && answer.notes === null)).toBe(true);
   });
 
   it("end the round with a finished or stopped event carrying scorecards", () => {

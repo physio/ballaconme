@@ -25,8 +25,13 @@ storage.workspace = true
 serde.workspace = true
 serde_json.workspace = true
 tauri = { version = "2.13.1", features = ["protocol-asset"] }
+tauri-plugin-updater = "2.14.1"
+futures-util = "0.3"
+semver = "1"
 
 [dev-dependencies]
+# To read the updater's public key in tests.
+base64 = "0.23"
 # The mock runtime, to invoke the commands through IPC in tests.
 tauri = { version = "2.13.1", features = ["protocol-asset", "test"] }
 

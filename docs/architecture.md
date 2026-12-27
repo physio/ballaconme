@@ -18,6 +18,7 @@ for the pose estimation pipeline, [ADR 0003](adr/0003-desktop-shell-and-ipc.md) 
 [ADR 0028](adr/0028-playback-cache.md) for the playback cache of downloaded videos,
 [ADR 0029](adr/0029-windows-installer.md) for the Windows installer and the yt-dlp updates
 ([install.md](install.md), [releasing.md](releasing.md)),
+[ADR 0031](adr/0031-in-app-updates.md) for the app's own updates,
 [ipc.md](ipc.md) for the IPC contract and [domain.md](domain.md) for the domain model.
 
 ## Overview
@@ -156,6 +157,18 @@ it is domain logic. The UI owns playback and the screens; the engine owns everyt
   places, the results menu) on one stage that never scrolls, its timings pure functions in
   `results/results-sequence.ts`, its styles in `results/results.css`; the replay
   (`replay/`, ADR 0020) is made when the menu shows and forgotten with the screen (ADR 0023).
+
+- **The app's own updates** (ADR 0031). `src-tauri/src/updates.rs` drives the Tauri updater
+  plugin for the `check_for_update`, `install_update` and `cancel_update` commands, beside the
+  engine (`AppUpdates`, managed by Tauri): the manifest on GitHub Releases, the version
+  comparison (`is_newer`, semantic versioning precedence), the download with its progress and
+  cancellation, the signature check and the passive per-user installer. In the UI,
+  `update/update-flow.ts` holds what the updates are doing behind the `Updater` port (the Tauri
+  commands, `ipc/tauri-updater.ts`; the demo's `demo/demo-updater.ts`; fakes in tests): the
+  check once per start, the check by hand, the skipped version in local storage, and the
+  rule that offers and installations happen on the home screen only, which `AppView` tells it
+  (`setAtHome`). `view/update-view.ts` draws the update offer, the update progress and a
+  failure over the home screen; the game menu has **Cerca aggiornamenti**.
 
 ### The engine behind the commands
 

@@ -14,6 +14,7 @@ import type {
   RoundEvent,
   SamplesByType,
   UnitSamples,
+  UpdateProgress,
 } from "./contract";
 
 export const commandSamples = {
@@ -23,6 +24,37 @@ export const commandSamples = {
     ],
     "results": [
       null
+    ]
+  },
+  "cancel_update": {
+    "args": [
+      {}
+    ],
+    "results": [
+      null
+    ]
+  },
+  "check_for_update": {
+    "args": [
+      {}
+    ],
+    "results": [
+      {
+        "currentVersion": "0.1.0-alpha.1",
+        "notes": "- Il gioco ti chiede se aggiornarlo quando esce una nuova versione.\n- Il menu mostra la versione installata.",
+        "type": "available",
+        "version": "0.1.0-alpha.2"
+      },
+      {
+        "currentVersion": "0.1.0-alpha.2",
+        "notes": null,
+        "type": "available",
+        "version": "0.1.0"
+      },
+      {
+        "currentVersion": "0.1.0",
+        "type": "upToDate"
+      }
     ]
   },
   "delete_choreography": {
@@ -56,6 +88,14 @@ export const commandSamples = {
       {
         "freedBytes": 0
       }
+    ]
+  },
+  "install_update": {
+    "args": [
+      {}
+    ],
+    "results": [
+      null
     ]
   },
   "join_candidates": {
@@ -7316,6 +7356,26 @@ export const roundEventSamples = {
   ]
 } satisfies SamplesByType<RoundEvent>;
 
+export const updateProgressSamples = {
+  "downloading": [
+    {
+      "downloadedBytes": 1342177,
+      "totalBytes": 134217728,
+      "type": "downloading"
+    },
+    {
+      "downloadedBytes": 1048576,
+      "totalBytes": null,
+      "type": "downloading"
+    }
+  ],
+  "installing": [
+    {
+      "type": "installing"
+    }
+  ]
+} satisfies SamplesByType<UpdateProgress>;
+
 export const playbackReportSamples = {
   "ended": [
     {
@@ -7457,6 +7517,10 @@ export const errorSamples = {
   "toolMissing": {
     "code": "toolMissing",
     "message": "a sample ToolMissing error"
+  },
+  "updateFailed": {
+    "code": "updateFailed",
+    "message": "a sample UpdateFailed error"
   },
   "videoUnavailable": {
     "code": "videoUnavailable",
