@@ -1,0 +1,59 @@
+name: "Idea · Proponi un'idea"
+description: "Suggest something new or better · Suggerisci qualcosa di nuovo o di migliore"
+title: "[Idea] "
+labels: ["type: feature"]
+body:
+  - type: markdown
+    attributes:
+      value: |
+        Thank you for your idea! You can write in English or in Italian.
+        Grazie per la tua idea! Puoi scrivere in italiano o in inglese.
+
+        > **Privacy: never attach photos or videos of students.**
+        > **Privacy: non allegare mai foto o video degli studenti.**
+
+  - type: textarea
+    id: idea
+    attributes:
+      label: "Your idea · La tua idea"
+      description: |
+        What would you like the game to do, or do differently?
+        Cosa vorresti che il gioco facesse, o facesse in modo diverso?
+    validations:
+      required: true
+
+  - type: textarea
+    id: why
+    attributes:
+      label: "Why would it help? · Perché sarebbe utile?"
+      description: |
+        Tell us about the lesson: what happens today, and what this would change for you or the students.
+        Raccontaci la lezione: cosa succede oggi, e cosa cambierebbe per te o per gli studenti.
+    validations:
+      required: true
+
+  - type: dropdown
+    id: area
+    attributes:
+      label: "Which part of the game? · Quale parte del gioco?"
+      options:
+        - "Installing · Installazione"
+        - "Preparing a video, the library · Preparare un video, la libreria"
+        - "Before dancing: players and settings · Prima di ballare: giocatori e impostazioni"
+        - "During the dance · Durante il ballo"
+        - "Results · Risultati"
+        - "Keys, gamepad, remote · Tasti, gamepad, telecomando"
+        - "Webcam, projector · Webcam, proiettore"
+        - "Something else · Altro"
+    validations:
+      required: false
+
+  - type: textarea
+    id: more
+    attributes:
+      label: "Anything else? · Altro?"
+      description: |
+        Classes and ages, number of students, how you use the game, examples from other games.
+        Classi ed età, numero di studenti, come usi il gioco, esempi da altri giochi.
+    validations:
+      required: false
