@@ -89,7 +89,9 @@ the game starts again by itself.
 ## The updater signing key
 
 Every update is verified with a signature. The key pair is made **once**, by the product
-owner:
+owner. It exists: its key id is `7842F8272D0E115A`, its public key is in `tauri.conf.json` (a
+test of the desktop crate checks the id), and the two secrets below are set. How it was made,
+for a key pair that ever has to be replaced:
 
 ```sh
 cd apps/desktop
@@ -122,7 +124,8 @@ builds ignore it):
 
 1. Make a throwaway key pair in a temporary folder outside the repository
    (`npx tauri signer generate -w <temp>/test.key`), and put its public key in
-   `tauri.conf.json` **without committing it**.
+   `tauri.conf.json` **without committing it** (put the project's key back afterwards: a test
+   checks it).
 2. Build version A as a debug installer: `npx tauri build --debug --config
    src-tauri/tauri.bundle.conf.json --config '{"version":"0.1.0-alpha.1"}'`, and install it.
 3. Build version B the same way with `"version":"0.1.0-alpha.2"`, `--config

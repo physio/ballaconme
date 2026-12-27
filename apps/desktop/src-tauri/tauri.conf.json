@@ -59,7 +59,7 @@
   },
   "plugins": {
     "updater": {
-      "pubkey": "dW50cnVzdGVkIGNvbW1lbnQ6IG1pbmlzaWduIHB1YmxpYyBrZXk6IDJFMjZBMTgxQTg0Qjc2RUQKUldUdGRrdW9nYUVtTGdaMEw4NnByUXVCY3QxUjdnUVJsU2dIRlVnNC9xNy9McjFwMHNpNWFyUHMK",
+      "pubkey": "dW50cnVzdGVkIGNvbW1lbnQ6IG1pbmlzaWduIHB1YmxpYyBrZXk6IDc4NDJGODI3MkQwRTExNUEKUldSYUVRNHRKL2hDZUtHTmtHOE5teU9zY2o1alNwVnVFNzdiU2pWRUxUa3UxWDRITzVZYThFR0cK",
       "endpoints": ["https://github.com/physio/ballaconme/releases/latest/download/latest.json"],
       "requireSignedVersion": true,
       "windows": {

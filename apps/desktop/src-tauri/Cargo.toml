@@ -30,6 +30,8 @@ futures-util = "0.3"
 semver = "1"
 
 [dev-dependencies]
+# To read the updater's public key in tests.
+base64 = "0.23"
 # The mock runtime, to invoke the commands through IPC in tests.
 tauri = { version = "2.13.1", features = ["protocol-asset", "test"] }
 

@@ -201,6 +201,30 @@ mod tests {
     }
 
     #[test]
+    fn updates_only_from_installers_signed_by_the_projects_key_on_github_releases() {
+        use base64::Engine as _;
+        let config: serde_json::Value =
+            serde_json::from_str(include_str!("../tauri.conf.json")).unwrap();
+        let updater = &config["plugins"]["updater"];
+        assert_eq!(
+            updater["endpoints"],
+            serde_json::json!([
+                "https://github.com/physio/ballaconme/releases/latest/download/latest.json"
+            ])
+        );
+        assert_eq!(updater["requireSignedVersion"], true);
+        assert_eq!(updater["windows"]["installMode"], "passive");
+        let key = base64::engine::general_purpose::STANDARD
+            .decode(updater["pubkey"].as_str().unwrap())
+            .unwrap();
+        let key = String::from_utf8(key).unwrap();
+        assert!(
+            key.starts_with("untrusted comment: minisign public key: 7842F8272D0E115A\n"),
+            "the product owner's key (docs/releasing.md), never a test key: {key}"
+        );
+    }
+
+    #[test]
     fn puts_the_shipped_models_where_the_bundle_installs_them() {
         // `bundled/` is installed into the resource folder as it is laid out.
         assert_eq!(super::SHIPPED_MODELS_FOLDER, "models");
