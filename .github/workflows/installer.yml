@@ -49,12 +49,11 @@ jobs:
             throw "The tag $env:GITHUB_REF_NAME does not match the workspace version $version in Cargo.toml"
           }
 
+      # No Rust build cache: a release is built from a clean target folder, and a restored
+      # cache broke the Tauri build script's output folder (failed to generate the Tauri
+      # context). A cold build takes about ten minutes, and releases are rare.
       - name: Install the pinned toolchain
         run: rustup show active-toolchain || rustup toolchain install
-      - uses: Swatinem/rust-cache@v2
-        with:
-          shared-key: installer
-          key: root-manifest-${{ hashFiles('Cargo.toml') }}
       - uses: actions/setup-node@v7
         with:
           node-version: 24
@@ -150,11 +149,3 @@ jobs:
             gh release create $env:GITHUB_REF_NAME @assets --draft --verify-tag --generate-notes --title "Ballaconme $($env:GITHUB_REF_NAME.TrimStart('v'))"
           }
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
-
-      - name: Keep the bundled files out of the build cache
-        if: always()
-        shell: pwsh
-        run: |
-          foreach ($path in 'bundle', 'tools', 'models', 'licenses') {
-            Remove-Item -Recurse -Force -ErrorAction SilentlyContinue "target/release/$path"
-          }
