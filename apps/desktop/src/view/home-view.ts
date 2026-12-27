@@ -11,7 +11,8 @@
  * anywhere on the screen.
  *
  * The home screen has no back destination: Escape and Backspace (outside the address field) open
- * the game menu instead (full screen, quit the game), with "Continua" selected (ADR 0027). The
+ * the game menu instead (full screen, free up space, quit the game), with "Continua" selected
+ * (ADR 0027, ADR 0028). The
  * prompt bar's "Esc Menu" opens it for the mouse and touch.
  */
 
@@ -20,7 +21,7 @@ import type { LibraryState } from "../flow/library";
 import type { Strings } from "../i18n/strings";
 import { button, el, setMessage } from "./dom";
 import { LibraryView, type LibraryActions } from "./library-view";
-import { GameMenu, type GameMenuActions } from "./game-menu";
+import { GameMenu, type GameMenuActions, type PlaybackCacheSpace } from "./game-menu";
 import { EDITING_CLASS, isTextField, onBack, onPage } from "./navigator";
 
 type HomeScreen = Extract<Screen, { name: "home" }>;
@@ -31,6 +32,8 @@ export interface HomeActions {
   switchLanguage(): void;
   readonly library: LibraryActions;
   readonly game: GameMenuActions;
+  /** The playback cache, for the game menu's "Libera spazio" (ADR 0028). */
+  readonly space?: PlaybackCacheSpace;
 }
 
 /** The home screen: paste a video URL, or pick a video of the library. */
@@ -82,7 +85,7 @@ export class HomeView {
 
     // The keys are on the prompt bar, under the screen, "Esc Menu" opening the game menu for
     // the mouse and touch too (ADR 0025, ADR 0027).
-    this.menu = new GameMenu(strings, actions.game);
+    this.menu = new GameMenu(strings, actions.game, actions.space);
     this.root.dataset.prompts = "home";
     this.root.append(top, librarySlot, this.menu.root);
 

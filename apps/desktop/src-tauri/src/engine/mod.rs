@@ -27,10 +27,10 @@ use std::time::{Instant, SystemTime, UNIX_EPOCH};
 
 use body::{Confidence, MostProminentPerson, PoseEstimator, PoseEstimatorError};
 use choreography::{
-    BriefCandidates, Cancellation, CandidateJoinError, CandidateJoining, Cast, ChoreographyStore,
-    DanceSegmentDetector, DownloadProgress, FrameDecoder, LastDanced, ScreenTimeThreshold,
-    SnapshotError, SnapshotTaker, TrackStitching, VideoSourceError, VideoSourceId, VideoThumbnail,
-    VideoUrl, choreography_library, take_candidate_snapshot,
+    BriefCandidates, CacheEntry, Cancellation, CandidateJoinError, CandidateJoining, Cast,
+    ChoreographyStore, DanceSegmentDetector, DownloadProgress, FrameDecoder, LastDanced,
+    ScreenTimeThreshold, SnapshotError, SnapshotTaker, TrackStitching, VideoSourceError,
+    VideoSourceId, VideoThumbnail, VideoUrl, choreography_library, take_candidate_snapshot,
 };
 use media::{CaptureFormat, LivePosePipeline, LiveSettings, SharedPlaybackClock, ThumbnailError};
 use scoring::PoseComparison;
@@ -47,10 +47,11 @@ use crate::ipc::{
     BibColourDto, CameraFormatDto, CameraInfo, CandidateSnapshotDto, CandidatesChanged,
     ChoreographyLibraryDto, DanceSegmentDto, DeleteChoreographyRequest, ErrorCode, EventSink,
     IpcError, JoinCandidatesRequest, LoadCandidateSnapshotRequest, LoadVideoThumbnailRequest,
-    MoveDto, PlaybackReport, PreparationProgress, PrepareChoreographyRequest, PreparedChoreography,
-    ReanalyseChoreographyRequest, ReferenceDancerSelected, ReferenceMirroringSelected,
-    RoundEventDto, RoundStarted, SelectReferenceDancerRequest, SelectReferenceMirroringRequest,
-    SeparateCandidateRequest, StartRoundRequest, VideoThumbnailDto,
+    MoveDto, PlaybackCacheEmptied, PlaybackReport, PreparationProgress, PrepareChoreographyRequest,
+    PreparedChoreography, ReanalyseChoreographyRequest, ReferenceDancerSelected,
+    ReferenceMirroringSelected, RoundEventDto, RoundStarted, SelectReferenceDancerRequest,
+    SelectReferenceMirroringRequest, SeparateCandidateRequest, StartRoundRequest,
+    VideoThumbnailDto,
 };
 
 /// Port: everything the engine needs from the outside world.
@@ -63,7 +64,8 @@ pub trait EnginePorts: Send + Sync + 'static {
     /// The camera that films the players. It is opened and read on the capture thread.
     type Camera: Camera;
 
-    /// Downloads the reference video at `url`. See [`choreography::VideoSource::fetch`].
+    /// Downloads the reference video at `url` (see [`choreography::VideoSource::fetch`]) and
+    /// keeps it in the playback cache, last used now, replacing any earlier copy.
     ///
     /// # Errors
     ///
@@ -74,6 +76,28 @@ pub trait EnginePorts: Send + Sync + 'static {
         on_progress: &mut dyn FnMut(DownloadProgress),
         cancellation: &Cancellation,
     ) -> Result<Self::Video, VideoSourceError>;
+
+    /// The reference video of `source` from the playback cache, marked as used now, when the
+    /// cache holds it whole (a cache hit); `None` otherwise, a damaged copy being deleted.
+    fn cached_video(&self, source: &VideoSourceId) -> Option<Self::Video>;
+
+    /// Marks `video` as used now, a round of it having started, so that the playback cache
+    /// keeps it the keep time from now.
+    fn mark_video_used(&self, video: &Self::Video);
+
+    /// The videos in the playback cache, whole, with their size.
+    fn cached_videos(&self) -> Vec<CacheEntry>;
+
+    /// Cleans the playback cache up now, as its policy decides: expired videos, then the least
+    /// recently used ones past the size limit. Videos in use are kept. Failures are left for
+    /// the next clean-up.
+    fn clean_up_video_cache(&self);
+
+    /// Empties the playback cache, but for the videos in use, and returns the bytes freed.
+    fn empty_video_cache(&self) -> u64;
+
+    /// Deletes the cached video of `source`, if any and not in use.
+    fn forget_cached_video(&self, source: &VideoSourceId);
 
     /// The choreography store.
     fn choreography_store(&self) -> &dyn ChoreographyStore;
@@ -369,12 +393,24 @@ impl<P: EnginePorts> Engine<P> {
             self.settings.confidence_threshold,
             &cancellation,
         );
+        let answer = self.keep_prepared(result, &cancellation);
+        // The video just prepared is in use: the clean-up keeps it.
+        self.ports.clean_up_video_cache();
+        answer
+    }
+
+    /// Keeps what a preparation prepared, unless it was cancelled meanwhile, and ends it.
+    fn keep_prepared(
+        &self,
+        result: Result<(Prepared<P::Video>, PreparedChoreography), IpcError>,
+        cancellation: &Cancellation,
+    ) -> Result<PreparedChoreography, IpcError> {
         let mut state = self.lock_state();
         state.activity = Activity::Idle;
         let (prepared, answer) = match result {
             Ok(_) if cancellation.is_cancelled() || state.shut_down => {
                 drop(state);
-                // The result is dropped here, deleting the video.
+                // The result is dropped here: its video is no longer in use.
                 return Err(IpcError::cancelled());
             }
             Ok(done) => done,
@@ -555,7 +591,9 @@ impl<P: EnginePorts> Engine<P> {
         ))
     }
 
-    /// `discard_choreography`: forgets the prepared choreography and deletes its video.
+    /// `discard_choreography`: forgets the prepared choreography, then cleans the playback cache
+    /// up: its video, no longer in use, stays cached unless the cache policy deletes it (a video
+    /// larger than the cache's size limit, for example).
     ///
     /// # Errors
     ///
@@ -569,22 +607,53 @@ impl<P: EnginePorts> Engine<P> {
             state.cancel_snapshots();
             state.prepared.take()
         };
+        let had_video = discarded.is_some();
         drop(discarded);
+        if had_video {
+            self.ports.clean_up_video_cache();
+        }
         Ok(())
+    }
+
+    /// `empty_playback_cache`: discards the prepared choreography, if any, and empties the
+    /// playback cache, so that every video is downloaded again the next time it is prepared.
+    /// The choreography library is unchanged. A video still in use elsewhere (a candidate
+    /// snapshot finishing) is left for the next clean-up.
+    ///
+    /// # Errors
+    ///
+    /// Returns `busy` while preparing or during a round. Nothing changes then.
+    pub fn empty_playback_cache(&self) -> Result<PlaybackCacheEmptied, IpcError> {
+        let discarded = {
+            let mut state = self.lock_state();
+            if state.shut_down
+                || state.round_runs()
+                || matches!(state.activity, Activity::Preparing(_))
+            {
+                return Err(IpcError::busy());
+            }
+            state.cancel_snapshots();
+            state.prepared.take()
+        };
+        drop(discarded);
+        Ok(PlaybackCacheEmptied::new(self.ports.empty_video_cache()))
     }
 
     /// `list_choreographies`: the choreography library, in the library order (the most recently
     /// danced first, then the most recently extracted), each entry counting its offered
-    /// candidates only. Entries that cannot be read are left out and reported as store problems.
-    /// It reads the store only, so it may run at any time, even during a preparation or a round.
+    /// candidates only and telling whether its video is in the playback cache, with the space
+    /// the cache takes. Entries that cannot be read are left out and reported as store problems.
+    /// It reads the store and the cache only, so it may run at any time, even during a
+    /// preparation or a round.
     pub fn list_choreographies(&self) -> ChoreographyLibraryDto {
         let threshold = self.settings.confidence_threshold;
-        ChoreographyLibraryDto::from(&choreography_library(
+        let library = choreography_library(
             self.ports.choreography_store(),
             DanceSegmentDetector::new(threshold),
             &TrackStitching::new(threshold),
             ScreenTimeThreshold::default(),
-        ))
+        );
+        ChoreographyLibraryDto::new(&library, &self.ports.cached_videos())
     }
 
     /// `load_video_thumbnail`: the video thumbnail of the request's library entry, as a data
@@ -667,9 +736,10 @@ impl<P: EnginePorts> Engine<P> {
         }
     }
 
-    /// `delete_choreography`: deletes the request's entry from the choreography library. When
-    /// it is the prepared choreography, that is discarded too, so that a later choice of the
-    /// teacher does not store it again. Deleting an entry that is not there does nothing.
+    /// `delete_choreography`: deletes the request's entry from the choreography library, and its
+    /// video from the playback cache. When it is the prepared choreography, that is discarded
+    /// too, so that a later choice of the teacher does not store it again. Deleting an entry that
+    /// is not there does nothing.
     ///
     /// # Errors
     ///
@@ -696,8 +766,9 @@ impl<P: EnginePorts> Engine<P> {
                 None
             }
         };
-        // Deletes the prepared video, if it was the deleted one.
+        // The prepared video, if it was the deleted one, is no longer in use.
         drop(discarded);
+        self.ports.forget_cached_video(&source);
         Ok(())
     }
 
@@ -771,7 +842,7 @@ impl<P: EnginePorts> Engine<P> {
         let segments = round.segments().clone();
         let started = self.open_round(round, slots, request.camera_index(), events);
         let danced = last_danced(self.ports.now());
-        let (mut answer, to_save) = {
+        let (mut answer, to_save, video) = {
             let mut state = self.lock_state();
             match started {
                 Ok((running, mut answer)) => {
@@ -802,7 +873,11 @@ impl<P: EnginePorts> Engine<P> {
                         (lineup_changed || date_changed)
                             .then(|| (prepared.source.clone(), prepared.cast.clone()))
                     });
-                    (answer, to_save)
+                    let video = state
+                        .prepared
+                        .as_ref()
+                        .map(|prepared| Arc::clone(&prepared.video));
+                    (answer, to_save, video)
                 }
                 Err(error) => {
                     state.activity = Activity::Idle;
@@ -814,6 +889,10 @@ impl<P: EnginePorts> Engine<P> {
             && let Err(problem) = self.ports.choreography_store().save(&source, &cast)
         {
             answer.store_problems.push(problem.to_string());
+        }
+        // Danced now: the playback cache keeps the video the keep time from now.
+        if let Some(video) = video {
+            self.ports.mark_video_used(&video);
         }
         Ok(answer)
     }
@@ -900,8 +979,8 @@ impl<P: EnginePorts> Engine<P> {
         lock(&session).report_playback(report)
     }
 
-    /// `stop_round`: stops the round, if any, and waits for the camera to be released. A
-    /// round being set up is stopped once it has started.
+    /// `stop_round`: stops the round, if any, and waits for the camera to be released, then
+    /// cleans the playback cache up. A round being set up is stopped once it has started.
     pub fn stop_round(&self) {
         let _setup = self
             .round_setup
@@ -919,11 +998,13 @@ impl<P: EnginePorts> Engine<P> {
         };
         if let Some(round) = round {
             round.stop();
+            self.ports.clean_up_video_cache();
         }
     }
 
     /// Shuts the engine down when the app exits: cancels the preparation and waits briefly for
-    /// it to end, stops the round, releasing the camera, and deletes the prepared video.
+    /// it to end, stops the round, releasing the camera, and lets go of the prepared video,
+    /// which the playback cache keeps as its policy decides.
     /// Every command fails or does nothing afterwards.
     pub fn shut_down(&self) {
         {

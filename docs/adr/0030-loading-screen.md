@@ -33,22 +33,24 @@ download: the screen must look natural without one.
    show the thumbnail the library has already loaded, else the skeleton of the signature pose
    (ADR 0011). A new video shows an empty frame until the engine fetches it. The engine then tells
    the video's title and thumbnail in a new, additive progress event, sent once right after the
-   download (or at once without one), before the pose models:
+   download (or first, for a video taken from the playback cache), before the pose models:
    `{ type: "videoFetched", title, thumbnail }`, with `thumbnail` a `data:image/jpeg;base64,…`
    URL as `load_video_thumbnail` answers, or `null`. To make it, the engine now makes the video
    thumbnail right after the download instead of after the preparation; it still keeps it in the
    store only once the preparation succeeds. It is made once: the same thumbnail is sent and kept.
 3. **Loading phases and one bar** (`flow/loading.ts`, pure). The events become a loading phase:
-   starting, downloading, pose models ("Preparo il riconoscimento dei movimenti"), studying
-   ("Studio i passi del ballerino"). The video fetched ends the download and is no phase of its
-   own. The bar spans the whole preparation and never goes back, in one of two plans:
+   starting, downloading, the video fetched ("Video pronto"), pose models ("Preparo il
+   riconoscimento dei movimenti"), studying ("Studio i passi del ballerino"). The bar spans the
+   whole preparation and never goes back, in one of two plans:
    - an **analysis** (a new video, a re-analysis): the download 0–15 %, the pose models 15–20 %,
      the study 20–100 %;
    - a **short load** (a library dance, "Carico il ballo…"): the download 0–90 %, the pose models
      90–100 %.
 
-   A skipped phase simply starts the bar further along, so a cached video (#137) jumps straight
-   to its next phase. A download starting the video's next file keeps the bar where it was. A
+   A skipped phase simply starts the bar further along. A video in the playback cache (#137,
+   ADR 0028) has no download: the engine sends the video fetched first, with its title and
+   thumbnail, and the bar starts past the download (at 90 % for a library dance, which is then
+   ready at once). A download starting the video's next file keeps the bar where it was. A
    phase of unknown length keeps the bar still with a shine sweeping over it. A library dance that
    must be studied again (its stored cast made by an older version) becomes an analysis: the title
    says so, and only then the bar goes back, to the start of the study.

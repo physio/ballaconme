@@ -12,8 +12,11 @@ import type { PreparationProgress } from "../ipc/contract";
  */
 export type LoadingKind = "newVideo" | "libraryDance" | "reanalysis";
 
-/** The loading phases, in the order they come; any of them may be skipped. */
-export type LoadingPhase = "starting" | "downloading" | "poseModels" | "studying";
+/**
+ * The loading phases, in the order they come; any of them may be skipped. `fetched` is the moment
+ * the video is here, downloaded or taken from the playback cache, before anything else.
+ */
+export type LoadingPhase = "starting" | "downloading" | "fetched" | "poseModels" | "studying";
 
 /**
  * What the bar expects: a whole analysis (download, pose models, study), or a short load (the
@@ -36,11 +39,13 @@ type ActivePhase = Exclude<LoadingPhase, "starting">;
 const SPANS: Readonly<Record<LoadingPlan, Readonly<Record<ActivePhase, Span | null>>>> = {
   analysis: {
     downloading: { start: 0, end: 0.15 },
+    fetched: { start: 0.15, end: 0.15 },
     poseModels: { start: 0.15, end: 0.2 },
     studying: { start: 0.2, end: 1 },
   },
   short: {
     downloading: { start: 0, end: 0.9 },
+    fetched: { start: 0.9, end: 0.9 },
     poseModels: { start: 0.9, end: 1 },
     studying: null,
   },
@@ -82,7 +87,8 @@ function shareOf(part: number, whole: number | null): number | null {
 
 /**
  * The loading after `progress`:
- * - the video fetched ends the download, if one runs, and changes nothing else;
+ * - the video fetched moves the bar past the download, whether one ran or the video came from
+ *   the playback cache without one;
  * - each other event sets its phase and how much of it is done, and moves the bar to where that
  *   lies in the plan, never back: a download restarting with the video's next file keeps it;
  * - a phase the plan has no room for (the study, in a short load: the library had to study the
@@ -93,10 +99,7 @@ export function advanceLoading(loading: Loading, progress: PreparationProgress):
   let fraction: number | null;
   switch (progress.type) {
     case "videoFetched":
-      if (loading.phase !== "downloading") {
-        return loading;
-      }
-      phase = "downloading";
+      phase = "fetched";
       fraction = 1;
       break;
     case "downloading":

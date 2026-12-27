@@ -61,12 +61,17 @@ describe("advanceLoading", () => {
     expect(studied).toMatchObject({ phase: "studying", overall: 0.2 });
   });
 
-  it("ends the download when the video is fetched, and changes nothing outside a download", () => {
-    expect(after("newVideo", downloading(30), fetched)).toMatchObject({ phaseFraction: 1, overall: 0.15 });
-    const starting = startLoading("libraryDance");
-    expect(advanceLoading(starting, fetched)).toBe(starting);
-    const models = after("newVideo", poseModels);
-    expect(advanceLoading(models, fetched)).toBe(models);
+  it("moves past the download when the video is fetched", () => {
+    expect(after("newVideo", downloading(30), fetched)).toMatchObject({
+      phase: "fetched",
+      phaseFraction: 1,
+      overall: 0.15,
+    });
+  });
+
+  it("starts a cached library dance past the download, without one", () => {
+    expect(after("libraryDance", fetched)).toMatchObject({ plan: "short", phase: "fetched", overall: 0.9 });
+    expect(after("newVideo", fetched)).toMatchObject({ plan: "analysis", phase: "fetched", overall: 0.15 });
   });
 
   it("never moves the bar back when the download starts the video's next file", () => {
@@ -110,6 +115,7 @@ describe("tellsTimeLeft", () => {
   it("tells it in the download of a library dance, whose last phase it is", () => {
     expect(tellsTimeLeft(after("libraryDance", downloading(10)))).toBe(true);
     expect(tellsTimeLeft(after("libraryDance", poseModels))).toBe(false);
+    expect(tellsTimeLeft(after("libraryDance", fetched))).toBe(false);
   });
 
   it("does not tell it while how much is done is unknown", () => {
@@ -125,5 +131,6 @@ describe("asksBeforeCancelling", () => {
     expect(asksBeforeCancelling(startLoading("newVideo"))).toBe(false);
     expect(asksBeforeCancelling(after("newVideo", downloading(90)))).toBe(false);
     expect(asksBeforeCancelling(after("newVideo", downloading(100), fetched, poseModels))).toBe(false);
+    expect(asksBeforeCancelling(after("newVideo", fetched))).toBe(false);
   });
 });

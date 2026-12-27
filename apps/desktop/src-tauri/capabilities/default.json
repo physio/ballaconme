@@ -19,6 +19,7 @@
     "allow-load-video-thumbnail",
     "allow-load-candidate-snapshot",
     "allow-delete-choreography",
+    "allow-empty-playback-cache",
     "allow-list-cameras",
     "allow-start-round",
     "allow-report-playback",

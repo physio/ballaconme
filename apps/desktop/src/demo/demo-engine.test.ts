@@ -166,7 +166,8 @@ describe("DemoEngine", () => {
   it("loads a video of its library from the store: the download and the video fetched, with its title", async () => {
     const timers = new ManualTimers();
     const engine = new DemoEngine(() => 0, timers);
-    const entry = commandSamples.list_choreographies.results[0]!.entries[0]!;
+    const entry = commandSamples.list_choreographies.results[0]!.entries[1]!;
+    expect(entry.cachedBytes).toBeNull();
     const progress: PreparationProgress[] = [];
     const prepared = engine.prepareChoreography({ url: ` ${entry.videoUrl} ` }, (p) => progress.push(p));
     timers.run(15);
@@ -181,10 +182,27 @@ describe("DemoEngine", () => {
     expect(timers.running).toBe(0);
   });
 
-  it("analyses a library entry again through every stage, every choice carried over", async () => {
+  it("loads a cached video of its library without any download: the video fetched at once", async () => {
     const timers = new ManualTimers();
     const engine = new DemoEngine(() => 0, timers);
     const entry = commandSamples.list_choreographies.results[0]!.entries[0]!;
+    expect(entry.cachedBytes).not.toBeNull();
+    const progress: PreparationProgress[] = [];
+    const prepared = engine.prepareChoreography({ url: entry.videoUrl }, (p) => progress.push(p));
+    timers.run(1);
+    expect(progress).toEqual([{ type: "videoFetched", title: entry.title, thumbnail: null }]);
+    timers.run(5);
+    expect((await prepared).fromStore).toBe(true);
+    expect(progress).toHaveLength(1);
+    expect(timers.running).toBe(0);
+  });
+
+  it("analyses a library entry again through every stage, every choice carried over", async () => {
+    const timers = new ManualTimers();
+    const engine = new DemoEngine(() => 0, timers);
+    // The second sample entry's video is not in the playback cache: it is downloaded again.
+    const entry = commandSamples.list_choreographies.results[0]!.entries[1]!;
+    expect(entry.cachedBytes).toBeNull();
     const progress: PreparationProgress["type"][] = [];
     const reanalysed = engine.reanalyseChoreography(
       { videoSourceId: entry.videoSourceId },
@@ -196,6 +214,18 @@ describe("DemoEngine", () => {
     expect(result.fromStore).toBe(false);
     expect(result.carriedOver).toEqual({ referenceDancer: true, joinsKept: 0, joinsDropped: 0, playerDancersDropped: 0 });
     expect(timers.running).toBe(0);
+  });
+
+  it("analyses a cached library entry again without downloading it", async () => {
+    const timers = new ManualTimers();
+    const engine = new DemoEngine(() => 0, timers);
+    const entry = commandSamples.list_choreographies.results[0]!.entries[0]!;
+    expect(entry.cachedBytes).not.toBeNull();
+    const progress: PreparationProgress["type"][] = [];
+    const reanalysed = engine.reanalyseChoreography({ videoSourceId: entry.videoSourceId }, (p) => progress.push(p.type));
+    timers.run(80);
+    await reanalysed;
+    expect([...new Set(progress)]).toEqual(["videoFetched", "preparingPoseModels", "extracting"]);
   });
 
   it("analyses again only what is in the library, one preparation at a time", async () => {
@@ -383,6 +413,41 @@ describe("DemoEngine", () => {
     expect(dated.entries[0]!.lastDancedAt).toBe(1_798_200_000_000);
     expect(dated.entries[1]!.lastDancedAt).toBe(other.lastDancedAt);
     await fresh.stopRound();
+  });
+
+  it("empties its playback cache, telling the space freed, and frees nothing the second time", async () => {
+    const engine = new DemoEngine(() => 0, new ManualTimers());
+    const before = await engine.listChoreographies();
+    expect(before.playbackCacheBytes).toBeGreaterThan(0);
+    await expect(engine.emptyPlaybackCache()).resolves.toEqual({ freedBytes: before.playbackCacheBytes });
+    const after = await engine.listChoreographies();
+    expect(after.playbackCacheBytes).toBe(0);
+    expect(after.entries.map((entry) => entry.cachedBytes)).toEqual([null, null]);
+    expect(after.entries).toHaveLength(before.entries.length);
+    await expect(engine.emptyPlaybackCache()).resolves.toEqual({ freedBytes: 0 });
+  });
+
+  it("frees the cached video of an entry it deletes", async () => {
+    const engine = new DemoEngine(() => 0, new ManualTimers());
+    const before = await engine.listChoreographies();
+    const cached = before.entries.find((entry) => entry.cachedBytes !== null)!;
+    await engine.deleteChoreography({ videoSourceId: cached.videoSourceId });
+    const after = await engine.listChoreographies();
+    expect(after.playbackCacheBytes).toBe(before.playbackCacheBytes - cached.cachedBytes!);
+  });
+
+  it("puts the video of a round started in the playback cache", async () => {
+    const engine = new DemoEngine(() => 0, new ManualTimers(), () => 1_798_200_000_000);
+    await engine.emptyPlaybackCache();
+    await engine.startRound({}, () => undefined);
+    const library = await engine.listChoreographies();
+    expect(library.entries[0]!.cachedBytes).toBe(73_400_320);
+    expect(library.playbackCacheBytes).toBe(73_400_320);
+    await engine.stopRound();
+    // Danced again: counted once.
+    await engine.startRound({}, () => undefined);
+    expect((await engine.listChoreographies()).playbackCacheBytes).toBe(73_400_320);
+    await engine.stopRound();
   });
 
   it("has no video thumbnails, so that the library draws the signature poses", async () => {

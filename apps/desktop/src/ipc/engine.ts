@@ -19,6 +19,7 @@ import {
   type JoinCandidatesRequest,
   type LoadCandidateSnapshotRequest,
   type LoadVideoThumbnailRequest,
+  type PlaybackCacheEmptied,
   type PlaybackReport,
   type PreparationProgress,
   type PrepareChoreographyRequest,
@@ -118,7 +119,8 @@ export interface Engine {
   discardChoreography(): Promise<void>;
   /**
    * The choreography library: the choreographies prepared before, the last danced first. Pick
-   * one by preparing its `videoUrl`: only the video is downloaded again.
+   * one by preparing its `videoUrl`: only the video is downloaded again, and not even that when
+   * it is in the playback cache (`cachedBytes`).
    */
   listChoreographies(): Promise<ChoreographyLibrary>;
   /**
@@ -131,8 +133,13 @@ export interface Engine {
    * or `null` pictures when there is none: draw the skeleton. Hold it in memory only.
    */
   loadCandidateSnapshot(request: LoadCandidateSnapshotRequest): Promise<CandidateSnapshot>;
-  /** Deletes an entry of the choreography library. */
+  /** Deletes an entry of the choreography library, and its video from the playback cache. */
   deleteChoreography(request: DeleteChoreographyRequest): Promise<void>;
+  /**
+   * Empties the playback cache ("Libera spazio"): every video is downloaded again the next time it
+   * is danced. The library stays. Answers the space freed.
+   */
+  emptyPlaybackCache(): Promise<PlaybackCacheEmptied>;
   /** The cameras the players can be filmed with. */
   listCameras(): Promise<CameraInfo[]>;
   /**
@@ -249,6 +256,10 @@ export class TauriEngine implements Engine {
     await this.call("delete_choreography", { request });
   }
 
+  emptyPlaybackCache(): Promise<PlaybackCacheEmptied> {
+    return this.call("empty_playback_cache", {});
+  }
+
   listCameras(): Promise<CameraInfo[]> {
     return this.call("list_cameras", {});
   }
@@ -274,7 +285,7 @@ export class TauriEngine implements Engine {
 
 /**
  * The URL the `<video>` element plays the prepared video from: Tauri's asset protocol, which
- * serves only the engine's video cache folder (see ADR 0003).
+ * serves only the engine's playback cache folder (see ADR 0003 and ADR 0028).
  */
 export function videoSource(
   prepared: Pick<PreparedChoreography, "videoPath">,

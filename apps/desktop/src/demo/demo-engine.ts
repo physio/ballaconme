@@ -20,6 +20,7 @@ import type {
   LoadCandidateSnapshotRequest,
   LoadVideoThumbnailRequest,
   Person,
+  PlaybackCacheEmptied,
   PlaybackReport,
   PreparationProgress,
   PrepareChoreographyRequest,
@@ -169,6 +170,9 @@ const DEMO_FETCHED_STEP = 11;
 const DEMO_STUDY_START_STEP = 14;
 const DEMO_STUDY_END_STEP = 74;
 
+/** The size the demo gives a video it puts in the playback cache: 73 MB, about a 3-minute video. */
+const DEMO_VIDEO_BYTES = 73_400_320;
+
 /** A pretend engine for the demo. */
 export class DemoEngine implements Engine {
   private preparation: { timer: unknown; reject: (error: EngineError) => void } | undefined;
@@ -205,7 +209,8 @@ export class DemoEngine implements Engine {
 
   /**
    * Prepares the sample choreography. A video of the demo's library comes from its store: only
-   * the download, as the engine does; any other address is downloaded and studied.
+   * the download, as the engine does, and not even that when its video is in the playback
+   * cache; any other address is downloaded and studied.
    */
   prepareChoreography(
     request: PrepareChoreographyRequest,
@@ -216,6 +221,8 @@ export class DemoEngine implements Engine {
       onProgress,
       (prepared) => ({ ...prepared, fromStore: stored !== undefined }),
       stored === undefined,
+      stored !== undefined && stored.cachedBytes !== null,
+      stored?.title,
     );
   }
 
@@ -227,31 +234,40 @@ export class DemoEngine implements Engine {
     if (!this.library.entries.some((entry) => entry.videoSourceId === request.videoSourceId)) {
       return Promise.reject(new EngineError("noChoreography", "the demo has no such entry"));
     }
+    const cached = this.library.entries.some(
+      (entry) => entry.videoSourceId === request.videoSourceId && entry.cachedBytes !== null,
+    );
     return this.simulatePreparation(onProgress, (prepared) => ({
       ...prepared,
       fromStore: false,
       carriedOver: { referenceDancer: true, joinsKept: 0, joinsDropped: 0, playerDancersDropped: 0 },
-    }));
+    }), true, cached);
   }
 
   /**
-   * Simulates a preparation, a step every 200 ms: the download (2 s), the video fetched, then,
-   * when it `studies` the video, the pose models (0.6 s) and the study (12 s, long enough for the
-   * loading screen to tell the time left).
+   * Simulates a preparation, a step every 200 ms: the download (2 s, none for a `cached` video),
+   * the video fetched, then, when it `studies` the video, the pose models (0.6 s) and the study
+   * (12 s, long enough for the loading screen to tell the time left).
    */
   private simulatePreparation(
     onProgress: (progress: PreparationProgress) => void,
     answer: (prepared: PreparedChoreography) => PreparedChoreography,
     studies = true,
+    cached = false,
+    videoTitle?: string | null,
   ): Promise<PreparedChoreography> {
     if (this.preparation || this.round) {
       return Promise.reject(new EngineError("busy", "the demo is busy"));
     }
     const sample = commandSamples.prepare_choreography.results[0]!;
-    const title = this.library.entries.find((entry) => entry.videoSourceId === sample.videoSourceId)?.title ?? null;
+    // A library video keeps its own title; any other is the sample's.
+    const title =
+      videoTitle !== undefined
+        ? videoTitle
+        : (this.library.entries.find((entry) => entry.videoSourceId === sample.videoSourceId)?.title ?? null);
     const lastStep = studies ? DEMO_STUDY_END_STEP : DEMO_FETCHED_STEP;
     return new Promise((resolve, reject) => {
-      let step = 0;
+      let step = cached ? DEMO_FETCHED_STEP - 1 : 0;
       const timer = this.timers.setInterval(() => {
         step += 1;
         if (step < DEMO_FETCHED_STEP) {
@@ -349,11 +365,24 @@ export class DemoEngine implements Engine {
   }
 
   deleteChoreography(request: DeleteChoreographyRequest): Promise<void> {
+    const deleted = this.library.entries.find((entry) => entry.videoSourceId === request.videoSourceId);
     this.library = {
       ...this.library,
       entries: this.library.entries.filter((entry) => entry.videoSourceId !== request.videoSourceId),
+      playbackCacheBytes: Math.max(0, this.library.playbackCacheBytes - (deleted?.cachedBytes ?? 0)),
     };
     return Promise.resolve();
+  }
+
+  /** Empties the demo's pretend playback cache: no entry is ready any more. */
+  emptyPlaybackCache(): Promise<PlaybackCacheEmptied> {
+    const freedBytes = this.library.playbackCacheBytes;
+    this.library = {
+      ...this.library,
+      entries: this.library.entries.map((entry) => ({ ...entry, cachedBytes: null })),
+      playbackCacheBytes: 0,
+    };
+    return Promise.resolve({ freedBytes });
   }
 
   listCameras(): Promise<CameraInfo[]> {
@@ -384,14 +413,22 @@ export class DemoEngine implements Engine {
     return Promise.resolve({ ...structuredClone(commandSamples.start_round.results[0]!), players });
   }
 
-  /** Dates the library entry `videoSourceId` as danced now, first in the library. */
+  /**
+   * Dates the library entry `videoSourceId` as danced now, first in the library, its video in the
+   * playback cache (of a sample size when it was not there yet).
+   */
   private markDanced(videoSourceId: string): void {
     const entry = this.library.entries.find((shown) => shown.videoSourceId === videoSourceId);
     if (entry === undefined) {
       return;
     }
     const others = this.library.entries.filter((shown) => shown !== entry);
-    this.library = { ...this.library, entries: [{ ...entry, lastDancedAt: this.now() }, ...others] };
+    const cachedBytes = entry.cachedBytes ?? DEMO_VIDEO_BYTES;
+    this.library = {
+      entries: [{ ...entry, lastDancedAt: this.now(), cachedBytes }, ...others],
+      storeProblems: this.library.storeProblems,
+      playbackCacheBytes: this.library.playbackCacheBytes + cachedBytes - (entry.cachedBytes ?? 0),
+    };
   }
 
   /**
