@@ -252,9 +252,9 @@ export class LibraryFlow {
   }
 
   /**
-   * Asks the teacher to confirm analysing the entry `videoSourceId` again: its video is
-   * downloaded again and its choreography extracted again, which takes about as long as the
-   * video.
+   * Asks the teacher to confirm analysing the entry `videoSourceId` again: its video is taken
+   * from the playback cache or downloaded again, and its choreography extracted again, which
+   * takes about as long as the video.
    */
   askToReanalyse(videoSourceId: string): void {
     if (

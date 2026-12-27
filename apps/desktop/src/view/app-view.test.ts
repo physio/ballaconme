@@ -78,6 +78,8 @@ let fullscreenOn: boolean;
 let fullscreenListeners: Set<(fullscreen: boolean) => void>;
 let fullscreenChoices: boolean[];
 let quits: number;
+/** The app version the game menu is told, asked again each time the home screen is drawn. */
+let appVersion: () => Promise<string | null>;
 /** The loading screen's clock, in milliseconds, and its running timers. */
 let clockMs: number;
 let clockTicks: (() => void)[];
@@ -122,6 +124,7 @@ function create(language: Language = "it"): void {
   fullscreenListeners = new Set();
   fullscreenChoices = [];
   quits = 0;
+  appVersion = async () => "0.1.0";
   clockMs = 0;
   clockTicks = [];
   view = new AppView({
@@ -151,6 +154,7 @@ function create(language: Language = "it"): void {
       quit: () => {
         quits += 1;
       },
+      version: () => appVersion(),
     },
     loadingClock: {
       now: () => clockMs,
@@ -1080,8 +1084,9 @@ describe("the library grid on the home screen", () => {
       openOptions();
       click(".library-reanalyse");
       expect($(".library-confirm").getAttribute("role")).toBe("alertdialog");
+      // Its video is in the playback cache: nothing is downloaded again (ADR 0028).
       expect($(".library-confirm-text").textContent).toBe(
-        it_.libraryConfirmReanalyse("Kids group dance — Level 2", "3:00"),
+        it_.libraryConfirmReanalyse("Kids group dance — Level 2", "3:00", true),
       );
       expect(selected()).toBe(it_.libraryConfirmReanalyseNo);
       click(".library-keep");
@@ -1092,6 +1097,36 @@ describe("the library grid on the home screen", () => {
       press("Backspace");
       expect($(".library-dialog").hidden).toBe(true);
       expect(engine.calls.some((call) => call.command === "reanalyse_choreography")).toBe(false);
+    });
+
+    it("says the video is downloaded again only when it is not in the playback cache", async () => {
+      await settle();
+      openOptions("url:https://example.org/dance.mp4");
+      click(".library-reanalyse");
+      const text = $(".library-confirm-text").textContent ?? "";
+      expect(text).toContain("Il video viene scaricato di nuovo");
+      expect(text).toBe(
+        it_.libraryConfirmReanalyse("https://example.org/dance.mp4", text.match(/\((\d+:\d\d)\)/)![1]!, false),
+      );
+    });
+
+    it("says the video is downloaded again once the playback cache is emptied from the game menu", async () => {
+      await settle();
+      press("Escape");
+      press("ArrowUp");
+      press("ArrowUp");
+      press("Enter");
+      press("ArrowDown");
+      press("Enter");
+      await settle();
+      await settle();
+      press("Escape");
+      expect($(".game-menu").hidden).toBe(true);
+      openOptions();
+      click(".library-reanalyse");
+      expect($(".library-confirm-text").textContent).toBe(
+        it_.libraryConfirmReanalyse("Kids group dance — Level 2", "3:00", false),
+      );
     });
 
     it("analyses the video again once the teacher confirms, then tells what was carried over", async () => {
@@ -3448,6 +3483,105 @@ describe("the game's navigation", () => {
       await settle();
       press("Escape");
       expect($(".game-menu-fullscreen").dataset.value).toBe("false");
+    });
+
+    describe("the app version", () => {
+      it("shows the app version at the menu's foot, never selected", async () => {
+        await settle();
+        press("Escape");
+        const version = $(".game-menu-version");
+        expect(version.hidden).toBe(false);
+        expect(version.textContent).toBe(it_.appVersion("0.1.0"));
+        expect(version.tagName).toBe("P");
+        expect(version.tabIndex).toBe(-1);
+        // The arrows go round the choices and never stop on it.
+        const seen = new Set<Element | null>();
+        for (let i = 0; i < 8; i += 1) {
+          press("ArrowDown");
+          seen.add(document.activeElement);
+        }
+        expect(seen.has(version)).toBe(false);
+        expect(seen.size).toBe(4);
+      });
+
+      it("shows it in the language of the UI", async () => {
+        view.setLanguage("en");
+        await settle();
+        press("Escape");
+        expect(visibleText(".game-menu-version")).toBe(en.appVersion("0.1.0"));
+        expect(visibleText(".game-menu-version")).toBe("Version 0.1.0");
+      });
+
+      it("keeps showing it while the menu asks before freeing up space", async () => {
+        await settle();
+        press("Escape");
+        press("ArrowUp");
+        press("ArrowUp");
+        press("Enter");
+        expect($(".game-menu-question").hidden).toBe(false);
+        expect(visibleText(".game-menu-version")).toBe(it_.appVersion("0.1.0"));
+      });
+
+      it("shows no version when it cannot be told, and the menu still works", async () => {
+        appVersion = () => Promise.reject(new Error("no app metadata"));
+        view.setLanguage("it");
+        await settle();
+        press("Escape");
+        expect($(".game-menu-version").hidden).toBe(true);
+        expect(selected()).toBe(it_.gameMenuResume);
+        press("ArrowUp");
+        press("Enter");
+        expect(quits).toBe(1);
+      });
+
+      it("shows no version when it is told as nothing or blank, nor when asking throws at once", async () => {
+        for (const told of [
+          async () => null,
+          async () => "",
+          async () => "  ",
+          () => {
+            throw new Error("no app metadata");
+          },
+        ]) {
+          appVersion = told;
+          view.setLanguage("it");
+          await settle();
+          expect($(".game-menu-version").hidden).toBe(true);
+          expect($(".game-menu-version").textContent).toBe("");
+        }
+      });
+
+      it("shows a long version whole, trimmed", async () => {
+        appVersion = async () => " 0.1.0-alpha.12+build.20261227 ";
+        view.setLanguage("it");
+        await settle();
+        expect($(".game-menu-version").textContent).toBe("Versione 0.1.0-alpha.12+build.20261227");
+      });
+
+      it("shows the version once it is told, even after the menu opened", async () => {
+        let tell: (version: string) => void = () => undefined;
+        appVersion = () => new Promise((resolve) => (tell = resolve));
+        view.setLanguage("it");
+        await settle();
+        press("Escape");
+        expect($(".game-menu-version").hidden).toBe(true);
+        tell("0.2.0");
+        await settle();
+        expect(visibleText(".game-menu-version")).toBe(it_.appVersion("0.2.0"));
+      });
+
+      it("ignores a version told after the home screen is gone", async () => {
+        let tell: (version: string) => void = () => undefined;
+        appVersion = () => new Promise((resolve) => (tell = resolve));
+        view.setLanguage("it");
+        await settle();
+        const gone = $(".game-menu-version");
+        await toReady();
+        tell("0.2.0");
+        await settle();
+        expect(gone.hidden).toBe(true);
+        expect(gone.textContent).toBe("");
+      });
     });
 
     describe("freeing up space", () => {

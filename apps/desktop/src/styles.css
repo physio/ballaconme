@@ -1623,6 +1623,16 @@ button:disabled {
   font-variant-numeric: tabular-nums;
 }
 
+/* The app version at the game menu's foot (#143): the smallest text, for bug reports. */
+.game-menu-version {
+  margin: 0;
+  width: min(80vw, calc(70 * var(--su)));
+  font-size: var(--text-min);
+  text-align: center;
+  color: var(--muted);
+  overflow-wrap: anywhere;
+}
+
 /* The idle pointer hides, as in games (ADR 0027): nothing floats over the video. */
 html.pointer-idle,
 html.pointer-idle * {

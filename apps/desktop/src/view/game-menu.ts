@@ -10,6 +10,10 @@
  * Once the space is freed, the menu says how much, and stays open on "Libera spazio". With nothing
  * cached it says so at once, without asking.
  *
+ * At its foot the menu shows the app version ("Versione 0.1.0"), small and never selected, so that
+ * a teacher reporting a problem can tell which version they run (#143). When the version cannot be
+ * told, nothing shows.
+ *
  * "Cerca aggiornamenti" checks for a newer version of the app by hand (ADR 0031): the menu says
  * that the newest version is installed, or why it could not check, and stays open on it; when an
  * update is found, the menu closes and the update dialog offers it.
@@ -35,6 +39,11 @@ export interface GameMenuActions {
   readonly fullscreen: FullscreenSwitch;
   /** Closes the game, as Alt+F4 does. */
   quit(): void;
+  /**
+   * The app version, such as "0.1.0", for the menu's foot. `null`, an empty text or a rejection
+   * when it cannot be told: the menu then shows none.
+   */
+  version(): Promise<string | null>;
 }
 
 /** The playback cache as the game menu sees it: its size, hearing of its changes, emptying it. */
@@ -65,6 +74,10 @@ export class GameMenu {
   private readonly freeSpace: HTMLButtonElement | null = null;
   /** What the menu last did, under its choices: the space freed, or why not. */
   private readonly status = el("p", "game-dialog-text game-menu-status");
+  /** The app version, at the menu's foot: text only, never selected. */
+  private readonly version = el("p", "game-menu-version");
+  /** Whether the menu was disposed of: a version told late is not shown. */
+  private disposed = false;
   /** The question before freeing up space, in place of the choices. */
   private readonly question = el("div", "game-menu-question");
   private readonly questionText = el("p", "game-dialog-text game-menu-question-text");
@@ -135,7 +148,8 @@ export class GameMenu {
 
     this.status.setAttribute("aria-live", "polite");
     setMessage(this.status, "");
-    box.append(title, this.choices, this.question, this.status);
+    this.version.hidden = true;
+    box.append(title, this.choices, this.question, this.status, this.version);
     this.root.append(box);
     this.root.dataset.navScope = "";
     // A menu over the home screen, for the prompt bar: back closes it (ADR 0025).
@@ -147,6 +161,7 @@ export class GameMenu {
       stopSpace();
     };
     this.showSpace();
+    void this.showVersion(actions);
     // Back says no to the question, then closes the menu.
     onBack(this.root, () => {
       if (!this.question.hidden) {
@@ -199,7 +214,24 @@ export class GameMenu {
 
   /** Stops following full screen and the playback cache. */
   dispose(): void {
+    this.disposed = true;
     this.stopListening();
+  }
+
+  /** Shows the app version at the menu's foot once it is told; nothing when it cannot be. */
+  private async showVersion(actions: GameMenuActions): Promise<void> {
+    let version: string | null;
+    try {
+      version = await actions.version();
+    } catch {
+      version = null;
+    }
+    const shown = version?.trim() ?? "";
+    if (this.disposed || shown === "") {
+      return;
+    }
+    this.version.textContent = this.strings.appVersion(shown);
+    this.version.hidden = false;
   }
 
   /** The size of the playback cache, on "Libera spazio": none when it is empty. */

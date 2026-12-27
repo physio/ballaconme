@@ -74,7 +74,7 @@ describe("DemoUpdater", () => {
   it("answers up to date, or fails the check offline", async () => {
     expect(await updater("none").updater.check()).toEqual({
       type: "upToDate",
-      currentVersion: "0.1.0-alpha.1",
+      currentVersion: "0.1.0-demo",
     });
     const error = (await updater("offline").updater.check().catch((e: unknown) => e)) as EngineError;
     expect(error.code).toBe("network");

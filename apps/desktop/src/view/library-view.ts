@@ -684,8 +684,9 @@ export class LibraryView {
   }
 
   /**
-   * Asks to confirm analysing `entry` again, saying that it takes about as long as the video and
-   * that the teacher's choices are kept where possible.
+   * Asks to confirm analysing `entry` again, saying that it takes about as long as the video, that
+   * its video is downloaded again only when it is not in the playback cache, and that the
+   * teacher's choices are kept where possible.
    */
   private reanalyseQuestion(entry: LibraryEntry): HTMLElement {
     const strings = this.strings;
@@ -694,7 +695,11 @@ export class LibraryView {
       el(
         "p",
         "game-dialog-text library-confirm-text",
-        strings.libraryConfirmReanalyse(entryName(entry), formatClock(entry.durationSecs)),
+        strings.libraryConfirmReanalyse(
+          entryName(entry),
+          formatClock(entry.durationSecs),
+          entry.cachedBytes !== null,
+        ),
       ),
     );
     const no = button("secondary library-keep", strings.libraryConfirmReanalyseNo, () =>

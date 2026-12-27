@@ -77,7 +77,10 @@ export interface AppViewOptions {
   readonly reducedMotion?: () => boolean;
   /** Where an element is on the screen, for the arrow keys; `getBoundingClientRect` by default. */
   readonly measure?: Measure;
-  /** Full screen and quitting, for the game menu; a window that never changes by default. */
+  /**
+   * Full screen, quitting and the app version, for the game menu; a window that never changes,
+   * and no version, by default.
+   */
   readonly game?: GameMenuActions;
   /** The loading screen's clock, for the time left; the browser's by default. */
   readonly loadingClock?: LoadingClock;
@@ -89,6 +92,7 @@ export interface AppViewOptions {
 const NO_WINDOW: GameMenuActions = {
   fullscreen: { fullscreen: false, set: () => undefined, subscribe: () => () => undefined },
   quit: () => undefined,
+  version: async () => null,
 };
 
 /** The whole UI. */

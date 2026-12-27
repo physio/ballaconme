@@ -13,7 +13,7 @@
 import type { UpdateCheck, UpdateProgress } from "../ipc/contract";
 import { EngineError } from "../ipc/engine";
 import type { Updater } from "../update/update-flow";
-import { BROWSER_TIMERS, type DemoTimers } from "./demo-engine";
+import { BROWSER_TIMERS, DEMO_APP_VERSION, type DemoTimers } from "./demo-engine";
 
 /** What the demo's updater pretends. */
 export type DemoUpdateScenario = "none" | "available" | "failing" | "broken" | "offline";
@@ -32,10 +32,10 @@ export function demoUpdateScenario(search: string): DemoUpdateScenario {
   }
 }
 
-/** The installed version the demo pretends. */
-export const DEMO_CURRENT_VERSION = "0.1.0-alpha.1";
+/** The installed version the demo pretends: the one the demo's game menu shows. */
+export const DEMO_CURRENT_VERSION = DEMO_APP_VERSION;
 /** The version the demo pretends is published. */
-export const DEMO_NEW_VERSION = "0.1.0-alpha.2";
+export const DEMO_NEW_VERSION = "0.2.0";
 /** The size of the demo's pretend installer. */
 export const DEMO_INSTALLER_BYTES = 134_217_728;
 

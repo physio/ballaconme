@@ -55,6 +55,8 @@ export interface Strings {
   readonly freeSpaceDone: (size: string) => string;
   readonly freeSpaceNothing: string;
   readonly freeSpaceFailed: string;
+  /** The app version at the foot of the game menu, for bug reports: "Versione 0.1.0". */
+  readonly appVersion: (version: string) => string;
 
   readonly urlLabel: string;
   readonly urlPlaceholder: string;
@@ -88,7 +90,11 @@ export interface Strings {
   readonly libraryLinkCopied: string;
   readonly libraryCopyLinkByHand: string;
   readonly libraryReanalyse: string;
-  readonly libraryConfirmReanalyse: (title: string, duration: string) => string;
+  /**
+   * The question before analysing a library entry again; `cached` says whether its video is in
+   * the playback cache, so that it is not downloaded again (ADR 0028).
+   */
+  readonly libraryConfirmReanalyse: (title: string, duration: string, cached: boolean) => string;
   readonly libraryConfirmReanalyseYes: string;
   readonly libraryConfirmReanalyseNo: string;
   /** The options menu of a library tile (ADR 0024): its "⋯" button and its key. */
@@ -220,6 +226,7 @@ export interface Strings {
   readonly back: string;
   /** The question before leaving the lobby for the library, with the safe answer first. */
   readonly leaveLobbyQuestion: string;
+  /** What leaving keeps: the video stays ready in the library (ADR 0028). */
   readonly leaveLobbyWarning: string;
   readonly leaveLobbyNo: string;
   readonly leaveLobbyYes: string;
@@ -403,6 +410,7 @@ const italian: Strings = {
   freeSpaceDone: (size) => `Liberati ${size}.`,
   freeSpaceNothing: "Nessun video salvato: lo spazio è già libero.",
   freeSpaceFailed: "Non riesco a liberare lo spazio. Riprova più tardi.",
+  appVersion: (version) => `Versione ${version}`,
 
   urlLabel: "Incolla l'indirizzo del video",
   urlPlaceholder: "https://www.youtube.com/watch?v=…",
@@ -442,8 +450,8 @@ const italian: Strings = {
   libraryLinkCopied: "Link copiato",
   libraryCopyLinkByHand: "Copia il link da qui:",
   libraryReanalyse: "Analizza di nuovo",
-  libraryConfirmReanalyse: (title, duration) =>
-    `Analizzare di nuovo «${title}»? Il video viene scaricato di nuovo e lo studio dei passi dura circa quanto il video (${duration}). Le tue scelte (chi seguire, specchio, carte unite) restano dove possibile.`,
+  libraryConfirmReanalyse: (title, duration, cached) =>
+    `Analizzare di nuovo «${title}»? ${cached ? "Il video è già su questo computer:" : "Il video viene scaricato di nuovo e"} lo studio dei passi dura circa quanto il video (${duration}). Le tue scelte (chi seguire, specchio, carte unite) restano dove possibile.`,
   libraryConfirmReanalyseYes: "Sì, analizza di nuovo",
   libraryConfirmReanalyseNo: "No, lascia così",
   libraryOptions: "Opzioni",
@@ -578,7 +586,8 @@ const italian: Strings = {
   dancerHint: "← → cambiano il ballerino che il giocatore imita.",
   back: "◀ Indietro",
   leaveLobbyQuestion: "Tornare alla libreria?",
-  leaveLobbyWarning: "Per ballare ancora questo video bisognerà scaricarlo di nuovo.",
+  leaveLobbyWarning:
+    "Lo ritrovi nella libreria, pronto da ballare: il video resta su questo computer per 7 giorni.",
   leaveLobbyNo: "No, resta",
   leaveLobbyYes: "Sì, torna alla libreria",
   danceSettings: "Impostazioni del ballo",
@@ -766,6 +775,7 @@ const english: Strings = {
   freeSpaceDone: (size) => `${size} freed.`,
   freeSpaceNothing: "No videos saved: the space is already free.",
   freeSpaceFailed: "The space could not be freed. Try again later.",
+  appVersion: (version) => `Version ${version}`,
 
   urlLabel: "Paste the address of the video",
   urlPlaceholder: "https://www.youtube.com/watch?v=…",
@@ -805,8 +815,8 @@ const english: Strings = {
   libraryLinkCopied: "Link copied",
   libraryCopyLinkByHand: "Copy the link from here:",
   libraryReanalyse: "Analyse again",
-  libraryConfirmReanalyse: (title, duration) =>
-    `Analyse “${title}” again? The video is downloaded again and learning the moves takes about as long as the video (${duration}). Your choices (whom to follow, mirror, joined cards) are kept where possible.`,
+  libraryConfirmReanalyse: (title, duration, cached) =>
+    `Analyse “${title}” again? ${cached ? "The video is already on this computer:" : "The video is downloaded again and"} learning the moves takes about as long as the video (${duration}). Your choices (whom to follow, mirror, joined cards) are kept where possible.`,
   libraryConfirmReanalyseYes: "Yes, analyse again",
   libraryConfirmReanalyseNo: "No, leave it",
   libraryOptions: "Options",
@@ -938,7 +948,8 @@ const english: Strings = {
   dancerHint: "← → change the dancer the player copies.",
   back: "◀ Back",
   leaveLobbyQuestion: "Back to the library?",
-  leaveLobbyWarning: "To dance this video again it will have to be downloaded again.",
+  leaveLobbyWarning:
+    "You will find it in the library, ready to dance: the video stays on this computer for 7 days.",
   leaveLobbyNo: "No, stay",
   leaveLobbyYes: "Yes, back to the library",
   danceSettings: "Dance settings",
