@@ -119,10 +119,12 @@ describe("stringsFor", () => {
   it("tells how long analysing again takes and which choices were carried over", () => {
     const it_ = stringsFor("it");
     const en = stringsFor("en");
-    expect(it_.libraryConfirmReanalyse("Waka", "3:20")).toContain("«Waka»");
-    expect(it_.libraryConfirmReanalyse("Waka", "3:20")).toContain("(3:20)");
-    expect(en.libraryConfirmReanalyse("Waka", "3:20")).toContain("“Waka”");
-    expect(en.libraryConfirmReanalyse("Waka", "3:20")).toContain("(3:20)");
+    for (const cached of [true, false]) {
+      expect(it_.libraryConfirmReanalyse("Waka", "3:20", cached)).toContain("«Waka»");
+      expect(it_.libraryConfirmReanalyse("Waka", "3:20", cached)).toContain("(3:20)");
+      expect(en.libraryConfirmReanalyse("Waka", "3:20", cached)).toContain("“Waka”");
+      expect(en.libraryConfirmReanalyse("Waka", "3:20", cached)).toContain("(3:20)");
+    }
     expect(it_.reanalysingTitle).not.toBe(it_.preparingTitle);
     expect(en.reanalysingTitle).not.toBe(en.preparingTitle);
     expect(it_.carriedOverJoinsDropped(1)).toBe(
@@ -369,6 +371,38 @@ describe("the texts of the pause menu and the ready screen", () => {
       }
     }
     expect(stringsFor("it").settingsTabs.follow).toBe("Chi seguiamo");
+  });
+
+  it("promises a download before analysing again only when the video is not in the playback cache", () => {
+    const it_ = stringsFor("it");
+    const en = stringsFor("en");
+    expect(it_.libraryConfirmReanalyse("Waka", "3:20", false)).toBe(
+      "Analizzare di nuovo «Waka»? Il video viene scaricato di nuovo e lo studio dei passi dura circa quanto il video (3:20). Le tue scelte (chi seguire, specchio, carte unite) restano dove possibile.",
+    );
+    expect(it_.libraryConfirmReanalyse("Waka", "3:20", true)).toBe(
+      "Analizzare di nuovo «Waka»? Il video è già su questo computer: lo studio dei passi dura circa quanto il video (3:20). Le tue scelte (chi seguire, specchio, carte unite) restano dove possibile.",
+    );
+    expect(it_.libraryConfirmReanalyse("Waka", "3:20", true)).not.toMatch(/scaric/i);
+    expect(en.libraryConfirmReanalyse("Waka", "3:20", true)).not.toMatch(/download/i);
+    expect(en.libraryConfirmReanalyse("Waka", "3:20", false)).toContain("downloaded again");
+  });
+
+  it("never promises a download again on leaving the lobby: the video stays ready (ADR 0028)", () => {
+    expect(stringsFor("it").leaveLobbyWarning).toBe(
+      "Lo ritrovi nella libreria, pronto da ballare: il video resta su questo computer per 7 giorni.",
+    );
+    expect(stringsFor("en").leaveLobbyWarning).toBe(
+      "You will find it in the library, ready to dance: the video stays on this computer for 7 days.",
+    );
+    for (const language of ["it", "en"] as const) {
+      expect(stringsFor(language).leaveLobbyWarning, language).not.toMatch(/scaric|download/i);
+    }
+  });
+
+  it("names the app version for the game menu, as it is told", () => {
+    expect(stringsFor("it").appVersion("0.1.0")).toBe("Versione 0.1.0");
+    expect(stringsFor("en").appVersion("0.1.0")).toBe("Version 0.1.0");
+    expect(stringsFor("it").appVersion("0.1.0-alpha.1")).toBe("Versione 0.1.0-alpha.1");
   });
 
   it("asks before leaving the lobby with the safe answer first, in every language", () => {

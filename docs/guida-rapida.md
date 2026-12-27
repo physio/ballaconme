@@ -138,7 +138,7 @@ Premi **O** su una copertina per le **Opzioni**:
 | Opzione | Cosa fa |
 |---|---|
 | **«Copia link»** | Copia l'indirizzo del video |
-| **«Analizza di nuovo»** | Scarica il video e studia di nuovo i passi. Dura circa quanto il video. Serve solo se il gioco ha seguito male un ballerino |
+| **«Analizza di nuovo»** | Studia di nuovo i passi. Dura circa quanto il video. Il video si scarica di nuovo solo se non è «Pronto». Serve solo se il gioco ha seguito male un ballerino |
 | **«Elimina»** | Toglie il ballo dalla libreria. Per ballarlo di nuovo bisogna prepararlo da capo |
 
 ### Quali video funzionano meglio
@@ -158,6 +158,9 @@ Quando il video è pronto compare la schermata **«Pronti a ballare!»**. In alt
 copertina, il titolo, la durata e le **parti da ballare** che il gioco ha trovato. Al centro
 ci sono **quattro carte**, una per giocatore. In basso c'è il pulsante **«Si balla!»**, già
 selezionato: se va tutto bene, basta premere **Invio**.
+
+Per scegliere un altro video premi **Esc** o **«◀ Indietro»**: il gioco chiede **«Tornare alla
+libreria?»**. Il video resta pronto nella libreria, senza scaricarlo di nuovo, per 7 giorni.
 
 ### I giocatori
 
@@ -266,6 +269,9 @@ Nella schermata iniziale premi **Esc** per aprire il **Menu**:
 | **«Libera spazio (…)»** | Cancella i video salvati sul computer e mostra quanto spazio occupano. I balli preparati restano: ogni video si scarica di nuovo la prossima volta che lo balli |
 | **«Esci dal gioco»** | Chiude il gioco |
 
+In fondo al menu c'è la **versione del gioco**, per esempio **«Versione 0.1.0»**: scrivila
+quando segnali un problema.
+
 Il gioco tiene al massimo circa 5 GB di video e li cancella da solo dopo 7 giorni senza
 balli. Usa **«Libera spazio»** se ti serve spazio o se presti il computer.
 
@@ -299,8 +305,9 @@ scarica il nuovo file di installazione dalla
 [pagina dei download](https://github.com/physio/ballaconme/releases) e installalo sopra quello
 vecchio. I balli preparati restano.
 
-**Che versione ho?** Il gioco per ora non la mostra. La trovi nel nome del file di installazione
-oppure in Windows: **Impostazioni → App → App installate → Ballaconme**.
+**Che versione ho?** Nella schermata iniziale premi **Esc**: la versione è in fondo al
+**Menu**, per esempio **«Versione 0.1.0»**. La trovi anche in Windows: **Impostazioni → App →
+App installate → Ballaconme**.
 
 **Disinstallare.** Impostazioni → App → App installate → **Ballaconme** → **Disinstalla**. Il
 programma chiede se cancellare anche i dati del gioco: rispondi sì per togliere anche i balli
@@ -321,7 +328,6 @@ preparati e i video salvati.
 - **Con lo schermo «Esteso»** il gioco si apre sempre sullo schermo del portatile.
 - **I siti dei video cambiano spesso.** A volte un download non riesce o il sito lo rifiuta per
   qualche minuto. Il gioco prova da solo ad aggiornare il programma che scarica i video.
-- **Il gioco non mostra il suo numero di versione** (vedi sopra dove trovarlo).
 - **Nessun aggiornamento automatico** per ora.
 
 ## Se qualcosa non va
@@ -350,7 +356,7 @@ Le segnalazioni ci aiutano tantissimo. Puoi scrivere **in italiano**.
 2. Scegli **«Bug report · Segnala un problema»** per un problema, **«Idea · Proponi un'idea»**
    per un suggerimento.
 3. Racconta cosa è successo, cosa stavi facendo e cosa ti aspettavi. Indica la versione del gioco
-   e di Windows.
+   (in fondo al **Menu**: premi **Esc** nella schermata iniziale) e di Windows.
 
 Se non hai un account GitHub, scrivi a chi ti ha dato il gioco.
 

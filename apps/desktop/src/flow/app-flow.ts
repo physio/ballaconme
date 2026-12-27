@@ -411,8 +411,9 @@ export class AppFlow {
 
   /**
    * Prepares a video of the library, from the home screen. Its choreography comes from the
-   * store, with the teacher's choices: only the video is downloaded again, since the app never
-   * keeps it. When the download fails, the entry stays in the library.
+   * store, with the teacher's choices: only the video is downloaded again, and not even that
+   * when it is in the playback cache (ADR 0028). When the download fails, the entry stays in the
+   * library.
    */
   async prepareFromLibrary(entry: LibraryEntry): Promise<void> {
     await this.prepareAs("libraryDance", entry.videoUrl, entry.title, this.pictureOf(entry));
@@ -420,10 +421,10 @@ export class AppFlow {
 
   /**
    * Analyses again the library entry the teacher confirmed (see `LibraryFlow.askToReanalyse`),
-   * from the home screen: its video is downloaded again and its choreography extracted again,
-   * which replaces the stored one; the teacher's choices are carried over where they can be,
-   * and the ready screen tells which were not. When it fails or is cancelled, the stored
-   * choreography stays as it was.
+   * from the home screen: its video is taken from the playback cache or downloaded again, and its
+   * choreography extracted again, which replaces the stored one; the teacher's choices are
+   * carried over where they can be, and the ready screen tells which were not. When it fails or
+   * is cancelled, the stored choreography stays as it was.
    */
   async reanalyseConfirmed(): Promise<void> {
     if (this.current.name !== "home") {

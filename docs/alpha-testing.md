@@ -70,7 +70,8 @@ a yes, a no or a note.
 
 - **Issue forms**, in English or Italian: [bug report](https://github.com/physio/ballaconme/issues/new?template=bug_report.yml)
   and [idea](https://github.com/physio/ballaconme/issues/new?template=idea.yml). Ask testers to
-  give the version and the Windows version, and the video address when a video misbehaves.
+  give the version (at the foot of the game menu: Escape on the home screen) and the Windows
+  version, and the video address when a video misbehaves.
 - **Testers without a GitHub account** send their notes by message or email to the product
   owner, who files them as issues, in English, with the tester's words quoted where they help.
 - **A short call after the first lesson** with each tester: what they did, what went wrong, what
@@ -99,8 +100,6 @@ a yes, a no or a note.
   projector at each start.
 - **Video sites change often**: a download may fail or be refused for a few minutes. The game
   updates its video download tool by itself when a download fails.
-- **The game does not show its version**: it is in Windows' installed apps and in the installer's
-  file name.
 - **No in-app update** in this version: install the next one over it; the prepared dances are kept.
 
 Edit this list for the actual release: drop what later pull requests fix (the update prompt,

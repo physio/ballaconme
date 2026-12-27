@@ -4,6 +4,7 @@ import type { PreparationProgress, RoundEvent } from "../ipc/contract";
 import { commandSamples } from "../ipc/contract.fixtures";
 import { EngineError } from "../ipc/engine";
 import {
+  DEMO_APP_VERSION,
   DEMO_MOVES,
   DemoEngine,
   demoBestMoments,
@@ -480,5 +481,12 @@ describe("DemoEngine", () => {
     await expect(engine.selectReferenceMirroring({ mirroring: "mirrored" })).resolves.toMatchObject({
       mirroring: "mirrored",
     });
+  });
+});
+
+describe("DEMO_APP_VERSION", () => {
+  it("is a fixed version for the demo's game menu, plainly not a release's", () => {
+    expect(DEMO_APP_VERSION).toBe("0.1.0-demo");
+    expect(DEMO_APP_VERSION).toMatch(/^\d+\.\d+\.\d+-demo$/);
   });
 });

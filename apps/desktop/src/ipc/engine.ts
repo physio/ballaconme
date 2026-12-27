@@ -82,9 +82,9 @@ export interface Engine {
     onProgress: (progress: PreparationProgress) => void,
   ): Promise<PreparedChoreography>;
   /**
-   * Downloads the video of a library entry again and extracts its choreography again, which
-   * replaces the stored one, carrying the teacher's choices over where it can. Progress goes to
-   * `onProgress` until the promise settles. On failure the stored choreography stays as it was.
+   * Takes the video of a library entry from the playback cache, or downloads it again, and
+   * extracts its choreography again, which replaces the stored one, carrying the teacher's
+   * choices over where it can. Progress goes to `onProgress` until the promise settles. On failure the stored choreography stays as it was.
    * Discards any earlier choreography.
    */
   reanalyseChoreography(
@@ -115,7 +115,10 @@ export interface Engine {
    * for the next time, and answers with every candidate ranked again.
    */
   separateCandidate(request: SeparateCandidateRequest): Promise<CandidatesChanged>;
-  /** Forgets the prepared choreography and deletes its local video. */
+  /**
+   * Forgets the prepared choreography. Its video stays in the playback cache, ready for the next
+   * time (ADR 0028).
+   */
   discardChoreography(): Promise<void>;
   /**
    * The choreography library: the choreographies prepared before, the last danced first. Pick
