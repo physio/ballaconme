@@ -4,10 +4,10 @@ use std::path::Path;
 
 use body::{Confidence, Pose};
 use choreography::{
-    BriefCandidates, CacheEntry, CandidateSnapshot, CarriedOver, Cast, ChoreographyLibrary,
-    ChoreographyStoreError, DanceSegment, DanceSegmentDetector, DanceSegments, LibraryEntry, Move,
-    ObtainedCast, SnapshotHighlight, StagePosition, TrackId, VideoSourceId, VideoThumbnail,
-    total_bytes,
+    AnalysisOrigin, BriefCandidates, CacheEntry, CandidateSnapshot, CarriedOver, Cast,
+    ChoreographyLibrary, ChoreographyStoreError, DanceSegment, DanceSegmentDetector, DanceSegments,
+    LibraryEntry, Move, ObtainedCast, SnapshotHighlight, StagePosition, TrackId, VideoSourceId,
+    VideoThumbnail, total_bytes,
 };
 use media::CaptureFormat;
 use serde::{Deserialize, Serialize};
@@ -198,6 +198,9 @@ pub struct PreparedChoreography {
     pub duration_secs: f64,
     /// Whether the choreography came from the choreography store instead of being extracted.
     pub from_store: bool,
+    /// Where the choreography came from: the choreography store, the colleagues' server, or an
+    /// extraction on this computer.
+    pub analysis_origin: AnalysisOriginDto,
     /// The detected dance segments of the reference dancer, in timeline order, before any
     /// dance trim. Empty when nothing was detected: the teacher must then set a dance trim to
     /// start a round.
@@ -270,6 +273,7 @@ impl PreparedChoreography {
             video_path: video_path.to_string_lossy().into_owned(),
             duration_secs: cast.video().duration().as_secs_f64(),
             from_store: obtained.from_store(),
+            analysis_origin: obtained.origin().into(),
             dance_segments: DanceSegmentDto::all(segments),
             candidates: CandidateDto::all(cast, brief, threshold),
             reference_dancer: cast.reference_dancer().value(),
@@ -287,6 +291,29 @@ impl PreparedChoreography {
     pub fn with_carried_over(mut self, carried: CarriedOver) -> Self {
         self.carried_over = Some(carried.into());
         self
+    }
+}
+
+/// Where the choreography of a prepared video came from: the **analysis origin**.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub enum AnalysisOriginDto {
+    /// The choreography store of this computer, with the teacher's choices.
+    Store,
+    /// A shared analysis downloaded from the colleagues' server: the teacher should check the
+    /// reference dancer.
+    Colleagues,
+    /// Choreography extraction on this computer.
+    Extracted,
+}
+
+impl From<AnalysisOrigin> for AnalysisOriginDto {
+    fn from(origin: AnalysisOrigin) -> Self {
+        match origin {
+            AnalysisOrigin::Store => Self::Store,
+            AnalysisOrigin::Colleagues => Self::Colleagues,
+            AnalysisOrigin::Extracted => Self::Extracted,
+        }
     }
 }
 

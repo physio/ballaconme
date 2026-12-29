@@ -23,6 +23,13 @@ const studying = (reachedSecs: number, durationSecs = 100): PreparationProgress 
   durationSecs,
 });
 
+const lookingUp: PreparationProgress = { type: "lookingUpSharedAnalysis" };
+const sharedDownload = (downloadedBytes: number, totalBytes: number | null = 100): PreparationProgress => ({
+  type: "downloadingSharedAnalysis",
+  downloadedBytes,
+  totalBytes,
+});
+
 /** The loading of a preparation of `kind` after each of `events`. */
 function after(kind: LoadingKind, ...events: PreparationProgress[]): Loading {
   return events.reduce(advanceLoading, startLoading(kind));
@@ -101,6 +108,50 @@ describe("advanceLoading", () => {
     expect(after("newVideo", downloading(500)).phaseFraction).toBe(1);
     expect(after("newVideo", studying(-5)).phaseFraction).toBe(0);
     expect(after("newVideo", studying(500)).overall).toBe(1);
+  });
+});
+
+describe("advanceLoading with a colleagues' server", () => {
+  it("keeps the bar after the video while the server is asked", () => {
+    expect(after("newVideo", downloading(100), fetched, lookingUp)).toMatchObject({
+      plan: "analysis",
+      phase: "lookingUp",
+      phaseFraction: null,
+      overall: 0.15,
+    });
+  });
+
+  it("fills the rest of the bar with a colleague's analysis, in place of the study", () => {
+    const half = after("newVideo", downloading(100), fetched, lookingUp, sharedDownload(50));
+    expect(half).toMatchObject({ phase: "sharedDownload", phaseFraction: 0.5 });
+    expect(half.overall).toBeCloseTo(0.575, 10);
+    expect(after("newVideo", fetched, lookingUp, sharedDownload(100)).overall).toBe(1);
+  });
+
+  it("goes back to the pose models and the study when a colleague's analysis does not fit", () => {
+    const fellBack = after("newVideo", fetched, lookingUp, sharedDownload(100), poseModels);
+    expect(fellBack).toMatchObject({ phase: "poseModels", overall: 0.15 });
+    const studied = advanceLoading(fellBack, studying(50));
+    expect(studied.overall).toBeCloseTo(0.6, 10);
+  });
+
+  it("keeps the bar where it was when the analysis's size is unknown", () => {
+    expect(after("newVideo", fetched, lookingUp, sharedDownload(10, null))).toMatchObject({
+      phaseFraction: null,
+      overall: 0.15,
+    });
+  });
+
+  it("looks a library dance up near its end, the short plan kept", () => {
+    expect(after("libraryDance", downloading(100), fetched, lookingUp)).toMatchObject({ plan: "short", overall: 0.9 });
+    expect(after("libraryDance", fetched, lookingUp, sharedDownload(100)).overall).toBe(1);
+  });
+
+  it("neither tells the time left nor asks before cancelling while it looks up or downloads", () => {
+    for (const loading of [after("newVideo", lookingUp), after("newVideo", lookingUp, sharedDownload(30))]) {
+      expect(tellsTimeLeft(loading)).toBe(false);
+      expect(asksBeforeCancelling(loading)).toBe(false);
+    }
   });
 });
 

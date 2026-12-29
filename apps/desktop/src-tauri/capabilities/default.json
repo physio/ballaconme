@@ -27,6 +27,10 @@
     "allow-stop-round",
     "allow-check-for-update",
     "allow-install-update",
-    "allow-cancel-update"
+    "allow-cancel-update",
+    "allow-get-colleagues-server",
+    "allow-connect-colleagues-server",
+    "allow-disconnect-colleagues-server",
+    "allow-set-analysis-sharing"
   ]
 }

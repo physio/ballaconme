@@ -6,6 +6,7 @@ import { EngineError } from "./engine";
 import {
   FakeEngine,
   sampleCandidateSnapshot,
+  sampleColleaguesServer,
   samplePreparedChoreography,
   sampleReanalysedChoreography,
   sampleRoundStarted,
@@ -423,6 +424,65 @@ describe("FakeEngine choreography library", () => {
     const engine = new FakeEngine();
     engine.library = { entries: [], storeProblems: [], playbackCacheBytes: 0 };
     await expect(engine.listChoreographies()).resolves.toEqual({ entries: [], storeProblems: [], playbackCacheBytes: 0 });
+  });
+});
+
+describe("FakeEngine colleagues' server", () => {
+  const invitation = "https://host.example/#BCM0-00000-00000-00000-00000-00000-0";
+
+  it("starts without a server, connects with sharing on, and records the calls", async () => {
+    const engine = new FakeEngine();
+    expect(await engine.getColleaguesServer()).toEqual({ type: "notConnected" });
+    expect(await engine.connectColleaguesServer({ invitation })).toEqual({
+      ...sampleColleaguesServer(),
+      sharing: true,
+    });
+    expect(engine.calls).toEqual([
+      { command: "get_colleagues_server" },
+      { command: "connect_colleagues_server", request: { invitation } },
+    ]);
+  });
+
+  it("keeps the sharing switch across a new connection, and forgets the server when disconnected", async () => {
+    const engine = new FakeEngine();
+    engine.colleaguesServer = sampleColleaguesServer();
+    expect(await engine.setAnalysisSharing({ sharing: false })).toMatchObject({ sharing: false });
+    expect(await engine.connectColleaguesServer({ invitation })).toMatchObject({ sharing: false });
+    await engine.disconnectColleaguesServer();
+    expect(engine.colleaguesServer).toEqual({ type: "notConnected" });
+  });
+
+  it("refuses the sharing switch without a server, and fails a connection when told to", async () => {
+    const engine = new FakeEngine();
+    await expect(engine.setAnalysisSharing({ sharing: true })).rejects.toMatchObject({ code: "invalidRequest" });
+    engine.failNext("connect_colleagues_server", "accessKeyRefused");
+    await expect(engine.connectColleaguesServer({ invitation })).rejects.toMatchObject({ code: "accessKeyRefused" });
+    expect(engine.colleaguesServer).toEqual({ type: "notConnected" });
+  });
+
+  it("holds a connection until the test finishes it, and finishes none it does not hold", async () => {
+    const engine = new FakeEngine();
+    engine.holdConnections = true;
+    let answered = false;
+    const connecting = engine.connectColleaguesServer({ invitation }).then(() => {
+      answered = true;
+    });
+    await Promise.resolve();
+    expect(answered).toBe(false);
+    engine.finishConnection();
+    await connecting;
+    expect(answered).toBe(true);
+    expect(() => engine.finishConnection()).toThrow("no connection is held");
+  });
+
+  it("answers with copies of the server", async () => {
+    const engine = new FakeEngine();
+    engine.colleaguesServer = sampleColleaguesServer();
+    const server = await engine.getColleaguesServer();
+    if (server.type === "connected") {
+      server.label = "changed";
+    }
+    expect(engine.colleaguesServer).toEqual(sampleColleaguesServer());
   });
 });
 

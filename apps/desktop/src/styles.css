@@ -1587,6 +1587,56 @@ button:disabled {
 }
 
 /*
+ * The colleagues' server's dialog in the game menu (ADR 0033): the state, the invitation field
+ * with its button, the sharing switch and "Scollega", one a line, in the menu's width.
+ */
+.colleagues-panel,
+.colleagues-choices,
+.colleagues-form {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: var(--space-1);
+  width: min(80vw, calc(80 * var(--su)));
+}
+
+.colleagues-panel {
+  gap: var(--space-2);
+  text-align: center;
+}
+
+.colleagues-status {
+  overflow-wrap: anywhere;
+}
+
+.colleagues-form .field-label {
+  margin: 0;
+  font-size: var(--text-m);
+}
+
+.colleagues-form .url-row {
+  width: 100%;
+  flex-wrap: nowrap;
+}
+
+.colleagues-invitation {
+  flex: 1;
+  min-width: 0;
+  font-size: var(--text-min);
+}
+
+.colleagues-choices > button,
+.colleagues-choices > .setting-row {
+  width: 100%;
+}
+
+.colleagues-hint {
+  margin: 0;
+  font-size: var(--text-min);
+  color: var(--muted);
+}
+
+/*
  * The app's own updates (ADR 0031): the offer as a game dialog with one choice a line, as the game
  * menu's; the progress over the whole stage, the home screen out of sight.
  */

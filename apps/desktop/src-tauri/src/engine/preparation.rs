@@ -6,15 +6,16 @@ use std::time::{SystemTime, UNIX_EPOCH};
 
 use body::Confidence;
 use choreography::{
-    BriefCandidates, Cancellation, Cast, CastError, ChoiceCarryOver, Choreography,
-    ChoreographyExtractor, DEFAULT_SAMPLING_FPS, DanceSegmentDetector, DanceSegments, DanceTrim,
-    DancerLineup, ExtractionTime, FrameRate, ObtainedCast, ScreenTimeThreshold, TrackId,
-    TrackStitching, VideoSourceId, VideoThumbnail, VideoTitle, VideoUrl, obtain_cast,
-    reanalyse_cast,
+    AnalysisKey, AnalysisProfile, BriefCandidates, Cancellation, Cast, CastError, ChoiceCarryOver,
+    Choreography, ChoreographyExtractor, ColleaguesLookup, CommunityPage, CommunityQuery,
+    DEFAULT_SAMPLING_FPS, DanceSegmentDetector, DanceSegments, DanceTrim, DancerLineup,
+    DownloadProgress, ExtractionTime, FrameRate, ObtainedCast, ScreenTimeThreshold, Shared,
+    SharedAnalyses, SharedAnalysesError, SharedAnalysis, TrackId, TrackStitching, VideoSourceId,
+    VideoThumbnail, VideoTitle, VideoUrl, obtain_cast, reanalyse_cast,
 };
 use session::{Part, PlayerCount, PlayerParts};
 
-use super::EnginePorts;
+use super::{EnginePorts, analysis_profile};
 use crate::ipc::{EventSink, IpcError, PreparationProgress, PreparedChoreography};
 
 /// A local copy of a reference video: a cached video, in use while it lives, or a temporary
@@ -167,6 +168,12 @@ impl<V> Prepared<V> {
 /// stored cast whose candidates are the same person is stitched and saved again. When the
 /// download fails (the video site refusing it, for example), the stored cast is left as it is.
 ///
+/// A video never prepared on this computer is looked up on the colleagues' server first, when
+/// the computer has one that did not fail lately and the video is a youtube.com video: a
+/// colleague's shared analysis that fits the local copy saves the extraction. The server only
+/// saves time: whatever goes wrong with it, the extraction follows. An analysis extracted here
+/// is offered to the server in the background, when analysis sharing is on.
+///
 /// The UI no longer listening cancels the preparation, since nobody would get its result.
 ///
 /// # Errors
@@ -187,16 +194,35 @@ pub fn prepare<P: EnginePorts + ?Sized>(
         return Err(IpcError::cancelled());
     }
     let thumbnail = announce_video(ports, &video, &send, cancellation);
+    let sampling_rate = sampling_rate()?;
+    let profile = analysis_profile(sampling_rate)?;
+    let on_download = |progress: DownloadProgress| {
+        send(PreparationProgress::shared_download(progress));
+    };
+    let server = ports
+        .colleagues()
+        .lookup(&on_download)
+        .map(|analyses| Announcing {
+            analyses,
+            send: &send,
+        });
+    let colleagues = server
+        .as_ref()
+        .and_then(|server| lookup(ports, server, &profile, &source, video.path(), cancellation));
     let obtained = obtain_cast(
         ports.choreography_store(),
         &source,
-        sampling_rate()?,
+        sampling_rate,
         video.title(),
         &TrackStitching::new(threshold),
-        // The colleagues' server is not reached yet (ADR 0033, #155): no lookup.
-        None,
+        colleagues,
         |sampling_rate| extract(ports, &video, threshold, sampling_rate, &send, cancellation),
     )?;
+    for problem in obtained.colleagues_problems() {
+        // Never the access key: the server's failures do not hold it.
+        eprintln!("the colleagues' server was skipped: {problem}");
+    }
+    offer(ports, &profile, &source, &obtained);
     finish(
         ports,
         source,
@@ -212,6 +238,9 @@ pub fn prepare<P: EnginePorts + ?Sized>(
 /// downloads it again, extracts a fresh cast, carries the teacher's choices over to it from the
 /// stored cast and replaces that, then gets it ready to dance as [`prepare`] does. Progress goes
 /// to `progress`: the download (none for a cached video), the pose models, the extraction.
+///
+/// The colleagues' server is never asked: the teacher wants this computer's own analysis. The
+/// fresh extraction is offered to it, as [`prepare`] offers one.
 ///
 /// # Errors
 ///
@@ -252,12 +281,19 @@ pub fn reanalyse<P: EnginePorts + ?Sized>(
         },
     )?;
     let carried_over = reanalysed.carried_over();
+    let obtained = reanalysed.into_obtained();
+    offer(
+        ports,
+        &analysis_profile(sampling_rate()?)?,
+        source,
+        &obtained,
+    );
     let (prepared, answer) = finish(
         ports,
         source.clone(),
         video,
         thumbnail,
-        reanalysed.into_obtained(),
+        obtained,
         threshold,
         cancellation,
     )?;
@@ -298,6 +334,81 @@ fn local_video<P: EnginePorts + ?Sized>(
     Ok(ports.fetch_video(url, &mut |downloaded| send(downloaded.into()), cancellation)?)
 }
 
+/// The colleagues' server's shared analyses, telling the loading screen when they are asked.
+struct Announcing<'a> {
+    analyses: Box<dyn SharedAnalyses + 'a>,
+    send: &'a dyn Fn(PreparationProgress),
+}
+
+impl SharedAnalyses for Announcing<'_> {
+    fn find(
+        &self,
+        key: &AnalysisKey,
+        cancellation: &Cancellation,
+    ) -> Result<Option<SharedAnalysis>, SharedAnalysesError> {
+        (self.send)(PreparationProgress::LookingUpSharedAnalysis);
+        self.analyses.find(key, cancellation)
+    }
+
+    fn share(&self, analysis: &SharedAnalysis) -> Result<Shared, SharedAnalysesError> {
+        self.analyses.share(analysis)
+    }
+
+    fn browse(
+        &self,
+        profile: &AnalysisProfile,
+        query: &CommunityQuery,
+    ) -> Result<CommunityPage, SharedAnalysesError> {
+        self.analyses.browse(profile, query)
+    }
+}
+
+/// The colleagues' server step of preparing the video of `source`, whose local copy is at
+/// `path`: `None` when the video is no youtube.com video, which is never asked for, or its
+/// length cannot be read, which an analysis must fit.
+fn lookup<'a, P: EnginePorts + ?Sized>(
+    ports: &P,
+    server: &'a Announcing<'_>,
+    profile: &'a AnalysisProfile,
+    source: &VideoSourceId,
+    path: &Path,
+    cancellation: &'a Cancellation,
+) -> Option<ColleaguesLookup<'a>> {
+    if !source.is_youtube() {
+        return None;
+    }
+    let local_copy = ports.frame_decoder().probe(path).ok()?.duration();
+    Some(ColleaguesLookup::new(
+        server,
+        profile,
+        local_copy,
+        extraction_time(ports.now()),
+        cancellation,
+    ))
+}
+
+/// Offers the cast choreography extraction just made of the video of `source`, if any, to the
+/// colleagues' server, in the background, when analysis sharing is on. A cast that is no shared
+/// analysis (not a youtube.com video, no title, too long…) stays on this computer.
+fn offer<P: EnginePorts + ?Sized>(
+    ports: &P,
+    profile: &AnalysisProfile,
+    source: &VideoSourceId,
+    obtained: &ObtainedCast,
+) {
+    let colleagues = ports.colleagues();
+    if !colleagues.shares() {
+        return;
+    }
+    let Some(extraction) = obtained.extraction() else {
+        return;
+    };
+    if let Ok(analysis) = SharedAnalysis::of_extraction(profile.clone(), source, extraction.clone())
+    {
+        colleagues.offer(analysis);
+    }
+}
+
 /// Sends progress to `progress`, cancelling `cancellation` once nobody listens any more.
 fn sender<'a>(
     progress: &'a dyn EventSink<PreparationProgress>,
@@ -324,6 +435,10 @@ fn extract<P: EnginePorts + ?Sized>(
     send: &dyn Fn(PreparationProgress),
     cancellation: &Cancellation,
 ) -> Result<Cast, IpcError> {
+    // A lookup on the colleagues' server the teacher cancelled ends here.
+    if cancellation.is_cancelled() {
+        return Err(IpcError::cancelled());
+    }
     send(PreparationProgress::PreparingPoseModels);
     let mut estimator = ports.reference_pose_estimator()?;
     if cancellation.is_cancelled() {

@@ -10,15 +10,18 @@ use std::time::{SystemTime, UNIX_EPOCH};
 
 use body::{Frame, Keypoint, Landmark, Pose, PoseEstimator, PoseEstimatorError};
 use choreography::{
-    CacheEntry, Cancellation, Cast, ChoreographyStore, ChoreographyStoreError, DecodedFrame,
-    DownloadProgress, FrameDecoder, FrameDecoderError, FrameRate, FrameSize, SnapshotCrop,
-    SnapshotError, SnapshotPicture, SnapshotTaker, StoredCasts, Timestamp, VideoInfo,
-    VideoSourceError, VideoSourceId, VideoThumbnail, VideoTitle, VideoUrl,
+    AnalysisKey, AnalysisProfile, CacheEntry, Cancellation, Cast, ChoreographyStore,
+    ChoreographyStoreError, CommunityPage, CommunityQuery, DecodedFrame, DownloadProgress,
+    FrameDecoder, FrameDecoderError, FrameRate, FrameSize, Shared, SharedAnalyses,
+    SharedAnalysesError, SharedAnalysis, SnapshotCrop, SnapshotError, SnapshotPicture,
+    SnapshotTaker, StoredCasts, Timestamp, VideoInfo, VideoSourceError, VideoSourceId,
+    VideoThumbnail, VideoTitle, VideoUrl,
 };
 use media::{CaptureFormat, ThumbnailError};
 use session::{Camera, CameraError};
+use sharing::{ConnectError, Connection, ServerHealth, ServerInvitation, SwitchError};
 
-use super::{EnginePorts, LocalVideo};
+use super::{Colleagues, EnginePorts, LocalVideo};
 
 /// The capture format of the fake camera.
 pub const CAMERA_FORMAT: (u32, u32, u32) = (640, 480, 30);
@@ -144,6 +147,192 @@ impl Default for CameraScript {
     }
 }
 
+/// How the fake colleagues' server answers a connection.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Connecting {
+    /// It knows the key, labelled "Anna".
+    Succeeds,
+    /// It cannot be reached.
+    Unreachable,
+    /// It does not know the key.
+    KeyRefused,
+    /// It is no colleagues' server.
+    NotAServer,
+}
+
+/// The size of every shared analysis the fake server sends, in bytes.
+pub const ANALYSIS_BYTES: u64 = 4096;
+
+/// A fake colleagues' server, scripted by the tests, which records what it is asked.
+pub struct FakeColleagues {
+    /// The server of this computer, if any.
+    pub connection: Mutex<Option<Connection>>,
+    /// How the next connection goes.
+    pub connecting: Mutex<Connecting>,
+    /// The analyses the server holds.
+    pub analyses: Mutex<HashMap<AnalysisKey, SharedAnalysis>>,
+    /// Why looking an analysis up fails, if it does.
+    pub find_error: Mutex<Option<SharedAnalysesError>>,
+    /// Whether looking an analysis up waits until it is cancelled.
+    pub find_until_cancelled: AtomicBool,
+    /// The analyses looked up, in order.
+    pub looked_up: Mutex<Vec<AnalysisKey>>,
+    /// The analyses offered, in order.
+    pub offered: Mutex<Vec<SharedAnalysis>>,
+    /// How many times the sharing queue was sent.
+    pub queue_sends: AtomicUsize,
+}
+
+impl FakeColleagues {
+    fn new() -> Self {
+        Self {
+            connection: Mutex::new(None),
+            connecting: Mutex::new(Connecting::Succeeds),
+            analyses: Mutex::new(HashMap::new()),
+            find_error: Mutex::new(None),
+            find_until_cancelled: AtomicBool::new(false),
+            looked_up: Mutex::new(Vec::new()),
+            offered: Mutex::new(Vec::new()),
+            queue_sends: AtomicUsize::new(0),
+        }
+    }
+
+    /// Connects this computer to the server, ready, sharing as `sharing` says.
+    pub fn connect_ready(&self, sharing: bool) {
+        *self.connection.lock().unwrap() = Some(Connection {
+            host: "ballaconme.example.org".into(),
+            label: "Anna".into(),
+            sharing,
+            health: ServerHealth::Ready,
+        });
+    }
+
+    /// Sets how the server fared lately.
+    pub fn set_health(&self, health: ServerHealth) {
+        if let Some(connection) = self.connection.lock().unwrap().as_mut() {
+            connection.health = health;
+        }
+    }
+
+    /// How many times the sharing queue was sent.
+    pub fn queue_sends(&self) -> usize {
+        self.queue_sends.load(Ordering::SeqCst)
+    }
+}
+
+impl Colleagues for FakeColleagues {
+    fn lookup<'a>(
+        &'a self,
+        on_download: &'a dyn Fn(DownloadProgress),
+    ) -> Option<Box<dyn SharedAnalyses + 'a>> {
+        let ready = self
+            .connection
+            .lock()
+            .unwrap()
+            .as_ref()
+            .is_some_and(|connection| connection.health == ServerHealth::Ready);
+        ready.then(|| {
+            Box::new(FakeLookup {
+                server: self,
+                on_download,
+            }) as Box<dyn SharedAnalyses + 'a>
+        })
+    }
+
+    fn shares(&self) -> bool {
+        self.connection
+            .lock()
+            .unwrap()
+            .as_ref()
+            .is_some_and(|connection| connection.sharing)
+    }
+
+    fn offer(&self, analysis: SharedAnalysis) {
+        self.offered.lock().unwrap().push(analysis);
+    }
+
+    fn send_queue(&self) {
+        self.queue_sends.fetch_add(1, Ordering::SeqCst);
+    }
+
+    fn connection(&self) -> Option<Connection> {
+        self.connection.lock().unwrap().clone()
+    }
+
+    fn connect(&self, _invitation: ServerInvitation) -> Result<Connection, ConnectError> {
+        match *self.connecting.lock().unwrap() {
+            Connecting::Succeeds => {}
+            Connecting::Unreachable => {
+                return Err(ConnectError::Unreachable("timed out".into()));
+            }
+            Connecting::KeyRefused => return Err(ConnectError::KeyRefused),
+            Connecting::NotAServer => return Err(ConnectError::NotAServer("404".into())),
+        }
+        let sharing = self
+            .connection()
+            .is_none_or(|connection| connection.sharing);
+        self.connect_ready(sharing);
+        Ok(self.connection().unwrap())
+    }
+
+    fn disconnect(&self) -> std::io::Result<()> {
+        *self.connection.lock().unwrap() = None;
+        Ok(())
+    }
+
+    fn set_sharing(&self, sharing: bool) -> Result<Connection, SwitchError> {
+        let mut connection = self.connection.lock().unwrap();
+        let connection = connection.as_mut().ok_or(SwitchError::NotConnected)?;
+        connection.sharing = sharing;
+        Ok(connection.clone())
+    }
+}
+
+/// The fake server's analyses for one preparation.
+struct FakeLookup<'a> {
+    server: &'a FakeColleagues,
+    on_download: &'a dyn Fn(DownloadProgress),
+}
+
+impl SharedAnalyses for FakeLookup<'_> {
+    fn find(
+        &self,
+        key: &AnalysisKey,
+        cancellation: &Cancellation,
+    ) -> Result<Option<SharedAnalysis>, SharedAnalysesError> {
+        self.server.looked_up.lock().unwrap().push(*key);
+        if self.server.find_until_cancelled.load(Ordering::SeqCst) {
+            while !cancellation.is_cancelled() {
+                std::thread::sleep(Duration::from_millis(2));
+            }
+            return Err(SharedAnalysesError::Unreachable("cancelled".into()));
+        }
+        if let Some(error) = self.server.find_error.lock().unwrap().clone() {
+            return Err(error);
+        }
+        let found = self.server.analyses.lock().unwrap().get(key).cloned();
+        if found.is_some() {
+            (self.on_download)(DownloadProgress::new(0, Some(ANALYSIS_BYTES)));
+            (self.on_download)(DownloadProgress::new(ANALYSIS_BYTES, Some(ANALYSIS_BYTES)));
+        }
+        Ok(found)
+    }
+
+    fn share(&self, analysis: &SharedAnalysis) -> Result<Shared, SharedAnalysesError> {
+        self.server.offer(analysis.clone());
+        Ok(Shared::Stored)
+    }
+
+    fn browse(
+        &self,
+        _profile: &AnalysisProfile,
+        query: &CommunityQuery,
+    ) -> Result<CommunityPage, SharedAnalysesError> {
+        CommunityPage::new(query.page(), query.per_page(), 0, Vec::new())
+            .map_err(|error| SharedAnalysesError::Invalid(error.to_string()))
+    }
+}
+
 /// Fake ports, scripted by the tests, which also count what is alive.
 pub struct FakePorts {
     /// How the next downloads go.
@@ -211,9 +400,19 @@ pub struct FakePorts {
     pub snapshot_waiting: AtomicBool,
     /// The pictures taken: the video, the timestamp and the crop.
     pub snapshots_taken: Mutex<Vec<(PathBuf, Timestamp, SnapshotCrop)>>,
+    /// The colleagues' server: none at first.
+    pub colleagues: FakeColleagues,
 }
 
 impl FakePorts {
+    /// Fake ports whose reference video lasts `video_secs` seconds.
+    pub fn lasting(video_secs: u64) -> Self {
+        Self {
+            video_secs,
+            ..Self::new()
+        }
+    }
+
     /// Ports whose downloads succeed, with a 10 s video danced from start to end and one
     /// camera.
     pub fn new() -> Self {
@@ -253,6 +452,7 @@ impl FakePorts {
             snapshot_until_cancelled: AtomicBool::new(false),
             snapshot_waiting: AtomicBool::new(false),
             snapshots_taken: Mutex::new(Vec::new()),
+            colleagues: FakeColleagues::new(),
         }
     }
 
@@ -405,6 +605,10 @@ impl EnginePorts for FakePorts {
 
     fn choreography_store(&self) -> &dyn ChoreographyStore {
         self
+    }
+
+    fn colleagues(&self) -> &dyn Colleagues {
+        &self.colleagues
     }
 
     fn make_thumbnail(

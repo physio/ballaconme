@@ -1,6 +1,7 @@
 //! The real ports of the engine: yt-dlp and the playback cache, ffmpeg (frames, video
-//! thumbnails and candidate snapshots), the JSON choreography store, the ONNX pose estimator and
-//! the webcam, in the app's folders, with the tools and pose models the installer ships.
+//! thumbnails and candidate snapshots), the JSON choreography store, the ONNX pose estimator,
+//! the webcam and the colleagues' server, in the app's folders, with the tools and pose models
+//! the installer ships.
 
 use std::io;
 use std::path::{Path, PathBuf};
@@ -17,9 +18,10 @@ use media::{
     YtDlpUpdater, YtDlpVersion, YtDlpVideoSource,
 };
 use session::CameraError;
+use sharing::ColleaguesClient;
 use storage::JsonChoreographyStore;
 
-use crate::engine::EnginePorts;
+use crate::engine::{Colleagues, EnginePorts};
 use crate::tools::{SHIPPED_YT_DLP_VERSION, ToolSearch};
 
 /// Where the app keeps its files.
@@ -39,6 +41,9 @@ pub struct AppFolders {
     pub choreographies: PathBuf,
     /// The copies of yt-dlp updated after the installation: `<app local data>/tools`.
     pub tools: PathBuf,
+    /// The colleagues' server's files: the access file `colleagues-server.json` and the
+    /// sharing queue in `sharing/queue`, right in `<app local data>`. Never served to the UI.
+    pub colleagues: PathBuf,
 }
 
 impl AppFolders {
@@ -50,6 +55,7 @@ impl AppFolders {
             models: local_data.join("models"),
             choreographies: local_data.join("choreographies"),
             tools: local_data.join("tools"),
+            colleagues: local_data.to_owned(),
         }
     }
 }
@@ -62,13 +68,21 @@ pub struct SystemPorts {
     models: ModelStore,
     tools: ToolSearch,
     yt_dlp_updates: YtDlpUpdater,
+    colleagues: ColleaguesClient,
 }
 
 impl SystemPorts {
-    /// Ports keeping their files in `folders`, running the tools `tools` finds.
+    /// Ports keeping their files in `folders`, running the tools `tools` finds. A damaged access
+    /// file of the colleagues' server is reported and read as no server: the teacher pastes the
+    /// invitation again.
     #[must_use]
     pub fn new(folders: &AppFolders, tools: ToolSearch) -> Self {
+        let (colleagues, problem) = ColleaguesClient::open(&folders.colleagues);
+        if let Some(problem) = problem {
+            eprintln!("the colleagues' server is forgotten: {problem}");
+        }
         Self {
+            colleagues,
             videos: PlaybackCache::new(&folders.videos),
             store: JsonChoreographyStore::new(&folders.choreographies),
             models: ModelStore::new(&folders.models),
@@ -162,6 +176,10 @@ impl EnginePorts for SystemPorts {
 
     fn choreography_store(&self) -> &dyn ChoreographyStore {
         &self.store
+    }
+
+    fn colleagues(&self) -> &dyn Colleagues {
+        &self.colleagues
     }
 
     fn make_thumbnail(
@@ -271,7 +289,9 @@ mod tests {
         assert_eq!(folders.models, shared.join("models"));
         assert_eq!(folders.choreographies, shared.join("choreographies"));
         assert_eq!(folders.tools, shared.join("tools"));
+        assert_eq!(folders.colleagues, shared);
         assert!(!folders.models.starts_with(&folders.videos));
+        assert!(!folders.colleagues.starts_with(&folders.videos));
         assert!(!folders.choreographies.starts_with(&folders.videos));
         assert!(!folders.tools.starts_with(&folders.videos));
     }
@@ -283,6 +303,29 @@ mod tests {
         assert!(folders.models.starts_with("data"));
         assert!(folders.choreographies.starts_with("data"));
         assert!(folders.tools.starts_with("data"));
+        assert!(folders.colleagues.starts_with("data"));
+    }
+
+    #[test]
+    fn starts_without_a_colleagues_server() {
+        let root = TempFolder::new();
+        let (ports, folders) = ports(root.path());
+        assert_eq!(ports.colleagues().connection(), None);
+        assert!(!ports.colleagues().shares());
+        assert!(ports.colleagues().lookup(&|_| {}).is_none());
+        // Sending an empty queue without a server does nothing.
+        ports.colleagues().send_queue();
+        assert!(!folders.colleagues.join(sharing::ACCESS_FILE).exists());
+    }
+
+    #[test]
+    fn reads_a_damaged_access_file_as_no_colleagues_server() {
+        let root = TempFolder::new();
+        let folders = AppFolders::new(&root.path().join("app"), &root.path().join("app"));
+        fs::create_dir_all(&folders.colleagues).unwrap();
+        fs::write(folders.colleagues.join(sharing::ACCESS_FILE), b"{").unwrap();
+        let ports = SystemPorts::new(&folders, ToolSearch::new(ToolEnvironment::default()));
+        assert_eq!(ports.colleagues().connection(), None);
     }
 
     #[test]

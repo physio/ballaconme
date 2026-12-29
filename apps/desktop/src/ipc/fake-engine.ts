@@ -12,7 +12,9 @@ import type {
   CandidateSnapshot,
   CandidatesChanged,
   ChoreographyLibrary,
+  ColleaguesServer,
   CommandName,
+  ConnectColleaguesServerRequest,
   DeleteChoreographyRequest,
   ErrorCode,
   JoinCandidatesRequest,
@@ -32,6 +34,7 @@ import type {
   SelectReferenceDancerRequest,
   SelectReferenceMirroringRequest,
   SeparateCandidateRequest,
+  SetAnalysisSharingRequest,
   StartRoundRequest,
   VideoThumbnail,
 } from "./contract";
@@ -56,7 +59,11 @@ export type EngineCall =
   | { command: "list_cameras" }
   | { command: "start_round"; request: StartRoundRequest }
   | { command: "report_playback"; report: PlaybackReport }
-  | { command: "stop_round" };
+  | { command: "stop_round" }
+  | { command: "get_colleagues_server" }
+  | { command: "connect_colleagues_server"; request: ConnectColleaguesServerRequest }
+  | { command: "disconnect_colleagues_server" }
+  | { command: "set_analysis_sharing"; request: SetAnalysisSharingRequest };
 
 interface PendingPreparation {
   onProgress: (progress: PreparationProgress) => void;
@@ -102,6 +109,15 @@ export function sampleThumbnailDataUrl(): string {
 /** A sample candidate snapshot with a picture and a highlight, from the contract fixtures. */
 export function sampleCandidateSnapshot(): CandidateSnapshot {
   return sample(commandSamples.load_candidate_snapshot.results[0]);
+}
+
+/** A sample colleagues' server, connected, ready and sharing, from the contract fixtures. */
+export function sampleColleaguesServer(): Extract<ColleaguesServer, { type: "connected" }> {
+  const connected = commandSamples.connect_colleagues_server.results[0];
+  if (connected?.type !== "connected") {
+    throw new Error("the contract fixtures lack a connected server");
+  }
+  return structuredClone(connected);
 }
 
 /** A sample started round, from the contract fixtures. */
@@ -157,6 +173,16 @@ export class FakeEngine implements Engine {
    */
   holdSelections = false;
   private heldSelection: (() => void) | undefined;
+
+  /**
+   * The colleagues' server of this computer: none at first. `connectColleaguesServer` connects
+   * to the sample server, ready, keeping the sharing switch; `disconnectColleaguesServer` forgets
+   * it; `setAnalysisSharing` switches it.
+   */
+  colleaguesServer: ColleaguesServer = { type: "notConnected" };
+  /** Whether `connectColleaguesServer` waits for `finishConnection`. */
+  holdConnections = false;
+  private heldConnection: (() => void) | undefined;
 
   private readonly failures = new Map<CommandName, EngineError>();
   private preparation: PendingPreparation | undefined;
@@ -518,5 +544,55 @@ export class FakeEngine implements Engine {
       this.emitRoundEvent({ type: "stopped", scorecards: structuredClone(this.scorecards) });
     }
     return Promise.resolve();
+  }
+
+  getColleaguesServer(): Promise<ColleaguesServer> {
+    this.calls.push({ command: "get_colleagues_server" });
+    return this.settle("get_colleagues_server").then(() => structuredClone(this.colleaguesServer));
+  }
+
+  connectColleaguesServer(request: ConnectColleaguesServerRequest): Promise<ColleaguesServer> {
+    this.calls.push({ command: "connect_colleagues_server", request });
+    const failure = this.takeFailure("connect_colleagues_server");
+    const connect = (): ColleaguesServer => {
+      const sharing =
+        this.colleaguesServer.type === "connected" ? this.colleaguesServer.sharing : true;
+      this.colleaguesServer = { ...sampleColleaguesServer(), sharing };
+      return structuredClone(this.colleaguesServer);
+    };
+    if (!this.holdConnections) {
+      return failure ? Promise.reject(failure) : Promise.resolve(connect());
+    }
+    return new Promise((resolve, reject) => {
+      this.heldConnection = () => (failure ? reject(failure) : resolve(connect()));
+    });
+  }
+
+  /** Answers the connection held back by `holdConnections`. */
+  finishConnection(): void {
+    const finish = this.heldConnection;
+    if (!finish) {
+      throw new Error("no connection is held");
+    }
+    this.heldConnection = undefined;
+    finish();
+  }
+
+  disconnectColleaguesServer(): Promise<void> {
+    this.calls.push({ command: "disconnect_colleagues_server" });
+    return this.settle("disconnect_colleagues_server").then(() => {
+      this.colleaguesServer = { type: "notConnected" };
+    });
+  }
+
+  setAnalysisSharing(request: SetAnalysisSharingRequest): Promise<ColleaguesServer> {
+    this.calls.push({ command: "set_analysis_sharing", request });
+    return this.settle("set_analysis_sharing").then(() => {
+      if (this.colleaguesServer.type !== "connected") {
+        throw new EngineError("invalidRequest", "this computer has no colleagues' server");
+      }
+      this.colleaguesServer = { ...this.colleaguesServer, sharing: request.sharing };
+      return structuredClone(this.colleaguesServer);
+    });
   }
 }

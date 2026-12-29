@@ -299,13 +299,318 @@ after the rest.
 command. No accounts, no passwords, no e-mail addresses.
 
 - The key is 26 random symbols in Crockford's base 32 (130 bits) plus a check symbol, written in
-  groups for reading aloud: `BCM1-7K3MQ-9XD2P-WHT4R-VN8BZ-6YC0F-J`. Case, spaces and dashes do not
+  groups for reading aloud: `BCM1-7K3MQ-9XD2P-WHT4R-VN8BZ-6YC0F-Q`. Case, spaces and dashes do not
   count; `O` reads as `0`, `I` and `L` as `1`. The check symbol catches a typo before any network.
+  It is Crockford's: the 26 random symbols read as one base-32 number, modulo 37, written with
+  `0`–`9`, the 22 letters of base 32, then `*`, `~`, `# ADR 0033 — Share analyses between teachers on a self-hosted server
+
+- **Status:** Accepted (product owner, 2026-12-29)
+- **Date:** 2026-12-29
+
+## Context
+
+Preparing a new video takes about as long as the video on a school laptop: the download, then the
+study of the moves (choreography extraction) on the CPU (ADR 0002, ADR 0030). Teachers dance the
+same few videos. The product owner wants a video studied once, on any teacher's computer, to be
+ready in seconds on every other one (#71). A small virtual machine is available. Later features
+will use the same server: a challenge between classes (#60) and practice at home (#72).
+
+The product owner also asked (2026-12-29) that a teacher can **browse** what colleagues have
+already studied, in the library, and pick a video without pasting its address.
+
+### Constraints
+
+- **Privacy.** The players are minors. Webcam frames never leave the engine's memory. Nothing
+  about the players leaves the computer: no player names, no scores, no rounds, no bib colours,
+  no candidate snapshots, nothing from the camera. The server must hold no data about students.
+- **Content.** An analysis is derived from a third-party video. The server is private to the
+  teachers the product owner invites. It is never public and never lists content to anyone
+  else. It never holds a video, a frame, a picture taken from a video or sound. This extends the
+  content rule, as ADR 0028 did for the playback cache: see the product owner's decisions below.
+- **Offline first.** With no server configured, or the server unreachable, the app works exactly
+  as today. The server only saves time. It never blocks a preparation or a round, and never
+  shows an error during a lesson.
+- **Purity.** The core crates stay pure: no network, no files, no clock. The server is reached
+  through a port, and an adapter implements it.
+- **A small server.** One virtual machine with 1/8 of a CPU, 1 GB of memory and 43 GB of free
+  disk, already running an MQTT broker. The product owner has no domain name.
+
+### What a stored cast holds today
+
+The choreography store keeps one JSON file per video source id (cast format version 2,
+`crates/adapters/storage/src/format.rs`), about 5 MB for a 4-minute video with three people. It
+mixes what the extraction found with what the teacher chose:
+
+| Field | Comes from |
+|---|---|
+| `video` (duration, native frame rate), `sampling_rate`, `timeline_ns` | the extraction |
+| `candidates` (ranked person tracks with their poses) | the extraction, then the teacher's joins |
+| `joins` with `"automatic": true`, `camera_cuts`, `clothing` | the extraction (re-linking, cut detection) |
+| `reference_dancer` | the proposed candidate, then the teacher's choice |
+| `reference_mirroring`, `joins` (the teacher's), `kept_apart`, `dancer_lineup` | the teacher |
+| `video_title` | the video source (yt-dlp) |
+| `extracted_at`, `last_danced_at` | this computer's clock |
+
+Next to it the store keeps the video thumbnail (the picture the site publishes). Candidate
+snapshots are never stored (ADR 0013). The playback cache keeps the video (ADR 0028).
+
+A cast file compresses to about 38 % with gzip (measured on four stored casts: 5.1 MB to 1.9 MB,
+2.5 MB to 0.96 MB). The pose numbers are noisy, so a stronger compressor gains little.
+
+## Decision
+
+### 1. Terms
+
+- The **colleagues' server** (*Server dei colleghi*) is an optional, self-hosted server that keeps
+  shared analyses for the teachers the product owner invites.
+- A **shared analysis** is what the extraction found for one video, without any choice of the
+  teacher, as it is sent to and received from the colleagues' server.
+- The **analysis profile** says what an analysis is comparable with: the cast format version,
+  the **analysis revision**, the sampling rate and the identity of the pose models.
+- The **analysis key** names one shared analysis: the analysis profile and the video source id,
+  hashed.
+- The **community library** (*Dai colleghi*) is the list of shared analyses of the teacher's
+  analysis profile, as the library grid shows it.
+- A **server invitation** (*Codice di invito*) is the line the product owner gives a teacher. It
+  holds the server's address and the teacher's **access key**.
+
+They are added to `docs/domain.md`.
+
+### 2. What is shared
+
+**A shared analysis is the cast as the extraction made it.** The engine captures it right after a
+successful extraction, before the teacher can choose anything:
+
+- shared: the video's duration and native frame rate, the sampling rate, the timeline, the ranked
+  candidates with their poses, the automatic joins, the camera cuts, the clothing signatures, and
+  the proposed candidate as the reference dancer;
+- shared: the **video title** as yt-dlp reported it (one line, at most 200 characters). The
+  community library needs it to show and search the entries. It is the public title of a public
+  video;
+- never shared: the teacher's choices (reference dancer, reference mirroring, the teacher's
+  joins, tracks kept apart, the dancer line-up, the dance trim), when the video was last danced,
+  the extraction time, the video thumbnail file, candidate snapshots, the video, anything about
+  players or rounds, anything from the webcam.
+
+The domain builds it with `SharedAnalysis::of_extraction`, which refuses a cast holding a choice
+of the teacher (a teacher's join, a line-up, tracks kept apart, a last-danced date). A freshly
+extracted cast holds none, so this is a guard, not a filter.
+
+**The thumbnail is not stored on the server.** Only YouTube sources are shared (see below), and the
+picture YouTube publishes for a video has a fixed address made of its id
+(`https://i.ytimg.com/vi/<id>/mqdefault.jpg`). The engine fetches it from the video site when the
+community library shows the tile, keeps it in memory only, and gives it to the UI as a `data:` URL,
+as `load_video_thumbnail` does (the window's CSP allows no remote content). The server then holds
+no image at all. A later video site that needs a published address would add a
+`thumbnail_url` field, never image bytes.
+
+**Only YouTube sources are shared.** A `url:` video source id is the address itself. It may
+carry a token, a school's private storage or a name, and its content may change behind the same
+address. Those analyses stay on the computer.
+
+**The analysis key.** The domain writes the analysis profile and the video source id as a
+canonical text, one `name=value` a line, and the key is the SHA-256 of that text, in 64 lowercase
+hexadecimal digits:
+
+```text
+ballaconme-analysis-key/1
+cast_format=2
+revision=1
+sampling_fps=10
+pose_model=rtmpose-s:7673922e531014906ca4f0f239b7e233b740146a10b632deaa2a28d45470d802
+person_detector=yolox-tiny:36e09ca555916253fa1b5d51bec01e48e98e1f0af966c51ce3e844d8c8fc4cfc
+source=youtube:cK-nxKOJUY8
+```
+
+- The **profile id** is the SHA-256 of the same text without the `source` line. The community
+  library lists the entries of one profile id.
+- The pose models are named by the SHA-256 of their published archives (`media::ModelArchive`).
+  The engine passes them in, so the domain never reads a file.
+- The **analysis revision** is a constant in `choreography` (`ANALYSIS_REVISION`). It is raised
+  whenever a change to choreography extraction gives another cast for the same frames: cut
+  detection, person tracking, track stitching, re-linking, ranking, the reference estimator's
+  preset or the confidence threshold. An app with a new revision starts a fresh shared set. Older
+  analyses stay on the server for older apps, and the product owner can delete them.
+- Hashing is a pure function. The domain uses the `hmac-sha256` crate the workspace already
+  uses, which does no I/O.
+- The key in the address keeps video ids out of every log line and every proxy.
+
+**The shared analysis document** is JSON, compressed with gzip:
+
+```json
+{
+  "analysis_format": 1,
+  "key": "3f1c0b…64 hexadecimal digits",
+  "profile": {
+    "cast_format": 2,
+    "revision": 1,
+    "sampling_fps": 10.0,
+    "pose_model": { "name": "rtmpose-s", "sha256": "7673…d802" },
+    "person_detector": { "name": "yolox-tiny", "sha256": "36e0…4cfc" }
+  },
+  "video_source": "youtube:cK-nxKOJUY8",
+  "video_title": "Kids group dance",
+  "cast": {
+    "format_version": 2,
+    "video_source": "youtube:cK-nxKOJUY8",
+    "video": { "duration_ns": 180000000000, "native_frame_rate": 29.97 },
+    "sampling_rate": 10.0,
+    "timeline_ns": ["…"],
+    "reference_dancer": 3,
+    "candidates": ["…"],
+    "joins": [{ "parts": ["…"], "automatic": true }],
+    "camera_cuts": ["…"],
+    "clothing": ["…"]
+  }
+}
+```
+
+`cast` is the cast file of the choreography store without the teacher's fields, so both sides
+reuse `storage::format` to read and check it. A file of this format could also be exported and
+imported by hand later, without a server.
+
+**Compression and limits.** gzip through `flate2` with its pure-Rust back end (no C toolchain,
+and every HTTP stack knows it). zstd would gain a few percent on noisy numbers. Limits, enforced
+by both sides:
+
+- at most **16 MiB compressed** and **64 MiB once decompressed**, read as a stream with a cap so
+  that a decompression bomb is cut short. 64 MiB is about 50 minutes of a group of seven;
+- a video of at most 2 hours, at most the maximum candidates (6) and 24 people per frame (the
+  reference preset), as the domain already checks.
+
+### 3. Cache levels and the flow in the app
+
+**Preparing a video** (a new address, a library dance or a community tile) keeps the steps of
+ADR 0028 and adds one level:
+
+1. The local copy: the playback cache, else the download. Unchanged. The video is needed anyway
+   to play it.
+2. **The choreography store.** A stored cast of the same sampling rate is used as today. The
+   server is not asked.
+3. **The colleagues' server**, when the computer has an access key, the source is a YouTube
+   video, and the server did not fail in the last 10 minutes. The engine asks for the analysis
+   key of the current analysis profile. A valid shared analysis that fits the local copy becomes
+   the cast: the proposed candidate is the reference dancer, mirrored by default (ADR 0005),
+   dated as extracted now, with the title the download reported. It is saved in the store, so
+   the next time is step 2. The pose models are not even loaded.
+4. **Local extraction**, as today, for a miss or any failure. Then, when sharing is on, the
+   analysis is offered to the server (below).
+
+`obtain_cast` gains this step through a new port, `SharedAnalyses`, in `choreography`, next to
+`ChoreographyStore`. A failure of the port is never an error of the use case: it falls through to
+the extraction and is kept among the problems, for the log.
+
+**A re-analysis never asks the server.** The teacher asks for one because they doubt the stored
+result, so it always studies the video on this computer. Its result is shared like any other
+extraction.
+
+**Fit with the local copy.** The client accepts a shared analysis only when its duration is
+within 1 s of the local copy's (ffprobe already measures it) and its video source id, sampling rate
+and profile are this app's. A video re-uploaded under the same id, or a poisoned analysis of
+another length, is then studied locally. Poses are in normalized image coordinates, so another
+resolution of the same video does not matter.
+
+**Uploading.** The product owner's leaning is kept: sharing is **on by default** once the
+computer has an access key, and a switch turns it off (*Condividi i passi studiati*). With sharing
+off the computer still downloads and browses.
+
+- After every successful extraction of a YouTube video (a new video or a re-analysis), the engine
+  compresses the shared analysis (about 0.1 s for 5 MB) and writes it into a small **sharing
+  queue** in the app's local data folder (`sharing/queue/<key>.json.gz`). It holds pose data
+  only, like the store.
+- A background thread sends the queue: first a `HEAD` (already there: done), then a `PUT`. It
+  runs after each preparation and when the app starts. Sending is network I/O only, so it costs
+  a round nothing.
+- An entry leaves the queue when the server stores it (`201`), already has it (`412`), or refuses
+  it for good (`400`, `413`, `415`, `422`). It stays for a retry after a timeout, `429`, `5xx` or
+  `401` (the key may be fixed). The queue keeps at most 20 entries and 14 days; the oldest go
+  first.
+- Nothing is uploaded during a preparation, and nothing is ever shown about it during a lesson.
+
+**Timeouts and failures.** The server must never make the game wait:
+
+- connect within 3 s; the answer's headers within 5 s; a body that stalls for 10 s or takes more
+  than 30 s in total (about 2 MB) is abandoned; an upload may take 60 s, in the background;
+- any failure (no network, DNS, TLS, timeout, `5xx`, an invalid document) falls back silently to
+  the next level and puts the server in a **10-minute cool-down** for this run, so that a gym
+  behind a captive portal pays the wait once;
+- "Annulla" on the loading screen cancels the download of a shared analysis at once, like the
+  video's.
+
+**The loading screen (ADR 0030).** Two additive progress events:
+
+- `{ type: "lookingUpSharedAnalysis" }`: the phase "Cerco i passi sul server dei colleghi…", the
+  bar still with its shine, at the end of the download band;
+- `{ type: "downloadingSharedAnalysis", downloadedBytes, totalBytes }`: "Scarico i passi studiati
+  da un collega". When it ends the bar goes to the end and the lobby comes, as for a library dance.
+
+A miss goes on to the pose models with no message. `PreparedChoreography` gains
+`analysisOrigin: "store" | "colleagues" | "extracted"`. The lobby then says once, in its
+description band: "Passi scaricati dal server dei colleghi: controlla chi seguiamo", since the
+choice of the reference dancer is still the teacher's. A community tile is a **short load** from
+the start ("Carico il ballo dai colleghi…"), since its analysis is expected to be there.
+
+### 4. The community library
+
+**The switch.** The library's title band gets two tabs, **"I miei balli"** and **"Dai
+colleghi"**, left of the search field. They work as the settings tabs do (ADR 0022): one
+navigation stop, ← and → on it switch, a click switches. The grid's top row reaches them with ↑,
+as it reaches the search field today (ADR 0024). On a gamepad the **triggers** (6, 7, free in
+ADR 0026) switch between them anywhere on the home screen, since the shoulder buttons already
+flip the pages. With a gamepad the prompt bar shows the triggers' glyphs with "Balli". A
+presentation remote reaches them with the arrows.
+
+**States.**
+
+- No access key on this computer: the tabs are not shown. The home screen is as today.
+- An access key, the server unreachable: the "Dai colleghi" grid shows one sentence in place of
+  the tiles, "Non riesco a raggiungere il server dei colleghi. I tuoi balli funzionano come
+  sempre.", and "Riprova". No error code.
+- The key refused (`401`): "Il codice di questo computer non è più valido. Chiedi un nuovo codice
+  e inseriscilo dal menu → Server dei colleghi."
+- Nothing shared yet for this profile: "Nessun ballo condiviso dai colleghi per questa versione
+  del gioco."
+
+**A community tile** is the library tile of ADR 0024: the published thumbnail (fetched as above),
+else an empty frame; the length on the picture's corner; the title on two lines. A video already
+in this computer's library has a **"Già tuo"** mark in the corner where "Pronto" goes; its
+"Pronto" mark wins when its video is cached. The facts band under the grid says "Condiviso il 12
+dicembre · scaricato 5 volte". Enter, Space or a click prepares its address, as a library entry
+does (ADR 0008, item 5): the store wins when the video is already in "I miei balli", otherwise the
+server's analysis is used. Once prepared it is in "I miei balli" like any other video.
+
+**Paging and search.** The grid asks the server for one page of 8 (the 4 × 2 grid) and the next one
+ahead. The order is the most recently shared first, ties going to the key. The same search field
+filters the community list on the server: from 2 characters, 300 ms after the last key, matching
+the title without case or accents.
+
+**No personal attribution.** A tile never says who shared it. Under GDPR a teacher's name next to
+a title would tell colleagues which videos that teacher used with their class, for no need of the
+game (data minimisation, art. 5(1)(c)). The server keeps the uploader's key id for moderation
+only, never in the API. The download count is one number per analysis, not a record of who
+downloaded it.
+
+**Moderation.** The product owner hides or deletes an entry with the admin command. A cheap
+**"Segnala un problema"** goes into the tile's options menu (O, the left face button), with three
+reasons: "Non è il video giusto", "I passi non corrispondono", "Non è un ballo". The server
+counts the reports, one per access key and analysis, and never hides anything by itself: the
+product owner sees the reported entries in the admin command and decides. It is its own issue,
+after the rest.
+
+### 5. Trust and identity
+
+**One access key per teacher**, made and revoked by the product owner with the server's admin
+command. No accounts, no passwords, no e-mail addresses.
+
+- The key is 26 random symbols in Crockford's base 32 (130 bits) plus a check symbol, written in
+  groups for reading aloud: `BCM1-7K3MQ-9XD2P-WHT4R-VN8BZ-6YC0F-Q`. Case, spaces and dashes do not
+, `=` and `U`. The key always starts with
+  `BCM` (not counted among the 26), and the client sends it in the grouped form above.
 - The server keeps only the SHA-256 of each key, with a **label** the product owner chooses (a
   first name or initials), the day it was made, the day it was revoked, and the month it was last
   used (to find forgotten keys).
 - The admin command prints the **server invitation** once, as one line:
-  `https://ballaconme.<ip-with-dashes>.sslip.io/#BCM1-7K3MQ-9XD2P-WHT4R-VN8BZ-6YC0F-J`. The key is
+  `https://ballaconme.<ip-with-dashes>.sslip.io/#BCM1-7K3MQ-9XD2P-WHT4R-VN8BZ-6YC0F-Q`. The key is
   in the fragment, which a browser never sends: opening the line by mistake shows the server's one
   static page, in Italian, which says to paste the line into the game.
 
@@ -401,7 +706,7 @@ administration is a command on the server.
 ```http
 GET /v1/analyses?profile=9a41…&q=kids&page=1&per_page=8 HTTP/1.1
 Host: ballaconme.<ip-with-dashes>.sslip.io
-Authorization: Bearer BCM1-7K3MQ-9XD2P-WHT4R-VN8BZ-6YC0F-J
+Authorization: Bearer BCM1-7K3MQ-9XD2P-WHT4R-VN8BZ-6YC0F-Q
 
 HTTP/1.1 200 OK
 Content-Type: application/json
@@ -418,7 +723,7 @@ Content-Type: application/json
 ```http
 PUT /v1/analyses/3f1c0b… HTTP/1.1
 Host: ballaconme.<ip-with-dashes>.sslip.io
-Authorization: Bearer BCM1-7K3MQ-9XD2P-WHT4R-VN8BZ-6YC0F-J
+Authorization: Bearer BCM1-7K3MQ-9XD2P-WHT4R-VN8BZ-6YC0F-Q
 Content-Type: application/vnd.ballaconme.analysis+json
 Content-Encoding: gzip
 Content-Length: 1932744
@@ -729,6 +1034,30 @@ The domain part (#153) follows the decision, with these details settled in the c
 - **The document** also refuses `video_title` and `extracted_at` inside `cast` (`invalidCast`),
   and a `null` teacher field counts as absent. Besides the codes of section 5,
   `AnalysisDocumentError::code` gives `tooLarge` (413) and `malformed` (400).
+
+The client part (#155) follows the decision, with these details settled in the code:
+
+- **The access key's check symbol** is defined in section 5. The example key of the first version
+  of this ADR ended in `J`, which does not check; it ends in `Q` now.
+- **The invitation** is `https://<host>[:port][/]#<key>`; `http://` is accepted for a loopback
+  address only (tests, a server on the same computer). The `ServerAccess` file
+  (`colleagues-server.json` in the app's local data) keeps the server's base address, the key,
+  its label and the sharing switch; the key never reaches the UI, a response, an event or a log.
+- **Timeouts.** Connecting 3 s, the response headers 5 s, a stalled body 10 s, a whole download
+  30 s; an upload has 60 s. After a lookup fails for the network, a damaged or mismatching
+  document or a refused key, the computer does not ask the server for 10 minutes (the
+  **cool-down**); a refusal of one analysis (`4xx` with a problem) is no failure of the server,
+  and a cancelled preparation leaves no cool-down. Connecting ignores it and a success ends it.
+- **Status codes.** `401` is a refused key; `408`, `429` and `5xx` an unreachable server; another
+  `4xx` a refusal of the analysis (its problem `code`). A download checks the `ETag`
+  (`"sha256-<hex>"`) against the bytes, the 16 MiB limit while reading, then decodes it with
+  `storage` and checks its key.
+- **Uploading.** `HEAD` first (`200`: already there), then `PUT` with `If-None-Match: *`; `201`
+  is stored, `412` already there. It runs on its own thread after the preparation answered. A
+  failure keeps the analysis in the **sharing queue** (`sharing/queue` in the local data, at most
+  20 analyses and 14 days, the oldest dropped first), sent again at start, after every
+  preparation, after connecting and when sharing is turned on; an analysis the server refuses is
+  dropped from the queue, and a failure stops the round of sending until the next one.
 
 ## References
 

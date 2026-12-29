@@ -648,6 +648,10 @@ export class ReadyView {
     if (prepared.fromStore) {
       items.push(el("li", "", strings.fromStore));
     }
+    if (prepared.analysisOrigin === "colleagues") {
+      // A colleague chose no reference dancer for this class: the teacher checks who we follow.
+      items.push(el("li", "from-colleagues", strings.fromColleagues));
+    }
     const warnings = carriedOverWarnings(strings, prepared);
     if (prepared.carriedOver !== null && warnings.length === 0) {
       items.push(el("li", "carried-over", strings.carriedOverAll));
