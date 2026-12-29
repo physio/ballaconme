@@ -730,6 +730,55 @@ The domain part (#153) follows the decision, with these details settled in the c
   and a `null` teacher field counts as absent. Besides the codes of section 5,
   `AnalysisDocumentError::code` gives `tooLarge` (413) and `malformed` (400).
 
+The server (#154) follows the decision, with these details settled in the code:
+
+- **The access key** is written `BCM` and 26 random symbols of Crockford's base 32, then the
+  check symbol, in groups of 4, 5, 5, 5, 5, 5 and 1: `BCM1-7K3MQ-9XD2P-WHT4R-VN8BZ-6YC0F-Q`
+  (the `1` is the first random symbol; the example of section 5 ends in a wrong check symbol,
+  `J`; this one is pinned by a test). The check symbol is Crockford's: the 130-bit number the
+  random symbols write, most significant first, modulo 37, written with
+  `0123456789ABCDEFGHJKMNPQRSTVWXYZ*~$=U`. Case, spaces and dashes do not count; `O` reads as
+  `0`, `I` and `L` as `1`. Its **canonical text** is its 30 symbols in upper case without
+  dashes, and the index keeps the SHA-256 of that text. The server reads the bearer token the
+  same way, so the app may send the key as typed or canonical.
+- **Problem codes** besides those of the document: `400 malformed` (no gzip, no JSON of the
+  shape, an unreadable `Content-Length` or `Content-Digest`, a body shorter than its length),
+  `400 invalidQuery`, `400 digestMismatch`, `401 unauthorized` (with `WWW-Authenticate: Bearer`),
+  `404 notFound`, `405 methodNotAllowed`, `408 timeout` (a body that takes more than 120 s:
+  an upload holds the one place for checking, so it cannot stall for ever; the app treats it as
+  a timeout and retries), `411 lengthRequired`, `412 alreadyStored`, `413 tooLarge`,
+  `415 unsupportedMediaType`, `429 rateLimited` (with `Retry-After` in seconds), `503 busy`
+  (with `Retry-After: 30`), `507 quotaExceeded` and `500 internal`.
+- **The order of step 6** is as the document codec checks it: a document that does not decode
+  gets that code, and the key of the address is compared with the document's once it decodes
+  (`keyMismatch`). Every upload after a valid key counts for its rate limit, refused or not.
+  `If-None-Match: *` is expected but not required: without it a `PUT` behaves the same, since no
+  analysis is ever replaced. A hidden analysis still answers `412`.
+- **HEAD** also answers `Content-Type` and `Content-Encoding`, and counts neither as a
+  download nor for the rate limit; a `GET` counts for the rate limit whether found or not, and
+  as a download when found.
+- **The list** ignores unknown parameters and a `q` of fewer than 2 characters; a page past the
+  last answers `200` with no entries and the total. `shared_on` is the UTC day of the upload,
+  `duration_secs` the video's length in seconds.
+- **The address** counted for failed authentications is the last one of `X-Forwarded-For`, which
+  the reverse proxy writes, else the peer's. At most 10 000 addresses are held; each is forgotten
+  a minute after its last failure or the end of its block, and an hour after it was first held
+  whatever happens.
+- **The admin command** is `keys create --label <label> --public-host <host>` (alias `add`; the
+  host also from `BALLACONME_PUBLIC_HOST`), `keys list`, `keys revoke <id> [--delete-uploads]`,
+  `keys forget <id>` (which revokes the key too), `analyses list [--key <id>] [--hidden]`
+  (`--reported` comes with the reports), `analyses hide|show|delete <key>`, `backup <folder>`
+  (the index as `index-<UTC instant>.sqlite3` through SQLite's online backup, and the analysis
+  files the folder does not hold yet under `analyses/`) and `stats`. Global options:
+  `--data-dir`, `--listen`, `--quota-gb` (10⁹ bytes; hidden analyses count), each also an
+  environment variable (`BALLACONME_DATA_DIR`, `BALLACONME_LISTEN`, `BALLACONME_QUOTA_GB`).
+  With no command it serves.
+- **The version** in `GET /v1/status` is the server crate's own (0.1.0), since the server is
+  released on its own tags.
+- **Memory**, measured on the development laptop (Windows, release build): about 10 MB idle,
+  and a peak of about 110 MB while checking an upload of 14 MB that decompresses to 59 MiB
+  (six candidates for 29 minutes), checked in about 1 s.
+
 ## References
 
 - Issues #71, #60, #72; ADR 0002, 0005, 0008, 0013, 0016, 0021, 0022, 0024, 0026, 0027, 0028,
