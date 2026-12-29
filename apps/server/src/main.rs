@@ -8,8 +8,8 @@ use std::sync::Arc;
 use clap::{Parser, Subcommand};
 use server::ports::{KeyId, KeyLabel, SystemClock};
 use server::{
-    DataDir, PublicHost, Storage, analyses_table, analysis_key, keys_table, recover, serve,
-    shutdown_signal, stats_text,
+    DataDir, HEALTH_TIMEOUT, PublicHost, Storage, analyses_table, analysis_key, check_health,
+    keys_table, recover, serve, shutdown_signal, stats_text,
 };
 
 /// The colleagues' server of Ballaconme: keeps shared analyses for invited teachers.
@@ -57,6 +57,8 @@ enum Command {
     },
     /// Count keys, analyses, downloads and the disk used.
     Stats,
+    /// Check that the server listening on this machine answers: the container's health check.
+    Health,
 }
 
 #[derive(Debug, Subcommand)]
@@ -122,6 +124,9 @@ fn main() -> ExitCode {
     let data = DataDir::new(&cli.data_dir);
     let result = match cli.command.unwrap_or(Command::Serve) {
         Command::Serve => run_server(&data, cli.listen, quota_bytes),
+        Command::Health => {
+            check_health(cli.listen, HEALTH_TIMEOUT).map_err(|error| error.to_string())
+        }
         command => run_admin(&data, quota_bytes, command),
     };
     match result {
@@ -171,6 +176,7 @@ fn run_admin(data: &DataDir, quota_bytes: u64, command: Command) -> Result<(), S
     let text = |error: server::AdminError| error.to_string();
     match command {
         Command::Serve => unreachable!("served by run_server"),
+        Command::Health => unreachable!("checked by check_health"),
         Command::Keys(KeysCommand::Create { label, public_host }) => {
             let label = KeyLabel::new(&label).map_err(|error| error.to_string())?;
             let host = PublicHost::new(&public_host).map_err(|error| error.to_string())?;
@@ -297,6 +303,19 @@ mod tests {
                 delete_uploads: false
             }))
         ));
+    }
+
+    #[test]
+    fn checks_the_health_of_the_server_on_the_listen_address() {
+        let cli = parse(&["health", "--listen", "0.0.0.0:9090"]);
+        assert!(matches!(cli.command, Some(Command::Health)));
+        assert_eq!(cli.listen, "0.0.0.0:9090".parse().unwrap());
+        let unused = std::net::TcpListener::bind(("127.0.0.1", 0))
+            .unwrap()
+            .local_addr()
+            .unwrap();
+        let error = check_health(unused, HEALTH_TIMEOUT).unwrap_err();
+        assert!(error.to_string().starts_with("the server is unreachable"));
     }
 
     #[test]

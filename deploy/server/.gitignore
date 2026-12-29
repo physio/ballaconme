@@ -1,0 +1,4 @@
+# What the deployment makes next to compose.yaml: never in the repository.
+.env
+data/
+backups/

@@ -1,0 +1,19 @@
+# The build context of apps/server/Dockerfile is the repository root. Send only what Cargo needs to
+# build the server: the workspace manifests, the lock file, the toolchain and the members.
+*
+!Cargo.toml
+!Cargo.lock
+!rust-toolchain.toml
+!crates/
+!apps/server/
+!apps/desktop/src-tauri/
+# Never build output, downloads or generated files.
+**/target/
+**/target-*/
+**/node_modules/
+apps/desktop/src-tauri/bundled/
+apps/desktop/src-tauri/gen/
+**/*.onnx
+**/*.mp4
+**/*.webm
+**/*.mkv

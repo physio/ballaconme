@@ -1,0 +1,18 @@
+# The nightly backup of the colleagues' server (docs/server.md). Install with:
+#   sudo cp ballaconme-backup.service ballaconme-backup.timer /etc/systemd/system/
+#   sudo systemctl daemon-reload && sudo systemctl enable --now ballaconme-backup.timer
+#
+# SQLite's online backup of the index (backups/index-<UTC instant>.sqlite3) and a copy of the
+# analysis files the folder does not hold yet (backups/analyses/). Index copies older than 7 days
+# are deleted; the analysis files stay.
+[Unit]
+Description=Back up the Ballaconme colleagues' server
+Requires=docker.service
+After=docker.service
+
+[Service]
+Type=oneshot
+WorkingDirectory=/opt/ballaconme
+ExecStart=/usr/bin/docker compose exec -T server ballaconme-server backup /backups
+ExecStartPost=/usr/bin/find /opt/ballaconme/backups -maxdepth 1 -name index-*.sqlite3 -mtime +6 -delete
+Nice=10
