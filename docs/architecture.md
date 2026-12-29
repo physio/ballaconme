@@ -71,10 +71,12 @@ apps/
     src-tauri/       Rust crate `desktop`: the Tauri app and composition root
       src/ipc/       IPC DTOs, conversions from the domain, event sink port
       capabilities/  what the window may call
+  server/            Rust crate `server`, binary `ballaconme-server`: the colleagues' server (axum,
+                     SQLite index, gzip files, admin command; ADR 0033)
 docs/
 ```
 
-Dependencies point inwards: `apps/desktop` → `adapters`, `core`; `adapters` → `core`; inside `core`, `session` → `scoring`, `choreography`; `scoring` → `choreography`, `body`.
+Dependencies point inwards: `apps/desktop` → `adapters`, `core`; `apps/server` → `storage`, `choreography` (and `sharing` for its end-to-end tests only); `adapters` → `core`; inside `core`, `session` → `scoring`, `choreography`; `scoring` → `choreography`, `body`.
 Internal dependencies are declared only once they are used.
 
 The purity of `crates/core` is enforced by Clippy (`crates/core/clippy.toml`). Using file, network, process
@@ -484,6 +486,48 @@ download once more with it; offline, the first error stands.
   in memory for the prepared video. The prepared video is shared (`Arc`) with the snapshot being
   cut, so that discarding it never deletes the file under ffmpeg, and each discard, preparation,
   deletion or round start cancels the snapshots in flight.
+
+## The colleagues' server
+
+`apps/server` (package `server`, binary `ballaconme-server`) is the optional server of ADR 0033.
+It is an application plus its infrastructure, not a core crate: it may do I/O, read the clock and
+log. It reuses the domain's value objects and `storage::decode_analysis`, so that an upload is
+checked by the same codec, caps and invariants as the app's local store.
+
+| Layer | Module | What |
+|---|---|---|
+| HTTP | `http` | the `/v1` routes of ADR 0033 section 6, problem details with stable codes, the request log; thin handlers |
+| Application | `service::AnalysisService` | authenticate a bearer key, find, download (counted), store (the checks of section 5), browse a page of a profile |
+| Application | `limits` | rate limits per key and failed authentications per address, in memory only |
+| Ports | `ports` | `AnalysisIndex`, `AnalysisStore`, `Clock` |
+| Adapters | `sqlite_index`, `file_store` | `index.sqlite3` (WAL, bundled SQLite) and `analyses/<2 digits>/<key>.json.gz`, written to a temporary file, synced and renamed |
+| Admin | `admin`, `main.rs` | `keys create|list|revoke|forget`, `analyses list|hide|show|delete`, `backup`, `stats` |
+| Tests | `local::LocalServer` | the server in-process on `127.0.0.1:0`, for the app adapter's tests |
+| Tests | `tests/client_end_to_end.rs` | the app's `sharing::ColleaguesClient` against the real server: invitation, status, upload, `412`, find, browse, revoked key |
+
+- **Configuration.** Flags or environment variables: `--data-dir` (`BALLACONME_DATA_DIR`,
+  `data`), `--listen` (`BALLACONME_LISTEN`, `0.0.0.0:8080`), `--quota-gb`
+  (`BALLACONME_QUOTA_GB`, 20) and, for `keys create`, `--public-host`
+  (`BALLACONME_PUBLIC_HOST`). With no command it serves, on two worker threads, until Ctrl+C or
+  `SIGTERM`, letting the requests in flight finish.
+- **Start-up.** Only `serve` cleans up: it forgets index rows whose file is missing, then deletes
+  temporary files and files the index does not know. The admin command never does, since the
+  server may be writing.
+- **Memory.** One upload is read and checked at a time (another waits 10 s, then gets `503`):
+  the body (at most 16 MiB), its JSON (at most 64 MiB, decompressed with a cap) and the decoded
+  cast. Downloads are streamed from the file in 64 KiB chunks.
+- **Privacy.** The index keeps the SHA-256 of each access key, never the key. The log has one
+  line per request: method, route template, status, problem code and duration. Addresses are
+  held in memory for the failed-authentication limit only, at most an hour; behind the reverse
+  proxy the address is the last one of `X-Forwarded-For`.
+
+Run it locally:
+
+```sh
+cargo run -p server -- --data-dir ./server-data --listen 127.0.0.1:8080
+cargo run -p server -- --data-dir ./server-data keys create --label "MG – Liceo X" --public-host localhost:8080
+curl -H "Authorization: Bearer <key>" http://127.0.0.1:8080/v1/status
+```
 
 ## Live camera and playback clock
 
