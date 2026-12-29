@@ -569,7 +569,8 @@ and the duration. Never an IP address, a key, a key id, a label or a title. Cadd
 log.
 
 **Updates.** `docker compose pull && docker compose up -d` with the new tag; Caddy renews the
-certificate by itself; Ubuntu's unattended upgrades stay on. `docs/server.md` is the runbook.
+certificate by itself; Ubuntu's unattended upgrades stay on. [`docs/server.md`](../server.md)
+is the runbook.
 
 **Availability.** Oracle may reclaim an idle free machine; the keepalive timer already on it stays.
 The server is optional: an outage costs the teachers the study time and nothing else.
@@ -836,6 +837,41 @@ The community library (#156) follows the decision, with these details settled in
   all. A "Già tuo" tile is prepared as its library entry.
 - **The facts band** writes the day without the year when it is this year ("Condiviso il 12
   dicembre"), and "non ancora scaricato" or "scaricato 1 volta" for 0 and 1 downloads.
+
+The deployment (#157) follows the decision, with these details settled in the files
+(`apps/server/Dockerfile`, `.github/workflows/server-image.yml`, `deploy/server/`; the runbook is
+[`docs/server.md`](../server.md)):
+
+- **The host** comes from one variable, `BALLACONME_PUBLIC_HOST` (not `SERVER_HOST`), which Caddy
+  uses as its site and the server for `keys create`, so the invitation needs no `--public-host`.
+  `.env` also holds `ACME_EMAIL` (ZeroSSL, the fallback, needs an account email), the image's
+  version and the quota.
+- **The image** builds on `rust:<toolchain>-slim-bookworm` with the toolchain of
+  `rust-toolchain.toml` and runs on `gcr.io/distroless/cc-debian12:nonroot` (uid 65532, no shell),
+  with `MALLOC_ARENA_MAX=2`. Its health check is a new admin subcommand, `ballaconme-server
+  health`, which asks the server on the same machine for `/robots.txt` (no key, no data folder,
+  no HTTP client in the image). The workflow tests the image alone and the whole Compose
+  deployment, Caddy included, with a local certificate for `localhost`, on every pull request
+  that touches them, and pushes only on a `server-v*` tag that matches the crate's version.
+- **The package is public** on the GitHub Container Registry: it holds no secret and no content,
+  and the machine then needs no token.
+- **Compose** keeps `data/` and `backups/` as folders next to `compose.yaml` (owned by uid
+  65532), so that a backup can be read and copied off the machine by the `ubuntu` user. The
+  server's container has a read-only root file system and no capabilities; Caddy keeps only
+  `NET_BIND_SERVICE` and speaks HTTP/1.1 and HTTP/2 (HTTP/3 would need UDP 443).
+- **The Caddyfile** limits bodies to 17 MiB, gives a body 130 s (the server's 120 s plus a margin)
+  and the upstream's response headers 150 s, and sends `Strict-Transport-Security` for a year.
+  Caddy replaces a client's `X-Forwarded-For` with the client's address, since no proxy is
+  trusted.
+- **The machine's iptables need no rule** for 80 and 443: Docker publishes ports with a `DNAT`
+  in `PREROUTING`, so they go through `FORWARD`, where Docker accepts them, never through the
+  `INPUT` chain that ends in `REJECT`. That is also why 8883 works without an `INPUT` rule. Only
+  the security list is opened. `netfilter-persistent save` would save Docker's chains too, so the
+  runbook edits `/etc/iptables/rules.v4` by hand if `INPUT` rules are ever needed.
+- **The nightly backup** is a systemd timer at 03:30 UTC running `docker compose exec -T server
+  ballaconme-server backup /backups`, then deleting index copies older than 7 days. The weekly
+  copy of the newest index to the product owner's PC is `deploy/server/fetch-backup.ps1`
+  (`ssh` and `scp`), scheduled with Task Scheduler.
 
 ## References
 

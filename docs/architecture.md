@@ -502,6 +502,7 @@ checked by the same codec, caps and invariants as the app's local store.
 | Ports | `ports` | `AnalysisIndex`, `AnalysisStore`, `Clock` |
 | Adapters | `sqlite_index`, `file_store` | `index.sqlite3` (WAL, bundled SQLite) and `analyses/<2 digits>/<key>.json.gz`, written to a temporary file, synced and renamed |
 | Admin | `admin`, `main.rs` | `keys create|list|revoke|forget`, `analyses list|hide|show|delete`, `backup`, `stats` |
+| Health | `health` | `ballaconme-server health`: asks the server on this machine for `/robots.txt`; the container's health check |
 | Tests | `local::LocalServer` | the server in-process on `127.0.0.1:0`, for the app adapter's tests |
 | Tests | `tests/client_end_to_end.rs` | the app's `sharing::ColleaguesClient` against the real server: invitation, status, upload, `412`, find, browse, revoked key |
 
@@ -528,6 +529,11 @@ cargo run -p server -- --data-dir ./server-data --listen 127.0.0.1:8080
 cargo run -p server -- --data-dir ./server-data keys create --label "MG – Liceo X" --public-host localhost:8080
 curl -H "Authorization: Bearer <key>" http://127.0.0.1:8080/v1/status
 ```
+
+**Deployment.** The image (`apps/server/Dockerfile`, distroless, non-root) is built and pushed to
+`ghcr.io/physio/ballaconme-server` by `.github/workflows/server-image.yml` on `server-v*` tags,
+and runs behind Caddy with Docker Compose (`deploy/server/`). The runbook, from opening the ports
+to backups and updates, is [docs/server.md](server.md).
 
 ## Live camera and playback clock
 
