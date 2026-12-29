@@ -381,7 +381,8 @@ Le segnalazioni ci aiutano tantissimo. Puoi scrivere **in italiano**.
 3. Racconta cosa è successo, cosa stavi facendo e cosa ti aspettavi. Indica la versione del gioco
    (in fondo al **Menu**: premi **Esc** nella schermata iniziale) e di Windows.
 
-Se non hai un account GitHub, scrivi a chi ti ha dato il gioco.
+Se non hai un account GitHub, compila il [modulo online](https://docs.google.com/forms/d/e/1FAIpQLSfEvnrXe_cUCyO03zjwWIq9lV0IRAeqtndroSavnizaOvBLIg/viewform):
+bastano pochi minuti.
 
 > **Mai foto o video dei ragazzi** nelle segnalazioni. Se vuoi mostrare un problema, fai una
 > foto dello schermo **senza ragazzi davanti**, oppure descrivilo a parole.
