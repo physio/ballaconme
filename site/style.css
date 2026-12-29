@@ -1,0 +1,498 @@
+/* The landing page (ADR 0032), in the colours of the game (apps/desktop/src/styles.css). */
+
+:root {
+  --night: #1a1024;
+  --deep: #0c0712;
+  --text: #fff;
+  --muted: #e2d9ee;
+  --pink: #ff4fa3;
+  --orange: #ff9a28;
+  --yellow: #ffe45c;
+  --cyan: #2fd9f7;
+  --ink: #241433;
+  --line: rgba(255, 255, 255, 0.2);
+  color-scheme: dark;
+  font: 1.125rem/1.6 system-ui, "Segoe UI", sans-serif;
+  background: var(--night);
+  color: var(--text);
+  scroll-behavior: smooth;
+}
+
+*,
+*::before,
+*::after {
+  box-sizing: border-box;
+}
+
+body {
+  margin: 0;
+}
+
+img {
+  display: block;
+  max-width: 100%;
+  height: auto;
+}
+
+h1,
+h2,
+h3 {
+  line-height: 1.12;
+  font-weight: 850;
+  text-wrap: balance;
+  margin: 0;
+}
+
+h1 {
+  font-size: clamp(2.3rem, 5.2vw, 4.1rem);
+  letter-spacing: -0.02em;
+}
+
+h2 {
+  font-size: clamp(1.8rem, 3.6vw, 2.7rem);
+  letter-spacing: -0.01em;
+}
+
+h3 {
+  font-size: 1.45rem;
+}
+
+p {
+  margin: 0.8rem 0 0;
+  max-width: 62ch;
+}
+
+a {
+  color: inherit;
+  text-underline-offset: 0.2em;
+}
+
+:focus-visible {
+  outline: 4px solid var(--yellow);
+  outline-offset: 3px;
+  border-radius: 0.4rem;
+}
+
+.wrap {
+  width: min(100% - 2.5rem, 72rem);
+  margin-inline: auto;
+}
+
+.lead {
+  font-size: 1.25rem;
+  color: var(--muted);
+}
+
+.skip {
+  position: absolute;
+  left: -999rem;
+}
+
+.skip:focus {
+  left: 1rem;
+  top: 1rem;
+  z-index: 2;
+  padding: 0.6rem 1rem;
+  background: var(--deep);
+}
+
+/* Header */
+
+.top {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 0.6rem 2rem;
+  padding-block: 1.2rem;
+}
+
+.brand {
+  display: flex;
+  align-items: center;
+  gap: 0.7rem;
+  font-size: 1.5rem;
+  font-weight: 900;
+  text-decoration: none;
+}
+
+.brand span {
+  background: linear-gradient(90deg, var(--pink), var(--orange));
+  background-clip: text;
+  color: transparent;
+}
+
+nav {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 0 1.5rem;
+}
+
+nav a {
+  padding-block: 0.5rem;
+  text-decoration: none;
+  font-weight: 600;
+}
+
+nav a:hover {
+  text-decoration: underline;
+}
+
+/* The opening: the game on the gym's screen, two players dancing in front of it. */
+
+.hero {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) minmax(0, 1.25fr);
+  gap: 3.5rem;
+  align-items: center;
+  padding-block: 2.5rem 5rem;
+}
+
+.download {
+  display: inline-block;
+  margin-top: 1.8rem;
+  padding: 1rem 2rem;
+  border-radius: 1rem;
+  background: linear-gradient(90deg, #ff6fb4, var(--orange));
+  color: var(--ink);
+  font-size: 1.35rem;
+  font-weight: 850;
+  text-decoration: none;
+  transition: transform 150ms ease;
+}
+
+.download:hover {
+  transform: scale(1.04);
+}
+
+.fine {
+  font-size: 1rem;
+  color: var(--muted);
+}
+
+.gym {
+  position: relative;
+  margin: 0;
+}
+
+.screen {
+  border: 0.5rem solid var(--deep);
+  border-radius: 0.8rem;
+  box-shadow: 0 0 6rem 0.5rem rgba(214, 63, 200, 0.45);
+}
+
+.players {
+  display: block;
+  position: relative;
+  width: 100%;
+  margin-top: -3.5%;
+  stroke-width: 10;
+  stroke-linecap: round;
+  stroke-linejoin: round;
+  filter: drop-shadow(0 0 0.25rem var(--night));
+}
+
+.players path {
+  fill: none;
+}
+
+.one {
+  stroke: var(--pink);
+  fill: var(--pink);
+}
+
+.two {
+  stroke: var(--cyan);
+  fill: var(--cyan);
+}
+
+.players g {
+  transform-box: fill-box;
+  transform-origin: 50% 100%;
+  animation: sway 1.1s ease-in-out infinite alternate;
+}
+
+.players .two {
+  animation-delay: -0.15s;
+}
+
+@keyframes sway {
+  from {
+    transform: rotate(-7deg);
+  }
+  to {
+    transform: rotate(7deg);
+  }
+}
+
+figcaption {
+  margin-top: 0.8rem;
+  font-size: 0.95rem;
+  color: var(--muted);
+}
+
+/* Steps */
+
+.steps {
+  padding-block: 4rem;
+  border-top: 2px solid var(--line);
+}
+
+.steps ol {
+  list-style: none;
+  counter-reset: step;
+  display: grid;
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+  gap: 2.5rem;
+  margin: 2.2rem 0 0;
+  padding: 0;
+}
+
+.steps li {
+  counter-increment: step;
+}
+
+.steps li::before {
+  content: counter(step);
+  display: block;
+  margin-bottom: 0.6rem;
+  font-size: 4rem;
+  line-height: 1;
+  font-weight: 900;
+  color: var(--pink);
+}
+
+.steps li:nth-child(2)::before {
+  color: var(--cyan);
+}
+
+.steps li:nth-child(3)::before {
+  color: var(--yellow);
+}
+
+/* Strengths */
+
+.features {
+  padding-block: 4rem 6rem;
+}
+
+.feature {
+  display: grid;
+  grid-template-columns: minmax(0, 1.5fr) minmax(0, 1fr);
+  gap: 3rem;
+  align-items: center;
+  margin-top: 3.5rem;
+}
+
+.feature img {
+  border-radius: 0.8rem;
+  border: 2px solid var(--line);
+}
+
+.feature h3 {
+  font-size: 1.8rem;
+}
+
+.flip {
+  grid-template-columns: minmax(0, 1fr) minmax(0, 1.5fr);
+}
+
+.flip img {
+  order: 1;
+}
+
+/* Privacy: the one bright band, so that nobody misses it. */
+
+.privacy {
+  padding-block: 5rem;
+  background: var(--yellow);
+  color: var(--ink);
+}
+
+.privacy :focus-visible {
+  outline-color: var(--ink);
+}
+
+.privacy .lead {
+  color: inherit;
+}
+
+.privacy ul {
+  display: grid;
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+  gap: 2.5rem;
+  list-style: none;
+  margin: 2rem 0;
+  padding: 0;
+}
+
+.privacy li {
+  padding-top: 1rem;
+  border-top: 4px solid var(--ink);
+}
+
+.privacy li strong {
+  display: block;
+  font-size: 1.3rem;
+  line-height: 1.3;
+  margin-bottom: 0.4rem;
+}
+
+.privacy a {
+  font-weight: 700;
+}
+
+/* Requirements and installation */
+
+.setup {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) minmax(0, 1.3fr);
+  gap: 4rem;
+  padding-block: 5rem;
+}
+
+.kit,
+.install,
+.trial ul {
+  padding-left: 1.3rem;
+}
+
+.kit li,
+.install li,
+.trial li {
+  margin-top: 0.8rem;
+  padding-left: 0.3rem;
+}
+
+.kit li::marker,
+.install li::marker,
+.trial li::marker {
+  color: var(--orange);
+  font-weight: 900;
+}
+
+.install b {
+  color: var(--yellow);
+}
+
+/* The trial version */
+
+.trial {
+  padding-block: 5rem;
+  background: var(--deep);
+}
+
+.columns {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 4rem;
+  margin-top: 2.2rem;
+}
+
+/* Questions */
+
+.faq {
+  padding-block: 5rem;
+}
+
+.faq h2 {
+  margin-bottom: 1.5rem;
+}
+
+details {
+  border-bottom: 2px solid var(--line);
+}
+
+summary {
+  padding-block: 1.1rem;
+  font-size: 1.25rem;
+  font-weight: 750;
+  cursor: pointer;
+}
+
+summary::marker {
+  color: var(--orange);
+}
+
+details p {
+  margin: 0 0 1.3rem;
+  color: var(--muted);
+}
+
+.guide {
+  margin-top: 2rem;
+  font-size: 1.25rem;
+  font-weight: 750;
+}
+
+footer {
+  padding-block: 2rem 3rem;
+  background: var(--deep);
+  color: var(--muted);
+  font-size: 1rem;
+}
+
+footer a {
+  display: inline-block;
+  margin-right: 1.5rem;
+}
+
+@media (max-width: 56rem) {
+  .hero,
+  .feature,
+  .flip,
+  .setup,
+  .columns,
+  .steps ol,
+  .privacy ul {
+    grid-template-columns: minmax(0, 1fr);
+  }
+
+  .hero,
+  .setup,
+  .columns {
+    gap: 2.5rem;
+  }
+
+  .hero {
+    padding-block: 1.2rem 3.5rem;
+  }
+
+  .feature {
+    gap: 1.4rem;
+  }
+
+  .flip img {
+    order: 0;
+  }
+
+  .steps ol,
+  .privacy ul {
+    gap: 1.8rem;
+  }
+}
+
+@media (max-width: 30rem) {
+  nav {
+    gap: 0 1rem;
+    font-size: 0.9rem;
+  }
+
+  .download {
+    display: block;
+    text-align: center;
+    padding-inline: 1rem;
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  :root {
+    scroll-behavior: auto;
+  }
+
+  .players g,
+  .download {
+    animation: none;
+    transition: none;
+  }
+}

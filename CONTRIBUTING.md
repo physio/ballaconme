@@ -58,6 +58,13 @@ checking anything; CI sets `BALLACONME_REQUIRE_FFMPEG` so that they fail there i
 - Prefer validated, immutable value objects over raw primitives.
 - Record significant decisions as ADRs in [docs/adr](docs/adr).
 
+The landing page is in `site/`. It needs Node.js only:
+
+```sh
+node --test site/build.test.mjs
+node site/build.mjs   # writes site/dist, with the latest release
+```
+
 ## Continuous integration
 
 CI (`.github/workflows/ci.yml`) runs two jobs on Windows: the Rust job (format, Clippy with

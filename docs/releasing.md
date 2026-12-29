@@ -86,6 +86,19 @@ checks that the signature names the announced version (`requireSignedVersion`), 
 passively (`/P /UPDATE /R`): a per-user installation without administrator rights, after which
 the game starts again by itself.
 
+## The landing page
+
+[The landing page](https://physio.github.io/ballaconme/) offers the latest release (ADR 0032).
+Publishing a release rebuilds it (Actions → **Landing page**): check that its button names the new
+version. If it does not, start the workflow by hand on `main`. Do the same after unpublishing or
+deleting a release.
+
+The `github-pages` environment (Settings → Environments) must allow deployments from the `main`
+branch and from `v*` tags: a release event runs on its tag.
+
+The address of the feedback form is `FEEDBACK_FORM_URL` in `site/build.mjs`. To see the page
+locally, run `node site/build.mjs` and open `site/dist/index.html`.
+
 ## The updater signing key
 
 Every update is verified with a signature. The key pair is made **once**, by the product

@@ -35,10 +35,9 @@ webcam guarda da 1 a 4 ragazzi e dà un punteggio a ogni mossa.
 
 ## Installare il gioco
 
-1. Apri la pagina dei download:
-   <https://github.com/physio/ballaconme/releases>.
-2. Nella versione più recente, scarica il file **`Ballaconme_<versione>_x64-setup.exe`**
-   (circa 135 MB). Il numero di versione è nel nome del file.
+1. Apri la pagina di Ballaconme: <https://physio.github.io/ballaconme/>.
+2. Fai clic su **«Scarica per Windows»**. Il file si chiama
+   **`Ballaconme_<versione>_x64-setup.exe`** (circa 135 MB): il numero di versione è nel nome.
 3. Fai doppio clic sul file.
 4. Windows può mostrare una finestra blu: **«PC protetto da Windows»**. Succede perché il
    programma è nuovo e non ha ancora una firma digitale. Per continuare:
@@ -325,7 +324,7 @@ resta la versione di prima: puoi continuare a giocare e riprovare più tardi. I 
 restano sempre.
 
 Si può anche aggiornare a mano: scarica il nuovo file di installazione dalla
-[pagina dei download](https://github.com/physio/ballaconme/releases) e installalo sopra quello
+[pagina di Ballaconme](https://physio.github.io/ballaconme/) e installalo sopra quello
 vecchio.
 
 **Che versione ho?** Nella schermata iniziale premi **Esc**: la versione è in fondo al

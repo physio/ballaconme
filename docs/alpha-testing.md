@@ -17,9 +17,9 @@ teachers' own guide is [guida-rapida.md](guida-rapida.md) (Italian).
 - At least one tester who will play a **real round with a class**, and at least one with a
   gamepad or a presentation remote.
 
-The alpha is a GitHub **pre-release**: no public announcement until the gym field test (#29).
-Send each tester the link to the release, the link to the guide and a short note saying that it is
-a test version and how to report problems.
+The alpha has a public [landing page](https://physio.github.io/ballaconme/) (ADR 0032), which says
+that it is a test version, how to install it and how to report problems. It may be found by search
+engines, so testers beyond this group can turn up. Send each tester the link to the page.
 
 ## What to ask testers to try
 
