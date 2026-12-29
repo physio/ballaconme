@@ -72,8 +72,8 @@ a yes, a no or a note.
   and [idea](https://github.com/physio/ballaconme/issues/new?template=idea.yml). Ask testers to
   give the version (at the foot of the game menu: Escape on the home screen) and the Windows
   version, and the video address when a video misbehaves.
-- **Testers without a GitHub account** send their notes by message or email to the product
-  owner, who files them as issues, in English, with the tester's words quoted where they help.
+- **Testers without a GitHub account** use the online form linked from the landing page, or send
+  their notes by message or email to the product owner, who files them as issues, in English, with the tester's words quoted where they help.
 - **A short call after the first lesson** with each tester: what they did, what went wrong, what
   they would change. File one issue per finding.
 - **Privacy, always:** never ask for, accept or file photos or videos of students, or their full

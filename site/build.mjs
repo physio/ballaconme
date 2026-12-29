@@ -15,9 +15,10 @@ const INSTALLER_SUFFIX = "_x64-setup.exe";
 
 /**
  * The address of the online form where teachers without a GitHub account send their comments.
- * While it is `null`, the page asks them to write to whoever sent them the link.
+ * With `null`, the page asks them to write to whoever sent them the link.
  */
-const FEEDBACK_FORM_URL = null;
+const FEEDBACK_FORM_URL =
+  "https://docs.google.com/forms/d/e/1FAIpQLSfEvnrXe_cUCyO03zjwWIq9lV0IRAeqtndroSavnizaOvBLIg/viewform";
 
 /** The installer of a release as GitHub's API describes it: its version, address and size. */
 export function installerOf(release) {
