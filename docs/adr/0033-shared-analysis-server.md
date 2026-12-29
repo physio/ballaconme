@@ -1,6 +1,6 @@
 # ADR 0033 — Share analyses between teachers on a self-hosted server
 
-- **Status:** Proposed
+- **Status:** Accepted (product owner, 2026-12-29)
 - **Date:** 2026-12-29
 
 ## Context
@@ -22,7 +22,7 @@ already studied, in the library, and pick a video without pasting its address.
 - **Content.** An analysis is derived from a third-party video. The server is private to the
   teachers the product owner invites. It is never public and never lists content to anyone
   else. It never holds a video, a frame, a picture taken from a video or sound. This extends the
-  content rule, as ADR 0028 did for the playback cache: see the open questions.
+  content rule, as ADR 0028 did for the playback cache: see the product owner's decisions below.
 - **Offline first.** With no server configured, or the server unreachable, the app works exactly
   as today. The server only saves time. It never blocks a preparation or a round, and never
   shows an error during a lesson.
@@ -524,7 +524,7 @@ The options compared:
 works as without it. The product owner then switches to an IP address certificate (Caddy's
 `issuer acme { profile shortlived }`) or a nip.io name, and sends every teacher a new invitation,
 since the host is in it. If a school's filter blocks sslip.io, that school cannot use the server
-until there is a domain. Both are reasons to buy a domain later (open question).
+until there is a domain. Both are reasons to buy a domain later (decision 7).
 
 **Deployment: Docker Compose** in `deploy/server/` of the repository, with placeholders only:
 
@@ -616,7 +616,7 @@ a teacher's key.
 - Risk: sslip.io and Let's Encrypt are outside the project's control; a school filter may block
   the name. The game survives; the fallback costs new invitations.
 - The content rule grows: pose analyses and titles of third-party videos are shared among invited
-  teachers on a private server (open question 1).
+  teachers on a private server (decision 1).
 
 ## Alternatives considered
 
@@ -635,22 +635,25 @@ a teacher's key.
 - **Titles left on the computers.** Smaller data on the server, but the community library could
   not show or search anything; superseded by the product owner's request.
 
-## Open questions for the product owner
+## Decisions of the product owner (2026-12-29)
 
-1. Confirm the content rule's extension: pose analyses and the titles of third-party videos shared
-   among invited teachers on a private server, never public (to record in the project's
-   constraints, as for #137).
-2. Sharing **on by default** once a key is entered, with a switch to turn it off: confirmed?
-3. Only YouTube videos are shared; other addresses stay on the computer. Fine?
-4. The labels of the keys: first names or initials?
-5. Show "scaricato N volte" on community tiles, or nothing?
-6. A new analysis revision starts a fresh shared set rather than replacing older analyses. Fine?
-7. sslip.io now, a domain later? Please test the sslip.io name from one school's network before
-   inviting teachers.
-8. "Segnala un problema" in the first version, or later?
-9. Limits: 16 MiB compressed, 64 MiB decompressed, videos of at most 2 hours, 20 GB of analyses.
-10. Where the weekly copy of the index goes: your PC or Oracle's object storage?
-11. Should a teacher see and delete their own uploads in the app, or is the admin command enough?
+1. **Content rule extended:** pose analyses and the titles of third-party videos may be shared
+   among invited teachers on this private server, never public. The project's constraints record
+   it, as for the playback cache (#137).
+2. **Sharing is on by default** once a key is entered, with the "Condividi i passi studiati"
+   switch to turn it off.
+3. **Only YouTube videos** are shared; other addresses stay on the computer.
+4. **Key labels are initials** with the school (e.g. "MG – Liceo X"), never full names.
+5. **Community tiles show "scaricato N volte".**
+6. **A new analysis revision starts a fresh shared set**; older analyses stay for older versions.
+7. **sslip.io now**, a domain maybe later. The sslip.io name is tested from one school's network
+   before inviting teachers.
+8. **"Segnala un problema" comes later**, not in the first version (the optional issue stays open).
+9. **The limits stand:** 16 MiB compressed, 64 MiB decompressed, videos of at most 2 hours, 20 GB
+   of analyses.
+10. **The weekly copy of the index goes to the product owner's PC**, fetched automatically.
+11. **Seeing and deleting one's own uploads in the app comes later**; the admin command is enough
+    for the first version.
 
 ## Implementation plan
 
@@ -696,7 +699,7 @@ labels.
   - [ ] Done on the VM: the invitation works from a school network and from the dev laptop
 - [ ] **Docs for teachers** (`type: docs`, `ctx: choreography`)
   - [ ] The Italian privacy note and the "Server dei colleghi" section in `docs/guida-rapida.md`
-  - [ ] The project's content constraint updated once open question 1 is answered
+  - [ ] The project's content constraint updated (decision 1)
 - [ ] **Report a problem** (optional, `type: feature`, `ctx: choreography`)
   - [ ] `POST /v1/analyses/{key}/reports`, "Segnala un problema" in the tile's options menu,
         `analyses list --reported`
