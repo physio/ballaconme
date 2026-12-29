@@ -19,6 +19,7 @@ for the pose estimation pipeline, [ADR 0003](adr/0003-desktop-shell-and-ipc.md) 
 [ADR 0029](adr/0029-windows-installer.md) for the Windows installer and the yt-dlp updates
 ([install.md](install.md), [releasing.md](releasing.md)),
 [ADR 0031](adr/0031-in-app-updates.md) for the app's own updates,
+[ADR 0033](adr/0033-shared-analysis-server.md) (proposed) for sharing analyses on the colleagues' server,
 [ipc.md](ipc.md) for the IPC contract and [domain.md](domain.md) for the domain model.
 
 ## Overview
