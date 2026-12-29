@@ -8,7 +8,8 @@
 //!   gzip files under the data folder;
 //! - [`Admin`]: the admin command (keys, analyses, backup, statistics); there is no admin over
 //!   HTTP;
-//! - [`LocalServer`]: the server in-process, for the tests of the app's adapter.
+//! - [`LocalServer`]: the server in-process, for the tests of the app's adapter;
+//! - [`check_health`]: the container's health check, a request to the server on this machine.
 //!
 //! Uploads are checked with the same codec and domain invariants as the app's local store
 //! (`storage::decode_analysis`). The server holds no data about students. Its log lines never
@@ -19,6 +20,7 @@ mod admin;
 mod app;
 mod calendar;
 mod file_store;
+mod health;
 pub mod http;
 mod limits;
 mod local;
@@ -36,6 +38,7 @@ pub use admin::{
 pub use app::{DataDir, StartError, Storage, api, recover, serve, shutdown_signal};
 pub use calendar::UnixTime;
 pub use file_store::FileAnalysisStore;
+pub use health::{HEALTH_TIMEOUT, HealthError, check_health, probe_address};
 pub use limits::{Action, FailedAuthentications, KeyLimits, RetryAfter};
 pub use local::LocalServer;
 pub use service::{

@@ -1,0 +1,45 @@
+# Caddy in front of the colleagues' server (ADR 0033, section 8; runbook: docs/server.md).
+#
+# Caddy gets a publicly trusted certificate for the host by itself (Let's Encrypt, ZeroSSL when
+# Let's Encrypt refuses), renews it, and redirects HTTP to HTTPS. The host and the email come
+# from .env through compose.yaml.
+#
+# No `log` directive: Caddy writes no access log, so no client address is ever written. Keep
+# Caddy's own log at its default level: at DEBUG it writes client addresses.
+{
+	# The certificate authorities' account. ZeroSSL, the fallback, needs it.
+	email {$ACME_EMAIL}
+	servers {
+		# HTTP/3 needs UDP 443, which is not opened.
+		protocols h1 h2
+		timeouts {
+			read_header 10s
+			# The server gives an upload's body 120 s.
+			read_body 130s
+			write 180s
+			idle 2m
+		}
+	}
+}
+
+{$BALLACONME_PUBLIC_HOST} {
+	# An analysis is at most 16 MiB compressed; the server checks the exact limit.
+	request_body {
+		max_size 17MiB
+	}
+
+	header {
+		Strict-Transport-Security "max-age=31536000"
+		-Server
+	}
+
+	# Caddy replaces any X-Forwarded-For the client sends with the client's address, which the
+	# server reads (the last entry) for the failed-authentication limit.
+	reverse_proxy server:8080 {
+		transport http {
+			dial_timeout 5s
+			# The body may take up to 120 s, then the check of the upload.
+			response_header_timeout 150s
+		}
+	}
+}
