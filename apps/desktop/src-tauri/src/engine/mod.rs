@@ -30,16 +30,20 @@ use body::{Confidence, MostProminentPerson, PoseEstimator, PoseEstimatorError};
 use choreography::{
     BriefCandidates, CacheEntry, Cancellation, CandidateJoinError, CandidateJoining, Cast,
     ChoreographyStore, DanceSegmentDetector, DownloadProgress, FrameDecoder, LastDanced,
-    ScreenTimeThreshold, SnapshotError, SnapshotTaker, TrackStitching, VideoSourceError,
-    VideoSourceId, VideoThumbnail, VideoUrl, choreography_library, take_candidate_snapshot,
+    ScreenTimeThreshold, SharedAnalysesError, SnapshotError, SnapshotTaker, TrackStitching,
+    VideoSourceError, VideoSourceId, VideoThumbnail, VideoUrl, choreography_library,
+    community_library, take_candidate_snapshot,
 };
-use media::{CaptureFormat, LivePosePipeline, LiveSettings, SharedPlaybackClock, ThumbnailError};
+use media::{
+    CaptureFormat, LivePosePipeline, LiveSettings, PublishedThumbnailError, SharedPlaybackClock,
+    ThumbnailError,
+};
 use scoring::PoseComparison;
 use session::{
     Camera, CameraError, FrameAspect, MonotonicClock, PlayerIdentification, PlayerSlots, Round,
     RoundSettings,
 };
-use sharing::ServerInvitation;
+use sharing::{ServerHealth, ServerInvitation};
 
 pub use colleagues::{Colleagues, analysis_profile};
 pub use preparation::{LocalVideo, Prepared};
@@ -48,13 +52,15 @@ use round_session::RoundSession;
 
 use crate::ipc::{
     BibColourDto, CameraFormatDto, CameraInfo, CandidateSnapshotDto, CandidatesChanged,
-    ChoreographyLibraryDto, ColleaguesServerDto, ConnectColleaguesServerRequest, DanceSegmentDto,
-    DeleteChoreographyRequest, ErrorCode, EventSink, IpcError, JoinCandidatesRequest,
-    LoadCandidateSnapshotRequest, LoadVideoThumbnailRequest, MoveDto, PlaybackCacheEmptied,
-    PlaybackReport, PreparationProgress, PrepareChoreographyRequest, PreparedChoreography,
-    ReanalyseChoreographyRequest, ReferenceDancerSelected, ReferenceMirroringSelected,
-    RoundEventDto, RoundStarted, SelectReferenceDancerRequest, SelectReferenceMirroringRequest,
-    SeparateCandidateRequest, SetAnalysisSharingRequest, StartRoundRequest, VideoThumbnailDto,
+    ChoreographyLibraryDto, ColleaguesServerDto, CommunityDancesDto,
+    ConnectColleaguesServerRequest, DanceSegmentDto, DeleteChoreographyRequest, ErrorCode,
+    EventSink, IpcError, JoinCandidatesRequest, ListCommunityDancesRequest,
+    LoadCandidateSnapshotRequest, LoadCommunityThumbnailRequest, LoadVideoThumbnailRequest,
+    MoveDto, PlaybackCacheEmptied, PlaybackReport, PreparationProgress, PrepareChoreographyRequest,
+    PreparedChoreography, ReanalyseChoreographyRequest, ReferenceDancerSelected,
+    ReferenceMirroringSelected, RoundEventDto, RoundStarted, SelectReferenceDancerRequest,
+    SelectReferenceMirroringRequest, SeparateCandidateRequest, SetAnalysisSharingRequest,
+    StartRoundRequest, VideoThumbnailDto,
 };
 
 /// Port: everything the engine needs from the outside world.
@@ -119,6 +125,18 @@ pub trait EnginePorts: Send + Sync + 'static {
         published: &Path,
         cancellation: &Cancellation,
     ) -> Result<VideoThumbnail, ThumbnailError>;
+
+    /// The picture youtube.com published for the video `source`, fetched into memory, never
+    /// written to a file: a tile of the community library shows it.
+    ///
+    /// # Errors
+    ///
+    /// Returns a [`PublishedThumbnailError`] when there is none, the site cannot be reached, or
+    /// the picture is no video thumbnail.
+    fn published_thumbnail(
+        &self,
+        source: &VideoSourceId,
+    ) -> Result<VideoThumbnail, PublishedThumbnailError>;
 
     /// The wall-clock time now, to date the casts extracted and the rounds started.
     fn now(&self) -> SystemTime;
@@ -1066,6 +1084,70 @@ impl<P: EnginePorts> Engine<P> {
         let connection = self.ports.colleagues().set_sharing(request.sharing)?;
         self.ports.colleagues().send_queue();
         Ok(connection.into())
+    }
+
+    /// `list_community_dances`: one page of the community library of this app's analysis
+    /// profile (ADR 0033), each entry telling whether its video is already in the choreography
+    /// library (a file check, never a read of every stored cast), or why there is none: no
+    /// server, the server unreachable (or failed a moment ago), the key refused. A refused key
+    /// or a failure a moment ago is told without asking the server again, unless the request
+    /// retries. It reads the store's names only, so it may run at any time.
+    ///
+    /// # Errors
+    ///
+    /// Returns `invalidRequest` for page 0 or an overlong search.
+    pub fn list_community_dances(
+        &self,
+        request: &ListCommunityDancesRequest,
+    ) -> Result<CommunityDancesDto, IpcError> {
+        let query = request.query()?;
+        let colleagues = self.ports.colleagues();
+        let Some(connection) = colleagues.connection() else {
+            return Ok(CommunityDancesDto::NotConnected);
+        };
+        if connection.health == ServerHealth::KeyRefused && !request.retry {
+            return Ok(CommunityDancesDto::KeyRefused);
+        }
+        let profile = analysis_profile(preparation::sampling_rate()?)?;
+        let store = self.ports.choreography_store();
+        let listed = community_library(
+            &*colleagues.community(request.retry),
+            &profile,
+            &query,
+            |source| store.contains(source),
+        );
+        match listed {
+            Ok(library) => Ok(CommunityDancesDto::from(&library)),
+            Err(SharedAnalysesError::KeyRefused) => Ok(CommunityDancesDto::KeyRefused),
+            Err(problem) => {
+                // Never the access key: the server's failures do not hold it.
+                eprintln!("the community library could not be listed: {problem}");
+                Ok(CommunityDancesDto::Unreachable)
+            }
+        }
+    }
+
+    /// `load_community_thumbnail`: the picture youtube.com published for the request's video,
+    /// fetched now into memory and answered as a data URL, never kept on this computer; none
+    /// when there is none or it cannot be had (the tile then shows an empty frame). It may run
+    /// at any time.
+    ///
+    /// # Errors
+    ///
+    /// Returns `invalidRequest`, without any network, when the id is not a youtube.com video's.
+    pub fn load_community_thumbnail(
+        &self,
+        request: &LoadCommunityThumbnailRequest,
+    ) -> Result<VideoThumbnailDto, IpcError> {
+        let source = request.video_source_id()?;
+        match self.ports.published_thumbnail(&source) {
+            Ok(thumbnail) => Ok(VideoThumbnailDto::from(Some(&thumbnail))),
+            Err(PublishedThumbnailError::Missing(_)) => Ok(VideoThumbnailDto::from(None)),
+            Err(problem) => {
+                eprintln!("a published picture was not loaded: {problem}");
+                Ok(VideoThumbnailDto::from(None))
+            }
+        }
     }
 
     /// Offers the analyses waiting to be shared to the colleagues' server, in the background:

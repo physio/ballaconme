@@ -525,6 +525,52 @@ button:disabled {
   margin-left: 0;
 }
 
+/*
+ * The library's tabs with the shared data (ADR 0033): "I miei balli" and "Dai colleghi" in place
+ * of the title, as the settings tabs look (ADR 0022), the tab on show lit.
+ */
+.library-tabs {
+  display: flex;
+  gap: var(--space-1);
+  min-width: 0;
+}
+
+.library-tab {
+  min-height: var(--touch);
+  padding: 0.35rem 1.1rem;
+  color: var(--muted);
+  background: transparent;
+  border: 2px solid var(--line);
+  font-size: var(--text-m);
+  font-weight: 900;
+  white-space: nowrap;
+}
+
+.library-tab:hover {
+  color: var(--text);
+}
+
+.library-tab.current {
+  color: var(--text);
+  background: var(--selected);
+  border-color: var(--accent);
+}
+
+/* What shows instead of community tiles: a sentence, and "Riprova" when the server is out of reach. */
+.community-status {
+  align-self: center;
+  justify-self: center;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: var(--space-2);
+}
+
+/* The "Già tuo" mark: where "Pronto" goes, in the teacher's own colour. */
+.community-tile-mine {
+  border-color: var(--accent);
+}
+
 /* Each band keeps its row, whether the error shows or not. */
 .library > .error {
   grid-row: 2;

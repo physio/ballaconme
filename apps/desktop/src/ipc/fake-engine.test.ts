@@ -5,8 +5,11 @@ import type { PreparationProgress, RoundEvent } from "./contract";
 import { EngineError } from "./engine";
 import {
   FakeEngine,
+  communityDances,
   sampleCandidateSnapshot,
   sampleColleaguesServer,
+  sampleCommunityDances,
+  sampleThumbnailDataUrl,
   samplePreparedChoreography,
   sampleReanalysedChoreography,
   sampleRoundStarted,
@@ -510,5 +513,59 @@ describe("FakeEngine failures", () => {
     const cameras = await engine.listCameras();
     cameras.pop();
     expect(await engine.listCameras()).toHaveLength(engine.cameras.length);
+  });
+});
+
+describe("FakeEngine community library", () => {
+  it("has no community library without a server, and records the calls", async () => {
+    const engine = new FakeEngine();
+    engine.community = communityDances(3);
+    expect(await engine.listCommunityDances({})).toEqual({ type: "notConnected" });
+    expect(engine.calls).toEqual([{ command: "list_community_dances", request: {} }]);
+  });
+
+  it("pages and searches its dances, 8 a page, the ones asked for marked as the teacher's", async () => {
+    const engine = new FakeEngine();
+    engine.colleaguesServer = sampleColleaguesServer();
+    engine.community = communityDances(10, [2]);
+    const first = await engine.listCommunityDances({});
+    expect(first).toMatchObject({ type: "page", page: 1, perPage: 8, total: 10, pageCount: 2 });
+    expect(first.type === "page" ? first.entries.filter((d) => d.inLibrary).map((d) => d.title) : []).toEqual([
+      "Ballo 2",
+    ]);
+    expect(await engine.listCommunityDances({ page: 2 })).toMatchObject({ entries: [{ title: "Ballo 9" }, { title: "Ballo 10" }] });
+    expect(await engine.listCommunityDances({ search: "BALLÒ 1" })).toMatchObject({ total: 2 });
+    expect(await engine.listCommunityDances({ search: "1" })).toMatchObject({ total: 10 });
+    expect(await engine.listCommunityDances({ page: 5 })).toMatchObject({ total: 10, entries: [] });
+  });
+
+  it("answers the state it is told, holds pages when told, and fails when told", async () => {
+    const engine = new FakeEngine();
+    engine.colleaguesServer = sampleColleaguesServer();
+    engine.communityState = "keyRefused";
+    expect(await engine.listCommunityDances({})).toEqual({ type: "keyRefused" });
+    engine.communityState = "page";
+    engine.holdCommunity = true;
+    const held = engine.listCommunityDances({});
+    engine.finishCommunity();
+    expect(await held).toMatchObject({ type: "page", total: 0 });
+    expect(() => engine.finishCommunity()).toThrow();
+    engine.holdCommunity = false;
+    engine.failNext("list_community_dances", "network");
+    await expect(engine.listCommunityDances({})).rejects.toMatchObject({ code: "network" });
+  });
+
+  it("gives the published pictures it is told, none for the rest", async () => {
+    const engine = new FakeEngine();
+    engine.communityThumbnails.set("youtube:community01", sampleThumbnailDataUrl());
+    expect(await engine.loadCommunityThumbnail({ videoSourceId: "youtube:community01" })).toEqual({
+      dataUrl: sampleThumbnailDataUrl(),
+    });
+    expect(await engine.loadCommunityThumbnail({ videoSourceId: "youtube:community02" })).toEqual({ dataUrl: null });
+  });
+
+  it("samples a page of the contract with a dance of the teacher's and one not", () => {
+    const page = sampleCommunityDances();
+    expect(page.entries.map((dance) => dance.inLibrary)).toEqual([true, false]);
   });
 });

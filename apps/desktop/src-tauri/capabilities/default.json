@@ -31,6 +31,8 @@
     "allow-get-colleagues-server",
     "allow-connect-colleagues-server",
     "allow-disconnect-colleagues-server",
-    "allow-set-analysis-sharing"
+    "allow-set-analysis-sharing",
+    "allow-list-community-dances",
+    "allow-load-community-thumbnail"
   ]
 }

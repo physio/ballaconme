@@ -47,6 +47,12 @@ export const BACK_EVENT = "navigation-back";
 export const PAGE_EVENT = "navigation-page";
 
 /**
+ * The event that asks for the previous (`detail: -1`) or the next (`detail: 1`) tab of the
+ * library ("I miei balli", "Dai colleghi"): a gamepad's triggers, anywhere on the home screen.
+ */
+export const TAB_EVENT = "navigation-tab";
+
+/**
  * The event that asks the selection to change its value by one step: `detail: -1` for ←, `1` for
  * →. Sent before ← or → moves the selection; when a part handles it, the selection stays.
  */
@@ -100,6 +106,15 @@ export function onBack(element: HTMLElement, handler: () => boolean): () => void
  */
 export function onPage(element: HTMLElement, handler: (step: -1 | 1) => boolean): () => void {
   return onStep(element, PAGE_EVENT, handler);
+}
+
+/**
+ * Calls `handler` with the step (`-1` or `1`) when the player asks for the previous or next tab of
+ * the library from inside `element` (a gamepad's triggers); `handler` returns whether it switched.
+ * Returns how to stop listening.
+ */
+export function onTab(element: HTMLElement, handler: (step: -1 | 1) => boolean): () => void {
+  return onStep(element, TAB_EVENT, handler);
 }
 
 /**
@@ -272,6 +287,9 @@ export class Navigator {
       case "previousPage":
       case "nextPage":
         return this.page(command === "nextPage" ? 1 : -1);
+      case "previousTab":
+      case "nextTab":
+        return this.send(TAB_EVENT, command === "nextTab" ? 1 : -1);
       case "options":
         return this.send(OPTIONS_EVENT, undefined);
       case "next":

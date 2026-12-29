@@ -108,6 +108,13 @@ impl VideoSourceId {
     pub fn is_youtube(&self) -> bool {
         self.0.starts_with(YOUTUBE_PREFIX)
     }
+
+    /// The id youtube.com gives the video, 11 letters, digits, `-` or `_`, for a youtube.com
+    /// video; `None` for any other address.
+    #[must_use]
+    pub fn youtube_video_id(&self) -> Option<&str> {
+        self.0.strip_prefix(YOUTUBE_PREFIX)
+    }
 }
 
 impl fmt::Display for VideoSourceId {
@@ -405,5 +412,25 @@ mod tests {
         assert!(of("https://youtube.com/shorts/cK-nxKOJUY8").is_youtube());
         assert!(!of("https://example.com/youtube:cK-nxKOJUY8").is_youtube());
         assert!(!of("https://www.youtube.com/feed/trending").is_youtube());
+    }
+
+    #[test]
+    fn gives_the_youtube_video_id_of_a_youtube_video_only() {
+        let of = |text: &str| VideoSourceId::from_url(&VideoUrl::parse(text).unwrap());
+        assert_eq!(
+            of("https://youtube.com/shorts/cK-nxKOJUY8?t=3").youtube_video_id(),
+            Some("cK-nxKOJUY8")
+        );
+        assert_eq!(
+            VideoSourceId::parse("youtube:tF8CtVyh--w")
+                .unwrap()
+                .youtube_video_id(),
+            Some("tF8CtVyh--w")
+        );
+        assert_eq!(
+            of("https://example.com/youtube:cK-nxKOJUY8").youtube_video_id(),
+            None
+        );
+        assert_eq!(of("https://example.com/v.mp4").youtube_video_id(), None);
     }
 }

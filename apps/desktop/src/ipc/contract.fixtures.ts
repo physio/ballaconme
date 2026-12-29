@@ -1443,6 +1443,72 @@ export const commandSamples = {
       }
     ]
   },
+  "list_community_dances": {
+    "args": [
+      {
+        "request": {}
+      },
+      {
+        "request": {
+          "page": 2,
+          "search": "kids"
+        }
+      },
+      {
+        "request": {
+          "retry": true
+        }
+      }
+    ],
+    "results": [
+      {
+        "entries": [
+          {
+            "downloads": 5,
+            "durationSecs": 180.0,
+            "inLibrary": true,
+            "key": "3333333333333333333333333333333333333333333333333333333333333333",
+            "sharedOn": "2026-12-12",
+            "title": "Kids group dance — Level 2",
+            "videoSourceId": "youtube:abcdefghijk",
+            "videoUrl": "https://www.youtube.com/watch?v=abcdefghijk"
+          },
+          {
+            "downloads": 0,
+            "durationSecs": 180.0,
+            "inLibrary": false,
+            "key": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+            "sharedOn": "2026-12-12",
+            "title": "Line dance for beginners",
+            "videoSourceId": "youtube:bcdefghijkl",
+            "videoUrl": "https://www.youtube.com/watch?v=bcdefghijkl"
+          }
+        ],
+        "page": 1,
+        "pageCount": 2,
+        "perPage": 8,
+        "total": 9,
+        "type": "page"
+      },
+      {
+        "entries": [],
+        "page": 1,
+        "pageCount": 1,
+        "perPage": 8,
+        "total": 0,
+        "type": "page"
+      },
+      {
+        "type": "notConnected"
+      },
+      {
+        "type": "unreachable"
+      },
+      {
+        "type": "keyRefused"
+      }
+    ]
+  },
   "load_candidate_snapshot": {
     "args": [
       {
@@ -1469,6 +1535,23 @@ export const commandSamples = {
       {
         "dataUrl": null,
         "highlight": null
+      }
+    ]
+  },
+  "load_community_thumbnail": {
+    "args": [
+      {
+        "request": {
+          "videoSourceId": "youtube:bcdefghijkl"
+        }
+      }
+    ],
+    "results": [
+      {
+        "dataUrl": "data:image/jpeg;base64,/9j/wAALCAABAAEBAREA/9k="
+      },
+      {
+        "dataUrl": null
       }
     ]
   },

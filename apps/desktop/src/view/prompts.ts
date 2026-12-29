@@ -41,6 +41,7 @@ export const PROMPT_LABELS = [
   "menu",
   "skip",
   "library",
+  "dances",
   "pause",
 ] as const;
 
@@ -101,7 +102,8 @@ export function isPromptPlace(value: unknown): value is PromptPlace {
 
 /**
  * What the selection is on, for the keys: nothing; a button or anything else Enter presses; a
- * library tile (Enter dances it, O opens its options); a candidate card joined from several parts
+ * library tile (Enter dances it, O opens its options); a community tile (Enter dances it, no
+ * options); a candidate card joined from several parts
  * (O separates it); a value ← → change (a cycler, a time stepper); a tab bar (← → switch tabs); a
  * text field selected but not typed in; a text field typed in, where Enter stops typing; or one
  * whose form Enter submits (the video's address).
@@ -110,6 +112,7 @@ export type PromptSelection =
   | "none"
   | "control"
   | "tile"
+  | "danceTile"
   | "joinedCard"
   | "value"
   | "tab"
@@ -128,6 +131,11 @@ export interface PromptState {
   readonly place: PromptPlace;
   readonly selection: PromptSelection;
   readonly pages: PromptPages;
+  /**
+   * Whether the library's tabs show ("I miei balli", "Dai colleghi"; ADR 0033), which a gamepad's
+   * triggers switch from anywhere on the home screen. Absent: no tabs.
+   */
+  readonly tabs?: boolean;
 }
 
 /** What back does in each place, or `null` where it does nothing worth a prompt. */
@@ -194,6 +202,9 @@ export function promptsFor(state: PromptState): Prompt[] {
     case "tile":
       prompts.push({ commands: ["confirm"], label: "dance" }, { commands: ["options"], label: "options" });
       break;
+    case "danceTile":
+      prompts.push({ commands: ["confirm"], label: "dance" });
+      break;
     case "joinedCard":
       prompts.push({ commands: ["confirm"], label: "confirm" });
       if (place !== "join") {
@@ -218,6 +229,10 @@ export function promptsFor(state: PromptState): Prompt[] {
     if (pages !== null) {
       prompts.push(pages);
     }
+  }
+  if (place === "home" && state.tabs === true) {
+    // The triggers switch the library's tabs: only a gamepad has them (`GlyphSet.has`).
+    prompts.push({ commands: ["previousTab", "nextTab"], label: "dances" });
   }
   const back = BACK[place];
   if (back !== null) {
@@ -270,6 +285,8 @@ export interface GlyphSet {
   face(command: PromptCommand): FaceButton | null;
   /** Every key that gives `command`, for assistive technologies (`aria-keyshortcuts`). */
   shortcuts(command: PromptCommand): string;
+  /** Whether the device has a key for `command`: a keyboard has no triggers. */
+  has(command: PromptCommand): boolean;
 }
 
 /** The names of the keyboard keys that differ between languages. */
@@ -280,7 +297,9 @@ export interface KeyboardKeyNames {
 }
 
 /** The keycap of each command on a keyboard, but those named per language. */
-const KEYBOARD: Readonly<Record<Exclude<PromptCommand, "previousPage" | "nextPage" | "pause">, string>> = {
+const KEYBOARD: Readonly<
+  Record<Exclude<PromptCommand, "previousPage" | "nextPage" | "previousTab" | "nextTab" | "pause">, string>
+> = {
   up: "↑",
   down: "↓",
   left: "←",
@@ -304,6 +323,8 @@ const KEYBOARD_SHORTCUTS: Readonly<Record<PromptCommand, string>> = {
   back: "Escape Backspace",
   previousPage: "PageUp",
   nextPage: "PageDown",
+  previousTab: "",
+  nextTab: "",
   options: "O ContextMenu",
   next: "Tab",
   previous: "Shift+Tab",
@@ -325,12 +346,17 @@ export function keyboardGlyphs(names: KeyboardKeyNames): GlyphSet {
           return names.pageDown;
         case "pause":
           return names.space;
+        case "previousTab":
+        case "nextTab":
+          // No key: the arrows reach the tab bar instead.
+          return "";
         default:
           return KEYBOARD[command];
       }
     },
     face: () => null,
     shortcuts: (command) => KEYBOARD_SHORTCUTS[command],
+    has: (command) => command !== "previousTab" && command !== "nextTab",
   };
 }
 
@@ -351,8 +377,9 @@ const FACE: Partial<Readonly<Record<PromptCommand, FaceButton>>> = {
 
 /**
  * The keycap of the other commands on a gamepad: the D-pad's arrows, "L" and "R" for the left and
- * right shoulder buttons, which switch pages, and Start, which pauses a round. Tab and Shift+Tab
- * have no button: they keep the keyboard's names.
+ * right shoulder buttons, which switch pages, "L2" and "R2" for the triggers, which switch the
+ * library's tabs, and Start, which pauses a round. Tab and Shift+Tab have no button: they keep the
+ * keyboard's names.
  */
 const GAMEPAD: Readonly<Record<Exclude<PromptCommand, "confirm" | "submit" | "back" | "options">, string>> = {
   up: "↑",
@@ -361,6 +388,8 @@ const GAMEPAD: Readonly<Record<Exclude<PromptCommand, "confirm" | "submit" | "ba
   right: "→",
   previousPage: "L",
   nextPage: "R",
+  previousTab: "L2",
+  nextTab: "R2",
   pause: "Start",
   next: "Tab",
   previous: "⇧ Tab",
@@ -383,6 +412,7 @@ export function gamepadGlyphs(names: GamepadButtonNames): GlyphSet {
     },
     face: (command) => FACE[command] ?? null,
     shortcuts: (command) => KEYBOARD_SHORTCUTS[command],
+    has: () => true,
   };
 }
 

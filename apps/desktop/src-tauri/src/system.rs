@@ -14,8 +14,8 @@ use choreography::{
 };
 use media::{
     CachedVideo, CaptureFormat, FfmpegFrameDecoder, FfmpegSnapshotTaker, FfmpegThumbnailMaker,
-    ModelStore, OnnxPoseEstimator, PlaybackCache, PoseEstimatorConfig, ThumbnailError,
-    YtDlpUpdater, YtDlpVersion, YtDlpVideoSource,
+    ModelStore, OnnxPoseEstimator, PlaybackCache, PoseEstimatorConfig, PublishedThumbnailError,
+    PublishedThumbnails, ThumbnailError, YtDlpUpdater, YtDlpVersion, YtDlpVideoSource,
 };
 use session::CameraError;
 use sharing::ColleaguesClient;
@@ -69,6 +69,7 @@ pub struct SystemPorts {
     tools: ToolSearch,
     yt_dlp_updates: YtDlpUpdater,
     colleagues: ColleaguesClient,
+    published: PublishedThumbnails,
 }
 
 impl SystemPorts {
@@ -88,7 +89,16 @@ impl SystemPorts {
             models: ModelStore::new(&folders.models),
             tools,
             yt_dlp_updates: YtDlpUpdater::new(&folders.tools),
+            published: PublishedThumbnails::default(),
         }
+    }
+
+    /// The same ports, fetching the pictures youtube.com publishes from `base` instead of
+    /// [`media::YOUTUBE_THUMBNAIL_BASE`]: a local server, in tests.
+    #[must_use]
+    pub fn with_published_thumbnails(mut self, base: &str) -> Self {
+        self.published = PublishedThumbnails::new(base);
+        self
     }
 
     /// The same ports, taking the pose models from `folder` first: the `models` folder the
@@ -188,6 +198,13 @@ impl EnginePorts for SystemPorts {
         cancellation: &Cancellation,
     ) -> Result<VideoThumbnail, ThumbnailError> {
         FfmpegThumbnailMaker::new(self.tools.locate().ffmpeg).make(published, cancellation)
+    }
+
+    fn published_thumbnail(
+        &self,
+        source: &VideoSourceId,
+    ) -> Result<VideoThumbnail, PublishedThumbnailError> {
+        self.published.fetch(source)
     }
 
     fn now(&self) -> SystemTime {

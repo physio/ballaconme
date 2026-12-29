@@ -17,6 +17,7 @@ mod model_store;
 mod pose;
 mod ppm;
 mod process;
+mod published_thumbnail;
 mod snapshot;
 mod thumbnail;
 mod webcam;
@@ -41,6 +42,9 @@ pub use pose::{
 };
 pub use process::{
     CommandSpec, ProcessExit, ProcessOutput, ProcessRunner, RunError, SystemProcessRunner,
+};
+pub use published_thumbnail::{
+    PublishedThumbnailError, PublishedThumbnails, YOUTUBE_THUMBNAIL_BASE,
 };
 pub use snapshot::FfmpegSnapshotTaker;
 pub use thumbnail::{FfmpegThumbnailMaker, THUMBNAIL_BOX, ThumbnailError};

@@ -144,7 +144,7 @@ export class AppView {
     this.game = options.game ?? NO_WINDOW;
     this.loadingClock = options.loadingClock ?? BROWSER_CLOCK;
     this.updates = options.updates;
-    this.colleagues = options.colleagues;
+    this.colleagues = options.colleagues === undefined ? undefined : this.following(options.colleagues);
     options.video.classList.add("stage-video");
     this.promptBar = new PromptBar(this.strings, this.glyphs(), (command) =>
       this.runPrompt(command),
@@ -271,6 +271,26 @@ export class AppView {
       case "navigate":
         return this.navigator.run(action.command);
     }
+  }
+
+  /**
+   * `colleagues`, telling the community library when the game menu's dialog connects or
+   * disconnects, so that the library's tabs show or hide at once.
+   */
+  private following(colleagues: ColleaguesServerActions): ColleaguesServerActions {
+    const community = this.flow.community;
+    return {
+      ...colleagues,
+      connect: async (invitation) => {
+        const server = await colleagues.connect(invitation);
+        community.connectionChanged(server);
+        return server;
+      },
+      disconnect: async () => {
+        await colleagues.disconnect();
+        community.connectionChanged({ type: "notConnected" });
+      },
+    };
   }
 
   /** The glyphs of the input device used last, in the language on show. */
@@ -414,7 +434,16 @@ export class AppView {
         const library = flow.library;
         library.cancelDelete();
         library.cancelReanalyse();
-        const view = new HomeView(strings, screen, library.state, {
+        // Back from a dance, the teacher's own library, on the video danced last (ADR 0033).
+        const community = flow.community;
+        if (this.lastDanced !== null) {
+          community.selectTab("mine");
+        }
+        const view = new HomeView(
+          strings,
+          screen,
+          library.state,
+          {
           prepare: (url) => void flow.prepare(url),
           switchLanguage: () => this.setLanguage(otherLanguage(strings.language)),
           library: {
@@ -436,9 +465,29 @@ export class AppView {
           },
           ...(this.updates === undefined ? {} : { updates: this.updates }),
           ...(this.colleagues === undefined ? {} : { colleagues: this.colleagues }),
+          // The community library (ADR 0033): its tabs show with the shared data only.
+          community: {
+            pick: (dance) => void flow.prepareFromCommunity(dance),
+            selectTab: (tab) => community.selectTab(tab),
+            switchTab: (step) => community.switchTab(step),
+            showPage: (page) => community.showPage(page),
+            setQuery: (query) => community.setQuery(query),
+            retry: () => community.retry(),
+            ready: (id) =>
+              library.state.entries?.some((entry) => entry.videoSourceId === id && entry.cachedBytes !== null) ??
+              false,
+          },
+          },
+          community.state,
+        );
+        const stopListening = library.subscribe((state) => {
+          view.library.update(strings, state);
+          // The "Pronto" marks of the community tiles follow the library.
+          view.updateCommunity(strings, community.state);
         });
-        const stopListening = library.subscribe((state) => view.library.update(strings, state));
+        const stopCommunity = community.subscribe((state) => view.updateCommunity(strings, state));
         void library.refresh();
+        void community.refresh();
         const lastDanced = this.lastDanced;
         return {
           key: screenKey(screen),
@@ -448,6 +497,8 @@ export class AppView {
           focus: () => view.open(screen, lastDanced),
           dispose: () => {
             stopListening();
+            stopCommunity();
+            community.cancelSearch();
             view.dispose();
           },
         };

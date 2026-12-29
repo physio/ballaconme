@@ -14,11 +14,15 @@ import type {
   ChoreographyLibrary,
   ColleaguesServer,
   CommandName,
+  CommunityDance,
+  CommunityDances,
   ConnectColleaguesServerRequest,
   DeleteChoreographyRequest,
   ErrorCode,
   JoinCandidatesRequest,
+  ListCommunityDancesRequest,
   LoadCandidateSnapshotRequest,
+  LoadCommunityThumbnailRequest,
   LoadVideoThumbnailRequest,
   PlaybackCacheEmptied,
   PlaybackReport,
@@ -63,7 +67,9 @@ export type EngineCall =
   | { command: "get_colleagues_server" }
   | { command: "connect_colleagues_server"; request: ConnectColleaguesServerRequest }
   | { command: "disconnect_colleagues_server" }
-  | { command: "set_analysis_sharing"; request: SetAnalysisSharingRequest };
+  | { command: "set_analysis_sharing"; request: SetAnalysisSharingRequest }
+  | { command: "list_community_dances"; request: ListCommunityDancesRequest }
+  | { command: "load_community_thumbnail"; request: LoadCommunityThumbnailRequest };
 
 interface PendingPreparation {
   onProgress: (progress: PreparationProgress) => void;
@@ -118,6 +124,36 @@ export function sampleColleaguesServer(): Extract<ColleaguesServer, { type: "con
     throw new Error("the contract fixtures lack a connected server");
   }
   return structuredClone(connected);
+}
+
+/** A sample page of the community library, from the contract fixtures. */
+export function sampleCommunityDances(): Extract<CommunityDances, { type: "page" }> {
+  const page = commandSamples.list_community_dances.results[0];
+  if (page?.type !== "page") {
+    throw new Error("the contract fixtures lack a community page");
+  }
+  return structuredClone(page);
+}
+
+/**
+ * `count` community dances, `youtube:community01`… titled "Ballo 1", "Ballo 2"…, the most recently
+ * shared first; the ones in `mine` (by number) are already in the library.
+ */
+export function communityDances(count: number, mine: readonly number[] = []): CommunityDance[] {
+  return Array.from({ length: count }, (_, index) => {
+    const number = index + 1;
+    const id = `community${String(number).padStart(2, "0")}`;
+    return {
+      key: String(number % 10).repeat(64),
+      videoSourceId: `youtube:${id}`,
+      videoUrl: `https://www.youtube.com/watch?v=${id}`,
+      title: `Ballo ${number}`,
+      durationSecs: 120 + number,
+      sharedOn: "2026-12-12",
+      downloads: number,
+      inLibrary: mine.includes(number),
+    };
+  });
 }
 
 /** A sample started round, from the contract fixtures. */
@@ -180,6 +216,19 @@ export class FakeEngine implements Engine {
    * it; `setAnalysisSharing` switches it.
    */
   colleaguesServer: ColleaguesServer = { type: "notConnected" };
+  /**
+   * The community library `listCommunityDances` pages and searches (titles, case and accents
+   * ignored), 8 a page, while a server is connected; `notConnected` otherwise. `communityState`
+   * answers `unreachable` or `keyRefused` instead, and resolves at once unless `holdCommunity` is
+   * set.
+   */
+  community: CommunityDance[] = [];
+  communityState: "page" | "unreachable" | "keyRefused" = "page";
+  /** Whether community pages wait for `finishCommunity`. */
+  holdCommunity = false;
+  private readonly heldCommunity: (() => void)[] = [];
+  /** The published pictures `loadCommunityThumbnail` answers, as data URLs by `videoSourceId`. */
+  communityThumbnails = new Map<string, string>();
   /** Whether `connectColleaguesServer` waits for `finishConnection`. */
   holdConnections = false;
   private heldConnection: (() => void) | undefined;
@@ -594,5 +643,56 @@ export class FakeEngine implements Engine {
       this.colleaguesServer = { ...this.colleaguesServer, sharing: request.sharing };
       return structuredClone(this.colleaguesServer);
     });
+  }
+
+  listCommunityDances(request: ListCommunityDancesRequest): Promise<CommunityDances> {
+    this.calls.push({ command: "list_community_dances", request });
+    const failure = this.takeFailure("list_community_dances");
+    const answer = (): CommunityDances => {
+      if (this.colleaguesServer.type !== "connected") {
+        return { type: "notConnected" };
+      }
+      if (this.communityState !== "page") {
+        return { type: this.communityState };
+      }
+      const fold = (text: string): string =>
+        text.normalize("NFD").replace(/\p{M}/gu, "").toLowerCase().trim();
+      const search = fold(request.search ?? "");
+      const found =
+        search.length < 2 ? this.community : this.community.filter((dance) => fold(dance.title).includes(search));
+      const page = request.page ?? 1;
+      const perPage = 8;
+      return {
+        type: "page",
+        page,
+        perPage,
+        total: found.length,
+        pageCount: Math.max(1, Math.ceil(found.length / perPage)),
+        entries: structuredClone(found.slice((page - 1) * perPage, page * perPage)),
+      };
+    };
+    if (!this.holdCommunity) {
+      return failure ? Promise.reject(failure) : Promise.resolve(answer());
+    }
+    return new Promise((resolve, reject) => {
+      this.heldCommunity.push(() => (failure ? reject(failure) : resolve(answer())));
+    });
+  }
+
+  /** Answers the community pages held back by `holdCommunity`, in order. */
+  finishCommunity(): void {
+    if (this.heldCommunity.length === 0) {
+      throw new Error("no community page is held");
+    }
+    for (const finish of this.heldCommunity.splice(0)) {
+      finish();
+    }
+  }
+
+  loadCommunityThumbnail(request: LoadCommunityThumbnailRequest): Promise<VideoThumbnail> {
+    this.calls.push({ command: "load_community_thumbnail", request });
+    return this.settle("load_community_thumbnail").then(() => ({
+      dataUrl: this.communityThumbnails.get(request.videoSourceId) ?? null,
+    }));
   }
 }

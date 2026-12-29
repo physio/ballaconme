@@ -15,11 +15,14 @@ import {
   type ColleaguesServer,
   type CommandName,
   type Commands,
+  type CommunityDances,
   type ConnectColleaguesServerRequest,
   type DeleteChoreographyRequest,
   type ErrorCode,
   type JoinCandidatesRequest,
+  type ListCommunityDancesRequest,
   type LoadCandidateSnapshotRequest,
+  type LoadCommunityThumbnailRequest,
   type LoadVideoThumbnailRequest,
   type PlaybackCacheEmptied,
   type PlaybackReport,
@@ -172,6 +175,8 @@ export interface Engine {
   disconnectColleaguesServer(): Promise<void>;
   /** Turns analysis sharing on or off. Rejects with `invalidRequest` without a server. */
   setAnalysisSharing(request: SetAnalysisSharingRequest): Promise<ColleaguesServer>;
+  listCommunityDances(request: ListCommunityDancesRequest): Promise<CommunityDances>;
+  loadCommunityThumbnail(request: LoadCommunityThumbnailRequest): Promise<VideoThumbnail>;
 }
 
 /** What the Tauri engine needs from `@tauri-apps/api`, replaceable in tests. */
@@ -314,6 +319,14 @@ export class TauriEngine implements Engine {
 
   setAnalysisSharing(request: SetAnalysisSharingRequest): Promise<ColleaguesServer> {
     return this.call("set_analysis_sharing", { request });
+  }
+
+  listCommunityDances(request: ListCommunityDancesRequest): Promise<CommunityDances> {
+    return this.call("list_community_dances", { request });
+  }
+
+  loadCommunityThumbnail(request: LoadCommunityThumbnailRequest): Promise<VideoThumbnail> {
+    return this.call("load_community_thumbnail", { request });
   }
 }
 

@@ -17,16 +17,23 @@
  *
  * The app's own updates show here only (ADR 0031): the update offer, once no other dialog or menu
  * of the screen is open, and the progress of the update over the whole stage.
+ *
+ * With the shared data (ADR 0033), the library's title band has two tabs, "I miei balli" and "Dai
+ * colleghi": the teacher's own library, or the community library (`community-view.ts`) in its
+ * place. A gamepad's triggers switch them from anywhere on the screen; switching selects the tab
+ * on show when the selection was in the library.
  */
 
 import type { Screen } from "../flow/app-flow";
 import type { LibraryState } from "../flow/library";
+import { INITIAL_COMMUNITY_STATE, type CommunityState } from "../flow/community";
+import { CommunityView, type CommunityActions } from "./community-view";
 import type { Strings } from "../i18n/strings";
 import { button, el, setMessage } from "./dom";
 import { LibraryView, type LibraryActions } from "./library-view";
 import type { ColleaguesServerActions } from "./colleagues-panel";
 import { GameMenu, type GameMenuActions, type PlaybackCacheSpace } from "./game-menu";
-import { EDITING_CLASS, isTextField, onBack, onPage } from "./navigator";
+import { EDITING_CLASS, isTextField, onBack, onPage, onTab } from "./navigator";
 import type { UpdateFlow } from "../update/update-flow";
 import { UpdateView } from "./update-view";
 
@@ -42,15 +49,23 @@ export interface HomeActions {
   readonly space?: PlaybackCacheSpace;
   /** The app's own updates (ADR 0031): the update offer, and "Cerca aggiornamenti". */
   readonly updates?: UpdateFlow;
-  /** The colleagues' server, for the game menu's "Server dei colleghi" (ADR 0033). */
+  /** The colleagues' server, for the game menu's "Dati condivisi" (ADR 0033). */
   readonly colleagues?: ColleaguesServerActions;
+  /** The community library, in the library's tabs (ADR 0033); none by default. */
+  readonly community?: CommunityActions & {
+    /** Switches to the previous (`-1`) or next (`1`) tab; says whether it switched. */
+    switchTab(step: -1 | 1): boolean;
+  };
 }
 
 /** The home screen: paste a video URL, or pick a video of the library. */
 export class HomeView {
   readonly root = el("section", "screen home-screen");
   readonly library: LibraryView;
+  /** The community library, in place of the library on its tab; `null` without one. */
+  readonly community: CommunityView | null = null;
   readonly menu: GameMenu;
+  private readonly librarySlot = el("div", "library-slot");
   /** The update offer and its progress, when the app can update itself. */
   readonly updates: UpdateView | null = null;
   private readonly input = el("input", "url-input");
@@ -58,7 +73,13 @@ export class HomeView {
   /** Whether the teacher did anything on the screen: then the library keeps off the selection. */
   private touched = false;
 
-  constructor(strings: Strings, screen: HomeScreen, library: LibraryState, actions: HomeActions) {
+  constructor(
+    strings: Strings,
+    screen: HomeScreen,
+    library: LibraryState,
+    actions: HomeActions,
+    community: CommunityState = INITIAL_COMMUNITY_STATE,
+  ) {
     const form = el("form", "url-form");
     const label = el("label", "field-label", strings.urlLabel);
     this.input.type = "url";
@@ -88,12 +109,27 @@ export class HomeView {
     const top = el("div", "home-top");
     top.append(brand, form);
 
-    this.library = new LibraryView(strings, library, actions.library, {
-      mayTakeSelection: () => this.mayTakeSelection(),
-      selectOutside: () => this.focus(),
-    });
-    const librarySlot = el("div", "library-slot");
+    const communityActions = actions.community;
+    this.library = new LibraryView(
+      strings,
+      library,
+      communityActions === undefined
+        ? actions.library
+        : { ...actions.library, selectTab: (tab) => communityActions.selectTab(tab) },
+      {
+        mayTakeSelection: () => this.mayTakeSelection(),
+        selectOutside: () => this.focus(),
+      },
+    );
+    const librarySlot = this.librarySlot;
     librarySlot.append(this.library.root);
+    if (communityActions !== undefined) {
+      this.community = new CommunityView(strings, community, communityActions);
+      this.community.root.hidden = true;
+      librarySlot.append(this.community.root);
+      // A gamepad's triggers switch the library's tabs from anywhere on the screen.
+      onTab(this.root, (step) => communityActions.switchTab(step));
+    }
 
     // The keys are on the prompt bar, under the screen, "Esc Menu" opening the game menu for
     // the mouse and touch too (ADR 0025, ADR 0027).
@@ -124,14 +160,53 @@ export class HomeView {
       });
     }
     this.root.addEventListener("paste", (event) => this.paste(event));
-    onPage(this.root, (step) => this.library.turnPage(step));
+    onPage(this.root, (step) =>
+      this.community !== null && !this.community.root.hidden
+        ? this.community.turnPage(step)
+        : this.library.turnPage(step),
+    );
     // Nothing to go back to: back opens the game menu, never leaves full screen.
     onBack(this.root, () => this.menu.open());
     this.update(strings, screen);
+    this.updateCommunity(strings, community);
   }
 
   update(strings: Strings, screen: HomeScreen): void {
     setMessage(this.error, screen.error === null ? "" : strings.errors[screen.error]);
+  }
+
+  /**
+   * Shows the community library's state: the tabs with the shared data, and the tab on show.
+   * When the tab switches, the tab on show is selected if the selection was in the library.
+   */
+  updateCommunity(strings: Strings, state: CommunityState): void {
+    const community = this.community;
+    if (community === null) {
+      return;
+    }
+    const tabs = state.connected;
+    this.library.showTabs(tabs);
+    if (tabs) {
+      // A gamepad's triggers switch them, as the prompt bar says.
+      this.root.dataset.promptTabs = "";
+    } else {
+      delete this.root.dataset.promptTabs;
+    }
+    const shown = tabs && state.tab === "community";
+    const switched = community.root.hidden === shown;
+    const active = document.activeElement;
+    const inLibrary = active instanceof Element && this.librarySlot.contains(active);
+    this.library.root.hidden = shown;
+    community.root.hidden = !shown;
+    community.update(strings, state);
+    const lost = document.activeElement === null || document.activeElement === document.body;
+    if (switched && (inLibrary || lost)) {
+      if (shown) {
+        community.focusTabs();
+      } else if (tabs) {
+        this.library.tabs.current.focus({ preventScroll: true });
+      }
+    }
   }
 
   /**
@@ -150,7 +225,12 @@ export class HomeView {
   open(screen: HomeScreen, lastDanced: string | null): void {
     this.focus();
     if (screen.error === null) {
-      this.library.selectEntry(lastDanced);
+      if (this.community !== null && !this.community.root.hidden) {
+        // Back on the community library: its tab, until the teacher picks a tile.
+        this.community.focusTabs();
+      } else {
+        this.library.selectEntry(lastDanced);
+      }
     }
     // An update offer waiting since a round takes the selection over (ADR 0031).
     this.updates?.focus();

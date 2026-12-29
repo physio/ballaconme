@@ -11,6 +11,7 @@ import {
   formatSize,
   formatRemainingClock,
   formatSegments,
+  formatShareDate,
   loadingText,
   formatTimeLeft,
   ALMOST_READY_SECS,
@@ -138,6 +139,30 @@ describe("formatDate", () => {
   it("is empty for a time that is not a date", () => {
     for (const time of [Number.NaN, Number.POSITIVE_INFINITY, 9e15]) {
       expect(formatDate(time, stringsFor("it"))).toBe("");
+    }
+  });
+});
+
+describe("formatShareDate", () => {
+  const NOON_29_DECEMBER_2026 = Date.UTC(2026, 11, 29, 12);
+
+  it("writes a day of this year without the year, as the facts band says it", () => {
+    expect(formatShareDate("2026-12-12", stringsFor("it"), NOON_29_DECEMBER_2026)).toBe("12 dicembre");
+    expect(formatShareDate("2026-12-12", stringsFor("en"), NOON_29_DECEMBER_2026)).toBe("12 December");
+  });
+
+  it("adds the year of a day of another year", () => {
+    expect(formatShareDate("2025-01-01", stringsFor("it"), NOON_29_DECEMBER_2026)).toBe("1 gennaio 2025");
+    expect(formatShareDate("2027-02-28", stringsFor("en"), NOON_29_DECEMBER_2026)).toBe("28 February 2027");
+  });
+
+  it("writes the day shared in UTC, whatever the time zone of the computer", () => {
+    expect(formatShareDate("2026-01-01", stringsFor("en"), Date.UTC(2026, 0, 1, 0, 30))).toBe("1 January");
+  });
+
+  it("is empty for anything that is not a day", () => {
+    for (const text of ["", "2026-12", "2026-13-01", "2026-02-30", "12/12/2026", " 2026-12-12", "2026-12-12T00:00"]) {
+      expect(formatShareDate(text, stringsFor("it"), NOON_29_DECEMBER_2026), text).toBe("");
     }
   });
 });

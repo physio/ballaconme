@@ -9,7 +9,8 @@
 //! `select_reference_dancer`, `select_reference_mirroring`, `join_candidates`, `separate_candidate`, `discard_choreography`, `list_choreographies`,
 //! `load_video_thumbnail`, `load_candidate_snapshot`, `delete_choreography`,
 //! `empty_playback_cache`, `list_cameras`, `start_round`, `stop_round`,
-//! `connect_colleagues_server`, `disconnect_colleagues_server`, `set_analysis_sharing`) are
+//! `connect_colleagues_server`, `disconnect_colleagues_server`, `set_analysis_sharing`,
+//! `list_community_dances`, `load_community_thumbnail`) are
 //! `async` and run their work on Tauri's blocking thread pool, never on the main thread. The
 //! quick ones (`cancel_preparation`, `report_playback`, `cancel_update`,
 //! `get_colleagues_server`) run on the main thread. The app's own updates (`check_for_update`,
@@ -26,8 +27,9 @@ use tauri::{AppHandle, Runtime, State};
 use crate::engine::Engine;
 use crate::ipc::{
     CameraInfo, CandidateSnapshotDto, CandidatesChanged, ChoreographyLibraryDto,
-    ColleaguesServerDto, ConnectColleaguesServerRequest, DeleteChoreographyRequest, IpcError,
-    JoinCandidatesRequest, LoadCandidateSnapshotRequest, LoadVideoThumbnailRequest,
+    ColleaguesServerDto, CommunityDancesDto, ConnectColleaguesServerRequest,
+    DeleteChoreographyRequest, IpcError, JoinCandidatesRequest, ListCommunityDancesRequest,
+    LoadCandidateSnapshotRequest, LoadCommunityThumbnailRequest, LoadVideoThumbnailRequest,
     PlaybackCacheEmptied, PlaybackReport, PreparationProgress, PrepareChoreographyRequest,
     PreparedChoreography, ReanalyseChoreographyRequest, ReferenceDancerSelected,
     ReferenceMirroringSelected, RoundEventDto, RoundStarted, SelectReferenceDancerRequest,
@@ -409,6 +411,37 @@ pub async fn set_analysis_sharing(
     blocking(move || engine.set_analysis_sharing(request)).await
 }
 
+/// One page of the community library (ADR 0033): the dances colleagues already studied, those
+/// already in this computer's library marked, or why there is none (no server, unreachable,
+/// the key refused). Never who shared a dance.
+///
+/// # Errors
+///
+/// Rejects with the error codes listed for it in `docs/ipc.md`.
+#[tauri::command]
+pub async fn list_community_dances(
+    request: ListCommunityDancesRequest,
+    engine: State<'_, AppEngine>,
+) -> Result<CommunityDancesDto, IpcError> {
+    let engine = Arc::clone(&engine);
+    blocking(move || engine.list_community_dances(&request)).await
+}
+
+/// The picture youtube.com published for a dance of the community library, fetched into memory
+/// and answered as a data URL, never written to disk; or none.
+///
+/// # Errors
+///
+/// Rejects with the error codes listed for it in `docs/ipc.md`.
+#[tauri::command]
+pub async fn load_community_thumbnail(
+    request: LoadCommunityThumbnailRequest,
+    engine: State<'_, AppEngine>,
+) -> Result<VideoThumbnailDto, IpcError> {
+    let engine = Arc::clone(&engine);
+    blocking(move || engine.load_community_thumbnail(&request)).await
+}
+
 #[cfg(test)]
 mod tests {
     use body::Confidence;
@@ -429,8 +462,19 @@ mod tests {
     /// A mock app serving the commands with an engine whose files live in `root`, and its
     /// window.
     fn app(root: &TempFolder) -> (tauri::App<MockRuntime>, WebviewWindow<MockRuntime>) {
+        app_with(root, |ports| ports)
+    }
+
+    /// As [`app`], with the ports changed by `change`.
+    fn app_with(
+        root: &TempFolder,
+        change: impl FnOnce(SystemPorts) -> SystemPorts,
+    ) -> (tauri::App<MockRuntime>, WebviewWindow<MockRuntime>) {
         let folders = AppFolders::new(root.path(), root.path());
-        let ports = SystemPorts::new(&folders, ToolSearch::new(ToolEnvironment::default()));
+        let ports = change(SystemPorts::new(
+            &folders,
+            ToolSearch::new(ToolEnvironment::default()),
+        ));
         let engine: AppEngine = Arc::new(Engine::new(
             ports,
             EngineSettings::new(Confidence::new(0.3).unwrap()),
@@ -458,6 +502,8 @@ mod tests {
                 connect_colleagues_server,
                 disconnect_colleagues_server,
                 set_analysis_sharing,
+                list_community_dances,
+                load_community_thumbnail,
             ])
             .build(mock_context(noop_assets()))
             .unwrap();
@@ -659,6 +705,93 @@ mod tests {
         assert_eq!(error["code"], "invalidRequest");
         let wrong = json!({ "request": { "sharing": "no" } });
         assert!(invoke(&window, "set_analysis_sharing", wrong).is_err());
+    }
+
+    #[test]
+    fn lists_no_community_library_without_a_colleagues_server() {
+        let root = TempFolder::new();
+        let (_app, window) = app(&root);
+        assert_eq!(
+            invoke(&window, "list_community_dances", json!({ "request": {} })),
+            Ok(json!({ "type": "notConnected" }))
+        );
+        let searched = json!({ "request": { "page": 2, "search": "kids", "retry": true } });
+        assert_eq!(
+            invoke(&window, "list_community_dances", searched),
+            Ok(json!({ "type": "notConnected" }))
+        );
+    }
+
+    #[test]
+    fn refuses_a_community_page_that_makes_no_sense() {
+        let root = TempFolder::new();
+        let (_app, window) = app(&root);
+        let zero = json!({ "request": { "page": 0 } });
+        let error = invoke(&window, "list_community_dances", zero).unwrap_err();
+        assert_eq!(error["code"], "invalidRequest");
+        let unknown = json!({ "request": { "perPage": 48 } });
+        assert!(invoke(&window, "list_community_dances", unknown).is_err());
+    }
+
+    #[test]
+    fn refuses_a_community_thumbnail_of_no_youtube_video_without_the_network() {
+        let root = TempFolder::new();
+        let (_app, window) = app(&root);
+        for id in ["url:https://example.com/v.mp4", "C:/Windows", "youtube:x"] {
+            let body = json!({ "request": { "videoSourceId": id } });
+            let error = invoke(&window, "load_community_thumbnail", body).unwrap_err();
+            assert_eq!(error["code"], "invalidRequest", "{id}");
+        }
+        assert!(
+            invoke(
+                &window,
+                "load_community_thumbnail",
+                json!({ "request": {} })
+            )
+            .is_err()
+        );
+        assert!(
+            root.files().is_empty(),
+            "nothing is written: {:?}",
+            root.files()
+        );
+    }
+
+    #[test]
+    fn loads_a_published_picture_into_memory_and_writes_nothing() {
+        use crate::test_support::{Route, TestServer};
+        let jpeg = {
+            let mut bytes = vec![
+                0xFF, 0xD8, 0xFF, 0xC0, 0x00, 0x11, 0x08, 0x00, 0xB4, 0x01, 0x40,
+            ];
+            bytes.extend([0x03, 0x01, 0x22, 0x00, 0x02, 0x11, 0x01, 0x03, 0x11, 0x01]);
+            bytes.extend([0xFF, 0xDA, 0x00, 0x02, 0x00, 0xFF, 0xD9]);
+            bytes
+        };
+        let server = TestServer::start(vec![Route {
+            path: "/vi/cK-nxKOJUY8/mqdefault.jpg".into(),
+            status: 200,
+            body: jpeg,
+        }]);
+        let root = TempFolder::new();
+        let base = server.url("/vi");
+        let (_app, window) = app_with(&root, |ports| ports.with_published_thumbnails(&base));
+        let before = root.files();
+        let body = json!({ "request": { "videoSourceId": "youtube:cK-nxKOJUY8" } });
+        let loaded = invoke(&window, "load_community_thumbnail", body).unwrap();
+        assert!(
+            loaded["dataUrl"]
+                .as_str()
+                .is_some_and(|url| url.starts_with("data:image/jpeg;base64,")),
+            "{loaded}"
+        );
+        assert_eq!(root.files(), before, "the picture is never written to disk");
+        let missing = json!({ "request": { "videoSourceId": "youtube:aEOgKkd-4mM" } });
+        assert_eq!(
+            invoke(&window, "load_community_thumbnail", missing),
+            Ok(json!({ "dataUrl": null }))
+        );
+        assert_eq!(root.files(), before);
     }
 
     #[test]

@@ -14,7 +14,8 @@
  * game dialog with the safe answer selected (never a browser dialog); closing the menu or saying
  * no selects the tile again, and a deleted tile's place goes to the one after it. The address is
  * never shown, except to copy it by hand when the clipboard refuses it. A search field shows when
- * the library is long.
+ * the library is long. With the shared data, the library's tabs (`library-tabs.ts`) take the
+ * title's place: this view is "I miei balli".
  *
  * The grid is drawn afresh at each change (a thumbnail loaded, a deletion): the selection stays on
  * the same tile.
@@ -38,6 +39,8 @@ import {
 import type { Direction } from "./navigation";
 import { onBack, onMove, onOptions } from "./navigator";
 import { skeletonFigure } from "./skeleton-figure";
+import { LibraryTabs } from "./library-tabs";
+import type { LibraryTab } from "../flow/community";
 
 /** What the library asks of the flow. */
 export interface LibraryActions {
@@ -50,6 +53,8 @@ export interface LibraryActions {
   confirmReanalyse(): void;
   cancelReanalyse(): void;
   copyLink(videoSourceId: string): void;
+  /** Shows another tab of the library (ADR 0033); says whether it switched. None without tabs. */
+  selectTab?(tab: LibraryTab): boolean;
 }
 
 /** What the library asks of the screen around it. */
@@ -148,6 +153,8 @@ function dialogKey(dialog: LibraryDialog | null, state: LibraryState): string {
 export class LibraryView {
   readonly root = el("section", "library");
   private readonly heading = el("h2", "library-title");
+  /** The library's tabs, in place of the title when this computer has the shared data. */
+  readonly tabs: LibraryTabs;
   private readonly pageLabel = el("span", "library-page");
   private readonly search = el("input", "library-search");
   private readonly status = el("p", "library-status");
@@ -180,6 +187,8 @@ export class LibraryView {
     this.state = state;
     this.actions = actions;
     this.host = host;
+    this.tabs = new LibraryTabs("mine", (tab) => actions.selectTab?.(tab) ?? false);
+    this.tabs.root.hidden = true;
     this.search.type = "search";
     this.search.autocomplete = "off";
     this.search.spellcheck = false;
@@ -228,7 +237,7 @@ export class LibraryView {
     });
 
     const header = el("div", "library-header");
-    header.append(this.heading, this.pageLabel, this.search);
+    header.append(this.heading, this.tabs.root, this.pageLabel, this.search);
     const board = el("div", "library-board");
     const middle = el("div", "library-middle");
     middle.append(this.grid, this.status);
@@ -256,6 +265,7 @@ export class LibraryView {
     this.strings = strings;
     this.state = state;
     this.heading.textContent = strings.libraryTitle;
+    this.tabs.update(strings);
     this.search.placeholder = strings.librarySearch;
     this.search.setAttribute("aria-label", strings.librarySearch);
     this.search.hidden = !showsSearch(state);
@@ -291,6 +301,12 @@ export class LibraryView {
     this.drawDialog();
     this.takeWanted();
     this.showDetails();
+  }
+
+  /** Shows the library's tabs in place of its title, or the title alone (no shared data). */
+  showTabs(shown: boolean): void {
+    this.tabs.root.hidden = !shown;
+    this.heading.hidden = shown;
   }
 
   /**

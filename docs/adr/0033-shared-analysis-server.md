@@ -57,8 +57,9 @@ A cast file compresses to about 38 % with gzip (measured on four stored casts: 5
 
 ### 1. Terms
 
-- The **colleagues' server** (*Server dei colleghi*) is an optional, self-hosted server that keeps
-  shared analyses for the teachers the product owner invites.
+- The **colleagues' server** (*Dati condivisi* in the UI, *Shared data* in English; first *Server
+  dei colleghi*, see decision 12) is an optional, self-hosted server that keeps shared analyses for
+  the teachers the product owner invites.
 - A **shared analysis** is what the extraction found for one video, without any choice of the
   teacher, as it is sent to and received from the colleagues' server.
 - The **analysis profile** says what an analysis is comparable with: the cast format version,
@@ -235,14 +236,14 @@ off the computer still downloads and browses.
 
 **The loading screen (ADR 0030).** Two additive progress events:
 
-- `{ type: "lookingUpSharedAnalysis" }`: the phase "Cerco i passi sul server dei colleghi…", the
+- `{ type: "lookingUpSharedAnalysis" }`: the phase "Cerco i passi nei dati condivisi…", the
   bar still with its shine, at the end of the download band;
 - `{ type: "downloadingSharedAnalysis", downloadedBytes, totalBytes }`: "Scarico i passi studiati
   da un collega". When it ends the bar goes to the end and the lobby comes, as for a library dance.
 
 A miss goes on to the pose models with no message. `PreparedChoreography` gains
 `analysisOrigin: "store" | "colleagues" | "extracted"`. The lobby then says once, in its
-description band: "Passi scaricati dal server dei colleghi: controlla chi seguiamo", since the
+description band: "Passi studiati da un collega: controlla chi seguiamo", since the
 choice of the reference dancer is still the teacher's. A community tile is a **short load** from
 the start ("Carico il ballo dai colleghi…"), since its analysis is expected to be there.
 
@@ -260,10 +261,10 @@ presentation remote reaches them with the arrows.
 
 - No access key on this computer: the tabs are not shown. The home screen is as today.
 - An access key, the server unreachable: the "Dai colleghi" grid shows one sentence in place of
-  the tiles, "Non riesco a raggiungere il server dei colleghi. I tuoi balli funzionano come
-  sempre.", and "Riprova". No error code.
+  the tiles, "Non riesco a raggiungere i dati condivisi. I tuoi balli funzionano come sempre.",
+  and "Riprova". No error code.
 - The key refused (`401`): "Il codice di questo computer non è più valido. Chiedi un nuovo codice
-  e inseriscilo dal menu → Server dei colleghi."
+  e inseriscilo dal menu → Dati condivisi."
 - Nothing shared yet for this profile: "Nessun ballo condiviso dai colleghi per questa versione
   del gioco."
 
@@ -312,7 +313,7 @@ command. No accounts, no passwords, no e-mail addresses.
   in the fragment, which a browser never sends: opening the line by mistake shows the server's one
   static page, in Italian, which says to paste the line into the game.
 
-**Entering it.** The game menu (ADR 0027) gains **"Server dei colleghi"**, right after "Libera spazio".
+**Entering it.** The game menu (ADR 0027) gains **"Dati condivisi"**, right after "Libera spazio".
 Its game dialog shows the state ("Non collegato", "Collegato come Anna", "Non raggiungibile
 adesso") and:
 
@@ -658,6 +659,9 @@ a teacher's key.
 10. **The weekly copy of the index goes to the product owner's PC**, fetched automatically.
 11. **Seeing and deleting one's own uploads in the app comes later**; the admin command is enough
     for the first version.
+12. **The UI calls the feature "Dati condivisi"** ("Shared data"), not "Server dei colleghi"
+    (2026-12-30); the "Dai colleghi" tab and the "Condividi i passi studiati" switch keep their
+    names, and the code keeps the domain term *colleagues' server*.
 
 ## Implementation plan
 
@@ -688,7 +692,7 @@ labels.
   - [ ] IPC (additive): `get_colleagues_server`, `connect_colleagues_server`,
         `disconnect_colleagues_server`, `set_analysis_sharing`, the two progress events,
         `PreparedChoreography.analysisOrigin`; `docs/ipc.md`
-  - [ ] UI: the game menu's "Server dei colleghi" dialog, the loading phases, the lobby's note;
+  - [ ] UI: the game menu's "Dati condivisi" dialog, the loading phases, the lobby's note;
         Vitest tests; the demo engine pretends a server (`?demo&colleagues=on|offline|refused`)
 - [ ] **The community library** (`type: feature`, `ctx: ui`)
   - [ ] IPC: `list_community_dances`, `load_community_thumbnail` (in memory only)
@@ -702,7 +706,7 @@ labels.
         check, keys, backups, updates, the fallback to an IP address certificate
   - [ ] Done on the VM: the invitation works from a school network and from the dev laptop
 - [ ] **Docs for teachers** (`type: docs`, `ctx: choreography`)
-  - [ ] The Italian privacy note and the "Server dei colleghi" section in `docs/guida-rapida.md`
+  - [ ] The Italian privacy note and the "Dati condivisi" section in `docs/guida-rapida.md`
   - [ ] The project's content constraint updated (decision 1)
 - [ ] **Report a problem** (optional, `type: feature`, `ctx: choreography`)
   - [ ] `POST /v1/analyses/{key}/reports`, "Segnala un problema" in the tile's options menu,
@@ -729,7 +733,9 @@ The domain part (#153) follows the decision, with these details settled in the c
   colleagues, extracted) and gives the `extraction`, the cast as extracted, for sharing: for a
   re-analysis, before the teacher's choices were carried over.
 - **`community_library`** takes the video source ids of the choreography library rather than the
-  store, so that a page never reads every stored cast.
+  store, so that a page never reads every stored cast. #156 makes it a question about each entry
+  of the page (`in_library`), which the engine answers with `ChoreographyStore::contains`: a file
+  check for the JSON store, so that a page reads no cast at all.
 - **The document** also refuses `video_title` and `extracted_at` inside `cast` (`invalidCast`),
   and a `null` teacher field counts as absent. Besides the codes of section 5,
   `AnalysisDocumentError::code` gives `tooLarge` (413) and `malformed` (400).
@@ -804,6 +810,33 @@ The server (#154) follows the decision, with these details settled in the code:
 - **Memory**, measured on the development laptop (Windows, release build): about 10 MB idle,
   and a peak of about 110 MB while checking an upload of 14 MB that decompresses to 59 MiB
   (six candidates for 29 minutes), checked in about 1 s.
+
+The community library (#156) follows the decision, with these details settled in the code:
+
+- **The tabs** show when `get_colleagues_server` says this computer has a server, without asking
+  it; the server is asked for the first time when "Dai colleghi" opens, and again each time the
+  home screen shows on that tab (a dance prepared meanwhile is now "Già tuo"). The game menu's
+  dialog shows or hides them at once. Back from a dance, the home screen opens on "I miei balli",
+  on the video danced. The tab bar takes the title's place ("Balli già preparati" names it for
+  assistive technologies); the search field of each tab is its own.
+- **"Riprova"** sends `list_community_dances` with `retry`, which asks the server even in the
+  cool-down (`ColleaguesClient::browse_now`); without it a computer in the cool-down answers
+  `unreachable` and one whose key was refused `keyRefused`, without asking. A page that does not
+  decode or a refusal of the query counts as `unreachable` too. A refused key has no "Riprova": a
+  new invitation goes in from the game menu.
+- **The published picture** is fetched by `media::PublishedThumbnails` (ureq, native TLS, no
+  redirect; 3 s to connect, 5 s for the headers, 10 s in all; at most 64 KiB), checked as a JPEG
+  of at most 640 px a side, and answered as a `data:` URL. The UI sends a `youtube:` video source
+  id only, never an address, and keeps at most 96 pictures in memory, those of the page on show
+  always.
+- **A gamepad's triggers** show as "L2" and "R2" with "Balli". A keyboard has no key for them, so
+  the prompt bar shows that prompt with a gamepad only. A community tile has no options menu yet,
+  so its prompts are "↵ Balla" only.
+- **A community dance** loads as `communityDance`, a short load titled "Carico il ballo dai
+  colleghi…"; it becomes an analysis, as a library dance does, when the video is studied after
+  all. A "Già tuo" tile is prepared as its library entry.
+- **The facts band** writes the day without the year when it is this year ("Condiviso il 12
+  dicembre"), and "non ancora scaricato" or "scaricato 1 volta" for 0 and 1 downloads.
 
 The deployment (#157) follows the decision, with these details settled in the files
 (`apps/server/Dockerfile`, `.github/workflows/server-image.yml`, `deploy/server/`; the runbook is

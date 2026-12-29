@@ -25,6 +25,11 @@ pub trait Colleagues: Send + Sync {
         on_download: &'a dyn Fn(DownloadProgress),
     ) -> Option<Box<dyn SharedAnalyses + 'a>>;
 
+    /// The shared analyses of the server for browsing the community library: as the server's
+    /// health allows, or asking it even if it failed a moment ago when the teacher asked again
+    /// (`retry`). Without an access key, every request fails as unreachable.
+    fn community(&self, retry: bool) -> Box<dyn SharedAnalyses + '_>;
+
     /// Whether analysis sharing is on: an access key and the switch on.
     fn shares(&self) -> bool;
 
@@ -69,6 +74,13 @@ impl Colleagues for ColleaguesClient {
                 client: self,
                 on_download,
             }) as Box<dyn SharedAnalyses + 'a>
+        })
+    }
+
+    fn community(&self, retry: bool) -> Box<dyn SharedAnalyses + '_> {
+        Box::new(Browsing {
+            client: self,
+            retry,
         })
     }
 
@@ -132,6 +144,39 @@ impl SharedAnalyses for ReportingLookup<'_> {
     }
 }
 
+/// The client's shared analyses for browsing the community library, asking the server even
+/// during its cool-down when the teacher asked again.
+struct Browsing<'a> {
+    client: &'a ColleaguesClient,
+    retry: bool,
+}
+
+impl SharedAnalyses for Browsing<'_> {
+    fn find(
+        &self,
+        key: &AnalysisKey,
+        cancellation: &Cancellation,
+    ) -> Result<Option<SharedAnalysis>, SharedAnalysesError> {
+        self.client.find(key, cancellation)
+    }
+
+    fn share(&self, analysis: &SharedAnalysis) -> Result<Shared, SharedAnalysesError> {
+        self.client.share(analysis)
+    }
+
+    fn browse(
+        &self,
+        profile: &AnalysisProfile,
+        query: &CommunityQuery,
+    ) -> Result<CommunityPage, SharedAnalysesError> {
+        if self.retry {
+            self.client.browse_now(profile, query)
+        } else {
+            self.client.browse(profile, query)
+        }
+    }
+}
+
 /// The identity of the pose model `model`, from the archive the model store checks.
 fn identity_of(model: ModelArchive) -> Result<ModelIdentity, IpcError> {
     ModelIdentity::new(model.name(), Sha256Digest::from_bytes(model.sha256()))
@@ -175,6 +220,34 @@ mod tests {
             &identity_of(ModelArchive::YOLOX_TINY).unwrap()
         );
         assert_ne!(profile.pose_model(), profile.person_detector());
+    }
+
+    #[test]
+    fn browses_nothing_without_a_server_even_when_the_teacher_retries() {
+        let folder = crate::test_support::TempFolder::new();
+        let (client, problem) = ColleaguesClient::open(folder.path());
+        assert!(problem.is_none());
+        let profile = analysis_profile(FrameRate::new(10.0).unwrap()).unwrap();
+        for retry in [false, true] {
+            let browsed = client
+                .community(retry)
+                .browse(&profile, &CommunityQuery::first_page());
+            assert!(
+                matches!(browsed, Err(SharedAnalysesError::Unreachable(_))),
+                "{browsed:?}"
+            );
+        }
+        assert!(
+            client
+                .community(true)
+                .find(
+                    &profile
+                        .key_of(&choreography::VideoSourceId::parse("youtube:cK-nxKOJUY8").unwrap())
+                        .unwrap(),
+                    &Cancellation::new()
+                )
+                .is_err()
+        );
     }
 
     #[test]

@@ -82,6 +82,34 @@ export function formatDate(epochMs: number, strings: Pick<Strings, "locale">): s
 }
 
 /**
+ * The day a community dance was first shared (`YYYY-MM-DD`, UTC) as the language writes it: "12
+ * dicembre", with the year when it is not the year of `nowMs` ("12 dicembre 2025"); `""` for
+ * anything that is not such a day.
+ */
+export function formatShareDate(
+  sharedOn: string,
+  strings: Pick<Strings, "locale">,
+  nowMs: number = Date.now(),
+): string {
+  const match = /^(\d{4})-(\d{2})-(\d{2})$/.exec(sharedOn);
+  if (match === null) {
+    return "";
+  }
+  const [year, month, day] = [Number(match[1]), Number(match[2]), Number(match[3])];
+  const date = new Date(Date.UTC(year, month - 1, day));
+  if (date.getUTCFullYear() !== year || date.getUTCMonth() !== month - 1 || date.getUTCDate() !== day) {
+    return "";
+  }
+  const thisYear = new Date(nowMs).getUTCFullYear() === year;
+  return date.toLocaleDateString(strings.locale, {
+    day: "numeric",
+    month: "long",
+    ...(thisYear ? {} : { year: "numeric" }),
+    timeZone: "UTC",
+  });
+}
+
+/**
  * How many calendar days, in the local time zone, lie between the day of `epochMs` and the day of
  * `nowMs`: 0 the same day, 1 the day before, negative for a later day (a clock set back). `null`
  * when either is not a date.

@@ -37,8 +37,10 @@ The decision behind it is [ADR 0003](adr/0003-desktop-shell-and-ipc.md); the ter
 - **Privacy:** only keypoints, judgements and scores cross the boundary (and, for the app's own
   updates, version numbers and release notes). No command or event
   carries a camera image, and none ever will. The only pictures that cross it are the video
-  thumbnail the video site published for a library entry (`load_video_thumbnail`), or for the
-  video being prepared (`videoFetched`), never a frame of the video, and the candidate snapshots
+  thumbnail the video site published for a library entry (`load_video_thumbnail`), for a dance of
+  the community library (`load_community_thumbnail`: fetched for the answer, kept in memory only,
+  never written to disk), or for the video being prepared (`videoFetched`), never a frame of the
+  video, and the candidate snapshots
   (`load_candidate_snapshot`): small crops of frames of the prepared reference video, cut for the answer and held by the UI in memory only, never
   stored, logged or sent anywhere. Player names do not cross it either: the engine
   knows players by number, and only the UI, in memory, knows their names.
@@ -94,6 +96,8 @@ download, until the cache's policy deletes it or `empty_playback_cache` empties 
 | `connect_colleagues_server` | `request: { invitation }` | `ColleaguesServer` | `invalidInvitation`, `network`, `accessKeyRefused`, `serverIncompatible`, `storeUnavailable` |
 | `disconnect_colleagues_server` | — | `null` | `storeUnavailable` |
 | `set_analysis_sharing` | `request: { sharing }` | `ColleaguesServer` | `invalidRequest`, `storeUnavailable` |
+| `list_community_dances` | `request: { page?, search?, retry? }` | `CommunityDances` | `invalidRequest` |
+| `load_community_thumbnail` | `request: { videoSourceId }` | `VideoThumbnail` | `invalidRequest` |
 
 Any command may also reject with `invalidRequest` (malformed arguments) or `internal` (a bug).
 No command rejects with `notImplemented` any more; the code is kept for commands added later.
@@ -605,6 +609,51 @@ Rejects with `storeUnavailable` when the file cannot be deleted.
 Turns sharing of new analyses on or off (`request.sharing`), and answers with the server as
 `get_colleagues_server` does. Turning it off empties the sharing queue; turning it on sends it.
 Rejects with `invalidRequest` without a server, `storeUnavailable` when it cannot be saved.
+
+### `list_community_dances`
+
+One page of the **community library** ([ADR 0033](adr/0033-shared-analysis-server.md), section 4):
+the analyses colleagues shared for this app's analysis profile, the most recently shared first, 8
+a page (the 4 × 2 grid of the library). The UI asks for the page on show and the next one ahead.
+A server that fails gives no error code: the community library says so in place of its tiles.
+
+- `request.page`: the page, from 1; the first when left out. `0` is `invalidRequest`; a page past
+  the last answers with no entries and the total.
+- `request.search`: what to search the titles for, without case or accents; fewer than 2
+  characters (after trimming) lists every dance. Over 1000 characters is `invalidRequest`.
+- `request.retry`: the teacher pressed "Riprova": the server is asked even if it failed in the
+  last 10 minutes (the cool-down), or refused the key. Without it, a computer in the cool-down
+  answers `unreachable` and one whose key was refused answers `keyRefused`, without asking.
+- Result `CommunityDances`, by `type`:
+  - `{ "type": "page", "page", "perPage", "total", "pageCount", "entries" }`: `total` dances
+    found on every page together, `pageCount` at least 1, and `entries`, each a
+    `CommunityDance`: `key` (the analysis key, 64 hexadecimal digits), `videoSourceId` (always
+    `youtube:`), `videoUrl` (what `prepare_choreography` takes), `title`, `durationSecs`,
+    `sharedOn` (`YYYY-MM-DD`, the UTC day it was first shared), `downloads`, and `inLibrary`
+    (the video is in this computer's library: the tile's "Già tuo" mark). Never who shared it.
+  - `{ "type": "notConnected" }`: this computer has no colleagues' server; the library shows no
+    tabs.
+  - `{ "type": "unreachable" }`: the server could not be reached, answered something that is not
+    a page, or failed in the last 10 minutes.
+  - `{ "type": "keyRefused" }`: the server refused the access key; a new invitation is needed.
+
+Choosing a community dance prepares its `videoUrl` with `prepare_choreography`: the store wins
+when the video is already in the library, otherwise the colleague's analysis downloads
+(`lookingUpSharedAnalysis`, `downloadingSharedAnalysis`) instead of a study.
+
+### `load_community_thumbnail`
+
+The picture YouTube published for a community dance's video, for its tile. The engine fetches it
+from the site's fixed address of the id (`https://i.ytimg.com/vi/<id>/mqdefault.jpg`; no redirect,
+3 s to connect, 10 s in all, at most 64 KiB) when asked, checks it as `load_video_thumbnail`'s
+pictures are checked, and answers it as a `data:` URL: it is never written to disk, and the
+window's CSP allows no remote picture, which the web view would keep in its disk cache. The UI
+keeps the answers in memory, for the session only.
+
+- `request.videoSourceId`: a `CommunityDance`'s `videoSourceId`. Anything that is not a
+  `youtube:` video source id is `invalidRequest`, without any network.
+- Result `VideoThumbnail`, as for `load_video_thumbnail`; `null` when the site has none, cannot be
+  reached, or sends something that is not such a picture.
 
 ## Round events
 

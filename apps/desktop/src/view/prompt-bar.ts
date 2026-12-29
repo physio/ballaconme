@@ -10,8 +10,10 @@
  *   the innermost one around the selection wins;
  * - `data-prompt-pages`: what PageUp and PageDown do there (`pages`, `tabs`, `settings`);
  * - `data-prompt-adjust`: a value ← → change (`value`), or a tab bar (`tab`);
- * - `data-prompt-options`: a part whose elements have options (the library grid's tiles), or
- *   `separate` on a candidate card the options key separates.
+ * - `data-prompt-options`: a part whose elements have options (the library grid's tiles),
+ *   `separate` on a candidate card the options key separates, or `none` on tiles Enter dances
+ *   without options (the community library's);
+ * - `data-prompt-tabs`: the library's tabs show (ADR 0033), which a gamepad's triggers switch.
  * The round screen's place comes from the flow instead (`roundPromptPlace`).
  */
 
@@ -93,7 +95,14 @@ export function promptSelection(selected: HTMLElement | null): PromptSelection {
   }
   const options = selected.closest<HTMLElement>("[data-prompt-options]");
   if (options !== null) {
-    return options.dataset.promptOptions === "separate" ? "joinedCard" : "tile";
+    switch (options.dataset.promptOptions) {
+      case "separate":
+        return "joinedCard";
+      case "none":
+        return "danceTile";
+      default:
+        return "tile";
+    }
   }
   return "control";
 }
@@ -122,11 +131,13 @@ export function readPromptState(scope: HTMLElement | null, active: Element | nul
   }
   const pagesElement =
     placeElement.closest<HTMLElement>("[data-prompt-pages]") ?? firstShown(placeElement, "[data-prompt-pages]");
-  return {
+  const state: PromptState = {
     place,
     selection: promptSelection(selected),
     pages: pagesOf(pagesElement?.dataset.promptPages),
   };
+  const tabs = placeElement.closest("[data-prompt-tabs]") ?? firstShown(placeElement, "[data-prompt-tabs]");
+  return tabs === null ? state : { ...state, tabs: true };
 }
 
 /** The bar: the prompts of the place, drawn as keycaps and labels; a click on one runs its command. */
@@ -181,8 +192,10 @@ export class PromptBar {
     this.root.setAttribute("aria-label", this.strings.promptBarLabel);
     this.root.dataset.layout = this.place === "dance" ? "corner" : "band";
     this.root.dataset.device = this.glyphs.device;
-    this.root.replaceChildren(...this.prompts.map((prompt) => this.prompt(prompt)));
-    this.root.hidden = this.prompts.length === 0;
+    // A prompt whose keys the device lacks (the triggers on a keyboard) does not show.
+    const shown = this.prompts.filter((prompt) => prompt.commands.every((command) => this.glyphs.has(command)));
+    this.root.replaceChildren(...shown.map((prompt) => this.prompt(prompt)));
+    this.root.hidden = shown.length === 0;
   }
 
   /** One prompt: a button with its key and label, or its two keys as buttons and its label. */
@@ -230,7 +243,10 @@ export class PromptBar {
     button.tabIndex = -1;
     button.dataset.command = command;
     button.setAttribute("aria-label", `${glyph} ${label}`);
-    button.setAttribute("aria-keyshortcuts", this.glyphs.shortcuts(command));
+    const shortcuts = this.glyphs.shortcuts(command);
+    if (shortcuts !== "") {
+      button.setAttribute("aria-keyshortcuts", shortcuts);
+    }
     button.append(this.keycap(command, glyph));
     button.addEventListener("click", () => this.run(command));
     return button;

@@ -65,10 +65,16 @@ export function loadingPicture(picture: LoadingPicture): HTMLElement {
   return frame;
 }
 
-/** The screen's title: what is being loaded, a library entry studied again becoming an analysis. */
+/**
+ * The screen's title: what is being loaded, a library entry studied again or a short load turning
+ * into a study becoming an analysis.
+ */
 function loadingTitle(strings: Strings, screen: ScreenOf<"preparing">): string {
   if (screen.kind === "reanalysis") {
     return strings.reanalysingTitle;
+  }
+  if (screen.kind === "communityDance" && screen.loading.plan === "short") {
+    return strings.loadingCommunityTitle;
   }
   return screen.loading.plan === "short" ? strings.loadingLibraryTitle : strings.preparingTitle;
 }

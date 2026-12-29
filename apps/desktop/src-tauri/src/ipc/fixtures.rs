@@ -18,9 +18,10 @@ use serde_json::{Map, Value, json};
 use super::{
     AnalysisOriginDto, BestMomentDto, BibColourDto, COMMAND_NAMES, CameraFormatDto, CameraInfo,
     CandidateDto, CandidatePoseDto, CandidateSnapshotDto, CandidatesChanged, CarriedOverDto,
-    ChoreographyLibraryDto, ColleaguesServerDto, ConnectColleaguesServerRequest, DanceSegmentDto,
-    DanceTrimRequest, DeleteChoreographyRequest, ErrorCode, IpcError, JoinCandidatesRequest,
-    JudgementDto, KeypointDto, LibraryEntryDto, LoadCandidateSnapshotRequest,
+    ChoreographyLibraryDto, ColleaguesServerDto, CommunityDanceDto, CommunityDancesDto,
+    ConnectColleaguesServerRequest, DanceSegmentDto, DanceTrimRequest, DeleteChoreographyRequest,
+    ErrorCode, IpcError, JoinCandidatesRequest, JudgementDto, KeypointDto, LibraryEntryDto,
+    ListCommunityDancesRequest, LoadCandidateSnapshotRequest, LoadCommunityThumbnailRequest,
     LoadVideoThumbnailRequest, MirroringDto, MoveDto, PersonDto, PlaybackCacheEmptied,
     PlaybackReport, PreparationProgress, PrepareChoreographyRequest, PreparedChoreography,
     ReanalyseChoreographyRequest, ReferenceDancerSelected, ReferenceMirroringSelected,
@@ -704,6 +705,69 @@ fn set_analysis_sharing_requests() -> Vec<SetAnalysisSharingRequest> {
     ]
 }
 
+fn list_community_dances_requests() -> Vec<ListCommunityDancesRequest> {
+    vec![
+        ListCommunityDancesRequest {
+            page: 1,
+            search: None,
+            retry: false,
+        },
+        ListCommunityDancesRequest {
+            page: 2,
+            search: Some("kids".into()),
+            retry: false,
+        },
+        ListCommunityDancesRequest {
+            page: 1,
+            search: None,
+            retry: true,
+        },
+    ]
+}
+
+/// A page of the community library, then every state without one. The keys are made up.
+fn community_dances() -> Vec<CommunityDancesDto> {
+    let dance =
+        |id: &str, title: &str, digit: char, downloads: u64, in_library: bool| CommunityDanceDto {
+            key: digit.to_string().repeat(64),
+            video_source_id: format!("youtube:{id}"),
+            video_url: format!("https://www.youtube.com/watch?v={id}"),
+            title: title.into(),
+            duration_secs: 180.0,
+            shared_on: "2026-12-12".into(),
+            downloads,
+            in_library,
+        };
+    vec![
+        CommunityDancesDto::Page {
+            page: 1,
+            per_page: 8,
+            total: 9,
+            page_count: 2,
+            entries: vec![
+                dance("abcdefghijk", "Kids group dance — Level 2", '3', 5, true),
+                dance("bcdefghijkl", "Line dance for beginners", 'a', 0, false),
+            ],
+        },
+        CommunityDancesDto::Page {
+            page: 1,
+            per_page: 8,
+            total: 0,
+            page_count: 1,
+            entries: vec![],
+        },
+        CommunityDancesDto::NotConnected,
+        CommunityDancesDto::Unreachable,
+        CommunityDancesDto::KeyRefused,
+    ]
+}
+
+fn load_community_thumbnail_requests() -> Vec<LoadCommunityThumbnailRequest> {
+    vec![LoadCommunityThumbnailRequest {
+        video_source_id: "youtube:bcdefghijkl".into(),
+    }]
+}
+
 fn preparation_progress() -> Vec<PreparationProgress> {
     vec![
         PreparationProgress::Downloading {
@@ -1047,6 +1111,20 @@ fn insert_colleagues_commands(commands: &mut Map<String, Value>) {
             &results(&colleagues_servers_switched()),
         ),
     );
+    commands.insert(
+        "list_community_dances".into(),
+        command(
+            &args("request", &list_community_dances_requests()),
+            &results(&community_dances()),
+        ),
+    );
+    commands.insert(
+        "load_community_thumbnail".into(),
+        command(
+            &args("request", &load_community_thumbnail_requests()),
+            &results(&video_thumbnails()),
+        ),
+    );
 }
 
 fn every_bib_colour() -> Vec<BibColourDto> {
@@ -1229,6 +1307,9 @@ fn every_sample_reads_back_on_the_rust_side() {
     assert_round_trips(&colleagues_servers());
     assert_round_trips(&connect_colleagues_server_requests());
     assert_round_trips(&set_analysis_sharing_requests());
+    assert_round_trips(&list_community_dances_requests());
+    assert_round_trips(&community_dances());
+    assert_round_trips(&load_community_thumbnail_requests());
 }
 
 #[test]
@@ -1364,6 +1445,24 @@ fn there_is_a_sample_of_every_colleagues_server_and_analysis_origin() {
         })
         .collect();
     assert_eq!(origins, variant_names::<AnalysisOriginDto>(unknown_unit()));
+}
+
+#[test]
+fn there_is_a_sample_of_every_state_of_the_community_library() {
+    assert_eq!(
+        tags(&community_dances()),
+        variant_names::<CommunityDancesDto>(unknown_tag())
+    );
+    let marks: BTreeSet<bool> = community_dances()
+        .iter()
+        .flat_map(|dances| match dances {
+            CommunityDancesDto::Page { entries, .. } => {
+                entries.iter().map(|entry| entry.in_library).collect()
+            }
+            _ => Vec::new(),
+        })
+        .collect();
+    assert_eq!(marks, BTreeSet::from([false, true]));
 }
 
 #[test]

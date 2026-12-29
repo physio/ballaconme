@@ -8,9 +8,10 @@ import type { PreparationProgress } from "../ipc/contract";
 
 /**
  * What is being loaded: a new video (downloaded and studied), a library dance (its moves come
- * from the library: a short load), or a library entry analysed again (studied again).
+ * from the library: a short load), a dance of the community library (its moves come from the
+ * shared data: a short load too, ADR 0033), or a library entry analysed again (studied again).
  */
-export type LoadingKind = "newVideo" | "libraryDance" | "reanalysis";
+export type LoadingKind = "newVideo" | "libraryDance" | "communityDance" | "reanalysis";
 
 /**
  * The loading phases, in the order they come; any of them may be skipped. `fetched` is the moment
@@ -85,7 +86,7 @@ export interface Loading {
 /** A preparation of `kind` that has not reported anything yet. */
 export function startLoading(kind: LoadingKind): Loading {
   return {
-    plan: kind === "libraryDance" ? "short" : "analysis",
+    plan: kind === "libraryDance" || kind === "communityDance" ? "short" : "analysis",
     phase: "starting",
     phaseFraction: null,
     overall: 0,

@@ -7,8 +7,9 @@
 //! - optional request fields may be left out; response and event fields are always present,
 //!   with `null` when there is no value;
 //! - only poses, judgements and scores cross the boundary, never a camera image; the only
-//!   pictures that do are the video thumbnail the video site published and the candidate
-//!   snapshots cut from the prepared reference video, held in memory only.
+//!   pictures that do are the video thumbnail the video site published (for a library entry, the
+//!   video being prepared or a dance of the community library) and the candidate snapshots cut
+//!   from the prepared reference video, held in memory only.
 //!
 //! The Rust tests write a sample of every command, event and error to
 //! `apps/desktop/src/ipc/contract.fixtures.ts`, which the TypeScript type check verifies
@@ -16,6 +17,7 @@
 
 mod colleagues;
 mod command_names;
+mod community;
 mod error;
 mod events;
 #[cfg(test)]
@@ -29,6 +31,10 @@ pub use colleagues::{
     ColleaguesServerDto, ConnectColleaguesServerRequest, ServerStatusDto, SetAnalysisSharingRequest,
 };
 pub use command_names::COMMAND_NAMES;
+pub use community::{
+    CommunityDanceDto, CommunityDancesDto, ListCommunityDancesRequest,
+    LoadCommunityThumbnailRequest, MAX_SEARCH_CHARS,
+};
 pub use error::{ErrorCode, IpcError};
 pub use events::{
     BestMomentDto, JudgementDto, KEYPOINTS_PER_PERSON, KeypointDto, PersonDto, PreparationProgress,

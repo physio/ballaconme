@@ -422,7 +422,7 @@ fn sender<'a>(
 }
 
 /// The sampling rate of every extraction.
-fn sampling_rate() -> Result<FrameRate, IpcError> {
+pub(super) fn sampling_rate() -> Result<FrameRate, IpcError> {
     FrameRate::new(DEFAULT_SAMPLING_FPS).map_err(|error| IpcError::internal(error.to_string()))
 }
 

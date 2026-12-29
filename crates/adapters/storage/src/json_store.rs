@@ -127,6 +127,12 @@ impl ChoreographyStore for JsonChoreographyStore {
         Ok(StoredCasts::new(casts, problems))
     }
 
+    /// Whether the file of `source` is there, without reading it: a page of the community
+    /// library asks it for each of its entries.
+    fn contains(&self, source: &VideoSourceId) -> bool {
+        self.path_of(source).is_file()
+    }
+
     fn delete(&self, source: &VideoSourceId) -> Result<(), ChoreographyStoreError> {
         // The thumbnail first: when it cannot be deleted, the entry is still whole.
         remove_if_present(&self.thumbnail_path_of(source))?;
@@ -526,6 +532,27 @@ mod tests {
         assert_eq!(store.load(&source()), Ok(None));
         assert!(store.load(&other).unwrap().is_some());
         assert_eq!(folder.entries(), vec![file_name(&other)]);
+    }
+
+    #[test]
+    fn contains_a_saved_cast_until_it_is_deleted() {
+        let folder = TestFolder::new();
+        let store = JsonChoreographyStore::new(folder.path());
+        let other = source_of("https://example.com/dance.mp4");
+        assert!(!store.contains(&source()), "no folder yet");
+        store.save(&source(), &cast_with_two_candidates()).unwrap();
+        assert!(store.contains(&source()));
+        assert!(!store.contains(&other));
+        store.delete(&source()).unwrap();
+        assert!(!store.contains(&source()));
+    }
+
+    #[test]
+    fn does_not_contain_a_folder_in_place_of_a_cast_file() {
+        let folder = TestFolder::new();
+        let store = JsonChoreographyStore::new(folder.path());
+        fs::create_dir_all(store.path_of(&source())).unwrap();
+        assert!(!store.contains(&source()));
     }
 
     #[test]

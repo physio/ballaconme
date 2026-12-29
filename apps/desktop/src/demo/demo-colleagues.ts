@@ -4,9 +4,13 @@
  * analysis of every video, `offline` connected to one that cannot be reached, `refused` connected
  * with a key the server refuses. Without the parameter, the computer has no server, and any
  * plausible invitation connects to the `on` one.
+ *
+ * The `on` server's community library holds 19 made-up dances (3 pages of the 4 × 2 grid), the
+ * most recently shared first, one of them the demo library's own video ("Già tuo"); the `offline`
+ * one cannot be reached and the `refused` one refuses the key.
  */
 
-import type { ColleaguesServer } from "../ipc/contract";
+import type { ColleaguesServer, CommunityDance, CommunityDances, ListCommunityDancesRequest } from "../ipc/contract";
 import { commandSamples } from "../ipc/contract.fixtures";
 import { EngineError } from "../ipc/engine";
 
@@ -21,6 +25,60 @@ export type DemoLookup =
   | "missing"
   /** The server is not asked: no server, a refused key, or a failure a moment ago. */
   | "skipped";
+
+/** How many dances a page of the community library holds: the 4 × 2 grid. */
+const DEMO_PER_PAGE = 8;
+
+/**
+ * The titles of the pretend community library, the most recently shared first, and the days
+ * before the newest each was shared. The demo library's own video is among them.
+ */
+const DEMO_COMMUNITY: readonly (readonly [string, string, number])[] = [
+  ["dmcommunity01", "Riscaldamento a ritmo", 0],
+  ["dmcommunity02", "Coreografia di Natale", 1],
+  ["abcdefghijk", "Kids group dance — Level 2", 2],
+  ["dmcommunity04", "Hip hop per principianti", 4],
+  ["dmcommunity05", "Balli latini — Salsa base", 5],
+  ["dmcommunity06", "Danza delle stagioni", 7],
+  ["dmcommunity07", "Aerobica a tempo", 9],
+  ["dmcommunity08", "Twist anni Sessanta", 12],
+  ["dmcommunity09", "Danza popolare — Tarantella", 15],
+  ["dmcommunity10", "Line dance per tutta la classe", 18],
+  ["dmcommunity11", "Coreografia di fine anno con un titolo lungo che va a capo", 21],
+  ["dmcommunity12", "Breakdance: i primi passi", 25],
+  ["dmcommunity13", "Danza moderna — Onde", 30],
+  ["dmcommunity14", "Valzer lento", 34],
+  ["dmcommunity15", "Samba di classe", 40],
+  ["dmcommunity16", "Freestyle a coppie", 47],
+  ["dmcommunity17", "Charleston", 55],
+  ["dmcommunity18", "Flash mob della scuola", 63],
+  ["dmcommunity19", "Ballo di gruppo — Livello 1", 80],
+];
+
+/** The newest share of the pretend community library. */
+const DEMO_NEWEST_SHARE = Date.UTC(2026, 11, 28);
+
+/** `text` in lower case and without accents, as the server compares titles. */
+function fold(text: string): string {
+  return text.normalize("NFD").replace(/\p{Diacritic}/gu, "").toLowerCase().trim();
+}
+
+/** The pretend community library, `inLibrary` telling the videos of the demo's own library. */
+export function demoCommunity(inLibrary: (videoSourceId: string) => boolean): CommunityDance[] {
+  return DEMO_COMMUNITY.map(([id, title, daysBefore], index) => {
+    const videoSourceId = `youtube:${id}`;
+    return {
+      key: (index % 16).toString(16).repeat(64),
+      videoSourceId,
+      videoUrl: `https://www.youtube.com/watch?v=${id}`,
+      title,
+      durationSecs: 95 + ((index * 37) % 150),
+      sharedOn: new Date(DEMO_NEWEST_SHARE - daysBefore * 86_400_000).toISOString().slice(0, 10),
+      downloads: (index * 7) % 23,
+      inLibrary: inLibrary(videoSourceId),
+    };
+  });
+}
 
 /** The scenario the address asks for with `colleagues=…`; `none` without it or for another value. */
 export function demoColleaguesScenario(search: string): DemoColleaguesScenario {
@@ -94,6 +152,38 @@ export class DemoColleagues {
     }
     this.server = { ...this.server, sharing };
     return this.get();
+  }
+
+  /**
+   * One page of the community library: `notConnected` without a server; `keyRefused` with a
+   * refused key; `unreachable` when the scenario's server is offline (and it is left alone
+   * afterwards, unless the teacher retries); otherwise the page of the dances whose titles hold
+   * the search (2 characters at least), 8 a page.
+   */
+  browse(request: ListCommunityDancesRequest, inLibrary: (videoSourceId: string) => boolean): CommunityDances {
+    if (this.server.type !== "connected") {
+      return { type: "notConnected" };
+    }
+    if (this.server.status === "keyRefused") {
+      return { type: "keyRefused" };
+    }
+    if (this.scenario === "offline") {
+      this.server = { ...this.server, status: "unreachable" };
+      return { type: "unreachable" };
+    }
+    const search = fold(request.search ?? "");
+    const found = demoCommunity(inLibrary).filter(
+      (dance) => [...search].length < 2 || fold(dance.title).includes(search),
+    );
+    const page = request.page ?? 1;
+    return {
+      type: "page",
+      page,
+      perPage: DEMO_PER_PAGE,
+      total: found.length,
+      pageCount: Math.max(1, Math.ceil(found.length / DEMO_PER_PAGE)),
+      entries: found.slice((page - 1) * DEMO_PER_PAGE, page * DEMO_PER_PAGE),
+    };
   }
 
   /**

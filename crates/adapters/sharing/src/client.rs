@@ -381,6 +381,29 @@ impl ColleaguesClient {
         found
     }
 
+    /// One page of the community library, as [`SharedAnalyses::browse`] gives it, asking the
+    /// server even during the cool-down: the teacher asked again ("Riprova"). A success ends the
+    /// cool-down, a failure starts it again.
+    ///
+    /// # Errors
+    ///
+    /// As [`SharedAnalyses::browse`]; `Unreachable` without a server.
+    pub fn browse_now(
+        &self,
+        profile: &AnalysisProfile,
+        query: &CommunityQuery,
+    ) -> Result<CommunityPage, SharedAnalysesError> {
+        let access = self.access().ok_or_else(|| {
+            SharedAnalysesError::Unreachable("this computer has no colleagues' server".into())
+        })?;
+        let page = self
+            .inner
+            .api
+            .list(access.server(), access.key(), profile, query);
+        self.record(page.as_ref().err());
+        page
+    }
+
     /// Queues `analysis` for the server, when sharing is on: written as a compressed document
     /// into the sharing queue. Returns whether it was queued.
     ///
