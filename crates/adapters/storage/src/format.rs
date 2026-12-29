@@ -83,6 +83,11 @@
 //! Version 1 held a single choreography, picked before the teacher could choose. Files of an
 //! older version are treated as missing, so that the video is processed again and the file
 //! replaced.
+//!
+//! The [`analysis`] module holds the shared analysis document, which wraps a cast file without
+//! the teacher's fields.
+
+pub mod analysis;
 
 use core::time::Duration;
 
@@ -237,6 +242,13 @@ struct VersionOnly {
 /// Returns [`ChoreographyStoreError::Unavailable`] if the JSON cannot be produced, which
 /// does not happen for valid casts.
 pub fn encode(source: &VideoSourceId, cast: &Cast) -> Result<Vec<u8>, ChoreographyStoreError> {
+    serde_json::to_vec(&cast_file(source, cast)).map_err(|error| {
+        ChoreographyStoreError::Unavailable(format!("cannot write the choreography: {error}"))
+    })
+}
+
+/// The file of `cast`, stored for `source`.
+fn cast_file(source: &VideoSourceId, cast: &Cast) -> CastFile {
     let video = cast.video();
     let timeline = cast.timeline();
     let candidates = cast
@@ -275,7 +287,7 @@ pub fn encode(source: &VideoSourceId, cast: &Cast) -> Result<Vec<u8>, Choreograp
             legs: part(signature.legs()),
         })
         .collect();
-    let file = CastFile {
+    CastFile {
         format_version: FORMAT_VERSION,
         video_source: source.as_str().to_owned(),
         video: VideoDto {
@@ -317,10 +329,7 @@ pub fn encode(source: &VideoSourceId, cast: &Cast) -> Result<Vec<u8>, Choreograp
             .iter()
             .map(|(a, b)| [a.value(), b.value()])
             .collect(),
-    };
-    serde_json::to_vec(&file).map_err(|error| {
-        ChoreographyStoreError::Unavailable(format!("cannot write the choreography: {error}"))
-    })
+    }
 }
 
 fn encode_track(track: &PersonTrack, timeline: &[Timestamp]) -> TrackDto {

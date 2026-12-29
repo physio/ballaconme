@@ -19,7 +19,7 @@ for the pose estimation pipeline, [ADR 0003](adr/0003-desktop-shell-and-ipc.md) 
 [ADR 0029](adr/0029-windows-installer.md) for the Windows installer and the yt-dlp updates
 ([install.md](install.md), [releasing.md](releasing.md)),
 [ADR 0031](adr/0031-in-app-updates.md) for the app's own updates,
-[ADR 0033](adr/0033-shared-analysis-server.md) (proposed) for sharing analyses on the colleagues' server,
+[ADR 0033](adr/0033-shared-analysis-server.md) for sharing analyses on the colleagues' server,
 [ipc.md](ipc.md) for the IPC contract and [domain.md](domain.md) for the domain model.
 
 ## Overview
@@ -63,7 +63,7 @@ crates/
     session/         application layer (round lifecycle, ports)
   adapters/          infrastructure
     media/           yt-dlp, ffmpeg, camera, ONNX Runtime pose estimator
-    storage/         choreography store (versioned JSON files)
+    storage/         choreography store (versioned JSON files), shared analysis document (gzip JSON)
 apps/
   desktop/           TypeScript UI (Vite, plain DOM and Canvas), Vitest tests
     src/ipc/         IPC contract types, typed client, fake engine, generated fixtures
@@ -398,6 +398,31 @@ download once more with it; offline, the first error stands.
   A file of an older version is treated as missing,
   so the video is extracted again and the file replaced; a file of a newer version, or that breaks the cast's
   invariants, is rejected with a clear error and also replaced. Cast files hold pose data only.
+- **Shared analyses** ([ADR 0033](adr/0033-shared-analysis-server.md)). The domain part lives in
+  `choreography`: `AnalysisProfile` (cast format, `ANALYSIS_REVISION`, sampling rate, the
+  `ModelIdentity` of the pose model and person detector, passed in by the app since the domain
+  reads no file), its canonical text and `ProfileId`, and `AnalysisKey`, the SHA-256 of the text
+  with the line `source=<video source id>` (only `youtube:` ids have one). Hashing uses the pure
+  `hmac-sha256` crate, which does no I/O. `SharedAnalysis::of_extraction` is the only way to make
+  a shared analysis: it refuses another address than a YouTube video, any choice of the teacher
+  (a reference dancer other than the proposed one, a reference mirroring other than the default,
+  a teacher's join, tracks kept apart, a line-up, a last-danced date), a cast without a title,
+  another sampling rate than the profile's, a video over 2 hours or more than 6 candidates; it
+  keeps the title apart and drops the extraction time. `SharedAnalysis::fit` accepts it for a local
+  copy of the same video and profile whose duration is within 1 s. The `SharedAnalyses` port
+  (`find`, `share`, `browse`) reaches the server; `obtain_cast` asks it between the store and the
+  extraction when given a `ColleaguesLookup` (the app gives none yet), and its failures only land
+  in `ObtainedCast::colleagues_problems`; `ObtainedCast::origin` says `Store`, `Colleagues` or
+  `Extracted`, and `ObtainedCast::extraction` is the cast as extracted (for a re-analysis, before
+  the teacher's choices were carried over), what `share_analysis` offers. `reanalyse_cast` never
+  asks the server. `community_library` asks for one `CommunityPage` (`CommunityQuery`: page from
+  1, 1 to 48 entries, a search of 2 to 100 characters folded by `fold_for_search`) and marks the
+  entries already in the choreography library. The `storage` crate writes and reads the shared
+  analysis document (`encode_analysis`, `decode_analysis`): JSON in gzip (`flate2`, pure-Rust back
+  end), at most 16 MiB compressed and 64 MiB decompressed (read as a capped stream), the cast
+  file without the teacher's fields, `video_title` and `extracted_at`; a document holding any of
+  them is refused, the key is recomputed, and the domain's guard runs again.
+  `AnalysisDocumentError::code` gives the server's stable problem codes.
 - **The choreography library** ([ADR 0008](adr/0008-choreography-library.md)) lists the store:
   `ChoreographyStore::list` reads every `.json` file of the folder, leaves out (and reports) the
   damaged ones, the ones of another format version and a file whose name is not its video source

@@ -22,6 +22,10 @@ storage = { path = "crates/adapters/storage" }
 # External crates.
 serde = { version = "1.0", features = ["derive"] }
 serde_json = "1.0"
+# SHA-256 without I/O or other dependencies: pure enough for the core crates.
+hmac-sha256 = "1.1.17"
+# gzip with the pure-Rust back end: no C toolchain.
+flate2 = "1.1"
 
 [workspace.lints.rust]
 unsafe_code = "forbid"

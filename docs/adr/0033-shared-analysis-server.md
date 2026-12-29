@@ -704,6 +704,32 @@ labels.
   - [ ] `POST /v1/analyses/{key}/reports`, "Segnala un problema" in the tile's options menu,
         `analyses list --reported`
 
+## Implementation notes
+
+The domain part (#153) follows the decision, with these details settled in the code:
+
+- **Canonical text.** Every line ends with a line feed, the last one too; `sampling_fps` is the
+  shortest decimal that reads back as the same number, without an exponent (`10`, `12.5`). The
+  example of section 2 has the key `6f647b24…118ee4f` and the profile id `1daca7a9…fad012d3`,
+  pinned by a test. Only `youtube:` ids have a key: `AnalysisProfile::key_of` refuses another,
+  so a document of a `url:` source is `notShareable` before its key is compared.
+- **The guard** of `SharedAnalysis::of_extraction` also refuses a reference dancer other than the
+  proposed candidate and a reference mirroring other than the default, and a cast without a
+  video title (the community library needs one), sampled at another rate than its profile, over
+  2 hours or with more than 6 candidates. Each candidate has at most one pose a frame, so 6
+  candidates also keep a frame within the 24 people of the reference preset.
+- **The server step of `obtain_cast`** is an optional `ColleaguesLookup` (the port, this app's
+  profile, the local copy's duration, the time to date the cast with, the cancellation), so the
+  app keeps one code path: until #155 it passes none. An analysis that does not fit is kept among
+  the problems as `SharedAnalysesError::Invalid`. `ObtainedCast` tells its `origin` (store,
+  colleagues, extracted) and gives the `extraction`, the cast as extracted, for sharing: for a
+  re-analysis, before the teacher's choices were carried over.
+- **`community_library`** takes the video source ids of the choreography library rather than the
+  store, so that a page never reads every stored cast.
+- **The document** also refuses `video_title` and `extracted_at` inside `cast` (`invalidCast`),
+  and a `null` teacher field counts as absent. Besides the codes of section 5,
+  `AnalysisDocumentError::code` gives `tooLarge` (413) and `malformed` (400).
+
 ## References
 
 - Issues #71, #60, #72; ADR 0002, 0005, 0008, 0013, 0016, 0021, 0022, 0024, 0026, 0027, 0028,

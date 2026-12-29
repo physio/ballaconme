@@ -193,6 +193,8 @@ pub fn prepare<P: EnginePorts + ?Sized>(
         sampling_rate()?,
         video.title(),
         &TrackStitching::new(threshold),
+        // The colleagues' server is not reached yet (ADR 0033, #155): no lookup.
+        None,
         |sampling_rate| extract(ports, &video, threshold, sampling_rate, &send, cancellation),
     )?;
     finish(
