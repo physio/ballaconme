@@ -102,6 +102,8 @@ pub fn run() {
             commands::connect_colleagues_server,
             commands::disconnect_colleagues_server,
             commands::set_analysis_sharing,
+            commands::list_community_dances,
+            commands::load_community_thumbnail,
         ])
         .build(tauri::generate_context!())
         .expect("the app could not start");

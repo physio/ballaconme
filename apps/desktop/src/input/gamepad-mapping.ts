@@ -5,7 +5,7 @@
  *
  * The buttons follow the browser's standard gamepad layout ("standard" mapping): the bottom face
  * button confirms, the right one goes back, the left one opens the selection's options, the
- * shoulder buttons switch pages or tabs, Back goes back and Start pauses a round (and confirms
+ * shoulder buttons switch pages or tabs, the triggers switch the library's tabs (ADR 0033), Back goes back and Start pauses a round (and confirms
  * elsewhere). A gamepad only ever drives the menus and the pause, never the scoring.
  */
 
@@ -24,6 +24,8 @@ export const GAMEPAD_BUTTONS: ReadonlyMap<number, Exclude<GamepadCommand, Direct
   [2, "options"], // left face button
   [4, "previousPage"], // left shoulder button
   [5, "nextPage"], // right shoulder button
+  [6, "previousTab"], // left trigger
+  [7, "nextTab"], // right trigger
   [8, "back"], // Back (Select, View)
   [9, "start"], // Start (Menu)
 ]);

@@ -34,6 +34,26 @@ impl TempFolder {
     pub fn path(&self) -> &Path {
         &self.path
     }
+
+    /// Every file in the folder and its subfolders, folders left out, in no given order.
+    pub fn files(&self) -> Vec<PathBuf> {
+        fn walk(folder: &Path, files: &mut Vec<PathBuf>) {
+            let Ok(entries) = fs::read_dir(folder) else {
+                return;
+            };
+            for entry in entries.flatten() {
+                let path = entry.path();
+                if path.is_dir() {
+                    walk(&path, files);
+                } else {
+                    files.push(path);
+                }
+            }
+        }
+        let mut files = Vec::new();
+        walk(&self.path, &mut files);
+        files
+    }
 }
 
 impl Drop for TempFolder {

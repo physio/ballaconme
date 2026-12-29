@@ -67,6 +67,11 @@ describe("promptSelection", () => {
     expect(promptSelection(card)).toBe("joinedCard");
   });
 
+  it("is on a community tile, which Enter dances without options", () => {
+    const grid = add(document.body, "div", { "data-prompt-options": "none" });
+    expect(promptSelection(add(grid, "button"))).toBe("danceTile");
+  });
+
   it("is on a value inside a cycler, and on the tabs inside a tab bar", () => {
     const cycler = add(document.body, "div", { "data-prompt-adjust": "value" });
     expect(promptSelection(add(cycler, "button"))).toBe("value");
@@ -141,6 +146,20 @@ describe("readPromptState", () => {
     expect(readPromptState(bare, null).place).toBe("none");
     const unknown = add(document.body, "section", { "data-prompts": "somewhere" });
     expect(readPromptState(unknown, null).place).toBe("none");
+  });
+
+  it("reads the library's tabs from the screen around the selection", () => {
+    const screen = add(document.body, "section", { "data-prompts": "home", "data-prompt-tabs": "" });
+    const tile = add(screen, "button");
+    expect(readPromptState(screen, tile)).toEqual({ place: "home", selection: "control", pages: "none", tabs: true });
+    const dialog = add(screen, "div", { "data-prompts": "menu" });
+    expect(readPromptState(screen, add(dialog, "button"))).toMatchObject({ place: "menu", tabs: true });
+  });
+
+  it("has no tabs where none is declared, or only on a hidden part", () => {
+    const screen = add(document.body, "section", { "data-prompts": "home" });
+    add(screen, "div", { "data-prompt-tabs": "", hidden: "" });
+    expect(readPromptState(screen, null)).not.toHaveProperty("tabs");
   });
 
   it("treats an unknown page declaration as no pages", () => {
@@ -255,6 +274,27 @@ describe("PromptBar", () => {
     );
     expect([keycap("previousPage").textContent, keycap("nextPage").textContent]).toEqual(["L", "R"]);
     expect(keycap("nextPage").classList.contains("face-button")).toBe(false);
+  });
+
+  it("shows the triggers that switch the library's tabs with a gamepad only", () => {
+    const prompts = promptsFor({ place: "home", selection: "tile", pages: "none", tabs: true });
+    bar.show(prompts, "home");
+    expect(bar.root.querySelector('[data-command="nextTab"]')).toBeNull();
+    expect(text()).not.toContain(it_.prompts.dances);
+    bar.setGlyphs(gamepadGlyphs(it_.padButtons));
+    const keys = [...bar.root.querySelectorAll('[data-command$="Tab"] .keycap')].map((key) => key.textContent);
+    expect(keys).toEqual(["L2", "R2"]);
+    expect(text()).toContain(it_.prompts.dances);
+    expect(bar.root.querySelector('[data-command="nextTab"]')?.hasAttribute("aria-keyshortcuts")).toBe(false);
+    bar.root.querySelector<HTMLButtonElement>('[data-command="nextTab"]')?.click();
+    expect(ran).toEqual(["nextTab"]);
+  });
+
+  it("hides when the device has none of the keys of its prompts", () => {
+    bar.show([{ commands: ["previousTab", "nextTab"], label: "dances" }], "home");
+    expect(bar.root.hidden).toBe(true);
+    bar.setGlyphs(gamepadGlyphs(it_.padButtons));
+    expect(bar.root.hidden).toBe(false);
   });
 
   it("switches back to the keyboard's keys", () => {

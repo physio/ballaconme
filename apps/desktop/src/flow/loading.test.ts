@@ -41,6 +41,19 @@ describe("startLoading", () => {
     expect(startLoading("reanalysis").plan).toBe("analysis");
     expect(startLoading("libraryDance").plan).toBe("short");
   });
+
+  it("expects a short load for a community dance, whose moves come from the shared data", () => {
+    expect(startLoading("communityDance")).toEqual({ plan: "short", phase: "starting", phaseFraction: null, overall: 0 });
+  });
+
+  it("turns a community dance into an analysis when the shared data fail and the video is studied", () => {
+    const studying = advanceLoading(startLoading("communityDance"), {
+      type: "extracting",
+      reachedSecs: 10,
+      durationSecs: 100,
+    });
+    expect(studying.plan).toBe("analysis");
+  });
 });
 
 describe("advanceLoading", () => {

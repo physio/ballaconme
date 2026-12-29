@@ -567,3 +567,35 @@ describe("DEMO_APP_VERSION", () => {
     expect(DEMO_APP_VERSION).toMatch(/^\d+\.\d+\.\d+-demo$/);
   });
 });
+
+describe("DemoEngine community library", () => {
+  it("answers a page after a moment, the demo library's video marked as the teacher's", async () => {
+    const timers = new ManualTimers();
+    const engine = new DemoEngine(() => 0, timers, undefined, new DemoColleagues("on"));
+    let answered = false;
+    const listed = engine.listCommunityDances({ page: 1 }).then((page) => {
+      answered = true;
+      return page;
+    });
+    await Promise.resolve();
+    expect(answered).toBe(false);
+    timers.run(1);
+    const page = await listed;
+    expect(page).toMatchObject({ type: "page", total: 19 });
+    const mine = page.type === "page" ? page.entries.filter((dance) => dance.inLibrary).map((d) => d.videoSourceId) : [];
+    expect(mine).toEqual(["youtube:abcdefghijk"]);
+    expect(timers.running).toBe(0);
+  });
+
+  it("has no community library without a server", async () => {
+    const timers = new ManualTimers();
+    const listed = new DemoEngine(() => 0, timers).listCommunityDances({});
+    timers.run(1);
+    expect(await listed).toEqual({ type: "notConnected" });
+  });
+
+  it("fetches no published picture, as it reaches no video site", async () => {
+    const engine = new DemoEngine();
+    expect(await engine.loadCommunityThumbnail({ videoSourceId: "youtube:dmcommunity01" })).toEqual({ dataUrl: null });
+  });
+});

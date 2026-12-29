@@ -536,6 +536,60 @@ fn refuses_a_page_of_the_community_library_that_makes_no_sense() {
 }
 
 #[test]
+fn browses_again_during_the_cool_down_when_the_teacher_asks() {
+    let server = TestServer::start(&key(1), "Anna");
+    let (_folder, _clock, client) = connected(&server);
+    client.share(&analysis("cK-nxKOJUY8")).unwrap();
+    server.set_faults(Faults {
+        status: Some(503),
+        ..Faults::default()
+    });
+    assert!(matches!(
+        client.browse(&profile(), &CommunityQuery::first_page()),
+        Err(SharedAnalysesError::Unreachable(_))
+    ));
+    server.set_faults(Faults::default());
+    let asked = server.requests().len();
+    assert!(matches!(
+        client.browse(&profile(), &CommunityQuery::first_page()),
+        Err(SharedAnalysesError::Unreachable(_))
+    ));
+    assert_eq!(server.requests().len(), asked, "left alone meanwhile");
+    let page = client
+        .browse_now(&profile(), &CommunityQuery::first_page())
+        .unwrap();
+    assert_eq!(page.total(), 1);
+    assert_eq!(server.requests().len(), asked + 1);
+    assert_eq!(client.connection().unwrap().health, ServerHealth::Ready);
+    assert!(client.available(), "a success ends the cool-down");
+}
+
+#[test]
+fn browses_now_with_the_failures_of_a_browse() {
+    let server = TestServer::start(&key(1), "Anna");
+    let (_folder, _clock, client) = connected(&server);
+    server.set_faults(Faults {
+        status: Some(401),
+        ..Faults::default()
+    });
+    assert_eq!(
+        client.browse_now(&profile(), &CommunityQuery::first_page()),
+        Err(SharedAnalysesError::KeyRefused)
+    );
+    assert_eq!(
+        client.connection().unwrap().health,
+        ServerHealth::KeyRefused
+    );
+    let folder = TempFolder::new();
+    let clock = FakeClock::new();
+    let alone = client_in(folder.path(), &clock);
+    assert!(matches!(
+        alone.browse_now(&profile(), &CommunityQuery::first_page()),
+        Err(SharedAnalysesError::Unreachable(_))
+    ));
+}
+
+#[test]
 fn sends_the_queue_and_empties_it() {
     let server = TestServer::start(&key(1), "Anna");
     let (_folder, clock, client) = connected(&server);

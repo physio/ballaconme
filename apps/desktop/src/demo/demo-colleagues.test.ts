@@ -102,3 +102,55 @@ describe("DemoColleagues", () => {
     expect(colleagues.get()).toMatchObject({ sharing: true });
   });
 });
+
+describe("DemoColleagues community library", () => {
+  const none = (): boolean => false;
+
+  it("lists 19 made-up dances, 8 a page, the most recently shared first", () => {
+    const first = new DemoColleagues("on").browse({}, none);
+    expect(first).toMatchObject({ type: "page", page: 1, perPage: 8, total: 19, pageCount: 3 });
+    const entries = first.type === "page" ? first.entries : [];
+    expect(entries).toHaveLength(8);
+    const dates = entries.map((dance) => dance.sharedOn);
+    expect([...dates].sort().reverse()).toEqual(dates);
+    const last = new DemoColleagues("on").browse({ page: 3 }, none);
+    expect(last.type === "page" ? last.entries.length : -1).toBe(3);
+  });
+
+  it("marks the demo library's own video as the teacher's", () => {
+    const page = new DemoColleagues("on").browse({}, (id) => id === "youtube:abcdefghijk");
+    const mine = page.type === "page" ? page.entries.filter((dance) => dance.inLibrary) : [];
+    expect(mine.map((dance) => dance.title)).toEqual(["Kids group dance — Level 2"]);
+  });
+
+  it("searches the titles from 2 characters, without case or accents", () => {
+    const colleagues = new DemoColleagues("on");
+    const found = colleagues.browse({ search: "DANZA" }, none);
+    expect(found.type === "page" ? found.entries.map((dance) => dance.title) : []).toEqual([
+      "Danza delle stagioni",
+      "Danza popolare — Tarantella",
+      "Danza moderna — Onde",
+    ]);
+    expect(colleagues.browse({ search: "d" }, none)).toMatchObject({ total: 19 });
+    expect(colleagues.browse({ search: "tango" }, none)).toMatchObject({ total: 0, pageCount: 1, entries: [] });
+  });
+
+  it("gives an empty page past the last one", () => {
+    expect(new DemoColleagues("on").browse({ page: 9 }, none)).toMatchObject({ total: 19, entries: [] });
+  });
+
+  it("has no community library without a server", () => {
+    expect(new DemoColleagues().browse({}, none)).toEqual({ type: "notConnected" });
+  });
+
+  it("cannot reach an offline server, which is then left alone", () => {
+    const colleagues = new DemoColleagues("offline");
+    expect(colleagues.browse({ retry: true }, none)).toEqual({ type: "unreachable" });
+    expect(colleagues.get()).toMatchObject({ status: "unreachable" });
+    expect(colleagues.lookup()).toBe("skipped");
+  });
+
+  it("refuses a refused key, even when the teacher retries", () => {
+    expect(new DemoColleagues("refused").browse({ retry: true }, none)).toEqual({ type: "keyRefused" });
+  });
+});

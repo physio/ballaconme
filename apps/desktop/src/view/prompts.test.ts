@@ -82,6 +82,29 @@ describe("promptsFor", () => {
     expect(read({ place: "join", selection: "joinedCard" })).toBe("↵ confirm · Esc cancel");
   });
 
+  it("switches the library's tabs with the triggers on the home screen, when they show", () => {
+    expect(read({ place: "home", selection: "tile", tabs: true })).toBe("↵ dance · O options ·   dances · Esc menu");
+    expect(promptsFor({ place: "home", selection: "none", pages: "none", tabs: true })).toContainEqual({
+      commands: ["previousTab", "nextTab"],
+      label: "dances",
+    });
+    expect(read({ place: "home", selection: "tile" })).not.toContain("dances");
+    expect(read({ place: "home", selection: "tile", tabs: false })).not.toContain("dances");
+  });
+
+  it("never prompts the tabs' triggers in a dialog over the home screen, nor on another screen", () => {
+    for (const place of ["menu", "question", "lobby", "settings"] as const) {
+      expect(read({ place, selection: "control", tabs: true }), place).not.toContain("dances");
+    }
+  });
+
+  it("dances a community tile with Enter, which has no options", () => {
+    expect(read({ place: "home", selection: "danceTile" })).toBe("↵ dance · Esc menu");
+    expect(read({ place: "home", selection: "danceTile", pages: "pages", tabs: true })).toBe(
+      "↵ dance · PagSu PagGiù page ·   dances · Esc menu",
+    );
+  });
+
   it("never shows page prompts in a dialog or a mode, whatever the page around declares", () => {
     for (const place of ["join", "question", "menu", "preparing", "pauseMenu", "resultsMenu"] as const) {
       expect(read({ place, selection: "control", pages: "pages" }), place).not.toContain("PagSu");
@@ -264,6 +287,33 @@ describe("gamepadGlyphs", () => {
   it("has a glyph for every command, even those no button gives", () => {
     expect(pad.glyph("next")).toBe("Tab");
     expect(pad.glyph("previous")).toBe("⇧ Tab");
+  });
+
+  it("draws the triggers, which switch the library's tabs, as L2 and R2", () => {
+    expect([pad.glyph("previousTab"), pad.glyph("nextTab")]).toEqual(["L2", "R2"]);
+    expect(pad.has("previousTab") && pad.has("nextTab")).toBe(true);
+    expect(pad.face("nextTab")).toBeNull();
+  });
+
+  it("has a key for every command", () => {
+    for (const command of ["confirm", "back", "previousPage", "previousTab", "nextTab", "pause", "next"] as const) {
+      expect(pad.has(command), command).toBe(true);
+    }
+  });
+});
+
+describe("keyboardGlyphs and the triggers", () => {
+  it("has no key for the library's tabs: the arrows reach the tab bar instead", () => {
+    expect(glyphs.has("previousTab")).toBe(false);
+    expect(glyphs.has("nextTab")).toBe(false);
+    expect(glyphs.glyph("nextTab")).toBe("");
+    expect(glyphs.shortcuts("previousTab")).toBe("");
+  });
+
+  it("has a key for every other command", () => {
+    for (const command of ["confirm", "back", "left", "previousPage", "nextPage", "options", "pause", "submit"] as const) {
+      expect(glyphs.has(command), command).toBe(true);
+    }
   });
 });
 

@@ -10,6 +10,7 @@ import type {
   CameraInfo,
   CandidatePose,
   CandidatesChanged,
+  CommunityDance,
   LibraryEntry,
   Mirroring,
   PreparationProgress,
@@ -31,6 +32,7 @@ import {
 import { playerNames, type PlayerName } from "../round/player-name";
 import { CandidateSnapshots } from "./candidate-snapshots";
 import { LibraryFlow, type CopyText } from "./library";
+import { CommunityFlow } from "./community";
 import { keptChoice } from "./dancer-lineup";
 import { DEFAULT_ROUND_CHOICE, startRoundRequest, type RoundChoice } from "./round-choice";
 import {
@@ -227,6 +229,8 @@ function isAutoplayRefusal(reason: unknown): boolean {
 export class AppFlow {
   /** The choreography library the home screen shows. */
   readonly library: LibraryFlow;
+  /** The community library (ADR 0033), in the library's tabs when this computer has the shared data. */
+  readonly community: CommunityFlow;
   /** The candidate snapshots the ready screen shows, for the prepared video. */
   readonly snapshots: CandidateSnapshots;
   private readonly engine: Engine;
@@ -259,6 +263,7 @@ export class AppFlow {
     this.log = options.log ?? ((message, detail) => console.warn(message, detail));
     this.timers = options.timers ?? BROWSER_FLOW_TIMERS;
     this.library = new LibraryFlow(this.engine, this.log, options.copyText);
+    this.community = new CommunityFlow(this.engine, this.log, this.timers);
     this.snapshots = new CandidateSnapshots(this.engine, this.log);
   }
 
@@ -417,6 +422,28 @@ export class AppFlow {
    */
   async prepareFromLibrary(entry: LibraryEntry): Promise<void> {
     await this.prepareAs("libraryDance", entry.videoUrl, entry.title, this.pictureOf(entry));
+  }
+
+  /**
+   * Prepares a dance of the community library (ADR 0033), from the home screen: one already in the
+   * teacher's own library ("Già tuo") as that library entry, with the teacher's choices; any other
+   * by its address, whose moves come from the shared data instead of a study (a short load), the
+   * published picture and the title showing meanwhile. Once prepared it is in the teacher's own
+   * library like any other video.
+   */
+  async prepareFromCommunity(dance: CommunityDance): Promise<void> {
+    const own = dance.inLibrary
+      ? this.library.state.entries?.find((entry) => entry.videoSourceId === dance.videoSourceId)
+      : undefined;
+    if (own !== undefined) {
+      await this.prepareFromLibrary(own);
+      return;
+    }
+    const picture: LoadingPicture = {
+      thumbnail: this.community.state.thumbnails[dance.videoSourceId] ?? null,
+      signaturePose: null,
+    };
+    await this.prepareAs("communityDance", dance.videoUrl, dance.title, picture);
   }
 
   /**

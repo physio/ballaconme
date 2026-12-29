@@ -11,13 +11,13 @@ use std::time::{SystemTime, UNIX_EPOCH};
 use body::{Frame, Keypoint, Landmark, Pose, PoseEstimator, PoseEstimatorError};
 use choreography::{
     AnalysisKey, AnalysisProfile, CacheEntry, Cancellation, Cast, ChoreographyStore,
-    ChoreographyStoreError, CommunityPage, CommunityQuery, DecodedFrame, DownloadProgress,
-    FrameDecoder, FrameDecoderError, FrameRate, FrameSize, Shared, SharedAnalyses,
-    SharedAnalysesError, SharedAnalysis, SnapshotCrop, SnapshotError, SnapshotPicture,
-    SnapshotTaker, StoredCasts, Timestamp, VideoInfo, VideoSourceError, VideoSourceId,
-    VideoThumbnail, VideoTitle, VideoUrl,
+    ChoreographyStoreError, CommunityEntry, CommunityPage, CommunityQuery, DecodedFrame,
+    DownloadProgress, FrameDecoder, FrameDecoderError, FrameRate, FrameSize, Shared,
+    SharedAnalyses, SharedAnalysesError, SharedAnalysis, SnapshotCrop, SnapshotError,
+    SnapshotPicture, SnapshotTaker, StoredCasts, Timestamp, VideoInfo, VideoSourceError,
+    VideoSourceId, VideoThumbnail, VideoTitle, VideoUrl,
 };
-use media::{CaptureFormat, ThumbnailError};
+use media::{CaptureFormat, PublishedThumbnailError, ThumbnailError};
 use session::{Camera, CameraError};
 use sharing::{ConnectError, Connection, ServerHealth, ServerInvitation, SwitchError};
 
@@ -181,6 +181,12 @@ pub struct FakeColleagues {
     pub offered: Mutex<Vec<SharedAnalysis>>,
     /// How many times the sharing queue was sent.
     pub queue_sends: AtomicUsize,
+    /// The community library it lists, in its order, whatever the profile.
+    pub community: Mutex<Vec<CommunityEntry>>,
+    /// Why listing the community library fails, if it does.
+    pub browse_error: Mutex<Option<SharedAnalysesError>>,
+    /// The pages of the community library asked for, with whether the teacher asked again.
+    pub browsed: Mutex<Vec<(CommunityQuery, bool)>>,
 }
 
 impl FakeColleagues {
@@ -194,6 +200,9 @@ impl FakeColleagues {
             looked_up: Mutex::new(Vec::new()),
             offered: Mutex::new(Vec::new()),
             queue_sends: AtomicUsize::new(0),
+            community: Mutex::new(Vec::new()),
+            browse_error: Mutex::new(None),
+            browsed: Mutex::new(Vec::new()),
         }
     }
 
@@ -236,6 +245,13 @@ impl Colleagues for FakeColleagues {
                 server: self,
                 on_download,
             }) as Box<dyn SharedAnalyses + 'a>
+        })
+    }
+
+    fn community(&self, retry: bool) -> Box<dyn SharedAnalyses + '_> {
+        Box::new(FakeBrowsing {
+            server: self,
+            retry,
         })
     }
 
@@ -333,6 +349,74 @@ impl SharedAnalyses for FakeLookup<'_> {
     }
 }
 
+/// The fake server's community library, as the library grid browses it: a server that failed
+/// a moment ago is not asked, unless the teacher asked again.
+struct FakeBrowsing<'a> {
+    server: &'a FakeColleagues,
+    retry: bool,
+}
+
+impl SharedAnalyses for FakeBrowsing<'_> {
+    fn find(
+        &self,
+        _key: &AnalysisKey,
+        _cancellation: &Cancellation,
+    ) -> Result<Option<SharedAnalysis>, SharedAnalysesError> {
+        Ok(None)
+    }
+
+    fn share(&self, analysis: &SharedAnalysis) -> Result<Shared, SharedAnalysesError> {
+        self.server.offer(analysis.clone());
+        Ok(Shared::Stored)
+    }
+
+    fn browse(
+        &self,
+        _profile: &AnalysisProfile,
+        query: &CommunityQuery,
+    ) -> Result<CommunityPage, SharedAnalysesError> {
+        let health = self.server.connection().map(|connection| connection.health);
+        if health.is_none() || (health == Some(ServerHealth::Unreachable) && !self.retry) {
+            return Err(SharedAnalysesError::Unreachable("left alone".into()));
+        }
+        self.server
+            .browsed
+            .lock()
+            .unwrap()
+            .push((query.clone(), self.retry));
+        if let Some(error) = self.server.browse_error.lock().unwrap().clone() {
+            return Err(error);
+        }
+        let matching: Vec<CommunityEntry> = self
+            .server
+            .community
+            .lock()
+            .unwrap()
+            .iter()
+            .filter(|entry| {
+                query
+                    .search()
+                    .is_none_or(|search| search.matches(entry.title()))
+            })
+            .cloned()
+            .collect();
+        let start = usize::try_from(query.offset()).unwrap_or(usize::MAX);
+        let entries = matching
+            .iter()
+            .skip(start)
+            .take(query.per_page() as usize)
+            .cloned()
+            .collect();
+        CommunityPage::new(
+            query.page(),
+            query.per_page(),
+            matching.len() as u64,
+            entries,
+        )
+        .map_err(|error| SharedAnalysesError::Invalid(error.to_string()))
+    }
+}
+
 /// Fake ports, scripted by the tests, which also count what is alive.
 pub struct FakePorts {
     /// How the next downloads go.
@@ -402,6 +486,12 @@ pub struct FakePorts {
     pub snapshots_taken: Mutex<Vec<(PathBuf, Timestamp, SnapshotCrop)>>,
     /// The colleagues' server: none at first.
     pub colleagues: FakeColleagues,
+    /// The pictures youtube.com publishes, by video.
+    pub published: Mutex<HashMap<VideoSourceId, VideoThumbnail>>,
+    /// Why fetching a published picture fails, if it does and the picture is not there.
+    pub published_error: Mutex<Option<PublishedThumbnailError>>,
+    /// The published pictures asked for, in order.
+    pub published_asked: Mutex<Vec<VideoSourceId>>,
 }
 
 impl FakePorts {
@@ -453,6 +543,9 @@ impl FakePorts {
             snapshot_waiting: AtomicBool::new(false),
             snapshots_taken: Mutex::new(Vec::new()),
             colleagues: FakeColleagues::new(),
+            published: Mutex::new(HashMap::new()),
+            published_error: Mutex::new(None),
+            published_asked: Mutex::new(Vec::new()),
         }
     }
 
@@ -621,6 +714,22 @@ impl EnginePorts for FakePorts {
             .unwrap()
             .push(published.to_owned());
         self.thumbnail_made.lock().unwrap().clone()
+    }
+
+    fn published_thumbnail(
+        &self,
+        source: &VideoSourceId,
+    ) -> Result<VideoThumbnail, PublishedThumbnailError> {
+        self.published_asked.lock().unwrap().push(source.clone());
+        if let Some(thumbnail) = self.published.lock().unwrap().get(source) {
+            return Ok(thumbnail.clone());
+        }
+        Err(self
+            .published_error
+            .lock()
+            .unwrap()
+            .clone()
+            .unwrap_or(PublishedThumbnailError::Missing(404)))
     }
 
     fn now(&self) -> SystemTime {

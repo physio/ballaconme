@@ -104,6 +104,13 @@ pub trait ChoreographyStore {
     /// all. An empty store is not an error.
     fn list(&self) -> Result<StoredCasts, ChoreographyStoreError>;
 
+    /// Whether a cast is stored for `source`, without reading it when the storage can tell: the
+    /// community library marks the entries already in the choreography library so. By default
+    /// it loads the cast; an entry that cannot be read is not stored.
+    fn contains(&self, source: &VideoSourceId) -> bool {
+        matches!(self.load(source), Ok(Some(_)))
+    }
+
     /// Deletes the cast stored for `source`, and its video thumbnail. Deleting a cast that is
     /// not stored does nothing.
     ///
@@ -429,6 +436,28 @@ mod tests {
             vec![track],
         )
         .unwrap()
+    }
+
+    #[test]
+    fn contains_by_default_what_it_can_load() {
+        let store = FakeStore::default();
+        let kept = source("https://youtu.be/cK-nxKOJUY8");
+        assert!(!store.contains(&kept));
+        store.save(&kept, &cast(10.0, 0.5)).unwrap();
+        assert!(store.contains(&kept));
+        assert!(!store.contains(&source("https://youtu.be/aEOgKkd-4mM")));
+        let broken = FakeStore {
+            load_error: Some(ChoreographyStoreError::Unavailable("disk".into())),
+            ..FakeStore::default()
+        };
+        broken
+            .entries
+            .borrow_mut()
+            .insert(kept.clone(), cast(10.0, 0.5));
+        assert!(
+            !broken.contains(&kept),
+            "an entry that cannot be read is not stored"
+        );
     }
 
     /// Runs the use case with an extraction that counts its calls and returns `result`.

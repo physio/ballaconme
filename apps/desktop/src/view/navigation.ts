@@ -14,9 +14,10 @@ export type Direction = "up" | "down" | "left" | "right";
 
 /**
  * What the players ask of the selection, whatever the input: move it in a direction, confirm it,
- * go back, switch to the previous or next page (or tab), open the options of the selection (the
- * secondary key of a game, such as a tile's options menu), or walk to the next or previous element
- * in reading order (Tab and Shift+Tab).
+ * go back, switch to the previous or next page (or tab), switch the library's tabs (a gamepad's
+ * triggers, which no key gives), open the options of the selection (the secondary key of a game,
+ * such as a tile's options menu), or walk to the next or previous element in reading order (Tab
+ * and Shift+Tab).
  */
 export type NavigationCommand =
   | Direction
@@ -24,6 +25,8 @@ export type NavigationCommand =
   | "back"
   | "previousPage"
   | "nextPage"
+  | "previousTab"
+  | "nextTab"
   | "options"
   | "next"
   | "previous";

@@ -10,12 +10,14 @@ import {
   Navigator,
   OPTIONS_EVENT,
   PAGE_EVENT,
+  TAB_EVENT,
   isTextField,
   onAdjust,
   onBack,
   onMove,
   onOptions,
   onPage,
+  onTab,
 } from "./navigator";
 
 /** Where each element is: tests place them by hand, since happy-dom lays nothing out. */
@@ -581,6 +583,43 @@ describe("pages", () => {
     const stop = onPage(screen, () => true);
     stop();
     expect(press("PageDown").handled).toBe(false);
+  });
+});
+
+describe("the library's tabs", () => {
+  it("switch through onTab with a gamepad's triggers, from the selection", () => {
+    const inside = button("Inside", 0, 0);
+    screen.append(inside);
+    inside.focus();
+    const steps: number[] = [];
+    onTab(screen, (step) => {
+      steps.push(step);
+      return true;
+    });
+    expect(navigator.run("nextTab")).toBe(true);
+    expect(navigator.run("previousTab")).toBe(true);
+    expect(steps).toEqual([1, -1]);
+  });
+
+  it("do nothing where no part has tabs, and never flip pages", () => {
+    const pages: number[] = [];
+    onPage(screen, (step) => {
+      pages.push(step);
+      return true;
+    });
+    expect(navigator.run("nextTab")).toBe(false);
+    expect(pages).toEqual([]);
+  });
+
+  it("ignore a tab event without a step", () => {
+    let calls = 0;
+    onTab(screen, () => {
+      calls += 1;
+      return true;
+    });
+    const event = new CustomEvent(TAB_EVENT, { bubbles: true, cancelable: true, detail: "next" });
+    screen.dispatchEvent(event);
+    expect(calls).toBe(0);
   });
 });
 

@@ -259,6 +259,28 @@ describe("TauriEngine", () => {
     ]);
   });
 
+  it("lists a page of the community library and loads a published picture with the request", async () => {
+    const page = commandSamples.list_community_dances.results[0]!;
+    const picture = commandSamples.load_community_thumbnail.results[0]!;
+    const { bindings, invocations } = fakeBindings(async ({ command }) =>
+      command === "list_community_dances" ? page : picture,
+    );
+    const engine = new TauriEngine(bindings);
+    expect(await engine.listCommunityDances({ page: 2, search: "kids", retry: true })).toEqual(page);
+    expect(await engine.loadCommunityThumbnail({ videoSourceId: "youtube:bcdefghijkl" })).toEqual(picture);
+    expect(invocations).toEqual([
+      { command: "list_community_dances", args: { request: { page: 2, search: "kids", retry: true } } },
+      { command: "load_community_thumbnail", args: { request: { videoSourceId: "youtube:bcdefghijkl" } } },
+    ]);
+  });
+
+  it("rejects a community page the engine refuses with its error", async () => {
+    const { bindings } = fakeBindings(() => Promise.reject({ code: "invalidRequest", message: "page 0" }));
+    await expect(new TauriEngine(bindings).listCommunityDances({ page: 0 })).rejects.toMatchObject({
+      code: "invalidRequest",
+    });
+  });
+
   it("rejects a refused invitation with the engine's error", async () => {
     const { bindings } = fakeBindings(() =>
       Promise.reject({ code: "accessKeyRefused", message: "the server refused the access key" }),

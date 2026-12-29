@@ -63,8 +63,13 @@ describe("the gamepad's buttons", () => {
     expect(pressing(15)).toEqual(["right"]);
   });
 
-  it("leave the top face button, the triggers, the stick presses and the home button unmapped", () => {
-    for (const button of [3, 6, 7, 10, 11, 16, 40]) {
+  it("switch the library's tabs with the triggers", () => {
+    expect(pressing(6)).toEqual(["previousTab"]);
+    expect(pressing(7)).toEqual(["nextTab"]);
+  });
+
+  it("leave the top face button, the stick presses and the home button unmapped", () => {
+    for (const button of [3, 10, 11, 16, 40]) {
       expect(pressing(button), `button ${button}`).toEqual([]);
     }
   });

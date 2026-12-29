@@ -89,6 +89,25 @@ export interface SetAnalysisSharingRequest {
   sharing: boolean;
 }
 
+/**
+ * `list_community_dances`: one page of the community library (ADR 0033), 8 entries a page (the
+ * 4 × 2 grid).
+ */
+export interface ListCommunityDancesRequest {
+  /** The page, from 1; the first when left out. */
+  page?: number;
+  /** What to search the titles for, without case or accents; under 2 characters lists all. */
+  search?: string;
+  /** The teacher asked again ("Riprova"): the server is asked even if it failed a moment ago. */
+  retry?: boolean;
+}
+
+/** `load_community_thumbnail`: the community dance whose published picture a tile shows. */
+export interface LoadCommunityThumbnailRequest {
+  /** The `videoSourceId` of a `CommunityDance`: a `youtube:` id. */
+  videoSourceId: string;
+}
+
 /** `select_reference_dancer`: the candidate the teacher chose. */
 export interface SelectReferenceDancerRequest {
   /** The `trackId` of one of `PreparedChoreography.candidates`. */
@@ -447,6 +466,45 @@ export type ColleaguesServer =
       status: ColleaguesServerStatus;
     };
 
+/** One dance of the community library: what its tile and the facts band show, never who shared it. */
+export interface CommunityDance {
+  /** The analysis key, 64 hexadecimal digits. */
+  key: string;
+  /** A `youtube:` video source id. */
+  videoSourceId: string;
+  /** An address to prepare the video from (`prepare_choreography`). */
+  videoUrl: string;
+  title: string;
+  durationSecs: number;
+  /** The day it was first shared, `YYYY-MM-DD` (UTC). */
+  sharedOn: string;
+  /** How many times it was downloaded. */
+  downloads: number;
+  /** Whether the video is already in this computer's library ("Già tuo"). */
+  inLibrary: boolean;
+}
+
+/**
+ * `list_community_dances`: a page of the community library, or why there is none: no colleagues'
+ * server (the library shows no tabs), the server unreachable, or the key refused.
+ */
+export type CommunityDances =
+  | {
+      type: "page";
+      /** The page, from 1. */
+      page: number;
+      perPage: number;
+      /** How many entries there are on every page together. */
+      total: number;
+      /** How many pages the entries fill, at least 1. */
+      pageCount: number;
+      /** The most recently shared first. */
+      entries: CommunityDance[];
+    }
+  | { type: "notConnected" }
+  | { type: "unreachable" }
+  | { type: "keyRefused" };
+
 /** `load_video_thumbnail`: the picture the video site published for a library entry's video. */
 export interface VideoThumbnail {
   /**
@@ -729,6 +787,11 @@ export interface Commands {
   };
   disconnect_colleagues_server: { args: Record<string, never>; result: null };
   set_analysis_sharing: { args: { request: SetAnalysisSharingRequest }; result: ColleaguesServer };
+  list_community_dances: { args: { request: ListCommunityDancesRequest }; result: CommunityDances };
+  load_community_thumbnail: {
+    args: { request: LoadCommunityThumbnailRequest };
+    result: VideoThumbnail;
+  };
 }
 
 /** The name of a command, as `invoke` takes it. */
@@ -768,6 +831,8 @@ export const COMMAND_NAMES = [
   "connect_colleagues_server",
   "disconnect_colleagues_server",
   "set_analysis_sharing",
+  "list_community_dances",
+  "load_community_thumbnail",
 ] as const satisfies readonly CommandName[];
 
 // ---------------------------------------------------------------------------------------------

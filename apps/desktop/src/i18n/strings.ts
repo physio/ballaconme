@@ -104,6 +104,23 @@ export interface Strings {
   readonly libraryPage: (page: number, pages: number) => string;
   readonly libraryPreviousPage: string;
   readonly libraryNextPage: string;
+  /**
+   * The library's tabs (ADR 0033), when this computer has the shared data: the teacher's own
+   * dances, and the community library.
+   */
+  readonly libraryTabMine: string;
+  readonly libraryTabCommunity: string;
+  /** The community library's states: loading, unreachable (with "Riprova"), key refused, empty. */
+  readonly communityLoading: string;
+  readonly communityUnreachable: string;
+  readonly communityRetry: string;
+  readonly communityKeyRefused: string;
+  readonly communityEmpty: string;
+  /** The mark of a community dance already in the teacher's own library. */
+  readonly communityMine: string;
+  /** The facts band of a community dance: when it was first shared, how many times downloaded. */
+  readonly communitySharedOn: (date: string) => string;
+  readonly communityDownloads: (count: number) => string;
   /** The keys of the library grid, shown under it. */
 
   readonly preparingTitle: string;
@@ -128,6 +145,8 @@ export interface Strings {
   readonly cancelPreparationYes: string;
   /** The loading screen (ADR 0030): a library dance's title, the time left, the hint under the bar. */
   readonly loadingLibraryTitle: string;
+  /** The loading screen's title for a dance of the community library. */
+  readonly loadingCommunityTitle: string;
   readonly videoFetched: string;
   readonly timeLeftEstimating: string;
   readonly timeLeftAlmost: string;
@@ -441,6 +460,7 @@ const italian: Strings = {
     menu: "Menu",
     skip: "Salta",
     library: "Libreria",
+    dances: "Balli",
     pause: "Pausa",
   },
   keyNames: { pageUp: "PagSu", pageDown: "PagGiù", space: "Spazio" },
@@ -507,6 +527,18 @@ const italian: Strings = {
   libraryPage: (page, pages) => `Pagina ${page} di ${pages}`,
   libraryPreviousPage: "Pagina precedente",
   libraryNextPage: "Pagina successiva",
+  libraryTabMine: "I miei balli",
+  libraryTabCommunity: "Dai colleghi",
+  communityLoading: "Carico i balli dei colleghi…",
+  communityUnreachable: "Non riesco a raggiungere i dati condivisi. I tuoi balli funzionano come sempre.",
+  communityRetry: "Riprova",
+  communityKeyRefused:
+    "Il codice di questo computer non è più valido. Chiedi un nuovo codice e inseriscilo dal menu → Dati condivisi.",
+  communityEmpty: "Nessun ballo condiviso dai colleghi per questa versione del gioco.",
+  communityMine: "Già tuo",
+  communitySharedOn: (date) => `Condiviso il ${date}`,
+  communityDownloads: (count) =>
+    count === 0 ? "non ancora scaricato" : count === 1 ? "scaricato 1 volta" : `scaricato ${count} volte`,
 
   preparingTitle: "Preparo il video…",
   reanalysingTitle: "Analizzo di nuovo il video…",
@@ -515,7 +547,7 @@ const italian: Strings = {
   downloadedOf: (downloaded, total) => `${downloaded} di ${total}`,
   preparingPoseModels: "Preparo il riconoscimento dei movimenti",
   preparingPoseModelsDetail: "La prima volta può volerci qualche minuto",
-  lookingUpSharedAnalysis: "Cerco i passi sul server dei colleghi…",
+  lookingUpSharedAnalysis: "Cerco i passi nei dati condivisi…",
   downloadingSharedAnalysis: "Scarico i passi studiati da un collega",
   extracting: "Studio i passi del ballerino",
   extractedOf: (reached, duration) => `${reached} di ${duration}`,
@@ -526,6 +558,7 @@ const italian: Strings = {
   cancelPreparationNo: "No, continua",
   cancelPreparationYes: "Sì, annulla",
   loadingLibraryTitle: "Carico il ballo…",
+  loadingCommunityTitle: "Carico il ballo dai colleghi…",
   videoFetched: "Video pronto",
   timeLeftEstimating: "Calcolo quanto manca…",
   timeLeftAlmost: "Quasi pronto!",
@@ -735,8 +768,8 @@ const italian: Strings = {
     failedClose: "Ok",
   },
   colleagues: {
-    title: "Server dei colleghi",
-    intro: "Non collegato. Con il server dei colleghi, un video già studiato da un collega si prepara in pochi secondi.",
+    title: "Dati condivisi",
+    intro: "Non collegato. Con i dati condivisi, un video già studiato da un collega si prepara in pochi secondi.",
     invitationLabel: "Codice di invito",
     invitationPlaceholder: "https://…/#BCM…",
     pasteHint: "Inserisci il codice: incolla la riga ricevuta (Ctrl+V), poi Collega. Serve una tastiera.",
@@ -750,14 +783,14 @@ const italian: Strings = {
     sharing: "Condividi i passi studiati",
     sharingHint: "Solo i passi dei video di YouTube: mai la webcam, i ragazzi o i video.",
     disconnect: "Scollega questo computer",
-    disconnectQuestion: "Scollegare questo computer dal server dei colleghi?",
+    disconnectQuestion: "Scollegare questo computer dai dati condivisi?",
     disconnectNo: "No",
     disconnectYes: "Sì, scollega",
-    disconnected: "Computer scollegato dal server dei colleghi.",
+    disconnected: "Computer scollegato dai dati condivisi.",
     invalidInvitation: "Il codice non è completo: copia tutta la riga ricevuta, da https:// alla fine.",
     unreachable: "Non riesco a raggiungere il server. Controlla la connessione e riprova.",
     keyRefused: "Il server non riconosce questo codice: chiedine uno nuovo.",
-    incompatible: "A questo indirizzo non c'è un server dei colleghi adatto a questa versione del gioco.",
+    incompatible: "A questo indirizzo non ci sono dati condivisi adatti a questa versione del gioco.",
     notSaved: "Non riesco a salvare il collegamento su questo computer.",
     failed: "Qualcosa non ha funzionato. Riprova.",
   },
@@ -804,8 +837,8 @@ const italian: Strings = {
     internal: "C'è stato un errore imprevisto. Riprova.",
     updateFailed: "Non sono riuscito ad aggiornare il gioco: resta la versione di prima.",
     invalidInvitation: "Il codice non è completo: copia tutta la riga ricevuta, da https:// alla fine.",
-    accessKeyRefused: "Il server dei colleghi non riconosce questo codice: chiedine uno nuovo.",
-    serverIncompatible: "A questo indirizzo non c'è un server dei colleghi adatto a questa versione del gioco.",
+    accessKeyRefused: "Il server dei dati condivisi non riconosce questo codice: chiedine uno nuovo.",
+    serverIncompatible: "A questo indirizzo non ci sono dati condivisi adatti a questa versione del gioco.",
     emptyUrl: "Incolla prima l'indirizzo di un video.",
     trimText: "Scrivi i tempi come 1:30 oppure in secondi, come 90.",
     nameTooLong: `Un nome è troppo lungo: al massimo ${MAX_PLAYER_NAME_LENGTH} caratteri.`,
@@ -839,6 +872,7 @@ const english: Strings = {
     menu: "Menu",
     skip: "Skip",
     library: "Library",
+    dances: "Dances",
     pause: "Pause",
   },
   keyNames: { pageUp: "PgUp", pageDown: "PgDn", space: "Space" },
@@ -905,6 +939,18 @@ const english: Strings = {
   libraryPage: (page, pages) => `Page ${page} of ${pages}`,
   libraryPreviousPage: "Previous page",
   libraryNextPage: "Next page",
+  libraryTabMine: "My dances",
+  libraryTabCommunity: "From colleagues",
+  communityLoading: "Loading the colleagues' dances…",
+  communityUnreachable: "I cannot reach the shared data. Your dances work as always.",
+  communityRetry: "Try again",
+  communityKeyRefused:
+    "This computer's code is no longer valid. Ask for a new code and enter it from the menu → Shared data.",
+  communityEmpty: "No dance shared by colleagues for this version of the game yet.",
+  communityMine: "Yours",
+  communitySharedOn: (date) => `Shared on ${date}`,
+  communityDownloads: (count) =>
+    count === 0 ? "not downloaded yet" : count === 1 ? "downloaded once" : `downloaded ${count} times`,
 
   preparingTitle: "Getting the video ready…",
   reanalysingTitle: "Analysing the video again…",
@@ -913,7 +959,7 @@ const english: Strings = {
   downloadedOf: (downloaded, total) => `${downloaded} of ${total}`,
   preparingPoseModels: "Getting movement recognition ready",
   preparingPoseModelsDetail: "The first time it can take a few minutes",
-  lookingUpSharedAnalysis: "Looking for the moves on the colleagues' server…",
+  lookingUpSharedAnalysis: "Looking for the moves in the shared data…",
   downloadingSharedAnalysis: "Downloading the moves a colleague learnt",
   extracting: "Learning the dancer's moves",
   extractedOf: (reached, duration) => `${reached} of ${duration}`,
@@ -924,6 +970,7 @@ const english: Strings = {
   cancelPreparationNo: "No, keep going",
   cancelPreparationYes: "Yes, cancel",
   loadingLibraryTitle: "Loading the dance…",
+  loadingCommunityTitle: "Loading the dance from colleagues…",
   videoFetched: "Video ready",
   timeLeftEstimating: "Working out the time left…",
   timeLeftAlmost: "Almost ready!",
@@ -1130,8 +1177,8 @@ const english: Strings = {
     failedClose: "OK",
   },
   colleagues: {
-    title: "Colleagues' server",
-    intro: "Not connected. With the colleagues' server, a video a colleague already learnt is ready in a few seconds.",
+    title: "Shared data",
+    intro: "Not connected. With the shared data, a video a colleague already learnt is ready in a few seconds.",
     invitationLabel: "Invitation code",
     invitationPlaceholder: "https://…/#BCM…",
     pasteHint: "Enter the code: paste the line you received (Ctrl+V), then Connect. A keyboard is needed.",
@@ -1145,14 +1192,14 @@ const english: Strings = {
     sharing: "Share the moves learnt",
     sharingHint: "Only the moves of YouTube videos: never the webcam, the students or the videos.",
     disconnect: "Disconnect this computer",
-    disconnectQuestion: "Disconnect this computer from the colleagues' server?",
+    disconnectQuestion: "Disconnect this computer from the shared data?",
     disconnectNo: "No",
     disconnectYes: "Yes, disconnect",
-    disconnected: "This computer is disconnected from the colleagues' server.",
+    disconnected: "This computer is disconnected from the shared data.",
     invalidInvitation: "The code is not complete: copy the whole line you received, from https:// to the end.",
     unreachable: "The server cannot be reached. Check the connection and try again.",
     keyRefused: "The server does not know this code: ask for a new one.",
-    incompatible: "There is no colleagues' server for this version of the game at this address.",
+    incompatible: "There is no shared data for this version of the game at this address.",
     notSaved: "The connection cannot be saved on this computer.",
     failed: "Something went wrong. Try again.",
   },
@@ -1199,8 +1246,8 @@ const english: Strings = {
     internal: "Something unexpected went wrong. Try again.",
     updateFailed: "The game could not be updated: the version you had stays.",
     invalidInvitation: "The code is not complete: copy the whole line you received, from https:// to the end.",
-    accessKeyRefused: "The colleagues' server does not know this code: ask for a new one.",
-    serverIncompatible: "There is no colleagues' server for this version of the game at this address.",
+    accessKeyRefused: "The shared data server does not know this code: ask for a new one.",
+    serverIncompatible: "There is no shared data for this version of the game at this address.",
     emptyUrl: "Paste the address of a video first.",
     trimText: "Write times like 1:30, or in seconds, like 90.",
     nameTooLong: `A name is too long: ${MAX_PLAYER_NAME_LENGTH} characters at most.`,

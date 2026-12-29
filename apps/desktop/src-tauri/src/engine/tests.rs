@@ -19,14 +19,15 @@ use super::fakes::{
 use super::{Engine, EngineSettings};
 use crate::ipc::{
     AnalysisOriginDto, BibColourDto, CameraFormatDto, CameraInfo, CandidateSnapshotDto,
-    CandidatesChanged, ColleaguesServerDto, ConnectColleaguesServerRequest, DanceSegmentDto,
-    DanceTrimRequest, DeleteChoreographyRequest, ErrorCode, IpcError, JoinCandidatesRequest,
-    JudgementDto, LibraryEntryDto, LoadCandidateSnapshotRequest, LoadVideoThumbnailRequest,
-    MirroringDto, PlaybackReport, PreparationProgress, PrepareChoreographyRequest,
-    PreparedChoreography, ReanalyseChoreographyRequest, RecordingSink, ReferenceMirroringSelected,
-    RoundEventDto, RoundSettingsRequest, RoundStarted, SelectReferenceDancerRequest,
-    SelectReferenceMirroringRequest, SeparateCandidateRequest, ServerStatusDto,
-    SetAnalysisSharingRequest, StartRoundRequest,
+    CandidatesChanged, ColleaguesServerDto, CommunityDanceDto, CommunityDancesDto,
+    ConnectColleaguesServerRequest, DanceSegmentDto, DanceTrimRequest, DeleteChoreographyRequest,
+    ErrorCode, IpcError, JoinCandidatesRequest, JudgementDto, LibraryEntryDto,
+    ListCommunityDancesRequest, LoadCandidateSnapshotRequest, LoadCommunityThumbnailRequest,
+    LoadVideoThumbnailRequest, MirroringDto, PlaybackReport, PreparationProgress,
+    PrepareChoreographyRequest, PreparedChoreography, ReanalyseChoreographyRequest, RecordingSink,
+    ReferenceMirroringSelected, RoundEventDto, RoundSettingsRequest, RoundStarted,
+    SelectReferenceDancerRequest, SelectReferenceMirroringRequest, SeparateCandidateRequest,
+    ServerStatusDto, SetAnalysisSharingRequest, StartRoundRequest, VideoThumbnailDto,
 };
 use crate::test_support::eventually;
 
@@ -3480,4 +3481,370 @@ fn connects_during_a_preparation() {
     );
     engine.cancel_preparation();
     assert_eq!(code(preparing.join().unwrap()), ErrorCode::Cancelled);
+}
+
+// The community library.
+
+/// The community entry of the youtube.com video `video_id`, titled `title`, of this app's
+/// analysis profile, shared on 12 December 2026 and downloaded `downloads` times.
+fn community_entry(video_id: &str, title: &str, downloads: u64) -> choreography::CommunityEntry {
+    let source = source_of(&format!("https://youtu.be/{video_id}"));
+    let profile = super::analysis_profile(choreography::FrameRate::new(10.0).unwrap()).unwrap();
+    choreography::CommunityEntry::new(
+        profile.key_of(&source).unwrap(),
+        source,
+        VideoTitle::new(title).unwrap(),
+        Duration::from_secs(185),
+        choreography::ShareDate::parse("2026-12-12").unwrap(),
+        downloads,
+    )
+    .unwrap()
+}
+
+/// `count` community entries, `video00000a`, `video00000b`… titled "Dance 1", "Dance 2"…
+fn community_entries(count: u8) -> Vec<choreography::CommunityEntry> {
+    (0..count)
+        .map(|index| {
+            let id = format!("video00000{}", char::from(b'a' + index));
+            community_entry(&id, &format!("Dance {}", index + 1), u64::from(index))
+        })
+        .collect()
+}
+
+fn community_request(page: u32, search: Option<&str>, retry: bool) -> ListCommunityDancesRequest {
+    ListCommunityDancesRequest {
+        page,
+        search: search.map(str::to_owned),
+        retry,
+    }
+}
+
+fn community_page(
+    engine: &Engine<FakePorts>,
+    request: &ListCommunityDancesRequest,
+) -> CommunityDancesDto {
+    engine.list_community_dances(request).unwrap()
+}
+
+/// The entries of a page, or a panic for another state.
+fn dances_of(listed: CommunityDancesDto) -> (u32, u64, u64, Vec<CommunityDanceDto>) {
+    match listed {
+        CommunityDancesDto::Page {
+            page,
+            total,
+            page_count,
+            entries,
+            per_page,
+        } => {
+            assert_eq!(per_page, 8, "the 4 × 2 grid");
+            (page, total, page_count, entries)
+        }
+        other => panic!("not a page: {other:?}"),
+    }
+}
+
+#[test]
+fn lists_no_community_library_without_a_colleagues_server() {
+    let engine = engine();
+    engine
+        .ports()
+        .colleagues
+        .community
+        .lock()
+        .unwrap()
+        .extend(community_entries(2));
+    assert_eq!(
+        community_page(&engine, &community_request(1, None, false)),
+        CommunityDancesDto::NotConnected
+    );
+    assert_eq!(
+        community_page(&engine, &community_request(1, None, true)),
+        CommunityDancesDto::NotConnected
+    );
+    assert!(engine.ports().colleagues.browsed.lock().unwrap().is_empty());
+}
+
+#[test]
+fn lists_a_community_page_marking_the_dances_already_in_the_library() {
+    let engine = engine_with_colleagues(true, vec![]);
+    prepare(&engine).unwrap();
+    let mine = community_entry("abcdefghijk", "Fake dance", 5);
+    {
+        let mut community = engine.ports().colleagues.community.lock().unwrap();
+        community.push(mine.clone());
+        community.extend(community_entries(2));
+    }
+    let (page, total, page_count, entries) =
+        dances_of(community_page(&engine, &community_request(1, None, false)));
+    assert_eq!((page, total, page_count), (1, 3, 1));
+    assert_eq!(
+        entries[0],
+        CommunityDanceDto {
+            key: mine.key().to_string(),
+            video_source_id: "youtube:abcdefghijk".into(),
+            video_url: "https://www.youtube.com/watch?v=abcdefghijk".into(),
+            title: "Fake dance".into(),
+            duration_secs: 185.0,
+            shared_on: "2026-12-12".into(),
+            downloads: 5,
+            in_library: true,
+        }
+    );
+    assert!(entries[1..].iter().all(|entry| !entry.in_library));
+    let browsed = engine.ports().colleagues.browsed.lock().unwrap().clone();
+    assert_eq!(
+        browsed,
+        [(choreography::CommunityQuery::first_page(), false)]
+    );
+    let wire = serde_json::to_string(&entries).unwrap();
+    assert!(!wire.contains("Anna"), "never who shared it: {wire}");
+}
+
+#[test]
+fn pages_and_searches_the_community_library_on_the_server() {
+    let engine = engine_with_colleagues(true, vec![]);
+    engine
+        .ports()
+        .colleagues
+        .community
+        .lock()
+        .unwrap()
+        .extend(community_entries(10));
+    let (page, total, page_count, entries) =
+        dances_of(community_page(&engine, &community_request(2, None, false)));
+    assert_eq!((page, total, page_count), (2, 10, 2));
+    let titles: Vec<&str> = entries.iter().map(|entry| entry.title.as_str()).collect();
+    assert_eq!(titles, ["Dance 9", "Dance 10"]);
+    let (_, total, page_count, entries) = dances_of(community_page(
+        &engine,
+        &community_request(1, Some(" DÀNCE 1"), false),
+    ));
+    assert_eq!((total, page_count), (2, 1), "Dance 1 and Dance 10");
+    assert_eq!(entries.len(), 2);
+    let (_, total, page_count, entries) = dances_of(community_page(
+        &engine,
+        &community_request(1, Some("salsa"), false),
+    ));
+    assert_eq!((total, page_count, entries.len()), (0, 1, 0));
+    let (_, total, _, entries) =
+        dances_of(community_page(&engine, &community_request(5, None, false)));
+    assert_eq!(
+        (total, entries.len()),
+        (10, 0),
+        "a page past the last one is empty"
+    );
+    let searched = engine.ports().colleagues.browsed.lock().unwrap()[1]
+        .0
+        .clone();
+    assert_eq!(searched.search().unwrap().as_str(), "dance 1");
+}
+
+#[test]
+fn tells_a_refused_key_without_asking_the_server_unless_the_teacher_retries() {
+    let engine = engine_with_colleagues(true, vec![]);
+    engine
+        .ports()
+        .colleagues
+        .set_health(ServerHealth::KeyRefused);
+    assert_eq!(
+        community_page(&engine, &community_request(1, None, false)),
+        CommunityDancesDto::KeyRefused
+    );
+    assert!(engine.ports().colleagues.browsed.lock().unwrap().is_empty());
+    *engine.ports().colleagues.browse_error.lock().unwrap() =
+        Some(choreography::SharedAnalysesError::KeyRefused);
+    assert_eq!(
+        community_page(&engine, &community_request(1, None, true)),
+        CommunityDancesDto::KeyRefused
+    );
+    *engine.ports().colleagues.browse_error.lock().unwrap() = None;
+    let (_, total, _, _) = dances_of(community_page(&engine, &community_request(1, None, true)));
+    assert_eq!(total, 0);
+    assert_eq!(engine.ports().colleagues.browsed.lock().unwrap().len(), 2);
+}
+
+#[test]
+fn tells_an_unreachable_server_and_asks_it_again_when_the_teacher_retries() {
+    let engine = engine_with_colleagues(true, vec![]);
+    *engine.ports().colleagues.browse_error.lock().unwrap() = Some(
+        choreography::SharedAnalysesError::Unreachable("timed out".into()),
+    );
+    assert_eq!(
+        community_page(&engine, &community_request(1, None, false)),
+        CommunityDancesDto::Unreachable
+    );
+    // The server failed a moment ago: it is left alone, unless the teacher asks again.
+    engine
+        .ports()
+        .colleagues
+        .set_health(ServerHealth::Unreachable);
+    *engine.ports().colleagues.browse_error.lock().unwrap() = None;
+    assert_eq!(
+        community_page(&engine, &community_request(1, None, false)),
+        CommunityDancesDto::Unreachable
+    );
+    assert_eq!(engine.ports().colleagues.browsed.lock().unwrap().len(), 1);
+    assert!(matches!(
+        community_page(&engine, &community_request(1, None, true)),
+        CommunityDancesDto::Page { .. }
+    ));
+    for failure in [
+        choreography::SharedAnalysesError::Invalid("not a page".into()),
+        choreography::SharedAnalysesError::Refused("badRequest".into()),
+    ] {
+        *engine.ports().colleagues.browse_error.lock().unwrap() = Some(failure);
+        assert_eq!(
+            community_page(&engine, &community_request(1, None, true)),
+            CommunityDancesDto::Unreachable
+        );
+    }
+}
+
+#[test]
+fn refuses_a_community_page_that_makes_no_sense_without_asking_the_server() {
+    let engine = engine_with_colleagues(true, vec![]);
+    assert_eq!(
+        code(engine.list_community_dances(&community_request(0, None, false))),
+        ErrorCode::InvalidRequest
+    );
+    let long = "a".repeat(crate::ipc::MAX_SEARCH_CHARS + 1);
+    assert_eq!(
+        code(engine.list_community_dances(&community_request(1, Some(&long), false))),
+        ErrorCode::InvalidRequest
+    );
+    assert!(engine.ports().colleagues.browsed.lock().unwrap().is_empty());
+}
+
+#[test]
+fn prepares_a_community_dance_from_the_colleague_s_analysis_then_lists_it_as_yours() {
+    let shared = colleague_s_analysis(10);
+    let engine = engine_with_colleagues(true, vec![shared.clone()]);
+    engine
+        .ports()
+        .colleagues
+        .community
+        .lock()
+        .unwrap()
+        .push(community_entry("abcdefghijk", "Fake dance", 1));
+    let (_, _, _, entries) = dances_of(community_page(&engine, &community_request(1, None, false)));
+    assert_eq!(entries[0].key, shared.key().to_string());
+    assert!(!entries[0].in_library);
+
+    let progress = RecordingSink::new();
+    let prepared = engine
+        .prepare(&request(&entries[0].video_url), &progress)
+        .unwrap();
+    assert_eq!(prepared.analysis_origin, AnalysisOriginDto::Colleagues);
+    let phases = tags(&progress.events());
+    assert!(
+        phases.contains(&"lookingUpSharedAnalysis".to_owned()),
+        "{phases:?}"
+    );
+    assert!(
+        phases.contains(&"downloadingSharedAnalysis".to_owned()),
+        "{phases:?}"
+    );
+    assert!(!phases.contains(&"extracting".to_owned()), "{phases:?}");
+
+    let (_, _, _, entries) = dances_of(community_page(&engine, &community_request(1, None, false)));
+    assert!(entries[0].in_library, "now in the teacher's own library");
+    assert_eq!(library_entries(&engine).len(), 1);
+}
+
+#[test]
+fn prepares_a_community_dance_already_yours_from_the_library() {
+    let engine = engine_with_colleagues(true, vec![colleague_s_analysis(10)]);
+    prepare(&engine).unwrap();
+    engine.discard().unwrap();
+    let looked_up = engine.ports().colleagues.looked_up.lock().unwrap().len();
+    engine
+        .ports()
+        .colleagues
+        .community
+        .lock()
+        .unwrap()
+        .push(community_entry("abcdefghijk", "Fake dance", 1));
+    let (_, _, _, entries) = dances_of(community_page(&engine, &community_request(1, None, false)));
+    assert!(entries[0].in_library);
+    let prepared = engine
+        .prepare(&request(&entries[0].video_url), &RecordingSink::new())
+        .unwrap();
+    assert_eq!(prepared.analysis_origin, AnalysisOriginDto::Store);
+    assert_eq!(
+        engine.ports().colleagues.looked_up.lock().unwrap().len(),
+        looked_up,
+        "the teacher's own choices win: the server is not asked"
+    );
+}
+
+fn community_thumbnail(
+    engine: &Engine<FakePorts>,
+    id: &str,
+) -> Result<VideoThumbnailDto, IpcError> {
+    engine.load_community_thumbnail(&LoadCommunityThumbnailRequest {
+        video_source_id: id.into(),
+    })
+}
+
+#[test]
+fn loads_the_published_picture_of_a_community_dance_without_keeping_it() {
+    let engine = engine();
+    let source = VideoSourceId::parse("youtube:cK-nxKOJUY8").unwrap();
+    engine
+        .ports()
+        .published
+        .lock()
+        .unwrap()
+        .insert(source.clone(), thumbnail_of(320, 180));
+    let loaded = community_thumbnail(&engine, "youtube:cK-nxKOJUY8").unwrap();
+    assert!(
+        loaded
+            .data_url
+            .as_deref()
+            .is_some_and(|url| url.starts_with("data:image/jpeg;base64,")),
+        "{loaded:?}"
+    );
+    assert_eq!(*engine.ports().published_asked.lock().unwrap(), [source]);
+    assert!(
+        engine.ports().thumbnails.lock().unwrap().is_empty(),
+        "never kept in the store"
+    );
+    assert!(engine.ports().store.lock().unwrap().is_empty());
+    assert!(engine.ports().cache.lock().unwrap().is_empty());
+}
+
+#[test]
+fn answers_no_picture_when_the_site_has_none_or_cannot_be_reached() {
+    let engine = engine();
+    assert_eq!(
+        community_thumbnail(&engine, "youtube:cK-nxKOJUY8")
+            .unwrap()
+            .data_url,
+        None
+    );
+    for failure in [
+        media::PublishedThumbnailError::Unreachable("offline".into()),
+        media::PublishedThumbnailError::Invalid(choreography::VideoThumbnailError::NotJpeg),
+    ] {
+        *engine.ports().published_error.lock().unwrap() = Some(failure);
+        assert_eq!(
+            community_thumbnail(&engine, "youtube:cK-nxKOJUY8")
+                .unwrap()
+                .data_url,
+            None
+        );
+    }
+}
+
+#[test]
+fn refuses_a_community_picture_of_no_youtube_video_without_asking_the_site() {
+    let engine = engine();
+    for id in ["url:https://example.com/v.mp4", "C:/Windows", ""] {
+        assert_eq!(
+            code(community_thumbnail(&engine, id)),
+            ErrorCode::InvalidRequest,
+            "{id}"
+        );
+    }
+    assert!(engine.ports().published_asked.lock().unwrap().is_empty());
 }

@@ -588,8 +588,9 @@ impl CommunityLibrary {
 }
 
 /// Use case: one page of the **community library** of this app's `profile`, as `query` asks
-/// for it, from `analyses`, the entries already in the choreography library marked: `library`
-/// holds the video source ids of its entries.
+/// for it, from `analyses`, the entries already in the choreography library marked:
+/// `in_library` tells whether the video of a video source id is in it. It is asked for the
+/// entries of the page only, so that a page never reads every stored cast.
 ///
 /// # Errors
 ///
@@ -599,17 +600,16 @@ pub fn community_library<A>(
     analyses: &A,
     profile: &AnalysisProfile,
     query: &CommunityQuery,
-    library: &[VideoSourceId],
+    in_library: impl Fn(&VideoSourceId) -> bool,
 ) -> Result<CommunityLibrary, SharedAnalysesError>
 where
     A: SharedAnalyses + ?Sized,
 {
     let page = analyses.browse(profile, query)?;
-    let library: BTreeSet<&VideoSourceId> = library.iter().collect();
     let in_library = page
         .entries()
         .iter()
-        .filter(|entry| library.contains(entry.source()))
+        .filter(|entry| in_library(entry.source()))
         .map(CommunityEntry::key)
         .collect();
     Ok(CommunityLibrary { page, in_library })
@@ -901,8 +901,13 @@ mod tests {
             source("https://www.youtube.com/watch?v=aEOgKkd-4mM"),
             source("https://example.com/v.mp4"),
         ];
-        let library =
-            community_library(&server, &profile(), &CommunityQuery::first_page(), &mine).unwrap();
+        let library = community_library(
+            &server,
+            &profile(),
+            &CommunityQuery::first_page(),
+            |source| mine.contains(source),
+        )
+        .unwrap();
         let marks: Vec<(&str, bool)> = library
             .entries()
             .map(|(entry, mine)| (entry.title().as_str(), mine))
@@ -910,6 +915,33 @@ mod tests {
         assert_eq!(marks, [("Kids", false), ("Final", true)]);
         assert_eq!(library.page().total(), 2);
         assert!(library.is_in_library(&entry("aEOgKkd-4mM", "Final")));
+    }
+
+    #[test]
+    fn asks_the_library_about_the_entries_of_the_page_only() {
+        let server = FakeSharedAnalyses {
+            community: vec![
+                entry("cK-nxKOJUY8", "Kids"),
+                entry("aEOgKkd-4mM", "Final"),
+                entry("tF8CtVyh--w", "Gameplay"),
+            ],
+            ..FakeSharedAnalyses::default()
+        };
+        let asked = core::cell::RefCell::new(Vec::new());
+        let query = CommunityQuery::new(1, 2).unwrap();
+        let library = community_library(&server, &profile(), &query, |source| {
+            asked.borrow_mut().push(source.clone());
+            true
+        })
+        .unwrap();
+        assert_eq!(
+            asked.into_inner(),
+            [
+                source("https://youtu.be/cK-nxKOJUY8"),
+                source("https://youtu.be/aEOgKkd-4mM")
+            ]
+        );
+        assert_eq!(library.entries().filter(|(_, mine)| *mine).count(), 2);
     }
 
     #[test]
@@ -922,7 +954,7 @@ mod tests {
             ..FakeSharedAnalyses::default()
         };
         let query = CommunityQuery::new(1, 1).unwrap().with_search("KIDS");
-        let library = community_library(&server, &profile(), &query, &[]).unwrap();
+        let library = community_library(&server, &profile(), &query, |_| false).unwrap();
         assert_eq!(library.page().total(), 1);
         assert_eq!(library.page().entries()[0].title().as_str(), "Kids group");
         assert_eq!(library.entries().filter(|(_, mine)| *mine).count(), 0);
@@ -936,7 +968,9 @@ mod tests {
         ] {
             let server = FakeSharedAnalyses::failing(failure.clone());
             assert_eq!(
-                community_library(&server, &profile(), &CommunityQuery::first_page(), &[]),
+                community_library(&server, &profile(), &CommunityQuery::first_page(), |_| {
+                    unreachable!("nothing is asked of the library when the server fails")
+                }),
                 Err(failure)
             );
         }

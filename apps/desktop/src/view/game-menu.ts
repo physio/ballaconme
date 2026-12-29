@@ -18,7 +18,7 @@
  * that the newest version is installed, or why it could not check, and stays open on it; when an
  * update is found, the menu closes and the update dialog offers it.
  *
- * "Server dei colleghi" opens the colleagues' server's dialog in the menu (ADR 0033,
+ * "Dati condivisi" opens the colleagues' server's dialog in the menu (ADR 0033,
  * `colleagues-panel.ts`); back returns to the choices, on the entry.
  */
 
@@ -96,7 +96,7 @@ export class GameMenu {
   /** What was selected when the menu opened, selected again when it closes. */
   private before: HTMLElement | null = null;
   private readonly title: HTMLElement;
-  /** "Server dei colleghi" and its dialog, when the app has a colleagues' server to offer. */
+  /** "Dati condivisi" and its dialog, when the app has a colleagues' server to offer. */
   private readonly colleaguesEntry: HTMLButtonElement | null = null;
   private readonly colleagues: ColleaguesPanel | null = null;
 

@@ -130,3 +130,26 @@ how the store lists the files.
   last danced ("Ballato oggi", "ieri", "3 giorni fa", else "il 24 dicembre 2026") **in place of**
   when it was prepared, so that the one-line facts band stays as short and is never cut; a video
   never danced still says when it was prepared.
+
+## Addendum: the library's tabs (#156)
+
+With the shared data (ADR 0033, section 4) the library has two tabs, **"I miei balli"** (this
+grid) and **"Dai colleghi"** (the community library), in its title band in place of the title,
+left of the page's name and the search field. Without an access key nothing changes: no tabs, the
+title, and this grid as before.
+
+- **The tab bar** works as the settings tabs do (ADR 0022): one stop of the selection, the tab
+  on show; ← and → on it switch, wrapping around; a click switches; the other tab is never a stop,
+  so the mouse passing over it switches nothing. ↑ from the grid's top row reaches it, as it
+  reaches the search field. Switching with the selection in the library selects the tab on show.
+- **A gamepad's triggers** (buttons 6 and 7 of the standard layout, free in ADR 0026) switch the
+  tabs from anywhere on the home screen, as the shoulder buttons flip the pages. The prompt bar
+  shows them as "L2 R2 Balli" with a gamepad, and not at all with a keyboard, which has no key for
+  them; a presentation remote reaches the tab bar with the arrows.
+- **The community grid** is this grid: 4 × 2 tiles a page, the same arrows, PageUp and PageDown,
+  ◀ ▶, the page's name and the facts band, with the server's pages. Its tiles have no options
+  menu yet, so the prompt bar says only "↵ Balla" on them. In place of tiles it says what is
+  going on: loading, the server out of reach (with "Riprova"), the key refused, nothing shared
+  yet, nothing found.
+- Every state fits the stage from 1280×720 to 1920×1080 without scrolling, its text at least
+  3 su, as the rest of the home screen.

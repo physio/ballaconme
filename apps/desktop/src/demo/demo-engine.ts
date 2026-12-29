@@ -15,12 +15,15 @@ import type {
   CandidatesChanged,
   ChoreographyLibrary,
   ColleaguesServer,
+  CommunityDances,
   ConnectColleaguesServerRequest,
   DeleteChoreographyRequest,
   JoinCandidatesRequest,
   Judgement,
   Keypoint,
+  ListCommunityDancesRequest,
   LoadCandidateSnapshotRequest,
+  LoadCommunityThumbnailRequest,
   LoadVideoThumbnailRequest,
   Person,
   PlaybackCacheEmptied,
@@ -605,5 +608,22 @@ export class DemoEngine implements Engine {
     } catch (error) {
       return Promise.reject(EngineError.from(error));
     }
+  }
+
+  /** A page of the pretend community library after 0.4 s, as a server far away would answer. */
+  listCommunityDances(request: ListCommunityDancesRequest): Promise<CommunityDances> {
+    return new Promise((resolve) => {
+      const timer = this.timers.setInterval(() => {
+        this.timers.clearInterval(timer);
+        resolve(
+          this.colleagues.browse(request, (id) => this.library.entries.some((entry) => entry.videoSourceId === id)),
+        );
+      }, 400);
+    });
+  }
+
+  /** The demo fetches nothing from the video site: every community tile shows its empty frame. */
+  loadCommunityThumbnail(_request: LoadCommunityThumbnailRequest): Promise<VideoThumbnail> {
+    return Promise.resolve({ dataUrl: null });
   }
 }
