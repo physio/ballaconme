@@ -64,6 +64,7 @@ crates/
   adapters/          infrastructure
     media/           yt-dlp, ffmpeg, camera, ONNX Runtime pose estimator
     storage/         choreography store (versioned JSON files), shared analysis document (gzip JSON)
+    sharing/         the colleagues' server's client (ureq, native TLS), server access, sharing queue
 apps/
   desktop/           TypeScript UI (Vite, plain DOM and Canvas), Vitest tests
     src/ipc/         IPC contract types, typed client, fake engine, generated fixtures
@@ -411,7 +412,8 @@ download once more with it; offline, the first error stands.
   keeps the title apart and drops the extraction time. `SharedAnalysis::fit` accepts it for a local
   copy of the same video and profile whose duration is within 1 s. The `SharedAnalyses` port
   (`find`, `share`, `browse`) reaches the server; `obtain_cast` asks it between the store and the
-  extraction when given a `ColleaguesLookup` (the app gives none yet), and its failures only land
+  extraction when given a `ColleaguesLookup` (the app gives one when the computer is connected to
+  a colleagues' server that did not fail in the last 10 minutes and the video is on YouTube), and its failures only land
   in `ObtainedCast::colleagues_problems`; `ObtainedCast::origin` says `Store`, `Colleagues` or
   `Extracted`, and `ObtainedCast::extraction` is the cast as extracted (for a re-analysis, before
   the teacher's choices were carried over), what `share_analysis` offers. `reanalyse_cast` never
@@ -423,6 +425,19 @@ download once more with it; offline, the first error stands.
   file without the teacher's fields, `video_title` and `extracted_at`; a document holding any of
   them is refused, the key is recomputed, and the domain's guard runs again.
   `AnalysisDocumentError::code` gives the server's stable problem codes.
+- **The colleagues' server's client** is the `sharing` adapter crate (#155,
+  [ADR 0033](adr/0033-shared-analysis-server.md)). `ColleaguesClient` implements the
+  `SharedAnalyses` port over HTTPS (`ureq` with the system's TLS) with the ADR's protocol: a
+  download runs on a worker thread so that a cancelled preparation stops at once, checks its
+  `ETag` and size, and is decoded and checked by `storage`; any failure is a problem of the
+  lookup, never of the preparation, and starts a 10-minute cool-down during which the server is
+  not asked. `ServerInvitation` parses the pasted line and `AccessKey` its key (Crockford's check
+  symbol, a redacted `Debug`); `AccessStore` keeps the **server access** in
+  `colleagues-server.json` in the app's local data; `SharingQueue` keeps the analyses still to
+  upload in `sharing/queue` (20 at most, 14 days). The desktop crate reaches it through its
+  `Colleagues` port (`engine/colleagues.rs`): `prepare` passes a `ColleaguesLookup` and announces
+  it with `lookingUpSharedAnalysis`, and after an extraction offers the cast as extracted, uploaded
+  on its own thread, a failure going to the queue; `reanalyse` offers but never asks.
 - **The choreography library** ([ADR 0008](adr/0008-choreography-library.md)) lists the store:
   `ChoreographyStore::list` reads every `.json` file of the folder, leaves out (and reports) the
   damaged ones, the ones of another format version and a file whose name is not its video source

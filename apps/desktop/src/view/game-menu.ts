@@ -17,12 +17,16 @@
  * "Cerca aggiornamenti" checks for a newer version of the app by hand (ADR 0031): the menu says
  * that the newest version is installed, or why it could not check, and stays open on it; when an
  * update is found, the menu closes and the update dialog offers it.
+ *
+ * "Server dei colleghi" opens the colleagues' server's dialog in the menu (ADR 0033,
+ * `colleagues-panel.ts`); back returns to the choices, on the entry.
  */
 
 import { formatSize } from "../i18n/format";
 import type { Strings } from "../i18n/strings";
 import type { CheckAnswer } from "../update/update-flow";
 import { Cycler } from "./cycler";
+import { ColleaguesPanel, type ColleaguesServerActions } from "./colleagues-panel";
 import { button, el, setMessage } from "./dom";
 import { onBack } from "./navigator";
 import { settingRow } from "./settings-tabs";
@@ -91,12 +95,17 @@ export class GameMenu {
   private checking = false;
   /** What was selected when the menu opened, selected again when it closes. */
   private before: HTMLElement | null = null;
+  private readonly title: HTMLElement;
+  /** "Server dei colleghi" and its dialog, when the app has a colleagues' server to offer. */
+  private readonly colleaguesEntry: HTMLButtonElement | null = null;
+  private readonly colleagues: ColleaguesPanel | null = null;
 
   constructor(
     strings: Strings,
     actions: GameMenuActions,
     space?: PlaybackCacheSpace,
     private readonly updates?: UpdateCheckAction,
+    colleagues?: ColleaguesServerActions,
   ) {
     this.strings = strings;
     this.space = space;
@@ -105,6 +114,7 @@ export class GameMenu {
     box.setAttribute("aria-modal", "true");
     const title = el("h3", "game-dialog-title", strings.gameMenuTitle);
     title.id = "game-menu-title";
+    this.title = title;
     box.setAttribute("aria-labelledby", title.id);
 
     this.resume = button("secondary game-menu-resume", strings.gameMenuResume, () => this.close());
@@ -126,6 +136,14 @@ export class GameMenu {
       this.freeSpace = button("secondary game-menu-free-space", "", () => this.askToFreeSpace());
       this.choices.append(this.freeSpace);
       stopSpace = space.subscribe(() => this.showSpace());
+    }
+    // Right after "Libera spazio" (ADR 0033).
+    if (colleagues !== undefined) {
+      this.colleaguesEntry = button("secondary game-menu-colleagues", strings.colleagues.title, () =>
+        this.openColleagues(),
+      );
+      this.colleagues = new ColleaguesPanel(strings, colleagues, () => this.closeColleagues());
+      this.choices.append(this.colleaguesEntry);
     }
     if (updates !== undefined) {
       this.checkUpdates = button("secondary game-menu-check-updates", strings.updates.check, () =>
@@ -149,7 +167,11 @@ export class GameMenu {
     this.status.setAttribute("aria-live", "polite");
     setMessage(this.status, "");
     this.version.hidden = true;
-    box.append(title, this.choices, this.question, this.status, this.version);
+    box.append(title, this.choices, this.question);
+    if (this.colleagues !== null) {
+      box.append(this.colleagues.root);
+    }
+    box.append(this.status, this.version);
     this.root.append(box);
     this.root.dataset.navScope = "";
     // A menu over the home screen, for the prompt bar: back closes it (ADR 0025).
@@ -243,11 +265,35 @@ export class GameMenu {
     this.freeSpace.textContent = this.strings.freeSpace(bytes > 0 ? formatSize(bytes, this.strings) : null);
   }
 
-  /** The menu's choices, the question hidden. */
+  /** The menu's choices, the question and the colleagues' server's dialog hidden. */
   private showChoices(): void {
     this.question.hidden = true;
+    this.colleagues?.close();
+    this.title.textContent = this.strings.gameMenuTitle;
     this.choices.hidden = false;
     this.root.dataset.prompts = "menu";
+  }
+
+  /** Whether the colleagues' server's dialog shows. */
+  get colleaguesOpen(): boolean {
+    return this.colleagues?.isOpen === true;
+  }
+
+  /** Opens the colleagues' server's dialog in place of the choices. */
+  private openColleagues(): void {
+    if (this.colleagues === null) {
+      return;
+    }
+    setMessage(this.status, "");
+    this.choices.hidden = true;
+    this.title.textContent = this.strings.colleagues.title;
+    void this.colleagues.open();
+  }
+
+  /** Back from the colleagues' server's dialog: the choices, on its entry. */
+  private closeColleagues(): void {
+    this.showChoices();
+    this.colleaguesEntry?.focus();
   }
 
   /**

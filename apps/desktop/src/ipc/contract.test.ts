@@ -5,6 +5,7 @@ import { describe, expect, it } from "vitest";
 
 import { COMMAND_NAMES, ERROR_CODES, LANDMARKS, type RoundEvent } from "./contract";
 import {
+  analysisOriginSamples,
   commandSamples,
   errorSamples,
   judgementSamples,
@@ -12,6 +13,7 @@ import {
   playbackReportSamples,
   preparationProgressSamples,
   roundEventSamples,
+  serverStatusSamples,
   updateProgressSamples,
 } from "./contract.fixtures";
 
@@ -52,6 +54,25 @@ describe("the contract fixtures", () => {
     expect(Object.entries(judgementSamples).every(([key, value]) => key === value)).toBe(true);
     expect(Object.entries(mirroringSamples).every(([key, value]) => key === value)).toBe(true);
     expect(Object.keys(judgementSamples).sort()).toEqual(["good", "miss", "ok", "perfect"]);
+  });
+
+  it("name every analysis origin and server status by itself", () => {
+    expect(Object.entries(analysisOriginSamples).every(([key, value]) => key === value)).toBe(true);
+    expect(Object.keys(analysisOriginSamples).sort()).toEqual(["colleagues", "extracted", "store"]);
+    expect(Object.entries(serverStatusSamples).every(([key, value]) => key === value)).toBe(true);
+    expect(Object.keys(serverStatusSamples).sort()).toEqual(["keyRefused", "ready", "unreachable"]);
+  });
+
+  it("never carry an access key in a colleagues' server answer", () => {
+    const answers = [
+      ...commandSamples.get_colleagues_server.results,
+      ...commandSamples.connect_colleagues_server.results,
+      ...commandSamples.set_analysis_sharing.results,
+    ];
+    expect(answers.length).toBeGreaterThan(0);
+    for (const answer of answers) {
+      expect(JSON.stringify(answer)).not.toMatch(/BCM|key"|invitation/i);
+    }
   });
 
   it("send seventeen keypoints per person, one per landmark", () => {

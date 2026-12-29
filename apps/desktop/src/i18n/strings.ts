@@ -113,6 +113,10 @@ export interface Strings {
   readonly downloadedOf: (downloaded: string, total: string) => string;
   readonly preparingPoseModels: string;
   readonly preparingPoseModelsDetail: string;
+  /** The loading screen while the colleagues' server is asked for the moves (ADR 0033). */
+  readonly lookingUpSharedAnalysis: string;
+  /** The loading screen while a colleague's moves download. */
+  readonly downloadingSharedAnalysis: string;
   readonly extracting: string;
   readonly extractedOf: (reached: string, duration: string) => string;
   readonly cancel: string;
@@ -136,6 +140,8 @@ export interface Strings {
   readonly readyTitle: string;
   readonly videoLength: (duration: string) => string;
   readonly fromStore: string;
+  /** The lobby's note for moves downloaded from the colleagues' server (ADR 0033). */
+  readonly fromColleagues: string;
   readonly carriedOverAll: string;
   readonly carriedOverReferenceLost: string;
   readonly carriedOverJoinsDropped: (count: number) => string;
@@ -304,6 +310,8 @@ export interface Strings {
   readonly replay: ReplayStrings;
   /** The app's own updates: the game menu's check, the update dialog and its progress (ADR 0031). */
   readonly updates: UpdateStrings;
+  /** The colleagues' server: the game menu's entry and its dialog (ADR 0033). */
+  readonly colleagues: ColleaguesStrings;
   readonly levels: Readonly<Record<Judgement, string>>;
   readonly funTitles: Readonly<Record<FunTitle, string>>;
 
@@ -329,6 +337,46 @@ export interface ReplayStrings {
   readonly you: string;
   /** The button that hides the replay. */
   readonly skip: string;
+}
+
+/** The texts of the colleagues' server's dialog (ADR 0033). */
+export interface ColleaguesStrings {
+  /** The game menu's entry, and the dialog's title. */
+  readonly title: string;
+  /** What the server is for, without one. */
+  readonly intro: string;
+  /** The invitation field's label and its placeholder. */
+  readonly invitationLabel: string;
+  readonly invitationPlaceholder: string;
+  /** How to connect: paste the invitation. */
+  readonly pasteHint: string;
+  readonly connect: string;
+  readonly connecting: string;
+  /** While the dialog reads the server of this computer. */
+  readonly reading: string;
+  /** The server this computer is connected to, and the label of its key. */
+  readonly connected: (host: string, label: string) => string;
+  /** How the server fared lately. */
+  readonly statusReady: string;
+  readonly statusUnreachable: string;
+  readonly statusKeyRefused: string;
+  /** The sharing switch, and what it shares. */
+  readonly sharing: string;
+  readonly sharingHint: string;
+  readonly disconnect: string;
+  /** The question before disconnecting, with the safe answer first. */
+  readonly disconnectQuestion: string;
+  readonly disconnectNo: string;
+  readonly disconnectYes: string;
+  /** Once disconnected. */
+  readonly disconnected: string;
+  /** Why connecting, switching or disconnecting failed. */
+  readonly invalidInvitation: string;
+  readonly unreachable: string;
+  readonly keyRefused: string;
+  readonly incompatible: string;
+  readonly notSaved: string;
+  readonly failed: string;
 }
 
 /** The texts of the app's own updates (ADR 0031). */
@@ -467,6 +515,8 @@ const italian: Strings = {
   downloadedOf: (downloaded, total) => `${downloaded} di ${total}`,
   preparingPoseModels: "Preparo il riconoscimento dei movimenti",
   preparingPoseModelsDetail: "La prima volta può volerci qualche minuto",
+  lookingUpSharedAnalysis: "Cerco i passi sul server dei colleghi…",
+  downloadingSharedAnalysis: "Scarico i passi studiati da un collega",
   extracting: "Studio i passi del ballerino",
   extractedOf: (reached, duration) => `${reached} di ${duration}`,
   cancel: "Annulla",
@@ -488,6 +538,7 @@ const italian: Strings = {
   readyTitle: "Pronti a ballare!",
   videoLength: (duration) => `Durata del video: ${duration}`,
   fromStore: "Passi già studiati in precedenza",
+  fromColleagues: "Passi studiati da un collega: controlla chi seguiamo",
   carriedOverAll: "Passi studiati di nuovo: le tue scelte sono rimaste",
   carriedOverReferenceLost:
     "Passi studiati di nuovo: non ho ritrovato il ballerino che seguivi, controlla chi seguire",
@@ -683,6 +734,33 @@ const italian: Strings = {
       `Non sono riuscito a installare l'aggiornamento. Nessun problema: resta la versione ${currentVersion} e puoi giocare.`,
     failedClose: "Ok",
   },
+  colleagues: {
+    title: "Server dei colleghi",
+    intro: "Non collegato. Con il server dei colleghi, un video già studiato da un collega si prepara in pochi secondi.",
+    invitationLabel: "Codice di invito",
+    invitationPlaceholder: "https://…/#BCM…",
+    pasteHint: "Inserisci il codice: incolla la riga ricevuta (Ctrl+V), poi Collega. Serve una tastiera.",
+    connect: "Collega",
+    connecting: "Mi collego…",
+    reading: "Un momento…",
+    connected: (host, label) => `Collegato come ${label} a ${host}.`,
+    statusReady: "I video nuovi si cercano prima qui.",
+    statusUnreachable: "Non raggiungibile adesso: per qualche minuto i video si studiano su questo computer.",
+    statusKeyRefused: "Il server non riconosce più questo codice: incollane uno nuovo.",
+    sharing: "Condividi i passi studiati",
+    sharingHint: "Solo i passi dei video di YouTube: mai la webcam, i ragazzi o i video.",
+    disconnect: "Scollega questo computer",
+    disconnectQuestion: "Scollegare questo computer dal server dei colleghi?",
+    disconnectNo: "No",
+    disconnectYes: "Sì, scollega",
+    disconnected: "Computer scollegato dal server dei colleghi.",
+    invalidInvitation: "Il codice non è completo: copia tutta la riga ricevuta, da https:// alla fine.",
+    unreachable: "Non riesco a raggiungere il server. Controlla la connessione e riprova.",
+    keyRefused: "Il server non riconosce questo codice: chiedine uno nuovo.",
+    incompatible: "A questo indirizzo non c'è un server dei colleghi adatto a questa versione del gioco.",
+    notSaved: "Non riesco a salvare il collegamento su questo computer.",
+    failed: "Qualcosa non ha funzionato. Riprova.",
+  },
   levels: { perfect: "Perfetto", good: "Bene", ok: "Ok", miss: "Mancato" },
   funTitles: {
     flawless: "Nessuna mossa persa",
@@ -725,6 +803,9 @@ const italian: Strings = {
     cameraFailed: "La webcam ha smesso di funzionare. Controlla il cavo e riprova.",
     internal: "C'è stato un errore imprevisto. Riprova.",
     updateFailed: "Non sono riuscito ad aggiornare il gioco: resta la versione di prima.",
+    invalidInvitation: "Il codice non è completo: copia tutta la riga ricevuta, da https:// alla fine.",
+    accessKeyRefused: "Il server dei colleghi non riconosce questo codice: chiedine uno nuovo.",
+    serverIncompatible: "A questo indirizzo non c'è un server dei colleghi adatto a questa versione del gioco.",
     emptyUrl: "Incolla prima l'indirizzo di un video.",
     trimText: "Scrivi i tempi come 1:30 oppure in secondi, come 90.",
     nameTooLong: `Un nome è troppo lungo: al massimo ${MAX_PLAYER_NAME_LENGTH} caratteri.`,
@@ -832,6 +913,8 @@ const english: Strings = {
   downloadedOf: (downloaded, total) => `${downloaded} of ${total}`,
   preparingPoseModels: "Getting movement recognition ready",
   preparingPoseModelsDetail: "The first time it can take a few minutes",
+  lookingUpSharedAnalysis: "Looking for the moves on the colleagues' server…",
+  downloadingSharedAnalysis: "Downloading the moves a colleague learnt",
   extracting: "Learning the dancer's moves",
   extractedOf: (reached, duration) => `${reached} of ${duration}`,
   cancel: "Cancel",
@@ -853,6 +936,7 @@ const english: Strings = {
   readyTitle: "Ready to dance!",
   videoLength: (duration) => `Video length: ${duration}`,
   fromStore: "Moves already learnt before",
+  fromColleagues: "Moves learnt by a colleague: check who we follow",
   carriedOverAll: "Moves learnt again: your choices were kept",
   carriedOverReferenceLost:
     "Moves learnt again: the dancer you followed was not found again, check whom to follow",
@@ -1045,6 +1129,33 @@ const english: Strings = {
       `I could not install the update. No problem: version ${currentVersion} stays and you can play.`,
     failedClose: "OK",
   },
+  colleagues: {
+    title: "Colleagues' server",
+    intro: "Not connected. With the colleagues' server, a video a colleague already learnt is ready in a few seconds.",
+    invitationLabel: "Invitation code",
+    invitationPlaceholder: "https://…/#BCM…",
+    pasteHint: "Enter the code: paste the line you received (Ctrl+V), then Connect. A keyboard is needed.",
+    connect: "Connect",
+    connecting: "Connecting…",
+    reading: "One moment…",
+    connected: (host, label) => `Connected as ${label} to ${host}.`,
+    statusReady: "New videos are looked for here first.",
+    statusUnreachable: "Not reachable now: for a few minutes videos are learnt on this computer.",
+    statusKeyRefused: "The server no longer knows this code: paste a new one.",
+    sharing: "Share the moves learnt",
+    sharingHint: "Only the moves of YouTube videos: never the webcam, the students or the videos.",
+    disconnect: "Disconnect this computer",
+    disconnectQuestion: "Disconnect this computer from the colleagues' server?",
+    disconnectNo: "No",
+    disconnectYes: "Yes, disconnect",
+    disconnected: "This computer is disconnected from the colleagues' server.",
+    invalidInvitation: "The code is not complete: copy the whole line you received, from https:// to the end.",
+    unreachable: "The server cannot be reached. Check the connection and try again.",
+    keyRefused: "The server does not know this code: ask for a new one.",
+    incompatible: "There is no colleagues' server for this version of the game at this address.",
+    notSaved: "The connection cannot be saved on this computer.",
+    failed: "Something went wrong. Try again.",
+  },
   levels: { perfect: "Perfect", good: "Good", ok: "OK", miss: "Miss" },
   funTitles: {
     flawless: "Not a move missed",
@@ -1087,6 +1198,9 @@ const english: Strings = {
     cameraFailed: "The webcam stopped working. Check its cable and try again.",
     internal: "Something unexpected went wrong. Try again.",
     updateFailed: "The game could not be updated: the version you had stays.",
+    invalidInvitation: "The code is not complete: copy the whole line you received, from https:// to the end.",
+    accessKeyRefused: "The colleagues' server does not know this code: ask for a new one.",
+    serverIncompatible: "There is no colleagues' server for this version of the game at this address.",
     emptyUrl: "Paste the address of a video first.",
     trimText: "Write times like 1:30, or in seconds, like 90.",
     nameTooLong: `A name is too long: ${MAX_PLAYER_NAME_LENGTH} characters at most.`,

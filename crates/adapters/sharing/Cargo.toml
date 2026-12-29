@@ -1,0 +1,24 @@
+[package]
+name = "sharing"
+description = "Infrastructure adapters: the colleagues' server over HTTPS, its access file and the sharing queue"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+repository.workspace = true
+publish.workspace = true
+
+[dependencies]
+choreography.workspace = true
+storage.workspace = true
+serde.workspace = true
+serde_json.workspace = true
+# The operating system's TLS (the Windows certificate store), as `media` does. No gzip feature:
+# the analyses are read as the server stores them, compressed, so that their ETag can be checked.
+ureq = { version = "3", default-features = false, features = ["native-tls"] }
+
+[dev-dependencies]
+body.workspace = true
+
+[lints]
+workspace = true

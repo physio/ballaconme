@@ -4,7 +4,8 @@
  *
  * In development, `?demo` in the address runs a pretend engine and a pretend video clock, to try
  * the UI in a browser; `&update=available` (or `failing`, `broken`, `offline`) pretends an update
- * of the app (ADR 0031).
+ * of the app (ADR 0031), and `&colleagues=on` (or `offline`, `refused`) a colleagues' server
+ * (ADR 0033).
  */
 
 import { getVersion } from "@tauri-apps/api/app";
@@ -49,10 +50,16 @@ async function createEngine(): Promise<{
 }> {
   if (import.meta.env.DEV && new URLSearchParams(window.location.search).has("demo")) {
     const { DemoEngine, DEMO_APP_VERSION } = await import("./demo/demo-engine");
+    const { DemoColleagues, demoColleaguesScenario } = await import("./demo/demo-colleagues");
     const { demoVideo } = await import("./demo/demo-video");
     const { DemoUpdater, demoUpdateScenario } = await import("./demo/demo-updater");
     return {
-      engine: new DemoEngine(),
+      engine: new DemoEngine(
+        Math.random,
+        undefined,
+        Date.now,
+        new DemoColleagues(demoColleaguesScenario(window.location.search)),
+      ),
       updater: new DemoUpdater(demoUpdateScenario(window.location.search)),
       demo: true,
       demoPlayback: demoVideo(),
@@ -162,6 +169,13 @@ async function start(): Promise<void> {
       version: appVersion(readVersion, warn("the app version could not be read")),
     },
     updates,
+    // The colleagues' server (ADR 0033): the access key only ever goes to the engine.
+    colleagues: {
+      get: () => engine.getColleaguesServer(),
+      connect: (invitation) => engine.connectColleaguesServer({ invitation }),
+      disconnect: () => engine.disconnectColleaguesServer(),
+      setSharing: (sharing) => engine.setAnalysisSharing({ sharing }),
+    },
   });
   // Once per start, silently: offered on the home screen when a newer version is published.
   void updates.checkAtStart();

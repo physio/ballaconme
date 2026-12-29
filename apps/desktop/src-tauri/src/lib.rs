@@ -30,7 +30,8 @@ pub const SHIPPED_MODELS_FOLDER: &str = "models";
 
 /// Builds the engine in the app's folders and manages it, with the pose models the installer
 /// ships in its resource folder. The partial downloads left behind by a run that did not end
-/// cleanly are deleted first, and the playback cache is cleaned up.
+/// cleanly are deleted first, and the playback cache is cleaned up. The analyses waiting to be
+/// shared are offered to the colleagues' server in the background.
 fn set_up(app: &mut App) -> Result<(), Box<dyn std::error::Error>> {
     let paths = app.path();
     let folders = AppFolders::new(&paths.app_cache_dir()?, &paths.app_local_data_dir()?);
@@ -48,6 +49,7 @@ fn set_up(app: &mut App) -> Result<(), Box<dyn std::error::Error>> {
         EngineSettings::new(media::confidence_threshold()),
         Arc::new(SystemMonotonicClock::new()),
     ));
+    engine.send_sharing_queue();
     app.manage(engine);
     // The app's own updates (ADR 0031): the configured manifest, or a development build's.
     app.manage(AppUpdates::<Wry>::new(
@@ -96,6 +98,10 @@ pub fn run() {
             commands::check_for_update,
             commands::install_update,
             commands::cancel_update,
+            commands::get_colleagues_server,
+            commands::connect_colleagues_server,
+            commands::disconnect_colleagues_server,
+            commands::set_analysis_sharing,
         ])
         .build(tauri::generate_context!())
         .expect("the app could not start");

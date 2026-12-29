@@ -16,17 +16,18 @@ use serde::de::DeserializeOwned;
 use serde_json::{Map, Value, json};
 
 use super::{
-    BestMomentDto, BibColourDto, COMMAND_NAMES, CameraFormatDto, CameraInfo, CandidateDto,
-    CandidatePoseDto, CandidateSnapshotDto, CandidatesChanged, CarriedOverDto,
-    ChoreographyLibraryDto, DanceSegmentDto, DanceTrimRequest, DeleteChoreographyRequest,
-    ErrorCode, IpcError, JoinCandidatesRequest, JudgementDto, KeypointDto, LibraryEntryDto,
-    LoadCandidateSnapshotRequest, LoadVideoThumbnailRequest, MirroringDto, MoveDto, PersonDto,
-    PlaybackCacheEmptied, PlaybackReport, PreparationProgress, PrepareChoreographyRequest,
-    PreparedChoreography, ReanalyseChoreographyRequest, ReferenceDancerSelected,
-    ReferenceMirroringSelected, RoundEventDto, RoundSettingsRequest, RoundStarted, ScorecardDto,
-    SelectReferenceDancerRequest, SelectReferenceMirroringRequest, SeparateCandidateRequest,
-    SnapshotHighlightDto, StartRoundRequest, TimedPoseDto, UpdateCheck, UpdateProgress,
-    VideoThumbnailDto,
+    AnalysisOriginDto, BestMomentDto, BibColourDto, COMMAND_NAMES, CameraFormatDto, CameraInfo,
+    CandidateDto, CandidatePoseDto, CandidateSnapshotDto, CandidatesChanged, CarriedOverDto,
+    ChoreographyLibraryDto, ColleaguesServerDto, ConnectColleaguesServerRequest, DanceSegmentDto,
+    DanceTrimRequest, DeleteChoreographyRequest, ErrorCode, IpcError, JoinCandidatesRequest,
+    JudgementDto, KeypointDto, LibraryEntryDto, LoadCandidateSnapshotRequest,
+    LoadVideoThumbnailRequest, MirroringDto, MoveDto, PersonDto, PlaybackCacheEmptied,
+    PlaybackReport, PreparationProgress, PrepareChoreographyRequest, PreparedChoreography,
+    ReanalyseChoreographyRequest, ReferenceDancerSelected, ReferenceMirroringSelected,
+    RoundEventDto, RoundSettingsRequest, RoundStarted, ScorecardDto, SelectReferenceDancerRequest,
+    SelectReferenceMirroringRequest, SeparateCandidateRequest, ServerStatusDto,
+    SetAnalysisSharingRequest, SnapshotHighlightDto, StartRoundRequest, TimedPoseDto, UpdateCheck,
+    UpdateProgress, VideoThumbnailDto,
 };
 
 const UPDATE_VARIABLE: &str = "BALLACONME_UPDATE_IPC_FIXTURES";
@@ -384,10 +385,20 @@ fn prepared_choreographies() -> Vec<PreparedChoreography> {
     let first = first_prepared_choreography();
     let followed_by_line_up = PreparedChoreography {
         from_store: true,
+        analysis_origin: AnalysisOriginDto::Store,
         dancer_lineup: Some(vec![3, 0]),
         ..first.clone()
     };
-    vec![first, second_prepared_choreography(), followed_by_line_up]
+    let from_a_colleague = PreparedChoreography {
+        analysis_origin: AnalysisOriginDto::Colleagues,
+        ..first.clone()
+    };
+    vec![
+        first,
+        second_prepared_choreography(),
+        followed_by_line_up,
+        from_a_colleague,
+    ]
 }
 
 fn first_prepared_choreography() -> PreparedChoreography {
@@ -396,6 +407,7 @@ fn first_prepared_choreography() -> PreparedChoreography {
         video_path: "C:\\Users\\teacher\\AppData\\Local\\io.github.physio.ballaconme\\videos\\download-1-0\\video.mp4".into(),
         duration_secs: 180.0,
         from_store: false,
+        analysis_origin: AnalysisOriginDto::Extracted,
         dance_segments: dance_segments(),
         candidates: vec![
             candidate(3, 171.5, true, false, &[0.0, 0.125, 0.25]),
@@ -416,6 +428,7 @@ fn second_prepared_choreography() -> PreparedChoreography {
         video_path: "C:\\videos\\download-1-1\\dance.mp4".into(),
         duration_secs: 65.5,
         from_store: true,
+        analysis_origin: AnalysisOriginDto::Store,
         dance_segments: vec![],
         candidates: vec![candidate(0, 60.5, true, false, &[0.0])],
         reference_dancer: 0,
@@ -430,6 +443,7 @@ fn second_prepared_choreography() -> PreparedChoreography {
 fn reanalysed_choreographies() -> Vec<PreparedChoreography> {
     let mut all_kept = prepared_choreographies().remove(2);
     all_kept.from_store = false;
+    all_kept.analysis_origin = AnalysisOriginDto::Extracted;
     all_kept.carried_over = Some(CarriedOverDto {
         reference_dancer: true,
         joins_kept: 1,
@@ -439,6 +453,7 @@ fn reanalysed_choreographies() -> Vec<PreparedChoreography> {
     let mut some_dropped = prepared_choreographies().remove(1);
     some_dropped.dancer_lineup = Some(vec![0, 0]);
     some_dropped.from_store = false;
+    some_dropped.analysis_origin = AnalysisOriginDto::Extracted;
     some_dropped.carried_over = Some(CarriedOverDto {
         reference_dancer: false,
         joins_kept: 0,
@@ -622,6 +637,73 @@ fn rounds_started() -> Vec<RoundStarted> {
     vec![one_player, two_players, two_bibs, one_resting]
 }
 
+/// What the dialog of the colleagues' server shows: no server, or one in each status.
+fn colleagues_servers() -> Vec<ColleaguesServerDto> {
+    let connected = |sharing: bool, status: ServerStatusDto| ColleaguesServerDto::Connected {
+        host: "ballaconme.203-0-113-7.sslip.io".into(),
+        label: "MG – Liceo Scientifico".into(),
+        sharing,
+        status,
+    };
+    vec![
+        ColleaguesServerDto::NotConnected,
+        connected(true, ServerStatusDto::Ready),
+        connected(false, ServerStatusDto::Unreachable),
+        connected(true, ServerStatusDto::KeyRefused),
+    ]
+}
+
+/// What `connect_colleagues_server` answers: a server ready, sharing as before.
+fn colleagues_servers_connected() -> Vec<ColleaguesServerDto> {
+    colleagues_servers()
+        .into_iter()
+        .filter(|server| {
+            matches!(
+                server,
+                ColleaguesServerDto::Connected {
+                    status: ServerStatusDto::Ready,
+                    ..
+                }
+            )
+        })
+        .collect()
+}
+
+/// What `set_analysis_sharing` answers.
+fn colleagues_servers_switched() -> Vec<ColleaguesServerDto> {
+    colleagues_servers()
+        .into_iter()
+        .filter(|server| matches!(server, ColleaguesServerDto::Connected { .. }))
+        .collect()
+}
+
+fn connect_colleagues_server_requests() -> Vec<ConnectColleaguesServerRequest> {
+    // A key of the right shape that no server knows.
+    let key = sharing::AccessKey::from_values(core::array::from_fn(|index| {
+        u8::try_from(index * 5 % 32).unwrap()
+    }))
+    .unwrap()
+    .header_value();
+    vec![
+        ConnectColleaguesServerRequest {
+            invitation: format!("https://ballaconme.203-0-113-7.sslip.io/#{key}"),
+        },
+        ConnectColleaguesServerRequest {
+            invitation: format!(
+                "  https://ballaconme.example.org:8443#{}  ",
+                key.to_lowercase()
+            ),
+        },
+    ]
+}
+
+fn set_analysis_sharing_requests() -> Vec<SetAnalysisSharingRequest> {
+    vec![
+        SetAnalysisSharingRequest { sharing: false },
+        SetAnalysisSharingRequest { sharing: true },
+    ]
+}
+
 fn preparation_progress() -> Vec<PreparationProgress> {
     vec![
         PreparationProgress::Downloading {
@@ -639,6 +721,15 @@ fn preparation_progress() -> Vec<PreparationProgress> {
         PreparationProgress::VideoFetched {
             title: None,
             thumbnail: None,
+        },
+        PreparationProgress::LookingUpSharedAnalysis,
+        PreparationProgress::DownloadingSharedAnalysis {
+            downloaded_bytes: 65_536,
+            total_bytes: Some(262_144),
+        },
+        PreparationProgress::DownloadingSharedAnalysis {
+            downloaded_bytes: 0,
+            total_bytes: None,
         },
         PreparationProgress::PreparingPoseModels,
         PreparationProgress::Extracting {
@@ -928,7 +1019,34 @@ fn command_samples() -> Value {
     );
     commands.insert("install_update".into(), command(&none(), &void()));
     commands.insert("cancel_update".into(), command(&none(), &void()));
+    insert_colleagues_commands(&mut commands);
     Value::Object(commands)
+}
+
+/// The samples of the colleagues' server's commands (ADR 0033).
+fn insert_colleagues_commands(commands: &mut Map<String, Value>) {
+    commands.insert(
+        "get_colleagues_server".into(),
+        command(&[json!({})], &results(&colleagues_servers())),
+    );
+    commands.insert(
+        "connect_colleagues_server".into(),
+        command(
+            &args("request", &connect_colleagues_server_requests()),
+            &results(&colleagues_servers_connected()),
+        ),
+    );
+    commands.insert(
+        "disconnect_colleagues_server".into(),
+        command(&[json!({})], &[Value::Null]),
+    );
+    commands.insert(
+        "set_analysis_sharing".into(),
+        command(
+            &args("request", &set_analysis_sharing_requests()),
+            &results(&colleagues_servers_switched()),
+        ),
+    );
 }
 
 fn every_bib_colour() -> Vec<BibColourDto> {
@@ -1010,6 +1128,24 @@ fn fixtures_source() -> String {
             "UnitSamples<BibColour>",
             unit_samples(&every_bib_colour()),
         ),
+        (
+            "analysisOriginSamples",
+            "UnitSamples<AnalysisOrigin>",
+            unit_samples(&[
+                AnalysisOriginDto::Store,
+                AnalysisOriginDto::Colleagues,
+                AnalysisOriginDto::Extracted,
+            ]),
+        ),
+        (
+            "serverStatusSamples",
+            "UnitSamples<ColleaguesServerStatus>",
+            unit_samples(&[
+                ServerStatusDto::Ready,
+                ServerStatusDto::Unreachable,
+                ServerStatusDto::KeyRefused,
+            ]),
+        ),
         ("errorSamples", "ErrorSamples", error_samples_by_code()),
     ];
     let mut source = String::from(
@@ -1017,7 +1153,7 @@ fn fixtures_source() -> String {
          // the Rust DTOs. Do not edit: run `cargo test -p desktop` with\n\
          // BALLACONME_UPDATE_IPC_FIXTURES=1 to regenerate it. `npm run typecheck` checks every\n\
          // sample against the types of contract.ts.\n\n\
-         import type {\n  BibColour,\n  CommandSamples,\n  ErrorSamples,\n  Judgement,\n  Mirroring,\n  \
+         import type {\n  AnalysisOrigin,\n  BibColour,\n  ColleaguesServerStatus,\n  CommandSamples,\n  ErrorSamples,\n  Judgement,\n  Mirroring,\n  \
          PlaybackReport,\n  PreparationProgress,\n  RoundEvent,\n  SamplesByType,\n  \
          UnitSamples,\n  UpdateProgress,\n} from \"./contract\";\n",
     );
@@ -1090,6 +1226,9 @@ fn every_sample_reads_back_on_the_rust_side() {
     assert_round_trips(&update_checks());
     assert_round_trips(&update_progress());
     assert_round_trips(&error_samples());
+    assert_round_trips(&colleagues_servers());
+    assert_round_trips(&connect_colleagues_server_requests());
+    assert_round_trips(&set_analysis_sharing_requests());
 }
 
 #[test]
@@ -1197,6 +1336,34 @@ fn there_is_a_sample_of_every_variant() {
         .map(|error| to_json(error.code).as_str().unwrap().to_owned())
         .collect();
     assert_eq!(codes, variant_names::<ErrorCode>(unknown_unit()));
+}
+
+#[test]
+fn there_is_a_sample_of_every_colleagues_server_and_analysis_origin() {
+    assert_eq!(
+        tags(&colleagues_servers()),
+        variant_names::<ColleaguesServerDto>(unknown_tag())
+    );
+    let statuses: BTreeSet<String> = colleagues_servers()
+        .iter()
+        .filter_map(|server| match server {
+            ColleaguesServerDto::Connected { status, .. } => {
+                Some(to_json(status).as_str().unwrap().to_owned())
+            }
+            ColleaguesServerDto::NotConnected => None,
+        })
+        .collect();
+    assert_eq!(statuses, variant_names::<ServerStatusDto>(unknown_unit()));
+    let origins: BTreeSet<String> = prepared_choreographies()
+        .iter()
+        .map(|prepared| {
+            to_json(prepared.analysis_origin)
+                .as_str()
+                .unwrap()
+                .to_owned()
+        })
+        .collect();
+    assert_eq!(origins, variant_names::<AnalysisOriginDto>(unknown_unit()));
 }
 
 #[test]

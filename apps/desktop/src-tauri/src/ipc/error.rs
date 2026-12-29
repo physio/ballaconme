@@ -10,6 +10,7 @@ use choreography::{
 use media::LiveError;
 use serde::{Deserialize, Serialize};
 use session::{BibError, CameraError, PlayerCountError, RoundError};
+use sharing::{ConnectError, InvitationError, SwitchError};
 
 /// Why a command failed, as a stable code the UI can switch on.
 ///
@@ -37,8 +38,8 @@ pub enum ErrorCode {
     VideoUnsupported,
     /// The video is private, removed, blocked or age-restricted.
     VideoUnavailable,
-    /// The network failed: while downloading the video, or while checking for or downloading an
-    /// update of the app.
+    /// The network failed: while downloading the video, while checking for or downloading an
+    /// update of the app, or while reaching the colleagues' server.
     Network,
     /// The video site refused the download for now, for example after the same video was
     /// downloaded many times in a row. Trying again later often works; a stored choreography
@@ -60,7 +61,8 @@ pub enum ErrorCode {
     ExtractionFailed,
     /// No choreography is prepared, so no round can start.
     NoChoreography,
-    /// The choreography store cannot be changed: an entry cannot be deleted.
+    /// The choreography store cannot be changed: an entry cannot be deleted. Or the colleagues'
+    /// server's access cannot be kept on this computer.
     StoreUnavailable,
     /// Nothing in the video is danced: the teacher sets a dance trim instead.
     NoDanceSegment,
@@ -75,11 +77,18 @@ pub enum ErrorCode {
     /// No update of the app could be found, downloaded, verified or installed, for another
     /// reason than the network: the installed version stays.
     UpdateFailed,
+    /// The text pasted is not an invitation to a colleagues' server: no `https://` address, or
+    /// no access key after its `#`, or a key with a symbol mistyped.
+    InvalidInvitation,
+    /// The colleagues' server does not know the access key: revoked, or never given.
+    AccessKeyRefused,
+    /// The address answers, but it is not a colleagues' server this version of the app can use.
+    ServerIncompatible,
 }
 
 impl ErrorCode {
     /// Every error code, in declaration order.
-    pub const ALL: [Self; 26] = [
+    pub const ALL: [Self; 29] = [
         Self::NotImplemented,
         Self::InvalidRequest,
         Self::InvalidUrl,
@@ -106,6 +115,9 @@ impl ErrorCode {
         Self::CameraFailed,
         Self::Internal,
         Self::UpdateFailed,
+        Self::InvalidInvitation,
+        Self::AccessKeyRefused,
+        Self::ServerIncompatible,
     ];
 }
 
@@ -319,6 +331,34 @@ impl From<LiveError> for IpcError {
             LiveError::Camera(error) => error.into(),
             LiveError::Estimator(error) => error.into(),
         }
+    }
+}
+
+impl From<InvitationError> for IpcError {
+    fn from(error: InvitationError) -> Self {
+        Self::new(ErrorCode::InvalidInvitation, error.to_string())
+    }
+}
+
+impl From<ConnectError> for IpcError {
+    fn from(error: ConnectError) -> Self {
+        let code = match error {
+            ConnectError::Unreachable(_) => ErrorCode::Network,
+            ConnectError::KeyRefused => ErrorCode::AccessKeyRefused,
+            ConnectError::NotAServer(_) => ErrorCode::ServerIncompatible,
+            ConnectError::NotSaved(_) => ErrorCode::StoreUnavailable,
+        };
+        Self::new(code, error.to_string())
+    }
+}
+
+impl From<SwitchError> for IpcError {
+    fn from(error: SwitchError) -> Self {
+        let code = match error {
+            SwitchError::NotConnected => ErrorCode::InvalidRequest,
+            SwitchError::NotSaved(_) => ErrorCode::StoreUnavailable,
+        };
+        Self::new(code, error.to_string())
     }
 }
 
@@ -587,5 +627,63 @@ mod tests {
         let internal = IpcError::internal("the round thread panicked");
         assert_eq!(internal.code, ErrorCode::Internal);
         assert_eq!(internal.message, "the round thread panicked");
+    }
+
+    #[test]
+    fn maps_a_pasted_text_that_is_no_invitation_to_invalid_invitation() {
+        for text in [
+            "",
+            "https://example.org/",
+            "ftp://example.org/#BCM0",
+            "hello",
+        ] {
+            let error = sharing::ServerInvitation::parse(text).unwrap_err();
+            assert_eq!(code_of(error), ErrorCode::InvalidInvitation, "{text}");
+        }
+    }
+
+    #[test]
+    fn maps_each_failure_to_connect_to_its_own_code() {
+        let cases = [
+            (
+                ConnectError::Unreachable("timed out".into()),
+                ErrorCode::Network,
+            ),
+            (ConnectError::KeyRefused, ErrorCode::AccessKeyRefused),
+            (
+                ConnectError::NotAServer("404".into()),
+                ErrorCode::ServerIncompatible,
+            ),
+            (
+                ConnectError::NotSaved(std::io::Error::other("disk full")),
+                ErrorCode::StoreUnavailable,
+            ),
+        ];
+        for (error, code) in cases {
+            assert_eq!(code_of(error), code);
+        }
+    }
+
+    #[test]
+    fn maps_a_sharing_switch_without_a_server_to_an_invalid_request() {
+        assert_eq!(
+            code_of(SwitchError::NotConnected),
+            ErrorCode::InvalidRequest
+        );
+        assert_eq!(
+            code_of(SwitchError::NotSaved(std::io::Error::other("read-only"))),
+            ErrorCode::StoreUnavailable
+        );
+    }
+
+    #[test]
+    fn writes_the_new_codes_in_camel_case() {
+        for (code, wire) in [
+            (ErrorCode::InvalidInvitation, "invalidInvitation"),
+            (ErrorCode::AccessKeyRefused, "accessKeyRefused"),
+            (ErrorCode::ServerIncompatible, "serverIncompatible"),
+        ] {
+            assert_eq!(serde_json::to_value(code).unwrap(), json!(wire));
+        }
     }
 }

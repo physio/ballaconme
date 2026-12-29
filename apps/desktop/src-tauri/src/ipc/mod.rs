@@ -14,6 +14,7 @@
 //! `apps/desktop/src/ipc/contract.fixtures.ts`, which the TypeScript type check verifies
 //! against `contract.ts`: the two sides cannot drift apart unnoticed.
 
+mod colleagues;
 mod command_names;
 mod error;
 mod events;
@@ -24,6 +25,9 @@ mod responses;
 mod sink;
 mod updates;
 
+pub use colleagues::{
+    ColleaguesServerDto, ConnectColleaguesServerRequest, ServerStatusDto, SetAnalysisSharingRequest,
+};
 pub use command_names::COMMAND_NAMES;
 pub use error::{ErrorCode, IpcError};
 pub use events::{
@@ -38,10 +42,11 @@ pub use requests::{
     StartRoundRequest,
 };
 pub use responses::{
-    CameraFormatDto, CameraInfo, CandidateDto, CandidatePoseDto, CandidateSnapshotDto,
-    CandidatesChanged, CarriedOverDto, ChoreographyLibraryDto, DanceSegmentDto, LibraryEntryDto,
-    MoveDto, PlaybackCacheEmptied, PreparedChoreography, ReferenceDancerSelected,
-    ReferenceMirroringSelected, RoundStarted, SnapshotHighlightDto, VideoThumbnailDto,
+    AnalysisOriginDto, CameraFormatDto, CameraInfo, CandidateDto, CandidatePoseDto,
+    CandidateSnapshotDto, CandidatesChanged, CarriedOverDto, ChoreographyLibraryDto,
+    DanceSegmentDto, LibraryEntryDto, MoveDto, PlaybackCacheEmptied, PreparedChoreography,
+    ReferenceDancerSelected, ReferenceMirroringSelected, RoundStarted, SnapshotHighlightDto,
+    VideoThumbnailDto,
 };
 #[cfg(test)]
 pub use sink::RecordingSink;

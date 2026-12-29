@@ -21,6 +21,7 @@ choreography.workspace = true
 media.workspace = true
 scoring.workspace = true
 session.workspace = true
+sharing.workspace = true
 storage.workspace = true
 serde.workspace = true
 serde_json.workspace = true

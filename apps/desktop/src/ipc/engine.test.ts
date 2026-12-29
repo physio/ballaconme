@@ -232,6 +232,41 @@ describe("TauriEngine", () => {
     await expect(new TauriEngine(bindings).emptyPlaybackCache()).rejects.toMatchObject({ code: "busy" });
   });
 
+  it("reads and disconnects the colleagues' server without arguments", async () => {
+    const server = commandSamples.get_colleagues_server.results[0]!;
+    const { bindings, invocations } = fakeBindings(async ({ command }) =>
+      command === "get_colleagues_server" ? server : null,
+    );
+    const engine = new TauriEngine(bindings);
+    expect(await engine.getColleaguesServer()).toEqual(server);
+    expect(await engine.disconnectColleaguesServer()).toBeUndefined();
+    expect(invocations).toEqual([
+      { command: "get_colleagues_server", args: {} },
+      { command: "disconnect_colleagues_server", args: {} },
+    ]);
+  });
+
+  it("connects to a colleagues' server and switches sharing with the request", async () => {
+    const connected = commandSamples.connect_colleagues_server.results[0]!;
+    const { bindings, invocations } = fakeBindings(async () => connected);
+    const engine = new TauriEngine(bindings);
+    const invitation = "https://host.example/#BCM0-00000-00000-00000-00000-00000-0";
+    expect(await engine.connectColleaguesServer({ invitation })).toEqual(connected);
+    expect(await engine.setAnalysisSharing({ sharing: false })).toEqual(connected);
+    expect(invocations).toEqual([
+      { command: "connect_colleagues_server", args: { request: { invitation } } },
+      { command: "set_analysis_sharing", args: { request: { sharing: false } } },
+    ]);
+  });
+
+  it("rejects a refused invitation with the engine's error", async () => {
+    const { bindings } = fakeBindings(() =>
+      Promise.reject({ code: "accessKeyRefused", message: "the server refused the access key" }),
+    );
+    const rejection = new TauriEngine(bindings).connectColleaguesServer({ invitation: "x" });
+    await expect(rejection).rejects.toMatchObject({ code: "accessKeyRefused" });
+  });
+
   it("invokes the commands without arguments with an empty object", async () => {
     const { bindings, invocations } = fakeBindings(async ({ command }) =>
       command === "list_cameras" ? [] : null,
