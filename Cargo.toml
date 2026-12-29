@@ -19,6 +19,7 @@ scoring = { path = "crates/core/scoring" }
 session = { path = "crates/core/session" }
 media = { path = "crates/adapters/media" }
 storage = { path = "crates/adapters/storage" }
+sharing = { path = "crates/adapters/sharing" }
 # External crates.
 serde = { version = "1.0", features = ["derive"] }
 serde_json = "1.0"

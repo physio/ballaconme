@@ -12,7 +12,7 @@
 //! number the random symbols write, most significant first (the number modulo 37, written
 //! with the 37 symbols `0123456789ABCDEFGHJKMNPQRSTVWXYZ*~$=U`).
 //!
-//! Case, spaces and dashes do not count; `O` reads as `0`, `I` and `L` as `1`. The
+//! Case, spaces and dashes (of any kind) do not count; `O` reads as `0`, `I` and `L` as `1`. The
 //! **canonical text** of a key is its 30 symbols in upper case without dashes; the server keeps
 //! only the SHA-256 of that text.
 
@@ -83,7 +83,7 @@ impl AccessKey {
     pub fn parse(text: &str) -> Result<Self, AccessKeyError> {
         let normalized: Vec<u8> = text
             .chars()
-            .filter(|c| *c != '-' && !c.is_whitespace())
+            .filter(|c| !is_dash(*c) && !c.is_whitespace())
             .map(|c| match c.to_ascii_uppercase() {
                 'O' => b'0',
                 'I' | 'L' => b'1',
@@ -163,6 +163,11 @@ impl fmt::Debug for AccessKey {
     }
 }
 
+/// Whether `symbol` is a dash of any kind, as a word processor or a chat may turn `-` into.
+fn is_dash(symbol: char) -> bool {
+    matches!(symbol, '-' | '‐' | '‑' | '‒' | '–' | '—' | '−')
+}
+
 /// The value of the upper-case symbol `symbol`, if it is one of Crockford's base 32.
 fn value_of(symbol: u8) -> Option<u8> {
     SYMBOLS
@@ -215,6 +220,12 @@ mod tests {
     fn reads_a_key_without_case_spaces_or_dashes() {
         let sloppy = key().written().to_lowercase().replace('-', " ");
         assert_eq!(AccessKey::parse(&format!("  {sloppy}\n")), Ok(key()));
+    }
+
+    #[test]
+    fn reads_a_key_whose_dashes_a_word_processor_changed() {
+        let typographic = key().written().replace('-', "–");
+        assert_eq!(AccessKey::parse(&typographic), Ok(key()));
     }
 
     #[test]

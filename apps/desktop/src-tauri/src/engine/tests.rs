@@ -10,20 +10,23 @@ use choreography::{
 };
 use media::{LiveSettings, SystemMonotonicClock};
 use session::CameraError;
+use sharing::ServerHealth;
 
 use super::fakes::{
-    CAMERA_FORMAT, Dancer, Download, FakePorts, NOW_UNIX_SECS, left_arm_up, thumbnail_of,
+    ANALYSIS_BYTES, CAMERA_FORMAT, Connecting, Dancer, Download, FakePorts, NOW_UNIX_SECS,
+    left_arm_up, thumbnail_of,
 };
 use super::{Engine, EngineSettings};
 use crate::ipc::{
-    BibColourDto, CameraFormatDto, CameraInfo, CandidateSnapshotDto, CandidatesChanged,
-    DanceSegmentDto, DanceTrimRequest, DeleteChoreographyRequest, ErrorCode, IpcError,
-    JoinCandidatesRequest, JudgementDto, LibraryEntryDto, LoadCandidateSnapshotRequest,
-    LoadVideoThumbnailRequest, MirroringDto, PlaybackReport, PreparationProgress,
-    PrepareChoreographyRequest, PreparedChoreography, ReanalyseChoreographyRequest, RecordingSink,
-    ReferenceMirroringSelected, RoundEventDto, RoundSettingsRequest, RoundStarted,
-    SelectReferenceDancerRequest, SelectReferenceMirroringRequest, SeparateCandidateRequest,
-    StartRoundRequest,
+    AnalysisOriginDto, BibColourDto, CameraFormatDto, CameraInfo, CandidateSnapshotDto,
+    CandidatesChanged, ColleaguesServerDto, ConnectColleaguesServerRequest, DanceSegmentDto,
+    DanceTrimRequest, DeleteChoreographyRequest, ErrorCode, IpcError, JoinCandidatesRequest,
+    JudgementDto, LibraryEntryDto, LoadCandidateSnapshotRequest, LoadVideoThumbnailRequest,
+    MirroringDto, PlaybackReport, PreparationProgress, PrepareChoreographyRequest,
+    PreparedChoreography, ReanalyseChoreographyRequest, RecordingSink, ReferenceMirroringSelected,
+    RoundEventDto, RoundSettingsRequest, RoundStarted, SelectReferenceDancerRequest,
+    SelectReferenceMirroringRequest, SeparateCandidateRequest, ServerStatusDto,
+    SetAnalysisSharingRequest, StartRoundRequest,
 };
 use crate::test_support::eventually;
 
@@ -3135,4 +3138,346 @@ fn deletes_the_cached_video_with_its_library_entry() {
     let cache = engine.ports().cache.lock().unwrap().clone();
     assert!(!cache.contains_key(&source_of(URL)));
     assert!(cache.contains_key(&source_of(OTHER_URL)), "the others stay");
+}
+
+// The colleagues' server.
+
+/// What the fake colleagues' server shares: the analysis this video's extraction makes on
+/// another computer.
+fn colleague_s_analysis(video_secs: u64) -> choreography::SharedAnalysis {
+    let other = engine_with(FakePorts::lasting(video_secs));
+    other.ports().colleagues.connect_ready(true);
+    prepare(&other).unwrap();
+    let offered = other.ports().colleagues.offered.lock().unwrap().clone();
+    assert_eq!(offered.len(), 1);
+    offered.into_iter().next().unwrap()
+}
+
+/// An engine connected to a fake colleagues' server holding `analyses`, sharing as `sharing`
+/// says.
+fn engine_with_colleagues(
+    sharing: bool,
+    analyses: Vec<choreography::SharedAnalysis>,
+) -> Arc<Engine<FakePorts>> {
+    let engine = engine();
+    let colleagues = &engine.ports().colleagues;
+    colleagues.connect_ready(sharing);
+    colleagues.analyses.lock().unwrap().extend(
+        analyses
+            .into_iter()
+            .map(|analysis| (analysis.key(), analysis)),
+    );
+    engine
+}
+
+fn tags(events: &[PreparationProgress]) -> Vec<String> {
+    events
+        .iter()
+        .map(|event| {
+            serde_json::to_value(event).unwrap()["type"]
+                .as_str()
+                .unwrap()
+                .to_owned()
+        })
+        .collect()
+}
+
+#[test]
+fn dances_a_colleague_s_analysis_without_extracting() {
+    let shared = colleague_s_analysis(10);
+    let engine = engine_with_colleagues(true, vec![shared.clone()]);
+    let progress = RecordingSink::new();
+    let prepared = engine.prepare(&request(URL), &progress).unwrap();
+
+    assert_eq!(prepared.analysis_origin, AnalysisOriginDto::Colleagues);
+    assert!(!prepared.from_store);
+    assert_ne!(prepared.dance_segments.len(), 0);
+    assert_eq!(
+        tags(&progress.events()),
+        [
+            "downloading",
+            "downloading",
+            "videoFetched",
+            "lookingUpSharedAnalysis",
+            "downloadingSharedAnalysis",
+            "downloadingSharedAnalysis",
+        ]
+    );
+    assert_eq!(
+        progress.events().last(),
+        Some(&PreparationProgress::DownloadingSharedAnalysis {
+            downloaded_bytes: ANALYSIS_BYTES,
+            total_bytes: Some(ANALYSIS_BYTES)
+        })
+    );
+    let colleagues = &engine.ports().colleagues;
+    assert_eq!(*colleagues.looked_up.lock().unwrap(), [shared.key()]);
+    assert_eq!(
+        colleagues.offered.lock().unwrap().len(),
+        0,
+        "nothing new to share"
+    );
+    // Kept, with the title of this download, so that the next time is the store.
+    let stored = engine.ports().store.lock().unwrap()[&source_of(URL)].clone();
+    assert_eq!(stored.video_title().unwrap().as_str(), "Fake dance");
+    let again = prepare(&engine).unwrap();
+    assert_eq!(again.analysis_origin, AnalysisOriginDto::Store);
+    assert_eq!(colleagues.looked_up.lock().unwrap().len(), 1);
+}
+
+#[test]
+fn extracts_and_offers_the_analysis_when_no_colleague_shared_it() {
+    let engine = engine_with_colleagues(true, vec![]);
+    let progress = RecordingSink::new();
+    let prepared = engine.prepare(&request(URL), &progress).unwrap();
+
+    assert_eq!(prepared.analysis_origin, AnalysisOriginDto::Extracted);
+    assert_eq!(
+        tags(&progress.events())[2..5],
+        [
+            "videoFetched",
+            "lookingUpSharedAnalysis",
+            "preparingPoseModels"
+        ]
+    );
+    let offered = engine.ports().colleagues.offered.lock().unwrap().clone();
+    assert_eq!(offered.len(), 1);
+    assert_eq!(offered[0].source(), &source_of(URL));
+    assert_eq!(offered[0].video_title().as_str(), "Fake dance");
+}
+
+#[test]
+fn shares_nothing_with_analysis_sharing_off_but_still_looks_up() {
+    let engine = engine_with_colleagues(false, vec![]);
+    let prepared = prepare(&engine).unwrap();
+    assert_eq!(prepared.analysis_origin, AnalysisOriginDto::Extracted);
+    let colleagues = &engine.ports().colleagues;
+    assert_eq!(colleagues.looked_up.lock().unwrap().len(), 1);
+    assert_eq!(colleagues.offered.lock().unwrap().len(), 0);
+}
+
+#[test]
+fn extracts_when_the_server_fails() {
+    for failure in [
+        choreography::SharedAnalysesError::Unreachable("timed out".into()),
+        choreography::SharedAnalysesError::KeyRefused,
+        choreography::SharedAnalysesError::Invalid("not gzip".into()),
+    ] {
+        let engine = engine_with_colleagues(true, vec![]);
+        *engine.ports().colleagues.find_error.lock().unwrap() = Some(failure);
+        let prepared = prepare(&engine).unwrap();
+        assert_eq!(prepared.analysis_origin, AnalysisOriginDto::Extracted);
+        assert_eq!(engine.ports().colleagues.offered.lock().unwrap().len(), 1);
+    }
+}
+
+#[test]
+fn extracts_when_the_shared_analysis_does_not_fit_the_local_copy() {
+    // A colleague's copy of the video lasts 30 s; this one, 10 s.
+    let engine = engine_with_colleagues(true, vec![colleague_s_analysis(30)]);
+    let progress = RecordingSink::new();
+    let prepared = engine.prepare(&request(URL), &progress).unwrap();
+    assert_eq!(prepared.analysis_origin, AnalysisOriginDto::Extracted);
+    assert_eq!(prepared.duration_secs, 10.0);
+    assert!(tags(&progress.events()).contains(&"preparingPoseModels".to_owned()));
+}
+
+#[test]
+fn leaves_a_server_alone_that_failed_lately_or_refused_the_key() {
+    for health in [ServerHealth::Unreachable, ServerHealth::KeyRefused] {
+        let engine = engine_with_colleagues(true, vec![colleague_s_analysis(10)]);
+        engine.ports().colleagues.set_health(health);
+        let progress = RecordingSink::new();
+        let prepared = engine.prepare(&request(URL), &progress).unwrap();
+        assert_eq!(prepared.analysis_origin, AnalysisOriginDto::Extracted);
+        assert!(!tags(&progress.events()).contains(&"lookingUpSharedAnalysis".to_owned()));
+        assert_eq!(engine.ports().colleagues.looked_up.lock().unwrap().len(), 0);
+    }
+}
+
+#[test]
+fn never_asks_the_server_for_a_video_off_youtube() {
+    let engine = engine_with_colleagues(true, vec![]);
+    let progress = RecordingSink::new();
+    let prepared = engine.prepare(&request(OTHER_URL), &progress).unwrap();
+    assert_eq!(prepared.analysis_origin, AnalysisOriginDto::Extracted);
+    let colleagues = &engine.ports().colleagues;
+    assert_eq!(colleagues.looked_up.lock().unwrap().len(), 0);
+    assert_eq!(colleagues.offered.lock().unwrap().len(), 0, "never shared");
+}
+
+#[test]
+fn prepares_as_before_without_a_server() {
+    let engine = engine();
+    let progress = RecordingSink::new();
+    let prepared = engine.prepare(&request(URL), &progress).unwrap();
+    assert_eq!(prepared.analysis_origin, AnalysisOriginDto::Extracted);
+    assert!(!tags(&progress.events()).contains(&"lookingUpSharedAnalysis".to_owned()));
+    assert_eq!(engine.ports().colleagues.offered.lock().unwrap().len(), 0);
+}
+
+#[test]
+fn re_analysis_never_asks_the_server_but_offers_its_extraction() {
+    let engine = engine();
+    prepare(&engine).unwrap();
+    let colleagues = &engine.ports().colleagues;
+    colleagues.connect_ready(true);
+    colleagues
+        .analyses
+        .lock()
+        .unwrap()
+        .insert(colleague_s_analysis(10).key(), colleague_s_analysis(10));
+    let progress = RecordingSink::new();
+    let reanalysed = reanalyse(&engine, SOURCE, &progress).unwrap();
+    assert_eq!(reanalysed.analysis_origin, AnalysisOriginDto::Extracted);
+    assert!(!tags(&progress.events()).contains(&"lookingUpSharedAnalysis".to_owned()));
+    assert_eq!(colleagues.looked_up.lock().unwrap().len(), 0);
+    assert_eq!(colleagues.offered.lock().unwrap().len(), 1);
+}
+
+#[test]
+fn sends_the_sharing_queue_after_every_preparation() {
+    let engine = engine_with_colleagues(true, vec![]);
+    prepare(&engine).unwrap();
+    assert_eq!(engine.ports().colleagues.queue_sends(), 1);
+    *engine.ports().download.lock().unwrap() =
+        Download::Fails(VideoSourceError::Network("offline".into()));
+    engine.ports().cache.lock().unwrap().clear();
+    engine.ports().store.lock().unwrap().clear();
+    assert_eq!(code(prepare(&engine)), ErrorCode::Network);
+    assert_eq!(engine.ports().colleagues.queue_sends(), 2);
+    engine.send_sharing_queue();
+    assert_eq!(engine.ports().colleagues.queue_sends(), 3);
+}
+
+#[test]
+fn cancelling_a_lookup_cancels_the_preparation_before_the_pose_models() {
+    let engine = engine_with_colleagues(true, vec![]);
+    engine
+        .ports()
+        .colleagues
+        .find_until_cancelled
+        .store(true, std::sync::atomic::Ordering::SeqCst);
+    let progress = Arc::new(RecordingSink::new());
+    let preparing = {
+        let (engine, progress) = (Arc::clone(&engine), Arc::clone(&progress));
+        thread::spawn(move || engine.prepare(&request(URL), &*progress))
+    };
+    assert!(eventually(PATIENCE, || !engine
+        .ports()
+        .colleagues
+        .looked_up
+        .lock()
+        .unwrap()
+        .is_empty()));
+    engine.cancel_preparation();
+    assert_eq!(code(preparing.join().unwrap()), ErrorCode::Cancelled);
+    assert!(!tags(&progress.events()).contains(&"preparingPoseModels".to_owned()));
+    assert_eq!(engine.ports().colleagues.offered.lock().unwrap().len(), 0);
+}
+
+fn invitation_request(text: &str) -> ConnectColleaguesServerRequest {
+    ConnectColleaguesServerRequest {
+        invitation: text.into(),
+    }
+}
+
+fn valid_invitation() -> String {
+    let key = sharing::AccessKey::from_values([7; sharing::RANDOM_SYMBOLS]).unwrap();
+    format!("https://ballaconme.example.org/#{}", key.header_value())
+}
+
+#[test]
+fn connects_to_a_colleagues_server_and_tells_it_without_the_key() {
+    let engine = engine();
+    assert_eq!(
+        engine.colleagues_server(),
+        ColleaguesServerDto::NotConnected
+    );
+    let connected = engine
+        .connect_colleagues_server(&invitation_request(&valid_invitation()))
+        .unwrap();
+    assert_eq!(
+        connected,
+        ColleaguesServerDto::Connected {
+            host: "ballaconme.example.org".into(),
+            label: "Anna".into(),
+            sharing: true,
+            status: ServerStatusDto::Ready,
+        }
+    );
+    assert_eq!(engine.colleagues_server(), connected);
+    let wire = serde_json::to_string(&connected).unwrap();
+    assert!(!wire.contains(&valid_invitation()[31..40]), "{wire}");
+    assert_eq!(engine.ports().colleagues.queue_sends(), 1);
+}
+
+#[test]
+fn tells_why_connecting_to_a_colleagues_server_failed() {
+    let engine = engine();
+    assert_eq!(
+        code(engine.connect_colleagues_server(&invitation_request("https://example.org/"))),
+        ErrorCode::InvalidInvitation
+    );
+    for (connecting, expected) in [
+        (Connecting::Unreachable, ErrorCode::Network),
+        (Connecting::KeyRefused, ErrorCode::AccessKeyRefused),
+        (Connecting::NotAServer, ErrorCode::ServerIncompatible),
+    ] {
+        *engine.ports().colleagues.connecting.lock().unwrap() = connecting;
+        assert_eq!(
+            code(engine.connect_colleagues_server(&invitation_request(&valid_invitation()))),
+            expected
+        );
+        assert_eq!(
+            engine.colleagues_server(),
+            ColleaguesServerDto::NotConnected
+        );
+    }
+}
+
+#[test]
+fn switches_analysis_sharing_and_forgets_the_server() {
+    let engine = engine();
+    assert_eq!(
+        code(engine.set_analysis_sharing(SetAnalysisSharingRequest { sharing: false })),
+        ErrorCode::InvalidRequest
+    );
+    engine
+        .connect_colleagues_server(&invitation_request(&valid_invitation()))
+        .unwrap();
+    let off = engine
+        .set_analysis_sharing(SetAnalysisSharingRequest { sharing: false })
+        .unwrap();
+    assert!(matches!(
+        off,
+        ColleaguesServerDto::Connected { sharing: false, .. }
+    ));
+    // Connecting again keeps the switch.
+    let again = engine
+        .connect_colleagues_server(&invitation_request(&valid_invitation()))
+        .unwrap();
+    assert!(matches!(
+        again,
+        ColleaguesServerDto::Connected { sharing: false, .. }
+    ));
+    engine.disconnect_colleagues_server().unwrap();
+    assert_eq!(
+        engine.colleagues_server(),
+        ColleaguesServerDto::NotConnected
+    );
+    engine.disconnect_colleagues_server().unwrap();
+}
+
+#[test]
+fn connects_during_a_preparation() {
+    let engine = engine();
+    let preparing = prepare_until_cancelled(&engine);
+    assert!(
+        engine
+            .connect_colleagues_server(&invitation_request(&valid_invitation()))
+            .is_ok()
+    );
+    engine.cancel_preparation();
+    assert_eq!(code(preparing.join().unwrap()), ErrorCode::Cancelled);
 }

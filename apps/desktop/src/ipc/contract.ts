@@ -45,6 +45,9 @@ export const ERROR_CODES = [
   "cameraFailed",
   "internal",
   "updateFailed",
+  "invalidInvitation",
+  "accessKeyRefused",
+  "serverIncompatible",
 ] as const;
 
 /** Why a command failed. See `docs/ipc.md` for the meaning of each code. */
@@ -71,6 +74,19 @@ export interface PrepareChoreographyRequest {
 export interface ReanalyseChoreographyRequest {
   /** The `videoSourceId` of a `LibraryEntry`. */
   videoSourceId: string;
+}
+
+/**
+ * `connect_colleagues_server`: the invitation the teacher pasted, a line `https://<server>/#<key>`.
+ * Spaces, case and dashes in the key do not matter.
+ */
+export interface ConnectColleaguesServerRequest {
+  invitation: string;
+}
+
+/** `set_analysis_sharing`: whether the analyses extracted here are offered to the server. */
+export interface SetAnalysisSharingRequest {
+  sharing: boolean;
 }
 
 /** `select_reference_dancer`: the candidate the teacher chose. */
@@ -247,6 +263,12 @@ export interface Candidate {
   danceSegments: DanceSegment[];
 }
 
+/**
+ * Where the choreography of a prepared video came from: the choreography store of this computer,
+ * a colleague's shared analysis from the colleagues' server, or an extraction on this computer.
+ */
+export type AnalysisOrigin = "store" | "colleagues" | "extracted";
+
 /** `prepare_choreography`: the reference video is ready to be played and danced. */
 export interface PreparedChoreography {
   videoSourceId: string;
@@ -255,6 +277,8 @@ export interface PreparedChoreography {
   durationSecs: number;
   /** Whether the choreography came from the choreography store instead of being extracted. */
   fromStore: boolean;
+  /** Where the choreography came from; `colleagues`: the teacher should check the reference dancer. */
+  analysisOrigin: AnalysisOrigin;
   /** Detected for the reference dancer, before any dance trim. Empty: the teacher must set a dance trim. */
   danceSegments: DanceSegment[];
   /** The candidates for the reference dancer, best first. Never empty. */
@@ -399,6 +423,30 @@ export type UpdateCheck =
   | { type: "upToDate"; currentVersion: string }
   | { type: "available"; currentVersion: string; version: string; notes: string | null };
 
+/** How the colleagues' server fared lately. */
+export type ColleaguesServerStatus = "ready" | "unreachable" | "keyRefused";
+
+/**
+ * The colleagues' server of this computer (ADR 0033), as the game menu's dialog shows it. Never the
+ * access key: it only goes from the UI to the engine, pasted with the invitation.
+ */
+export type ColleaguesServer =
+  | { type: "notConnected" }
+  | {
+      type: "connected";
+      /** The server's host name, with its port when it has one. */
+      host: string;
+      /** The label of the access key: who the product owner gave it to. */
+      label: string;
+      /** Whether the analyses extracted on this computer are offered to the server. */
+      sharing: boolean;
+      /**
+       * `unreachable`: it failed in the last 10 minutes and is left alone until then;
+       * `keyRefused`: a new invitation is needed.
+       */
+      status: ColleaguesServerStatus;
+    };
+
 /** `load_video_thumbnail`: the picture the video site published for a library entry's video. */
 export interface VideoThumbnail {
   /**
@@ -490,6 +538,14 @@ export type PreparationProgress =
       title: string | null;
       /** The video thumbnail as a `data:image/jpeg;base64,…` URL; never a frame of the video. */
       thumbnail: string | null;
+    }
+  /** At most once, after `videoFetched`: a colleague's shared analysis is looked for. */
+  | { type: "lookingUpSharedAnalysis" }
+  | {
+      /** A colleague shared the analysis: it downloads instead of being extracted. */
+      type: "downloadingSharedAnalysis";
+      downloadedBytes: number;
+      totalBytes: number | null;
     }
   | { type: "preparingPoseModels" }
   | { type: "extracting"; reachedSecs: number; durationSecs: number };
@@ -666,6 +722,13 @@ export interface Commands {
   check_for_update: { args: Record<string, never>; result: UpdateCheck };
   install_update: { args: Record<string, never>; result: null };
   cancel_update: { args: Record<string, never>; result: null };
+  get_colleagues_server: { args: Record<string, never>; result: ColleaguesServer };
+  connect_colleagues_server: {
+    args: { request: ConnectColleaguesServerRequest };
+    result: ColleaguesServer;
+  };
+  disconnect_colleagues_server: { args: Record<string, never>; result: null };
+  set_analysis_sharing: { args: { request: SetAnalysisSharingRequest }; result: ColleaguesServer };
 }
 
 /** The name of a command, as `invoke` takes it. */
@@ -701,6 +764,10 @@ export const COMMAND_NAMES = [
   "check_for_update",
   "install_update",
   "cancel_update",
+  "get_colleagues_server",
+  "connect_colleagues_server",
+  "disconnect_colleagues_server",
+  "set_analysis_sharing",
 ] as const satisfies readonly CommandName[];
 
 // ---------------------------------------------------------------------------------------------

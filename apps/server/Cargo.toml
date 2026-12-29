@@ -36,6 +36,8 @@ tracing-subscriber = { version = "0.3", default-features = false, features = ["f
 
 [dev-dependencies]
 body.workspace = true
+# The app's HTTP adapter, for the end-to-end tests against this server.
+sharing.workspace = true
 flate2.workspace = true
 http-body-util = "0.1"
 tempfile = "3"

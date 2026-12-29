@@ -164,6 +164,19 @@ export function loadingText(
     }
     case "fetched":
       return { label: strings.videoFetched, detail: "" };
+    case "lookingUp":
+      return { label: strings.lookingUpSharedAnalysis, detail: "" };
+    case "sharedDownload": {
+      if (progress?.type !== "downloadingSharedAnalysis") {
+        return { label: strings.downloadingSharedAnalysis, detail: "" };
+      }
+      const downloaded = formatMegabytes(progress.downloadedBytes, strings);
+      const detail =
+        loading.phaseFraction === null || progress.totalBytes === null
+          ? downloaded
+          : strings.downloadedOf(downloaded, formatMegabytes(progress.totalBytes, strings));
+      return { label: strings.downloadingSharedAnalysis, detail };
+    }
     case "poseModels":
       return {
         label: strings.preparingPoseModels,

@@ -12,8 +12,10 @@ import {
   type CandidateSnapshot,
   type CandidatesChanged,
   type ChoreographyLibrary,
+  type ColleaguesServer,
   type CommandName,
   type Commands,
+  type ConnectColleaguesServerRequest,
   type DeleteChoreographyRequest,
   type ErrorCode,
   type JoinCandidatesRequest,
@@ -32,6 +34,7 @@ import {
   type SelectReferenceDancerRequest,
   type SelectReferenceMirroringRequest,
   type SeparateCandidateRequest,
+  type SetAnalysisSharingRequest,
   type StartRoundRequest,
   type VideoThumbnail,
 } from "./contract";
@@ -157,6 +160,18 @@ export interface Engine {
   reportPlayback(report: PlaybackReport): Promise<void>;
   /** Stops the round, if any: its last event is `stopped`. */
   stopRound(): Promise<void>;
+  /** The colleagues' server of this computer (ADR 0033), never its access key. */
+  getColleaguesServer(): Promise<ColleaguesServer>;
+  /**
+   * Connects to the colleagues' server of the invitation the teacher pasted, which the server must
+   * confirm, and keeps it. Rejects with `invalidInvitation`, `network`, `accessKeyRefused` or
+   * `serverIncompatible`, and then changes nothing.
+   */
+  connectColleaguesServer(request: ConnectColleaguesServerRequest): Promise<ColleaguesServer>;
+  /** Forgets the colleagues' server, its access key and the analyses waiting to be shared. */
+  disconnectColleaguesServer(): Promise<void>;
+  /** Turns analysis sharing on or off. Rejects with `invalidRequest` without a server. */
+  setAnalysisSharing(request: SetAnalysisSharingRequest): Promise<ColleaguesServer>;
 }
 
 /** What the Tauri engine needs from `@tauri-apps/api`, replaceable in tests. */
@@ -283,6 +298,22 @@ export class TauriEngine implements Engine {
 
   async stopRound(): Promise<void> {
     await this.call("stop_round", {});
+  }
+
+  getColleaguesServer(): Promise<ColleaguesServer> {
+    return this.call("get_colleagues_server", {});
+  }
+
+  connectColleaguesServer(request: ConnectColleaguesServerRequest): Promise<ColleaguesServer> {
+    return this.call("connect_colleagues_server", { request });
+  }
+
+  async disconnectColleaguesServer(): Promise<void> {
+    await this.call("disconnect_colleagues_server", {});
+  }
+
+  setAnalysisSharing(request: SetAnalysisSharingRequest): Promise<ColleaguesServer> {
+    return this.call("set_analysis_sharing", { request });
   }
 }
 

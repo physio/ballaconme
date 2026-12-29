@@ -299,13 +299,16 @@ after the rest.
 command. No accounts, no passwords, no e-mail addresses.
 
 - The key is 26 random symbols in Crockford's base 32 (130 bits) plus a check symbol, written in
-  groups for reading aloud: `BCM1-7K3MQ-9XD2P-WHT4R-VN8BZ-6YC0F-J`. Case, spaces and dashes do not
+  groups for reading aloud: `BCM1-7K3MQ-9XD2P-WHT4R-VN8BZ-6YC0F-Q`. Case, spaces and dashes do not
   count; `O` reads as `0`, `I` and `L` as `1`. The check symbol catches a typo before any network.
+  It is Crockford's: the 26 random symbols read as one base-32 number, modulo 37, written with
+  `0`–`9`, the 22 letters of base 32, then `*`, `~`, `$`, `=` and `U`. The key always starts with
+  `BCM` (not counted among the 26), and the client sends it in the grouped form above.
 - The server keeps only the SHA-256 of each key, with a **label** the product owner chooses (a
   first name or initials), the day it was made, the day it was revoked, and the month it was last
   used (to find forgotten keys).
 - The admin command prints the **server invitation** once, as one line:
-  `https://ballaconme.<ip-with-dashes>.sslip.io/#BCM1-7K3MQ-9XD2P-WHT4R-VN8BZ-6YC0F-J`. The key is
+  `https://ballaconme.<ip-with-dashes>.sslip.io/#BCM1-7K3MQ-9XD2P-WHT4R-VN8BZ-6YC0F-Q`. The key is
   in the fragment, which a browser never sends: opening the line by mistake shows the server's one
   static page, in Italian, which says to paste the line into the game.
 
@@ -401,7 +404,7 @@ administration is a command on the server.
 ```http
 GET /v1/analyses?profile=9a41…&q=kids&page=1&per_page=8 HTTP/1.1
 Host: ballaconme.<ip-with-dashes>.sslip.io
-Authorization: Bearer BCM1-7K3MQ-9XD2P-WHT4R-VN8BZ-6YC0F-J
+Authorization: Bearer BCM1-7K3MQ-9XD2P-WHT4R-VN8BZ-6YC0F-Q
 
 HTTP/1.1 200 OK
 Content-Type: application/json
@@ -418,7 +421,7 @@ Content-Type: application/json
 ```http
 PUT /v1/analyses/3f1c0b… HTTP/1.1
 Host: ballaconme.<ip-with-dashes>.sslip.io
-Authorization: Bearer BCM1-7K3MQ-9XD2P-WHT4R-VN8BZ-6YC0F-J
+Authorization: Bearer BCM1-7K3MQ-9XD2P-WHT4R-VN8BZ-6YC0F-Q
 Content-Type: application/vnd.ballaconme.analysis+json
 Content-Encoding: gzip
 Content-Length: 1932744
@@ -730,17 +733,39 @@ The domain part (#153) follows the decision, with these details settled in the c
   and a `null` teacher field counts as absent. Besides the codes of section 5,
   `AnalysisDocumentError::code` gives `tooLarge` (413) and `malformed` (400).
 
+The client part (#155) follows the decision, with these details settled in the code:
+
+- **The access key's check symbol** is defined in section 5. The example key of the first version
+  of this ADR ended in `J`, which does not check; it ends in `Q` now.
+- **The invitation** is `https://<host>[:port][/]#<key>`; `http://` is accepted for a loopback
+  address only (tests, a server on the same computer). The `ServerAccess` file
+  (`colleagues-server.json` in the app's local data) keeps the server's base address, the key,
+  its label and the sharing switch; the key never reaches the UI, a response, an event or a log.
+- **Timeouts.** Connecting 3 s, the response headers 5 s, a stalled body 10 s, a whole download
+  30 s; an upload has 60 s. After a lookup fails for the network, a damaged or mismatching
+  document or a refused key, the computer does not ask the server for 10 minutes (the
+  **cool-down**); a refusal of one analysis (`4xx` with a problem) is no failure of the server,
+  and a cancelled preparation leaves no cool-down. Connecting ignores it and a success ends it.
+- **Status codes.** `401` is a refused key; `408`, `429` and `5xx` an unreachable server; another
+  `4xx` a refusal of the analysis (its problem `code`). A download checks the `ETag`
+  (`"sha256-<hex>"`) against the bytes, the 16 MiB limit while reading, then decodes it with
+  `storage` and checks its key.
+- **Uploading.** `HEAD` first (`200`: already there), then `PUT` with `If-None-Match: *`; `201`
+  is stored, `412` already there. It runs on its own thread after the preparation answered. A
+  failure keeps the analysis in the **sharing queue** (`sharing/queue` in the local data, at most
+  20 analyses and 14 days, the oldest dropped first), sent again at start, after every
+  preparation, after connecting and when sharing is turned on; an analysis the server refuses is
+  dropped from the queue, and a failure stops the round of sending until the next one.
+
 The server (#154) follows the decision, with these details settled in the code:
 
-- **The access key** is written `BCM` and 26 random symbols of Crockford's base 32, then the
-  check symbol, in groups of 4, 5, 5, 5, 5, 5 and 1: `BCM1-7K3MQ-9XD2P-WHT4R-VN8BZ-6YC0F-Q`
-  (the `1` is the first random symbol; the example of section 5 ends in a wrong check symbol,
-  `J`; this one is pinned by a test). The check symbol is Crockford's: the 130-bit number the
-  random symbols write, most significant first, modulo 37, written with
-  `0123456789ABCDEFGHJKMNPQRSTVWXYZ*~$=U`. Case, spaces and dashes do not count; `O` reads as
-  `0`, `I` and `L` as `1`. Its **canonical text** is its 30 symbols in upper case without
-  dashes, and the index keeps the SHA-256 of that text. The server reads the bearer token the
-  same way, so the app may send the key as typed or canonical.
+- **The access key** is made as section 5 says, from 26 random bytes of the operating system
+  (the 5 low bits of each). Its **canonical text** is its 30 symbols in upper case without
+  dashes, and the index keeps the SHA-256 of that text. The server reads the bearer token as the
+  app reads a key (case, spaces and dashes of any kind do not count; `O` is `0`, `I` and `L` are
+  `1`), so the grouped form and the canonical text both work. The example of section 5 is pinned
+  by a test, and an end-to-end test has the app's client accept the invitation
+  `keys create` prints.
 - **Problem codes** besides those of the document: `400 malformed` (no gzip, no JSON of the
   shape, an unreadable `Content-Length` or `Content-Digest`, a body shorter than its length),
   `400 invalidQuery`, `400 digestMismatch`, `401 unauthorized` (with `WWW-Authenticate: Bearer`),

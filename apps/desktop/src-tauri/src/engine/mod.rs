@@ -11,6 +11,7 @@
 //! the live pose pipeline; the round session is shared with the `report_playback` command
 //! behind a mutex, so that round events leave in the order they happen.
 
+mod colleagues;
 mod preparation;
 mod round_runner;
 mod round_session;
@@ -38,20 +39,22 @@ use session::{
     Camera, CameraError, FrameAspect, MonotonicClock, PlayerIdentification, PlayerSlots, Round,
     RoundSettings,
 };
+use sharing::ServerInvitation;
 
+pub use colleagues::{Colleagues, analysis_profile};
 pub use preparation::{LocalVideo, Prepared};
 use round_runner::{RoundRunner, SharedSession, lock};
 use round_session::RoundSession;
 
 use crate::ipc::{
     BibColourDto, CameraFormatDto, CameraInfo, CandidateSnapshotDto, CandidatesChanged,
-    ChoreographyLibraryDto, DanceSegmentDto, DeleteChoreographyRequest, ErrorCode, EventSink,
-    IpcError, JoinCandidatesRequest, LoadCandidateSnapshotRequest, LoadVideoThumbnailRequest,
-    MoveDto, PlaybackCacheEmptied, PlaybackReport, PreparationProgress, PrepareChoreographyRequest,
-    PreparedChoreography, ReanalyseChoreographyRequest, ReferenceDancerSelected,
-    ReferenceMirroringSelected, RoundEventDto, RoundStarted, SelectReferenceDancerRequest,
-    SelectReferenceMirroringRequest, SeparateCandidateRequest, StartRoundRequest,
-    VideoThumbnailDto,
+    ChoreographyLibraryDto, ColleaguesServerDto, ConnectColleaguesServerRequest, DanceSegmentDto,
+    DeleteChoreographyRequest, ErrorCode, EventSink, IpcError, JoinCandidatesRequest,
+    LoadCandidateSnapshotRequest, LoadVideoThumbnailRequest, MoveDto, PlaybackCacheEmptied,
+    PlaybackReport, PreparationProgress, PrepareChoreographyRequest, PreparedChoreography,
+    ReanalyseChoreographyRequest, ReferenceDancerSelected, ReferenceMirroringSelected,
+    RoundEventDto, RoundStarted, SelectReferenceDancerRequest, SelectReferenceMirroringRequest,
+    SeparateCandidateRequest, SetAnalysisSharingRequest, StartRoundRequest, VideoThumbnailDto,
 };
 
 /// Port: everything the engine needs from the outside world.
@@ -101,6 +104,9 @@ pub trait EnginePorts: Send + Sync + 'static {
 
     /// The choreography store.
     fn choreography_store(&self) -> &dyn ChoreographyStore;
+
+    /// The colleagues' server of this computer.
+    fn colleagues(&self) -> &dyn Colleagues;
 
     /// Makes the picture a video site published for a video, the file `published`, into a
     /// video thumbnail.
@@ -396,6 +402,8 @@ impl<P: EnginePorts> Engine<P> {
         let answer = self.keep_prepared(result, &cancellation);
         // The video just prepared is in use: the clean-up keeps it.
         self.ports.clean_up_video_cache();
+        // The analyses the server could not take yet are offered again, in the background.
+        self.ports.colleagues().send_queue();
         answer
     }
 
@@ -1000,6 +1008,70 @@ impl<P: EnginePorts> Engine<P> {
             round.stop();
             self.ports.clean_up_video_cache();
         }
+    }
+
+    /// `get_colleagues_server`: the colleagues' server of this computer, without its access key.
+    pub fn colleagues_server(&self) -> ColleaguesServerDto {
+        self.ports.colleagues().connection().into()
+    }
+
+    /// `connect_colleagues_server`: connects to the server of the request's invitation, which
+    /// must answer with its access key's label, and keeps it, replacing any other. The sharing
+    /// switch stays as it was, on for a first server. It may run during a preparation or a
+    /// round: the next preparation uses the server.
+    ///
+    /// # Errors
+    ///
+    /// Returns `invalidInvitation` for a text that is no invitation, `network` when the server
+    /// cannot be reached, `accessKeyRefused` when it does not know the key,
+    /// `serverIncompatible` when the address is no colleagues' server of this version, and
+    /// `storeUnavailable` when the access cannot be kept. Nothing changes then.
+    pub fn connect_colleagues_server(
+        &self,
+        request: &ConnectColleaguesServerRequest,
+    ) -> Result<ColleaguesServerDto, IpcError> {
+        let invitation = ServerInvitation::parse(&request.invitation)?;
+        let connection = self.ports.colleagues().connect(invitation)?;
+        self.ports.colleagues().send_queue();
+        Ok(connection.into())
+    }
+
+    /// `disconnect_colleagues_server`: forgets the colleagues' server, its access key and the
+    /// analyses waiting to be shared. Without a server, does nothing.
+    ///
+    /// # Errors
+    ///
+    /// Returns `storeUnavailable` when the access file cannot be deleted; the server is
+    /// forgotten until the app closes anyway.
+    pub fn disconnect_colleagues_server(&self) -> Result<(), IpcError> {
+        self.ports.colleagues().disconnect().map_err(|error| {
+            IpcError::new(
+                ErrorCode::StoreUnavailable,
+                format!("the colleagues' server cannot be forgotten: {error}"),
+            )
+        })
+    }
+
+    /// `set_analysis_sharing`: turns analysis sharing on or off. Off, the analyses waiting to be
+    /// shared are forgotten; on, they are offered again at once.
+    ///
+    /// # Errors
+    ///
+    /// Returns `invalidRequest` without a colleagues' server, and `storeUnavailable` when the
+    /// switch cannot be kept. Nothing changes then.
+    pub fn set_analysis_sharing(
+        &self,
+        request: SetAnalysisSharingRequest,
+    ) -> Result<ColleaguesServerDto, IpcError> {
+        let connection = self.ports.colleagues().set_sharing(request.sharing)?;
+        self.ports.colleagues().send_queue();
+        Ok(connection.into())
+    }
+
+    /// Offers the analyses waiting to be shared to the colleagues' server, in the background:
+    /// at start, when sharing is on.
+    pub fn send_sharing_queue(&self) {
+        self.ports.colleagues().send_queue();
     }
 
     /// Shuts the engine down when the app exits: cancels the preparation and waits briefly for

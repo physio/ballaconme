@@ -15,6 +15,7 @@ import {
   wavingPeople,
   type DemoTimers,
 } from "./demo-engine";
+import { DemoColleagues } from "./demo-colleagues";
 
 /** Timers that run only when the test says so. */
 class ManualTimers implements DemoTimers {
@@ -268,6 +269,82 @@ describe("DemoEngine", () => {
     await expect(engine.joinCandidates({ videoSourceId: "x", trackIds: [first!] })).rejects.toBeInstanceOf(
       EngineError,
     );
+  });
+
+  it("downloads a colleague's analysis in place of the pose models and the study", async () => {
+    const timers = new ManualTimers();
+    const engine = new DemoEngine(() => 0, timers, undefined, new DemoColleagues("on"));
+    const progress: PreparationProgress["type"][] = [];
+    const prepared = engine.prepareChoreography({ url: "x" }, (p) => progress.push(p.type));
+    timers.run(80);
+    const result = await prepared;
+    expect([...new Set(progress)]).toEqual([
+      "downloading",
+      "videoFetched",
+      "lookingUpSharedAnalysis",
+      "downloadingSharedAnalysis",
+    ]);
+    expect(result.analysisOrigin).toBe("colleagues");
+    expect(result.fromStore).toBe(false);
+    expect(timers.running).toBe(0);
+  });
+
+  it("studies the video after asking an offline server, and asks it no more", async () => {
+    const timers = new ManualTimers();
+    const engine = new DemoEngine(() => 0, timers, undefined, new DemoColleagues("offline"));
+    const first: PreparationProgress["type"][] = [];
+    const prepared = engine.prepareChoreography({ url: "x" }, (p) => first.push(p.type));
+    timers.run(120);
+    expect((await prepared).analysisOrigin).toBe("extracted");
+    expect(first).toContain("lookingUpSharedAnalysis");
+    expect(first).toContain("extracting");
+    expect(first).not.toContain("downloadingSharedAnalysis");
+    const second: PreparationProgress["type"][] = [];
+    const again = engine.prepareChoreography({ url: "y" }, (p) => second.push(p.type));
+    timers.run(120);
+    await again;
+    expect(second).not.toContain("lookingUpSharedAnalysis");
+    expect((await engine.getColleaguesServer())).toMatchObject({ status: "unreachable" });
+  });
+
+  it("never asks the server without one, for a library dance or for a re-analysis", async () => {
+    const timers = new ManualTimers();
+    const alone = new DemoEngine(() => 0, timers);
+    const progress: PreparationProgress["type"][] = [];
+    const prepared = alone.prepareChoreography({ url: "x" }, (p) => progress.push(p.type));
+    timers.run(120);
+    expect((await prepared).analysisOrigin).toBe("extracted");
+    expect(progress).not.toContain("lookingUpSharedAnalysis");
+
+    const connected = new DemoEngine(() => 0, timers, undefined, new DemoColleagues("on"));
+    const entry = commandSamples.list_choreographies.results[0]!.entries[1]!;
+    const fromLibrary: PreparationProgress["type"][] = [];
+    const library = connected.prepareChoreography({ url: entry.videoUrl }, (p) => fromLibrary.push(p.type));
+    timers.run(30);
+    expect((await library).analysisOrigin).toBe("store");
+    const again: PreparationProgress["type"][] = [];
+    const reanalysed = connected.reanalyseChoreography({ videoSourceId: entry.videoSourceId }, (p) => again.push(p.type));
+    timers.run(120);
+    expect((await reanalysed).analysisOrigin).toBe("extracted");
+    expect([...fromLibrary, ...again]).not.toContain("lookingUpSharedAnalysis");
+  });
+
+  it("connects to the pretend server after a moment, and tells why it cannot", async () => {
+    const timers = new ManualTimers();
+    const engine = new DemoEngine(() => 0, timers);
+    expect(await engine.getColleaguesServer()).toEqual({ type: "notConnected" });
+    const connecting = engine.connectColleaguesServer({
+      invitation: "https://ballaconme.example.org/#BCM0-12345-6789A-BCDEF-GHJKM-NPQRS-T",
+    });
+    timers.run(5);
+    expect(await connecting).toMatchObject({ type: "connected", status: "ready", sharing: true });
+    expect(await engine.setAnalysisSharing({ sharing: false })).toMatchObject({ sharing: false });
+    await engine.disconnectColleaguesServer();
+    await expect(engine.setAnalysisSharing({ sharing: true })).rejects.toMatchObject({ code: "invalidRequest" });
+    const wrong = engine.connectColleaguesServer({ invitation: "nonsense" });
+    timers.run(5);
+    await expect(wrong).rejects.toMatchObject({ code: "invalidInvitation" });
+    expect(timers.running).toBe(0);
   });
 
   it("cancels a preparation", async () => {

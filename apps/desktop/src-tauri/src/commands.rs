@@ -8,9 +8,11 @@
 //! The commands that wait (`prepare_choreography`, `reanalyse_choreography`,
 //! `select_reference_dancer`, `select_reference_mirroring`, `join_candidates`, `separate_candidate`, `discard_choreography`, `list_choreographies`,
 //! `load_video_thumbnail`, `load_candidate_snapshot`, `delete_choreography`,
-//! `empty_playback_cache`, `list_cameras`, `start_round`, `stop_round`) are `async` and run their work on Tauri's blocking thread pool,
-//! never on the main thread. The quick ones (`cancel_preparation`, `report_playback`,
-//! `cancel_update`) run on the main thread. The app's own updates (`check_for_update`,
+//! `empty_playback_cache`, `list_cameras`, `start_round`, `stop_round`,
+//! `connect_colleagues_server`, `disconnect_colleagues_server`, `set_analysis_sharing`) are
+//! `async` and run their work on Tauri's blocking thread pool, never on the main thread. The
+//! quick ones (`cancel_preparation`, `report_playback`, `cancel_update`,
+//! `get_colleagues_server`) run on the main thread. The app's own updates (`check_for_update`,
 //! `install_update`, `cancel_update`) go to [`AppUpdates`] instead of the engine, and wait on the
 //! network asynchronously. Separate invokes may be handled out of order, so the UI client sends playback
 //! reports one at a time, and waits for a choice of the ready screen to be answered before
@@ -24,11 +26,12 @@ use tauri::{AppHandle, Runtime, State};
 use crate::engine::Engine;
 use crate::ipc::{
     CameraInfo, CandidateSnapshotDto, CandidatesChanged, ChoreographyLibraryDto,
-    DeleteChoreographyRequest, IpcError, JoinCandidatesRequest, LoadCandidateSnapshotRequest,
-    LoadVideoThumbnailRequest, PlaybackCacheEmptied, PlaybackReport, PreparationProgress,
-    PrepareChoreographyRequest, PreparedChoreography, ReanalyseChoreographyRequest,
-    ReferenceDancerSelected, ReferenceMirroringSelected, RoundEventDto, RoundStarted,
-    SelectReferenceDancerRequest, SelectReferenceMirroringRequest, SeparateCandidateRequest,
+    ColleaguesServerDto, ConnectColleaguesServerRequest, DeleteChoreographyRequest, IpcError,
+    JoinCandidatesRequest, LoadCandidateSnapshotRequest, LoadVideoThumbnailRequest,
+    PlaybackCacheEmptied, PlaybackReport, PreparationProgress, PrepareChoreographyRequest,
+    PreparedChoreography, ReanalyseChoreographyRequest, ReferenceDancerSelected,
+    ReferenceMirroringSelected, RoundEventDto, RoundStarted, SelectReferenceDancerRequest,
+    SelectReferenceMirroringRequest, SeparateCandidateRequest, SetAnalysisSharingRequest,
     StartRoundRequest, UpdateCheck, UpdateProgress, VideoThumbnailDto,
 };
 use crate::system::SystemPorts;
@@ -347,6 +350,65 @@ pub fn cancel_update<R: Runtime>(
     Ok(())
 }
 
+/// The colleagues' server of this computer (ADR 0033), as the game menu's dialog shows it:
+/// its host, the label of its access key, the sharing switch and how it fared lately. Never the
+/// access key.
+///
+/// # Errors
+///
+/// Never fails.
+#[tauri::command]
+#[expect(
+    clippy::needless_pass_by_value,
+    reason = "Tauri hands managed state over by value"
+)]
+pub fn get_colleagues_server(
+    engine: State<'_, AppEngine>,
+) -> Result<ColleaguesServerDto, IpcError> {
+    Ok(engine.colleagues_server())
+}
+
+/// Connects to the colleagues' server of the invitation the teacher pasted, checking with the
+/// server that it knows the access key, and keeps it.
+///
+/// # Errors
+///
+/// Rejects with the error codes listed for it in `docs/ipc.md`.
+#[tauri::command]
+pub async fn connect_colleagues_server(
+    request: ConnectColleaguesServerRequest,
+    engine: State<'_, AppEngine>,
+) -> Result<ColleaguesServerDto, IpcError> {
+    let engine = Arc::clone(&engine);
+    blocking(move || engine.connect_colleagues_server(&request)).await
+}
+
+/// Forgets the colleagues' server, its access key and the analyses waiting to be shared.
+///
+/// # Errors
+///
+/// Rejects with the error codes listed for it in `docs/ipc.md`.
+#[tauri::command]
+pub async fn disconnect_colleagues_server(engine: State<'_, AppEngine>) -> Result<(), IpcError> {
+    let engine = Arc::clone(&engine);
+    blocking(move || engine.disconnect_colleagues_server()).await
+}
+
+/// Turns analysis sharing on or off: whether the analyses extracted on this computer are offered
+/// to the colleagues' server.
+///
+/// # Errors
+///
+/// Rejects with the error codes listed for it in `docs/ipc.md`.
+#[tauri::command]
+pub async fn set_analysis_sharing(
+    request: SetAnalysisSharingRequest,
+    engine: State<'_, AppEngine>,
+) -> Result<ColleaguesServerDto, IpcError> {
+    let engine = Arc::clone(&engine);
+    blocking(move || engine.set_analysis_sharing(request)).await
+}
+
 #[cfg(test)]
 mod tests {
     use body::Confidence;
@@ -392,6 +454,10 @@ mod tests {
                 start_round,
                 report_playback,
                 stop_round,
+                get_colleagues_server,
+                connect_colleagues_server,
+                disconnect_colleagues_server,
+                set_analysis_sharing,
             ])
             .build(mock_context(noop_assets()))
             .unwrap();
@@ -545,6 +611,54 @@ mod tests {
             json!({ "request": { "url": "file:///C:/video.mp4" }, "onProgress": "__CHANNEL__:8" });
         let error = invoke(&window, "prepare_choreography", body).unwrap_err();
         assert_eq!(error["code"], "invalidUrl");
+    }
+
+    #[test]
+    fn answers_no_colleagues_server_at_first() {
+        let root = TempFolder::new();
+        let (_app, window) = app(&root);
+        assert_eq!(
+            invoke(&window, "get_colleagues_server", json!({})),
+            Ok(json!({ "type": "notConnected" }))
+        );
+        assert_eq!(
+            invoke(&window, "disconnect_colleagues_server", json!({})),
+            Ok(Value::Null)
+        );
+    }
+
+    #[test]
+    fn refuses_a_pasted_text_that_is_no_invitation_without_the_network() {
+        let root = TempFolder::new();
+        let (_app, window) = app(&root);
+        for invitation in [
+            "",
+            "https://youtu.be/abcdefghijk",
+            "http://example.org/#BCM0",
+        ] {
+            let body = json!({ "request": { "invitation": invitation } });
+            let error = invoke(&window, "connect_colleagues_server", body).unwrap_err();
+            assert_eq!(error["code"], "invalidInvitation", "{invitation}");
+        }
+        assert!(
+            invoke(
+                &window,
+                "connect_colleagues_server",
+                json!({ "request": {} })
+            )
+            .is_err()
+        );
+    }
+
+    #[test]
+    fn refuses_the_sharing_switch_without_a_colleagues_server() {
+        let root = TempFolder::new();
+        let (_app, window) = app(&root);
+        let body = json!({ "request": { "sharing": false } });
+        let error = invoke(&window, "set_analysis_sharing", body).unwrap_err();
+        assert_eq!(error["code"], "invalidRequest");
+        let wrong = json!({ "request": { "sharing": "no" } });
+        assert!(invoke(&window, "set_analysis_sharing", wrong).is_err());
     }
 
     #[test]

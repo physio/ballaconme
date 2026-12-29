@@ -28,7 +28,7 @@ mod sqlite_index;
 #[cfg(test)]
 mod test_support;
 
-pub use access_key::{AccessKey, AccessKeyError};
+pub use access_key::{AccessKey, AccessKeyError, RANDOM_SYMBOLS};
 pub use admin::{
     Admin, AdminError, Backup, Invitation, PublicHost, PublicHostError, analyses_table,
     analysis_key, keys_table, stats_text,

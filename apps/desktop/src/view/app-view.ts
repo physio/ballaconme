@@ -32,6 +32,7 @@ import { glyphsFor, promptsFor, type GlyphSet, type PromptCommand, type PromptSt
 import { isRoundOver } from "../round/round-state";
 import { RoundView, type FrameScheduler } from "./round-view";
 import { HomeView } from "./home-view";
+import type { ColleaguesServerActions } from "./colleagues-panel";
 import type { GameMenuActions } from "./game-menu";
 import { BROWSER_CLOCK, PreparingView, type LoadingClock } from "./setup-views";
 import { ReadyView, type LobbySelection, type VideoFacts } from "./ready-view";
@@ -86,6 +87,8 @@ export interface AppViewOptions {
   readonly loadingClock?: LoadingClock;
   /** The app's own updates (ADR 0031), offered on the home screen; none by default. */
   readonly updates?: UpdateFlow;
+  /** The colleagues' server, in the game menu (ADR 0033); none by default. */
+  readonly colleagues?: ColleaguesServerActions;
 }
 
 /** The game menu's actions when the app is given no window to change, as in the tests. */
@@ -109,6 +112,7 @@ export class AppView {
   private readonly game: GameMenuActions;
   private readonly loadingClock: LoadingClock;
   private readonly updates: UpdateFlow | undefined;
+  private readonly colleagues: ColleaguesServerActions | undefined;
   private strings: Strings;
   private shown: ShownScreen | undefined;
   /** Whether the developer overlay is on, across rounds. Off by default. */
@@ -140,6 +144,7 @@ export class AppView {
     this.game = options.game ?? NO_WINDOW;
     this.loadingClock = options.loadingClock ?? BROWSER_CLOCK;
     this.updates = options.updates;
+    this.colleagues = options.colleagues;
     options.video.classList.add("stage-video");
     this.promptBar = new PromptBar(this.strings, this.glyphs(), (command) =>
       this.runPrompt(command),
@@ -430,6 +435,7 @@ export class AppView {
             free: () => library.freeSpace(),
           },
           ...(this.updates === undefined ? {} : { updates: this.updates }),
+          ...(this.colleagues === undefined ? {} : { colleagues: this.colleagues }),
         });
         const stopListening = library.subscribe((state) => view.library.update(strings, state));
         void library.refresh();

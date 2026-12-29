@@ -14,9 +14,18 @@ export type LoadingKind = "newVideo" | "libraryDance" | "reanalysis";
 
 /**
  * The loading phases, in the order they come; any of them may be skipped. `fetched` is the moment
- * the video is here, downloaded or taken from the playback cache, before anything else.
+ * the video is here, downloaded or taken from the playback cache, before anything else. Then the
+ * colleagues' server may be looked up (`lookingUp`), and a colleague's analysis downloaded
+ * (`sharedDownload`) instead of the pose models and the study.
  */
-export type LoadingPhase = "starting" | "downloading" | "fetched" | "poseModels" | "studying";
+export type LoadingPhase =
+  | "starting"
+  | "downloading"
+  | "fetched"
+  | "lookingUp"
+  | "sharedDownload"
+  | "poseModels"
+  | "studying";
 
 /**
  * What the bar expects: a whole analysis (download, pose models, study), or a short load (the
@@ -34,18 +43,24 @@ type ActivePhase = Exclude<LoadingPhase, "starting">;
 
 /**
  * Each plan's phases on the bar. The study is most of an analysis; a short load has no study, so
- * a study turning up in one makes it an analysis.
+ * a study turning up in one makes it an analysis. Looking the colleagues' server up takes no room
+ * (it is quick, and the bar waits); a colleague's analysis fills the rest of the bar, since it
+ * replaces the pose models and the study.
  */
 const SPANS: Readonly<Record<LoadingPlan, Readonly<Record<ActivePhase, Span | null>>>> = {
   analysis: {
     downloading: { start: 0, end: 0.15 },
     fetched: { start: 0.15, end: 0.15 },
+    lookingUp: { start: 0.15, end: 0.15 },
+    sharedDownload: { start: 0.15, end: 1 },
     poseModels: { start: 0.15, end: 0.2 },
     studying: { start: 0.2, end: 1 },
   },
   short: {
     downloading: { start: 0, end: 0.9 },
     fetched: { start: 0.9, end: 0.9 },
+    lookingUp: { start: 0.9, end: 0.9 },
+    sharedDownload: { start: 0.9, end: 1 },
     poseModels: { start: 0.9, end: 1 },
     studying: null,
   },
@@ -92,7 +107,9 @@ function shareOf(part: number, whole: number | null): number | null {
  * - each other event sets its phase and how much of it is done, and moves the bar to where that
  *   lies in the plan, never back: a download restarting with the video's next file keeps it;
  * - a phase the plan has no room for (the study, in a short load: the library had to study the
- *   video again) makes the plan an analysis, and only then the bar goes back, to the study.
+ *   video again) makes the plan an analysis, and the bar goes back, to the study;
+ * - the pose models or the study after a colleague's analysis (it did not fit the video, so it
+ *   is studied here after all) send the bar back too, to where they lie.
  */
 export function advanceLoading(loading: Loading, progress: PreparationProgress): Loading {
   let phase: ActivePhase;
@@ -106,6 +123,14 @@ export function advanceLoading(loading: Loading, progress: PreparationProgress):
       phase = "downloading";
       fraction = shareOf(progress.downloadedBytes, progress.totalBytes);
       break;
+    case "lookingUpSharedAnalysis":
+      phase = "lookingUp";
+      fraction = null;
+      break;
+    case "downloadingSharedAnalysis":
+      phase = "sharedDownload";
+      fraction = shareOf(progress.downloadedBytes, progress.totalBytes);
+      break;
     case "preparingPoseModels":
       phase = "poseModels";
       fraction = null;
@@ -116,6 +141,8 @@ export function advanceLoading(loading: Loading, progress: PreparationProgress):
       break;
   }
   const replanned = SPANS[loading.plan][phase] === null;
+  const fellBack =
+    loading.phase === "sharedDownload" && (phase === "poseModels" || phase === "studying");
   const plan: LoadingPlan = replanned ? "analysis" : loading.plan;
   const span = SPANS[plan][phase]!;
   const reached = span.start + (span.end - span.start) * (fraction ?? 0);
@@ -123,7 +150,7 @@ export function advanceLoading(loading: Loading, progress: PreparationProgress):
     plan,
     phase,
     phaseFraction: fraction,
-    overall: replanned ? reached : Math.max(loading.overall, reached),
+    overall: replanned || fellBack ? reached : Math.max(loading.overall, reached),
   };
 }
 

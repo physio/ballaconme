@@ -70,6 +70,8 @@ impl Real {
             models: models.into(),
             choreographies: root.join("choreographies"),
             tools: root.join("tools"),
+            // No colleagues' server: the test never connects one.
+            colleagues: root.join("local"),
         };
         let engine = Engine::new(
             SystemPorts::new(&folders, ToolSearch::of_this_process()),

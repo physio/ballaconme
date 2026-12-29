@@ -237,6 +237,27 @@ describe("loadingText", () => {
     expect(textAfter(en, [fetched!], "libraryDance")).toEqual({ label: en.videoFetched, detail: "" });
   });
 
+  it("says it looks for the moves on the colleagues' server", () => {
+    expect(textAfter(it_, [{ type: "lookingUpSharedAnalysis" }])).toEqual({
+      label: it_.lookingUpSharedAnalysis,
+      detail: "",
+    });
+  });
+
+  it("shows the megabytes of a colleague's analysis while it downloads", () => {
+    const lookingUp: PreparationProgress = { type: "lookingUpSharedAnalysis" };
+    const known: PreparationProgress = { type: "downloadingSharedAnalysis", downloadedBytes: 1048576, totalBytes: 2097152 };
+    expect(textAfter(en, [lookingUp, known])).toEqual({
+      label: en.downloadingSharedAnalysis,
+      detail: "1.0 MB of 2.0 MB",
+    });
+    const unknown: PreparationProgress = { type: "downloadingSharedAnalysis", downloadedBytes: 1048576, totalBytes: null };
+    expect(textAfter(it_, [lookingUp, unknown])).toEqual({
+      label: it_.downloadingSharedAnalysis,
+      detail: formatMegabytes(1048576, it_),
+    });
+  });
+
   it("says the first time takes minutes while the pose models load for an analysis", () => {
     expect(textAfter(it_, [{ type: "preparingPoseModels" }])).toEqual({
       label: it_.preparingPoseModels,

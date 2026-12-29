@@ -8,11 +8,14 @@
  */
 
 import type {
+  AnalysisOrigin,
   BestMoment,
   CameraInfo,
   CandidateSnapshot,
   CandidatesChanged,
   ChoreographyLibrary,
+  ColleaguesServer,
+  ConnectColleaguesServerRequest,
   DeleteChoreographyRequest,
   JoinCandidatesRequest,
   Judgement,
@@ -34,6 +37,7 @@ import type {
   SelectReferenceDancerRequest,
   SelectReferenceMirroringRequest,
   SeparateCandidateRequest,
+  SetAnalysisSharingRequest,
   StartRoundRequest,
   VideoThumbnail,
 } from "../ipc/contract";
@@ -45,6 +49,7 @@ import { EngineError, type Engine } from "../ipc/engine";
 import { SimulatedJoins, type SimulatedCandidates } from "../ipc/simulated-joins";
 import type { Random } from "../feedback/emoji";
 import { playerCount } from "../flow/round-choice";
+import { DemoColleagues } from "./demo-colleagues";
 
 /** The timers the demo runs on, replaceable in tests. */
 export interface DemoTimers {
@@ -172,6 +177,10 @@ const DEMO_FETCHED_STEP = 11;
 /** The pose models until this step, then the study until the next. */
 const DEMO_STUDY_START_STEP = 14;
 const DEMO_STUDY_END_STEP = 74;
+/** A colleague's analysis downloads in this many steps. */
+const DEMO_SHARED_STEPS = 5;
+/** The size of a colleague's analysis: 256 KB, about a 3-minute video. */
+const DEMO_SHARED_BYTES = 262_144;
 
 /** The size the demo gives a video it puts in the playback cache: 73 MB, about a 3-minute video. */
 const DEMO_VIDEO_BYTES = 73_400_320;
@@ -208,12 +217,14 @@ export class DemoEngine implements Engine {
     private readonly random: Random = Math.random,
     private readonly timers: DemoTimers = BROWSER_TIMERS,
     private readonly now: () => number = Date.now,
+    private readonly colleagues: DemoColleagues = new DemoColleagues(),
   ) {}
 
   /**
    * Prepares the sample choreography. A video of the demo's library comes from its store: only
    * the download, as the engine does, and not even that when its video is in the playback
-   * cache; any other address is downloaded and studied.
+   * cache; any other address is downloaded, looked up on the pretend colleagues' server, and
+   * studied when no colleague shared it.
    */
   prepareChoreography(
     request: PrepareChoreographyRequest,
@@ -226,6 +237,7 @@ export class DemoEngine implements Engine {
       stored === undefined,
       stored !== undefined && stored.cachedBytes !== null,
       stored?.title,
+      true,
     );
   }
 
@@ -250,7 +262,9 @@ export class DemoEngine implements Engine {
   /**
    * Simulates a preparation, a step every 200 ms: the download (2 s, none for a `cached` video),
    * the video fetched, then, when it `studies` the video, the pose models (0.6 s) and the study
-   * (12 s, long enough for the loading screen to tell the time left).
+   * (12 s, long enough for the loading screen to tell the time left). When it `asksColleagues`,
+   * the pretend colleagues' server is looked up first (0.4 s): a colleague's analysis downloads
+   * (1 s) instead of the study.
    */
   private simulatePreparation(
     onProgress: (progress: PreparationProgress) => void,
@@ -258,6 +272,7 @@ export class DemoEngine implements Engine {
     studies = true,
     cached = false,
     videoTitle?: string | null,
+    asksColleagues = false,
   ): Promise<PreparedChoreography> {
     if (this.preparation || this.round) {
       return Promise.reject(new EngineError("busy", "the demo is busy"));
@@ -268,30 +283,54 @@ export class DemoEngine implements Engine {
       videoTitle !== undefined
         ? videoTitle
         : (this.library.entries.find((entry) => entry.videoSourceId === sample.videoSourceId)?.title ?? null);
-    const lastStep = studies ? DEMO_STUDY_END_STEP : DEMO_FETCHED_STEP;
+    const script: PreparationProgress[] = [];
+    if (!cached) {
+      for (let step = 1; step < DEMO_FETCHED_STEP; step += 1) {
+        script.push({ type: "downloading", downloadedBytes: step * 2097152, totalBytes: 20971520 });
+      }
+    }
+    // The demo has no thumbnail: the loading screen shows its empty frame.
+    script.push({ type: "videoFetched", title, thumbnail: null });
+    let origin: AnalysisOrigin = studies ? "extracted" : "store";
+    const lookup = studies && asksColleagues ? this.colleagues.lookup() : "skipped";
+    if (lookup !== "skipped") {
+      script.push({ type: "lookingUpSharedAnalysis" }, { type: "lookingUpSharedAnalysis" });
+    }
+    if (lookup === "shared") {
+      origin = "colleagues";
+      for (let step = 1; step <= DEMO_SHARED_STEPS; step += 1) {
+        const totalBytes = DEMO_SHARED_BYTES;
+        script.push({
+          type: "downloadingSharedAnalysis",
+          downloadedBytes: (step * totalBytes) / DEMO_SHARED_STEPS,
+          totalBytes,
+        });
+      }
+    } else if (studies) {
+      for (let step = DEMO_FETCHED_STEP; step < DEMO_STUDY_START_STEP; step += 1) {
+        script.push({ type: "preparingPoseModels" });
+      }
+      for (let step = DEMO_STUDY_START_STEP + 1; step <= DEMO_STUDY_END_STEP; step += 1) {
+        const studied = (step - DEMO_STUDY_START_STEP) / (DEMO_STUDY_END_STEP - DEMO_STUDY_START_STEP);
+        script.push({ type: "extracting", reachedSecs: studied * 180, durationSecs: 180 });
+      }
+    }
     return new Promise((resolve, reject) => {
-      let step = cached ? DEMO_FETCHED_STEP - 1 : 0;
+      let step = 0;
       const timer = this.timers.setInterval(() => {
+        const progress = script[step];
         step += 1;
-        if (step < DEMO_FETCHED_STEP) {
-          onProgress({ type: "downloading", downloadedBytes: step * 2097152, totalBytes: 20971520 });
-        } else if (step === DEMO_FETCHED_STEP) {
-          // The demo has no thumbnail: the loading screen shows its empty frame.
-          onProgress({ type: "videoFetched", title, thumbnail: null });
-        } else if (step <= lastStep && step <= DEMO_STUDY_START_STEP) {
-          onProgress({ type: "preparingPoseModels" });
-        } else if (step <= lastStep) {
-          const studied = (step - DEMO_STUDY_START_STEP) / (DEMO_STUDY_END_STEP - DEMO_STUDY_START_STEP);
-          onProgress({ type: "extracting", reachedSecs: studied * 180, durationSecs: 180 });
-        } else {
-          this.timers.clearInterval(timer);
-          this.preparation = undefined;
-          // The demo has no video file: the screen stays dark behind the overlays.
-          const prepared = structuredClone(commandSamples.prepare_choreography.results[0]!);
-          this.joins.clear();
-          this.shown = { candidates: prepared.candidates, referenceDancer: prepared.referenceDancer };
-          resolve(answer({ ...structuredClone(prepared), videoPath: "" }));
+        if (progress) {
+          onProgress(progress);
+          return;
         }
+        this.timers.clearInterval(timer);
+        this.preparation = undefined;
+        // The demo has no video file: the screen stays dark behind the overlays.
+        const prepared = structuredClone(sample);
+        this.joins.clear();
+        this.shown = { candidates: prepared.candidates, referenceDancer: prepared.referenceDancer };
+        resolve(answer({ ...prepared, videoPath: "", analysisOrigin: origin }));
       }, 200);
       this.preparation = { timer, reject };
     });
@@ -530,5 +569,41 @@ export class DemoEngine implements Engine {
       this.end({ type: "stopped", scorecards: this.round.cards });
     }
     return Promise.resolve();
+  }
+
+  getColleaguesServer(): Promise<ColleaguesServer> {
+    return Promise.resolve(this.colleagues.get());
+  }
+
+  /** Connects to the pretend server after a second, as a real one would answer. */
+  connectColleaguesServer(request: ConnectColleaguesServerRequest): Promise<ColleaguesServer> {
+    return new Promise((resolve, reject) => {
+      let waited = 0;
+      const timer = this.timers.setInterval(() => {
+        waited += 1;
+        if (waited < 5) {
+          return;
+        }
+        this.timers.clearInterval(timer);
+        try {
+          resolve(this.colleagues.connect(request.invitation));
+        } catch (error) {
+          reject(EngineError.from(error));
+        }
+      }, 200);
+    });
+  }
+
+  disconnectColleaguesServer(): Promise<void> {
+    this.colleagues.disconnect();
+    return Promise.resolve();
+  }
+
+  setAnalysisSharing(request: SetAnalysisSharingRequest): Promise<ColleaguesServer> {
+    try {
+      return Promise.resolve(this.colleagues.setSharing(request.sharing));
+    } catch (error) {
+      return Promise.reject(EngineError.from(error));
+    }
   }
 }

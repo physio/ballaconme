@@ -4,7 +4,9 @@
 // sample against the types of contract.ts.
 
 import type {
+  AnalysisOrigin,
   BibColour,
+  ColleaguesServerStatus,
   CommandSamples,
   ErrorSamples,
   Judgement,
@@ -57,6 +59,29 @@ export const commandSamples = {
       }
     ]
   },
+  "connect_colleagues_server": {
+    "args": [
+      {
+        "request": {
+          "invitation": "https://ballaconme.203-0-113-7.sslip.io/#BCM0-5AFMS-Y38DJ-QW16B-GNTZ4-9EKRX-8"
+        }
+      },
+      {
+        "request": {
+          "invitation": "  https://ballaconme.example.org:8443#bcm0-5afms-y38dj-qw16b-gntz4-9ekrx-8  "
+        }
+      }
+    ],
+    "results": [
+      {
+        "host": "ballaconme.203-0-113-7.sslip.io",
+        "label": "MG – Liceo Scientifico",
+        "sharing": true,
+        "status": "ready",
+        "type": "connected"
+      }
+    ]
+  },
   "delete_choreography": {
     "args": [
       {
@@ -77,6 +102,14 @@ export const commandSamples = {
       null
     ]
   },
+  "disconnect_colleagues_server": {
+    "args": [
+      {}
+    ],
+    "results": [
+      null
+    ]
+  },
   "empty_playback_cache": {
     "args": [
       {}
@@ -87,6 +120,37 @@ export const commandSamples = {
       },
       {
         "freedBytes": 0
+      }
+    ]
+  },
+  "get_colleagues_server": {
+    "args": [
+      {}
+    ],
+    "results": [
+      {
+        "type": "notConnected"
+      },
+      {
+        "host": "ballaconme.203-0-113-7.sslip.io",
+        "label": "MG – Liceo Scientifico",
+        "sharing": true,
+        "status": "ready",
+        "type": "connected"
+      },
+      {
+        "host": "ballaconme.203-0-113-7.sslip.io",
+        "label": "MG – Liceo Scientifico",
+        "sharing": false,
+        "status": "unreachable",
+        "type": "connected"
+      },
+      {
+        "host": "ballaconme.203-0-113-7.sslip.io",
+        "label": "MG – Liceo Scientifico",
+        "sharing": true,
+        "status": "keyRefused",
+        "type": "connected"
       }
     ]
   },
@@ -1440,6 +1504,7 @@ export const commandSamples = {
     ],
     "results": [
       {
+        "analysisOrigin": "extracted",
         "candidates": [
           {
             "automaticJoin": false,
@@ -2052,6 +2117,7 @@ export const commandSamples = {
         "videoSourceId": "youtube:abcdefghijk"
       },
       {
+        "analysisOrigin": "store",
         "candidates": [
           {
             "automaticJoin": false,
@@ -2178,6 +2244,7 @@ export const commandSamples = {
         "videoSourceId": "https://example.org/dance.mp4"
       },
       {
+        "analysisOrigin": "store",
         "candidates": [
           {
             "automaticJoin": false,
@@ -2791,6 +2858,619 @@ export const commandSamples = {
         "storeProblems": [],
         "videoPath": "C:\\Users\\teacher\\AppData\\Local\\io.github.physio.ballaconme\\videos\\download-1-0\\video.mp4",
         "videoSourceId": "youtube:abcdefghijk"
+      },
+      {
+        "analysisOrigin": "colleagues",
+        "candidates": [
+          {
+            "automaticJoin": false,
+            "danceSegments": [
+              {
+                "endSecs": 92.0,
+                "startSecs": 4.5
+              },
+              {
+                "endSecs": 171.5,
+                "startSecs": 96.0
+              }
+            ],
+            "hidden": false,
+            "parts": [],
+            "poses": [
+              {
+                "keypoints": [
+                  {
+                    "confidence": 0.875,
+                    "x": 0.875,
+                    "y": 0.1875
+                  },
+                  {
+                    "confidence": 0.875,
+                    "x": 0.890625,
+                    "y": 0.171875
+                  },
+                  {
+                    "confidence": 0.875,
+                    "x": 0.859375,
+                    "y": 0.171875
+                  },
+                  {
+                    "confidence": 0.25,
+                    "x": 0.90625,
+                    "y": 0.1875
+                  },
+                  {
+                    "confidence": 0.0,
+                    "x": 0.84375,
+                    "y": 0.1875
+                  },
+                  {
+                    "confidence": 0.875,
+                    "x": 0.9375,
+                    "y": 0.28125
+                  },
+                  {
+                    "confidence": 0.875,
+                    "x": 0.8125,
+                    "y": 0.28125
+                  },
+                  {
+                    "confidence": 0.875,
+                    "x": 0.96875,
+                    "y": 0.375
+                  },
+                  {
+                    "confidence": 0.875,
+                    "x": 0.78125,
+                    "y": 0.375
+                  },
+                  {
+                    "confidence": 0.875,
+                    "x": 0.984375,
+                    "y": 0.46875
+                  },
+                  {
+                    "confidence": 0.875,
+                    "x": 0.765625,
+                    "y": 0.46875
+                  },
+                  {
+                    "confidence": 0.875,
+                    "x": 0.921875,
+                    "y": 0.5
+                  },
+                  {
+                    "confidence": 0.875,
+                    "x": 0.828125,
+                    "y": 0.5
+                  },
+                  {
+                    "confidence": 0.875,
+                    "x": 0.921875,
+                    "y": 0.65625
+                  },
+                  {
+                    "confidence": 0.875,
+                    "x": 0.828125,
+                    "y": 0.65625
+                  },
+                  {
+                    "confidence": 0.875,
+                    "x": 0.921875,
+                    "y": 0.8125
+                  },
+                  {
+                    "confidence": 0.875,
+                    "x": 0.828125,
+                    "y": 0.8125
+                  }
+                ]
+              },
+              {
+                "keypoints": [
+                  {
+                    "confidence": 0.875,
+                    "x": 1.0,
+                    "y": 0.1875
+                  },
+                  {
+                    "confidence": 0.875,
+                    "x": 1.015625,
+                    "y": 0.171875
+                  },
+                  {
+                    "confidence": 0.875,
+                    "x": 0.984375,
+                    "y": 0.171875
+                  },
+                  {
+                    "confidence": 0.25,
+                    "x": 1.03125,
+                    "y": 0.1875
+                  },
+                  {
+                    "confidence": 0.0,
+                    "x": 0.96875,
+                    "y": 0.1875
+                  },
+                  {
+                    "confidence": 0.875,
+                    "x": 1.0625,
+                    "y": 0.28125
+                  },
+                  {
+                    "confidence": 0.875,
+                    "x": 0.9375,
+                    "y": 0.28125
+                  },
+                  {
+                    "confidence": 0.875,
+                    "x": 1.09375,
+                    "y": 0.375
+                  },
+                  {
+                    "confidence": 0.875,
+                    "x": 0.90625,
+                    "y": 0.375
+                  },
+                  {
+                    "confidence": 0.875,
+                    "x": 1.109375,
+                    "y": 0.46875
+                  },
+                  {
+                    "confidence": 0.875,
+                    "x": 0.890625,
+                    "y": 0.46875
+                  },
+                  {
+                    "confidence": 0.875,
+                    "x": 1.046875,
+                    "y": 0.5
+                  },
+                  {
+                    "confidence": 0.875,
+                    "x": 0.953125,
+                    "y": 0.5
+                  },
+                  {
+                    "confidence": 0.875,
+                    "x": 1.046875,
+                    "y": 0.65625
+                  },
+                  {
+                    "confidence": 0.875,
+                    "x": 0.953125,
+                    "y": 0.65625
+                  },
+                  {
+                    "confidence": 0.875,
+                    "x": 1.046875,
+                    "y": 0.8125
+                  },
+                  {
+                    "confidence": 0.875,
+                    "x": 0.953125,
+                    "y": 0.8125
+                  }
+                ]
+              },
+              {
+                "keypoints": [
+                  {
+                    "confidence": 0.875,
+                    "x": 1.125,
+                    "y": 0.1875
+                  },
+                  {
+                    "confidence": 0.875,
+                    "x": 1.140625,
+                    "y": 0.171875
+                  },
+                  {
+                    "confidence": 0.875,
+                    "x": 1.109375,
+                    "y": 0.171875
+                  },
+                  {
+                    "confidence": 0.25,
+                    "x": 1.15625,
+                    "y": 0.1875
+                  },
+                  {
+                    "confidence": 0.0,
+                    "x": 1.09375,
+                    "y": 0.1875
+                  },
+                  {
+                    "confidence": 0.875,
+                    "x": 1.1875,
+                    "y": 0.28125
+                  },
+                  {
+                    "confidence": 0.875,
+                    "x": 1.0625,
+                    "y": 0.28125
+                  },
+                  {
+                    "confidence": 0.875,
+                    "x": 1.21875,
+                    "y": 0.375
+                  },
+                  {
+                    "confidence": 0.875,
+                    "x": 1.03125,
+                    "y": 0.375
+                  },
+                  {
+                    "confidence": 0.875,
+                    "x": 1.234375,
+                    "y": 0.46875
+                  },
+                  {
+                    "confidence": 0.875,
+                    "x": 1.015625,
+                    "y": 0.46875
+                  },
+                  {
+                    "confidence": 0.875,
+                    "x": 1.171875,
+                    "y": 0.5
+                  },
+                  {
+                    "confidence": 0.875,
+                    "x": 1.078125,
+                    "y": 0.5
+                  },
+                  {
+                    "confidence": 0.875,
+                    "x": 1.171875,
+                    "y": 0.65625
+                  },
+                  {
+                    "confidence": 0.875,
+                    "x": 1.078125,
+                    "y": 0.65625
+                  },
+                  {
+                    "confidence": 0.875,
+                    "x": 1.171875,
+                    "y": 0.8125
+                  },
+                  {
+                    "confidence": 0.875,
+                    "x": 1.078125,
+                    "y": 0.8125
+                  }
+                ]
+              }
+            ],
+            "proposed": true,
+            "screenTimeSecs": 171.5,
+            "stagePosition": 0.875,
+            "trackId": 3
+          },
+          {
+            "automaticJoin": false,
+            "danceSegments": [
+              {
+                "endSecs": 60.0,
+                "startSecs": 30.0
+              }
+            ],
+            "hidden": false,
+            "parts": [],
+            "poses": [
+              {
+                "keypoints": [
+                  {
+                    "confidence": 0.875,
+                    "x": 0.375,
+                    "y": 0.1875
+                  },
+                  {
+                    "confidence": 0.875,
+                    "x": 0.390625,
+                    "y": 0.171875
+                  },
+                  {
+                    "confidence": 0.875,
+                    "x": 0.359375,
+                    "y": 0.171875
+                  },
+                  {
+                    "confidence": 0.25,
+                    "x": 0.40625,
+                    "y": 0.1875
+                  },
+                  {
+                    "confidence": 0.0,
+                    "x": 0.34375,
+                    "y": 0.1875
+                  },
+                  {
+                    "confidence": 0.875,
+                    "x": 0.4375,
+                    "y": 0.28125
+                  },
+                  {
+                    "confidence": 0.875,
+                    "x": 0.3125,
+                    "y": 0.28125
+                  },
+                  {
+                    "confidence": 0.875,
+                    "x": 0.46875,
+                    "y": 0.375
+                  },
+                  {
+                    "confidence": 0.875,
+                    "x": 0.28125,
+                    "y": 0.375
+                  },
+                  {
+                    "confidence": 0.875,
+                    "x": 0.484375,
+                    "y": 0.46875
+                  },
+                  {
+                    "confidence": 0.875,
+                    "x": 0.265625,
+                    "y": 0.46875
+                  },
+                  {
+                    "confidence": 0.875,
+                    "x": 0.421875,
+                    "y": 0.5
+                  },
+                  {
+                    "confidence": 0.875,
+                    "x": 0.328125,
+                    "y": 0.5
+                  },
+                  {
+                    "confidence": 0.875,
+                    "x": 0.421875,
+                    "y": 0.65625
+                  },
+                  {
+                    "confidence": 0.875,
+                    "x": 0.328125,
+                    "y": 0.65625
+                  },
+                  {
+                    "confidence": 0.875,
+                    "x": 0.421875,
+                    "y": 0.8125
+                  },
+                  {
+                    "confidence": 0.875,
+                    "x": 0.328125,
+                    "y": 0.8125
+                  }
+                ]
+              },
+              {
+                "keypoints": [
+                  {
+                    "confidence": 0.875,
+                    "x": 0.375,
+                    "y": 0.1875
+                  },
+                  {
+                    "confidence": 0.875,
+                    "x": 0.390625,
+                    "y": 0.171875
+                  },
+                  {
+                    "confidence": 0.875,
+                    "x": 0.359375,
+                    "y": 0.171875
+                  },
+                  {
+                    "confidence": 0.25,
+                    "x": 0.40625,
+                    "y": 0.1875
+                  },
+                  {
+                    "confidence": 0.0,
+                    "x": 0.34375,
+                    "y": 0.1875
+                  },
+                  {
+                    "confidence": 0.875,
+                    "x": 0.4375,
+                    "y": 0.28125
+                  },
+                  {
+                    "confidence": 0.875,
+                    "x": 0.3125,
+                    "y": 0.28125
+                  },
+                  {
+                    "confidence": 0.875,
+                    "x": 0.46875,
+                    "y": 0.375
+                  },
+                  {
+                    "confidence": 0.875,
+                    "x": 0.28125,
+                    "y": 0.375
+                  },
+                  {
+                    "confidence": 0.875,
+                    "x": 0.484375,
+                    "y": 0.46875
+                  },
+                  {
+                    "confidence": 0.875,
+                    "x": 0.265625,
+                    "y": 0.46875
+                  },
+                  {
+                    "confidence": 0.875,
+                    "x": 0.421875,
+                    "y": 0.5
+                  },
+                  {
+                    "confidence": 0.875,
+                    "x": 0.328125,
+                    "y": 0.5
+                  },
+                  {
+                    "confidence": 0.875,
+                    "x": 0.421875,
+                    "y": 0.65625
+                  },
+                  {
+                    "confidence": 0.875,
+                    "x": 0.328125,
+                    "y": 0.65625
+                  },
+                  {
+                    "confidence": 0.875,
+                    "x": 0.421875,
+                    "y": 0.8125
+                  },
+                  {
+                    "confidence": 0.875,
+                    "x": 0.328125,
+                    "y": 0.8125
+                  }
+                ]
+              }
+            ],
+            "proposed": false,
+            "screenTimeSecs": 180.0,
+            "stagePosition": 0.375,
+            "trackId": 0
+          },
+          {
+            "automaticJoin": false,
+            "danceSegments": [
+              {
+                "endSecs": 60.0,
+                "startSecs": 30.0
+              }
+            ],
+            "hidden": true,
+            "parts": [],
+            "poses": [
+              {
+                "keypoints": [
+                  {
+                    "confidence": 0.875,
+                    "x": 1.375,
+                    "y": 0.1875
+                  },
+                  {
+                    "confidence": 0.875,
+                    "x": 1.390625,
+                    "y": 0.171875
+                  },
+                  {
+                    "confidence": 0.875,
+                    "x": 1.359375,
+                    "y": 0.171875
+                  },
+                  {
+                    "confidence": 0.25,
+                    "x": 1.40625,
+                    "y": 0.1875
+                  },
+                  {
+                    "confidence": 0.0,
+                    "x": 1.34375,
+                    "y": 0.1875
+                  },
+                  {
+                    "confidence": 0.875,
+                    "x": 1.4375,
+                    "y": 0.28125
+                  },
+                  {
+                    "confidence": 0.875,
+                    "x": 1.3125,
+                    "y": 0.28125
+                  },
+                  {
+                    "confidence": 0.875,
+                    "x": 1.46875,
+                    "y": 0.375
+                  },
+                  {
+                    "confidence": 0.875,
+                    "x": 1.28125,
+                    "y": 0.375
+                  },
+                  {
+                    "confidence": 0.875,
+                    "x": 1.484375,
+                    "y": 0.46875
+                  },
+                  {
+                    "confidence": 0.875,
+                    "x": 1.265625,
+                    "y": 0.46875
+                  },
+                  {
+                    "confidence": 0.875,
+                    "x": 1.421875,
+                    "y": 0.5
+                  },
+                  {
+                    "confidence": 0.875,
+                    "x": 1.328125,
+                    "y": 0.5
+                  },
+                  {
+                    "confidence": 0.875,
+                    "x": 1.421875,
+                    "y": 0.65625
+                  },
+                  {
+                    "confidence": 0.875,
+                    "x": 1.328125,
+                    "y": 0.65625
+                  },
+                  {
+                    "confidence": 0.875,
+                    "x": 1.421875,
+                    "y": 0.8125
+                  },
+                  {
+                    "confidence": 0.875,
+                    "x": 1.328125,
+                    "y": 0.8125
+                  }
+                ]
+              }
+            ],
+            "proposed": false,
+            "screenTimeSecs": 4.0,
+            "stagePosition": 1.375,
+            "trackId": 5
+          }
+        ],
+        "carriedOver": null,
+        "danceSegments": [
+          {
+            "endSecs": 92.0,
+            "startSecs": 4.5
+          },
+          {
+            "endSecs": 171.5,
+            "startSecs": 96.0
+          }
+        ],
+        "dancerLineup": null,
+        "durationSecs": 180.0,
+        "fromStore": false,
+        "mirroring": "mirrored",
+        "referenceDancer": 3,
+        "storeProblems": [],
+        "videoPath": "C:\\Users\\teacher\\AppData\\Local\\io.github.physio.ballaconme\\videos\\download-1-0\\video.mp4",
+        "videoSourceId": "youtube:abcdefghijk"
       }
     ]
   },
@@ -2804,6 +3484,7 @@ export const commandSamples = {
     ],
     "results": [
       {
+        "analysisOrigin": "extracted",
         "candidates": [
           {
             "automaticJoin": false,
@@ -3424,6 +4105,7 @@ export const commandSamples = {
         "videoSourceId": "youtube:abcdefghijk"
       },
       {
+        "analysisOrigin": "extracted",
         "candidates": [
           {
             "automaticJoin": false,
@@ -4766,6 +5448,43 @@ export const commandSamples = {
       }
     ]
   },
+  "set_analysis_sharing": {
+    "args": [
+      {
+        "request": {
+          "sharing": false
+        }
+      },
+      {
+        "request": {
+          "sharing": true
+        }
+      }
+    ],
+    "results": [
+      {
+        "host": "ballaconme.203-0-113-7.sslip.io",
+        "label": "MG – Liceo Scientifico",
+        "sharing": true,
+        "status": "ready",
+        "type": "connected"
+      },
+      {
+        "host": "ballaconme.203-0-113-7.sslip.io",
+        "label": "MG – Liceo Scientifico",
+        "sharing": false,
+        "status": "unreachable",
+        "type": "connected"
+      },
+      {
+        "host": "ballaconme.203-0-113-7.sslip.io",
+        "label": "MG – Liceo Scientifico",
+        "sharing": true,
+        "status": "keyRefused",
+        "type": "connected"
+      }
+    ]
+  },
   "start_round": {
     "args": [
       {
@@ -4993,11 +5712,28 @@ export const preparationProgressSamples = {
       "type": "downloading"
     }
   ],
+  "downloadingSharedAnalysis": [
+    {
+      "downloadedBytes": 65536,
+      "totalBytes": 262144,
+      "type": "downloadingSharedAnalysis"
+    },
+    {
+      "downloadedBytes": 0,
+      "totalBytes": null,
+      "type": "downloadingSharedAnalysis"
+    }
+  ],
   "extracting": [
     {
       "durationSecs": 180.0,
       "reachedSecs": 42.5,
       "type": "extracting"
+    }
+  ],
+  "lookingUpSharedAnalysis": [
+    {
+      "type": "lookingUpSharedAnalysis"
     }
   ],
   "preparingPoseModels": [
@@ -7429,7 +8165,23 @@ export const bibColourSamples = {
   "yellow": "yellow"
 } satisfies UnitSamples<BibColour>;
 
+export const analysisOriginSamples = {
+  "colleagues": "colleagues",
+  "extracted": "extracted",
+  "store": "store"
+} satisfies UnitSamples<AnalysisOrigin>;
+
+export const serverStatusSamples = {
+  "keyRefused": "keyRefused",
+  "ready": "ready",
+  "unreachable": "unreachable"
+} satisfies UnitSamples<ColleaguesServerStatus>;
+
 export const errorSamples = {
+  "accessKeyRefused": {
+    "code": "accessKeyRefused",
+    "message": "a sample AccessKeyRefused error"
+  },
   "busy": {
     "code": "busy",
     "message": "a sample Busy error"
@@ -7465,6 +8217,10 @@ export const errorSamples = {
   "internal": {
     "code": "internal",
     "message": "a sample Internal error"
+  },
+  "invalidInvitation": {
+    "code": "invalidInvitation",
+    "message": "a sample InvalidInvitation error"
   },
   "invalidRequest": {
     "code": "invalidRequest",
@@ -7509,6 +8265,10 @@ export const errorSamples = {
   "poseModelUnavailable": {
     "code": "poseModelUnavailable",
     "message": "a sample PoseModelUnavailable error"
+  },
+  "serverIncompatible": {
+    "code": "serverIncompatible",
+    "message": "a sample ServerIncompatible error"
   },
   "storeUnavailable": {
     "code": "storeUnavailable",

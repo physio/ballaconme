@@ -24,6 +24,7 @@ import type { LibraryState } from "../flow/library";
 import type { Strings } from "../i18n/strings";
 import { button, el, setMessage } from "./dom";
 import { LibraryView, type LibraryActions } from "./library-view";
+import type { ColleaguesServerActions } from "./colleagues-panel";
 import { GameMenu, type GameMenuActions, type PlaybackCacheSpace } from "./game-menu";
 import { EDITING_CLASS, isTextField, onBack, onPage } from "./navigator";
 import type { UpdateFlow } from "../update/update-flow";
@@ -41,6 +42,8 @@ export interface HomeActions {
   readonly space?: PlaybackCacheSpace;
   /** The app's own updates (ADR 0031): the update offer, and "Cerca aggiornamenti". */
   readonly updates?: UpdateFlow;
+  /** The colleagues' server, for the game menu's "Server dei colleghi" (ADR 0033). */
+  readonly colleagues?: ColleaguesServerActions;
 }
 
 /** The home screen: paste a video URL, or pick a video of the library. */
@@ -100,6 +103,7 @@ export class HomeView {
       actions.game,
       actions.space,
       updates === undefined ? undefined : { check: () => updates.checkByHand() },
+      actions.colleagues,
     );
     this.root.dataset.prompts = "home";
     this.root.append(top, librarySlot, this.menu.root);
@@ -179,9 +183,16 @@ export class HomeView {
     );
   }
 
-  /** A paste anywhere but in a text field goes into the address field, typing in it. */
+  /**
+   * A paste anywhere but in a text field goes into the address field, typing in it; never while
+   * the game menu or the update dialog shows over the screen.
+   */
   private paste(event: ClipboardEvent): void {
-    if (isTextField(event.target as Element | null) || this.updates?.isOpen === true) {
+    if (
+      isTextField(event.target as Element | null) ||
+      this.updates?.isOpen === true ||
+      this.menu.isOpen
+    ) {
       return;
     }
     const text = event.clipboardData?.getData("text") ?? "";

@@ -41,6 +41,18 @@ pub enum PreparationProgress {
         /// published a picture that could be made into one. Never a frame of the video.
         thumbnail: Option<String>,
     },
+    /// The colleagues' server is asked whether a colleague shared the analysis of the video:
+    /// at most once, right after the video is here, only with a server and the video never
+    /// prepared on this computer.
+    LookingUpSharedAnalysis,
+    /// A colleague shared the analysis of the video: it is downloading from the colleagues'
+    /// server instead of being extracted. If it turns out not to fit, the extraction follows.
+    DownloadingSharedAnalysis {
+        /// The bytes of the analysis received so far.
+        downloaded_bytes: u64,
+        /// The size of the analysis, when the server tells it.
+        total_bytes: Option<u64>,
+    },
     /// The pose models are being checked, and downloaded on first use.
     PreparingPoseModels,
     /// The choreography is being extracted from the video.
@@ -59,6 +71,17 @@ impl PreparationProgress {
         Self::VideoFetched {
             title: title.map(|title| title.as_str().to_owned()),
             thumbnail: thumbnail.map(|thumbnail| jpeg_data_url(thumbnail.as_jpeg())),
+        }
+    }
+}
+
+impl PreparationProgress {
+    /// The shared analysis downloading from the colleagues' server, as far as `progress`.
+    #[must_use]
+    pub fn shared_download(progress: DownloadProgress) -> Self {
+        Self::DownloadingSharedAnalysis {
+            downloaded_bytes: progress.downloaded_bytes(),
+            total_bytes: progress.total_bytes(),
         }
     }
 }
@@ -654,6 +677,31 @@ mod tests {
             serde_json::to_value(PreparationProgress::PreparingPoseModels).unwrap(),
             json!({ "type": "preparingPoseModels" })
         );
+        assert_eq!(
+            serde_json::to_value(PreparationProgress::LookingUpSharedAnalysis).unwrap(),
+            json!({ "type": "lookingUpSharedAnalysis" })
+        );
+    }
+
+    #[test]
+    fn tells_a_shared_analysis_downloading_apart_from_the_video() {
+        let event = PreparationProgress::shared_download(DownloadProgress::new(512, Some(2048)));
+        assert_eq!(
+            serde_json::to_value(&event).unwrap(),
+            json!({ "type": "downloadingSharedAnalysis", "downloadedBytes": 512, "totalBytes": 2048 })
+        );
+        assert_ne!(event, DownloadProgress::new(512, Some(2048)).into());
+    }
+
+    #[test]
+    fn tells_an_unknown_size_of_a_shared_analysis_with_null() {
+        for total in [None, Some(0)] {
+            let event = PreparationProgress::shared_download(DownloadProgress::new(0, total));
+            assert_eq!(
+                serde_json::to_value(&event).unwrap(),
+                json!({ "type": "downloadingSharedAnalysis", "downloadedBytes": 0, "totalBytes": null })
+            );
+        }
     }
 
     #[test]

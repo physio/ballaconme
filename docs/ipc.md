@@ -90,6 +90,10 @@ download, until the cache's policy deletes it or `empty_playback_cache` empties 
 | `check_for_update` | — | `UpdateCheck` | `network`, `updateFailed` |
 | `install_update` | `onProgress: Channel<UpdateProgress>` | `null` (never, on success: the app restarts) | `invalidRequest`, `busy`, `cancelled`, `network`, `updateFailed` |
 | `cancel_update` | — | `null` | — |
+| `get_colleagues_server` | — | `ColleaguesServer` | — |
+| `connect_colleagues_server` | `request: { invitation }` | `ColleaguesServer` | `invalidInvitation`, `network`, `accessKeyRefused`, `serverIncompatible`, `storeUnavailable` |
+| `disconnect_colleagues_server` | — | `null` | `storeUnavailable` |
+| `set_analysis_sharing` | `request: { sharing }` | `ColleaguesServer` | `invalidRequest`, `storeUnavailable` |
 
 Any command may also reject with `invalidRequest` (malformed arguments) or `internal` (a bug).
 No command rejects with `notImplemented` any more; the code is kept for commands added later.
@@ -111,16 +115,30 @@ taken from the cache sends no `downloading` progress.
      a `data:image/jpeg;base64,…` URL like `load_video_thumbnail`'s, or `null` when there is
      none or it cannot be made. Never a frame of the video. It is never skipped: it is sent
      whether or not the choreography comes from the store or the video from the cache.
-  3. `{ type: "preparingPoseModels" }`, once, while the pose models are checked (and downloaded on
-     first use). Skipped when the choreography comes from the store.
-  4. `{ type: "extracting", reachedSecs, durationSecs }`, repeatedly. Skipped when the
-     choreography comes from the store.
+  3. `{ type: "lookingUpSharedAnalysis" }`, once, while the colleagues' server is asked for the
+     video's shared analysis ([ADR 0033](adr/0033-shared-analysis-server.md)). Sent only when the
+     choreography is not in the store, the computer is connected to a colleagues' server that did
+     not fail in the last 10 minutes, and the video comes from YouTube; never by
+     `reanalyse_choreography`.
+  4. `{ type: "downloadingSharedAnalysis", downloadedBytes, totalBytes }`, repeatedly, while the
+     shared analysis downloads (`totalBytes` is `null` when unknown). When the server has none,
+     or it cannot be used (the server is unreachable or slow, the analysis is damaged or does not
+     fit the video here), the preparation goes on with the next stages, as without a server, and
+     says nothing to the teacher.
+  5. `{ type: "preparingPoseModels" }`, once, while the pose models are checked (and downloaded on
+     first use). Skipped when the choreography comes from the store or from a colleague.
+  6. `{ type: "extracting", reachedSecs, durationSecs }`, repeatedly. Skipped when the
+     choreography comes from the store or from a colleague.
   No progress is sent after the command settles.
 - Result `PreparedChoreography`:
   - `videoSourceId`: the video source id (`youtube:<id>` or the normalized URL);
   - `videoPath`: the absolute path of the local copy. Play it with
     `video.src = videoSource(prepared)` (Tauri's `convertFileSrc`); see *The local video* below;
   - `durationSecs`, `fromStore`;
+  - `analysisOrigin`: where the moves came from: `"store"` (this computer's choreography store,
+    as `fromStore`), `"colleagues"` (a colleague's shared analysis, downloaded from the
+    colleagues' server: the lobby asks the teacher to check the reference dancer) or
+    `"extracted"` (studied on this computer now);
   - `danceSegments: { startSecs, endSecs }[]`: detected for the reference dancer, before any
     dance trim. **Empty** when nothing was detected: the teacher must set a dance trim to start a
     round;
@@ -180,6 +198,12 @@ taken from the cache sends no `downloading` progress.
   earlier one: preparing a library entry again fills in a missing thumbnail. A thumbnail that
   cannot be made is skipped, and one that cannot be kept is reported in `storeProblems`; neither
   fails the preparation.
+
+- **Sharing.** After an extraction of a YouTube video, when the computer is connected to a
+  colleagues' server and analysis sharing is on, the engine uploads the cast as extracted, before
+  any choice of the teacher, in the background: the command never waits for it. An upload that
+  fails waits in the sharing queue (at most 20 analyses, 14 days), sent again at start, after each
+  preparation and after connecting or turning sharing on.
 
 ### `select_reference_dancer`
 
@@ -545,6 +569,43 @@ UI calls it from the home screen only. Progress goes to `onProgress`:
 Stops the download of `install_update`, which then rejects with `cancelled`. Does nothing,
 successfully, when nothing downloads; an installer already running cannot be stopped.
 
+### `get_colleagues_server`
+
+The colleagues' server this computer is connected to ([ADR 0033](adr/0033-shared-analysis-server.md)),
+from the server access saved in the app's local data (`colleagues-server.json`). The access key
+never leaves the engine: no response and no event carries it, and it is never logged.
+
+- `{ "type": "notConnected" }`: no server (also when the saved access cannot be read).
+- `{ "type": "connected", "host", "label", "sharing", "status" }`: `host` is the server's host
+  (and port, when not the default), `label` the name the product owner gave the key, `sharing`
+  whether new analyses are shared, `status` how the server fared lately: `"ready"`,
+  `"unreachable"` (it failed in the last 10 minutes: preparations do not ask it meanwhile) or
+  `"keyRefused"` (it refused the key: the teacher pastes a new invitation).
+
+### `connect_colleagues_server`
+
+Connects this computer with a **server invitation**, the line `https://<host>[:port]/#<access key>`
+the teacher pasted (`http://` only for a loopback address). The engine checks the key's check
+symbol before any network, then calls `GET /v1/status` with the key, and saves the access only
+when the server answers with the key's label. It replaces any earlier server; the sharing switch
+stays as it was, on for a first server. The sharing queue is sent at once, in the background.
+
+- Rejects with `invalidInvitation` (not an invitation, or a mistyped key), `network` (the
+  server cannot be reached in time), `accessKeyRefused` (`401`: the key is unknown or revoked),
+  `serverIncompatible` (the address answers, but not as a colleagues' server of this protocol),
+  `storeUnavailable` (the access cannot be saved). Nothing changes when it rejects.
+
+### `disconnect_colleagues_server`
+
+Deletes the saved access and the sharing queue. Does nothing, successfully, without a server.
+Rejects with `storeUnavailable` when the file cannot be deleted.
+
+### `set_analysis_sharing`
+
+Turns sharing of new analyses on or off (`request.sharing`), and answers with the server as
+`get_colleagues_server` does. Turning it off empties the sharing queue; turning it on sends it.
+Rejects with `invalidRequest` without a server, `storeUnavailable` when it cannot be saved.
+
 ## Round events
 
 Sent through the `onEvent` channel of `start_round`, in the order they happen.
@@ -639,7 +700,7 @@ Sent through the `onEvent` channel of `start_round`, in the order they happen.
 | `cancelled` | the preparation was cancelled |
 | `videoUnsupported` | the address does not point to a supported video |
 | `videoUnavailable` | the video is private, removed, blocked or age-restricted |
-| `network` | the network failed during the download of the video, or while checking for or downloading an update of the app |
+| `network` | the network failed during the download of the video, while checking for or downloading an update of the app, or while connecting to the colleagues' server |
 | `downloadRefused` | the video site refused the download for now (HTTP 403 or 429, bot check): try again later |
 | `toolMissing` | yt-dlp or ffmpeg is not installed |
 | `downloadFailed` | the download failed for another reason |
@@ -649,13 +710,16 @@ Sent through the `onEvent` channel of `start_round`, in the order they happen.
 | `noDancerFound` | nobody was found dancing in the video |
 | `extractionFailed` | choreography extraction failed for another reason |
 | `noChoreography` | no choreography is prepared, or (`reanalyse_choreography`) the library has no entry for the video |
-| `storeUnavailable` | the choreography store cannot be changed (a stored file cannot be deleted) |
+| `storeUnavailable` | the choreography store cannot be changed (a stored file cannot be deleted), or the colleagues' server access cannot be saved or deleted |
 | `noDanceSegment` | nothing is danced: set a dance trim |
 | `cameraNotFound` | no camera, or none at that index |
 | `cameraUnavailable` | the camera cannot be opened, e.g. another app uses it |
 | `cameraFailed` | the camera failed or was disconnected |
 | `internal` | a bug or an unexpected failure |
 | `updateFailed` | no update of the app could be found, downloaded, verified or installed, for another reason than the network: the installed version stays |
+| `invalidInvitation` | the pasted text is not a server invitation, or its access key is mistyped (the check symbol does not match) |
+| `accessKeyRefused` | the colleagues' server does not know the access key, or it was revoked |
+| `serverIncompatible` | the invitation's address does not answer as a colleagues' server of this protocol |
 
 The Rust side maps the domain errors to these codes (`From` implementations in
 `src-tauri/src/ipc/error.rs`).
