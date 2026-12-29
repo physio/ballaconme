@@ -6,7 +6,6 @@
 #
 # No `log` directive: Caddy writes no access log, so no client address is ever written. Keep
 # Caddy's own log at its default level: at DEBUG it writes client addresses.
-
 {
 	# The certificate authorities' account. ZeroSSL, the fallback, needs it.
 	email {$ACME_EMAIL}

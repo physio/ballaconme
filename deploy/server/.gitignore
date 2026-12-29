@@ -2,3 +2,4 @@
 .env
 data/
 backups/
+compose.override.yaml
