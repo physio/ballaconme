@@ -101,6 +101,13 @@ impl VideoSourceId {
     pub fn as_str(&self) -> &str {
         &self.0
     }
+
+    /// Whether the id names a youtube.com video (`youtube:<video id>`), rather than any other
+    /// address (`url:<address>`).
+    #[must_use]
+    pub fn is_youtube(&self) -> bool {
+        self.0.starts_with(YOUTUBE_PREFIX)
+    }
 }
 
 impl fmt::Display for VideoSourceId {
@@ -389,5 +396,14 @@ mod tests {
         let id = VideoSourceId::from_url(&url);
         assert_eq!(id, VideoSourceId::from_url(&url));
         assert_eq!(id.to_string(), "youtube:cK-nxKOJUY8");
+    }
+
+    #[test]
+    fn tells_youtube_videos_from_other_addresses() {
+        let of = |text: &str| VideoSourceId::from_url(&VideoUrl::parse(text).unwrap());
+        assert!(of("https://www.youtube.com/watch?v=cK-nxKOJUY8").is_youtube());
+        assert!(of("https://youtube.com/shorts/cK-nxKOJUY8").is_youtube());
+        assert!(!of("https://example.com/youtube:cK-nxKOJUY8").is_youtube());
+        assert!(!of("https://www.youtube.com/feed/trending").is_youtube());
     }
 }

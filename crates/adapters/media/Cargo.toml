@@ -12,7 +12,7 @@ publish.workspace = true
 body.workspace = true
 choreography.workspace = true
 session.workspace = true
-hmac-sha256 = "1.1.17"
+hmac-sha256.workspace = true
 ort = { version = "=2.0.0-rc.15", default-features = false, features = ["std", "download-binaries", "tls-native", "copy-dylibs"] }
 ureq = { version = "3", default-features = false, features = ["native-tls"] }
 zip = { version = "9", default-features = false, features = ["deflate-flate2-zlib-rs"] }

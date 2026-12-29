@@ -1,10 +1,10 @@
-//! The choreography store port, and the use case that reuses stored casts.
+//! The choreography store port, and the use cases that reuse stored casts and shared analyses.
 
 use core::fmt;
 
 use crate::{
-    CarriedOver, Cast, ChoiceCarryOver, FrameRate, TrackStitching, VideoSourceId, VideoThumbnail,
-    VideoTitle,
+    CarriedOver, Cast, ChoiceCarryOver, ColleaguesLookup, FrameRate, SharedAnalysesError,
+    TrackStitching, VideoSourceId, VideoThumbnail, VideoTitle,
 };
 
 /// Why the choreography store could not load or save a choreography.
@@ -136,13 +136,28 @@ pub trait ChoreographyStore {
     ) -> Result<Option<VideoThumbnail>, ChoreographyStoreError>;
 }
 
-/// A cast, whether it came from the choreography store, and the store failures that were
-/// worked around while getting it.
+/// Where the cast of a prepared video came from: the **analysis origin**.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
+pub enum AnalysisOrigin {
+    /// The choreography store of this computer, with the teacher's choices.
+    Store,
+    /// A shared analysis from the colleagues' server, as if extracted now.
+    Colleagues,
+    /// Choreography extraction on this computer.
+    Extracted,
+}
+
+/// A cast, where it came from, and the failures of the choreography store and of the
+/// colleagues' server that were worked around while getting it.
 #[derive(Debug, Clone, PartialEq)]
 pub struct ObtainedCast {
     cast: Cast,
-    from_store: bool,
+    origin: AnalysisOrigin,
+    /// The cast as the extraction made it, when it differs from `cast`: a re-analysis carries
+    /// the teacher's choices over to it.
+    extraction: Option<Cast>,
     store_problems: Vec<ChoreographyStoreError>,
+    colleagues_problems: Vec<SharedAnalysesError>,
 }
 
 impl ObtainedCast {
@@ -152,10 +167,36 @@ impl ObtainedCast {
         &self.cast
     }
 
-    /// Whether the cast was found in the store rather than extracted.
+    /// Where the cast came from.
+    #[must_use]
+    pub const fn origin(&self) -> AnalysisOrigin {
+        self.origin
+    }
+
+    /// Whether the cast was found in the store rather than extracted or shared.
     #[must_use]
     pub const fn from_store(&self) -> bool {
-        self.from_store
+        matches!(self.origin, AnalysisOrigin::Store)
+    }
+
+    /// The cast as choreography extraction just made it on this computer, with the title the
+    /// download reported and before any choice of the teacher: what analysis sharing offers to
+    /// the colleagues' server. `None` when nothing was extracted: the cast came from the store
+    /// or from the server.
+    #[must_use]
+    pub fn extraction(&self) -> Option<&Cast> {
+        match self.origin {
+            AnalysisOrigin::Extracted => Some(self.extraction.as_ref().unwrap_or(&self.cast)),
+            AnalysisOrigin::Store | AnalysisOrigin::Colleagues => None,
+        }
+    }
+
+    /// The failures of the colleagues' server that did not prevent getting the cast: the
+    /// server unreachable, the key refused, an invalid analysis or one that does not fit the
+    /// local copy. Informational, for the log.
+    #[must_use]
+    pub fn colleagues_problems(&self) -> &[SharedAnalysesError] {
+        &self.colleagues_problems
     }
 
     /// The store failures that did not prevent getting the cast: a stored entry that
@@ -173,9 +214,16 @@ impl ObtainedCast {
 }
 
 /// Use case: gets the cast of the video identified by `source`, sampled at `sampling_rate`,
-/// from `store` when it is there, with the reference dancer chosen last time, and otherwise
-/// through `extract`, which receives the sampling rate to use. A freshly extracted cast is
-/// saved in `store`.
+/// from the first of three places that has it:
+///
+/// 1. `store`, with the reference dancer chosen last time; the server is not asked;
+/// 2. the colleagues' server, when `colleagues` is given and the video is a youtube.com video: a
+///    shared analysis of this app's analysis profile that fits the local copy becomes the cast,
+///    as if extracted now (see [`ColleaguesLookup`]); the pose models are not even needed;
+/// 3. `extract`, which receives the sampling rate to use.
+///
+/// A cast from the server or freshly extracted is saved in `store`, so that the next time is
+/// step 1.
 ///
 /// `video_title` is the title the video source reported while downloading the video, if any. A
 /// freshly extracted cast gets it. A stored cast whose title differs (casts stored before the
@@ -187,10 +235,13 @@ impl ObtainedCast {
 /// dancer becomes the joined track they are part of, and the cast is saved again. A cast
 /// already stitched is left as it is.
 ///
-/// The store only saves time: its failures never prevent getting a cast. A stored
-/// entry with another sampling rate, damaged, written in an unknown format or unreadable is
-/// extracted again and replaced, and failures are listed in
-/// [`ObtainedCast::store_problems`].
+/// The store and the server only save time: their failures never prevent getting a cast. A
+/// stored entry with another sampling rate, damaged, written in an unknown format or unreadable
+/// is obtained again and replaced, and failures are listed in
+/// [`ObtainedCast::store_problems`]. A server that cannot be reached, refuses the key, sends
+/// something invalid or an analysis that does not fit falls through to `extract`, and is listed
+/// in [`ObtainedCast::colleagues_problems`]. A lookup cancelled by the teacher falls through to
+/// `extract` too, which sees the same cancellation.
 ///
 /// # Errors
 ///
@@ -201,6 +252,7 @@ pub fn obtain_cast<S, E>(
     sampling_rate: FrameRate,
     video_title: Option<&VideoTitle>,
     stitching: &TrackStitching,
+    colleagues: Option<ColleaguesLookup<'_>>,
     extract: impl FnOnce(FrameRate) -> Result<Cast, E>,
 ) -> Result<ObtainedCast, E>
 where
@@ -224,24 +276,42 @@ where
             }
             return Ok(ObtainedCast {
                 cast,
-                from_store: true,
+                origin: AnalysisOrigin::Store,
+                extraction: None,
                 store_problems,
+                colleagues_problems: Vec::new(),
             });
         }
         Ok(_) => {}
         Err(problem) => store_problems.push(problem),
     }
-    let mut cast = extract(sampling_rate)?;
-    if let Some(title) = video_title {
-        cast = cast.with_video_title(Some(title.clone()));
-    }
+    let mut colleagues_problems = Vec::new();
+    let shared = colleagues.and_then(|lookup| {
+        lookup
+            .cast_of(source, sampling_rate, video_title)
+            .unwrap_or_else(|problem| {
+                colleagues_problems.push(problem);
+                None
+            })
+    });
+    let (cast, origin) = if let Some(cast) = shared {
+        (cast, AnalysisOrigin::Colleagues)
+    } else {
+        let mut cast = extract(sampling_rate)?;
+        if let Some(title) = video_title {
+            cast = cast.with_video_title(Some(title.clone()));
+        }
+        (cast, AnalysisOrigin::Extracted)
+    };
     if let Err(problem) = store.save(source, &cast) {
         store_problems.push(problem);
     }
     Ok(ObtainedCast {
         cast,
-        from_store: false,
+        origin,
+        extraction: None,
         store_problems,
+        colleagues_problems,
     })
 }
 
@@ -253,7 +323,9 @@ pub struct ReanalysedCast {
 }
 
 impl ReanalysedCast {
-    /// The fresh cast, never from the store, and the store failures met saving it.
+    /// The fresh cast, never from the store, and the store failures met saving it. Its
+    /// [`extraction`](ObtainedCast::extraction) is the cast as extracted, before the teacher's
+    /// choices were carried over: a re-analysis is shared like any other extraction.
     #[must_use]
     pub const fn obtained(&self) -> &ObtainedCast {
         &self.obtained
@@ -284,6 +356,9 @@ impl ReanalysedCast {
 ///
 /// A failure to save is listed in the store problems: the fresh cast is still returned.
 ///
+/// A re-analysis never asks the colleagues' server: the teacher asks for one because they doubt
+/// the stored result, so the video is always studied on this computer.
+///
 /// # Errors
 ///
 /// Returns the error of `extract`. Nothing is saved then: `previous` stays in the store as it
@@ -308,6 +383,7 @@ where
         .video_title()
         .or_else(|| previous.video_title())
         .cloned();
+    let extraction = fresh.clone().with_video_title(title.clone());
     let (cast, carried_over) = carry_over.carry_over(&previous, fresh);
     let cast = cast
         .with_video_title(title)
@@ -316,8 +392,10 @@ where
     Ok(ReanalysedCast {
         obtained: ObtainedCast {
             cast,
-            from_store: false,
+            origin: AnalysisOrigin::Extracted,
+            extraction: Some(extraction),
             store_problems,
+            colleagues_problems: Vec::new(),
         },
         carried_over,
     })
@@ -327,76 +405,11 @@ where
 mod tests {
     use super::*;
     use crate::jpeg::test_support::jpeg_of;
-    use crate::test_support::{pose_at, rate, threshold, video_of_secs};
+    use crate::test_support::{FakeStore, pose_at, rate, threshold, video_of_secs};
     use crate::{
         CarriedOver, LastDanced, PersonTrack, ReferenceMirroring, Timestamp, TrackId, VideoUrl,
     };
-    use std::cell::{Cell, RefCell};
-    use std::collections::HashMap;
-
-    /// A fake store in memory, that can be told to fail.
-    #[derive(Default)]
-    struct FakeStore {
-        entries: RefCell<HashMap<VideoSourceId, Cast>>,
-        thumbnails: RefCell<HashMap<VideoSourceId, VideoThumbnail>>,
-        load_error: Option<ChoreographyStoreError>,
-        save_error: Option<ChoreographyStoreError>,
-        saves: Cell<usize>,
-    }
-
-    impl ChoreographyStore for FakeStore {
-        fn load(&self, source: &VideoSourceId) -> Result<Option<Cast>, ChoreographyStoreError> {
-            if let Some(error) = &self.load_error {
-                return Err(error.clone());
-            }
-            Ok(self.entries.borrow().get(source).cloned())
-        }
-
-        fn save(&self, source: &VideoSourceId, cast: &Cast) -> Result<(), ChoreographyStoreError> {
-            self.saves.set(self.saves.get() + 1);
-            if let Some(error) = &self.save_error {
-                return Err(error.clone());
-            }
-            self.entries
-                .borrow_mut()
-                .insert(source.clone(), cast.clone());
-            Ok(())
-        }
-
-        fn list(&self) -> Result<StoredCasts, ChoreographyStoreError> {
-            let casts = self
-                .entries
-                .borrow()
-                .iter()
-                .map(|(source, cast)| (source.clone(), cast.clone()))
-                .collect();
-            Ok(StoredCasts::new(casts, Vec::new()))
-        }
-
-        fn delete(&self, source: &VideoSourceId) -> Result<(), ChoreographyStoreError> {
-            self.entries.borrow_mut().remove(source);
-            self.thumbnails.borrow_mut().remove(source);
-            Ok(())
-        }
-
-        fn save_thumbnail(
-            &self,
-            source: &VideoSourceId,
-            thumbnail: &VideoThumbnail,
-        ) -> Result<(), ChoreographyStoreError> {
-            self.thumbnails
-                .borrow_mut()
-                .insert(source.clone(), thumbnail.clone());
-            Ok(())
-        }
-
-        fn load_thumbnail(
-            &self,
-            source: &VideoSourceId,
-        ) -> Result<Option<VideoThumbnail>, ChoreographyStoreError> {
-            Ok(self.thumbnails.borrow().get(source).cloned())
-        }
-    }
+    use std::cell::Cell;
 
     fn stitching() -> TrackStitching {
         TrackStitching::new(threshold())
@@ -432,6 +445,7 @@ mod tests {
             rate(sampling_fps),
             None,
             &stitching(),
+            None,
             |sampling_rate| {
                 extractions.set(extractions.get() + 1);
                 assert_eq!(sampling_rate, rate(sampling_fps));
@@ -800,6 +814,7 @@ mod tests {
             rate(10.0),
             Some(&title("Kids dance")),
             &stitching(),
+            None,
             |_| Ok::<_, ()>(cast(10.0, 0.5)),
         )
         .unwrap();
@@ -819,6 +834,7 @@ mod tests {
             rate(10.0),
             Some(&title("Kids dance")),
             &stitching(),
+            None,
             |_| Err("no extraction expected"),
         )
         .unwrap();
@@ -844,6 +860,7 @@ mod tests {
                 rate(10.0),
                 reported.as_ref(),
                 &stitching(),
+                None,
                 |_| Err("no extraction expected"),
             )
             .unwrap();
@@ -868,6 +885,7 @@ mod tests {
             rate(10.0),
             Some(&title("Renamed")),
             &stitching(),
+            None,
             |_| Err("no extraction expected"),
         )
         .unwrap();
@@ -907,7 +925,7 @@ mod tests {
         let store = FakeStore::default();
         let id = source("https://youtu.be/4HtI3NYDNXs");
         store.save(&id, &split_cast()).unwrap();
-        let obtained = obtain_cast(&store, &id, rate(10.0), None, &stitching(), |_| {
+        let obtained = obtain_cast(&store, &id, rate(10.0), None, &stitching(), None, |_| {
             Err("no extraction expected")
         })
         .unwrap();
@@ -921,7 +939,7 @@ mod tests {
         assert_eq!(store.saves.get(), 2, "saved again once stitched");
         assert_eq!(store.entries.borrow().get(&id), Some(cast));
 
-        let again = obtain_cast(&store, &id, rate(10.0), None, &stitching(), |_| {
+        let again = obtain_cast(&store, &id, rate(10.0), None, &stitching(), None, |_| {
             Err("no extraction expected")
         })
         .unwrap();
@@ -940,6 +958,7 @@ mod tests {
             rate(10.0),
             Some(&title("Solo dance")),
             &stitching(),
+            None,
             |_| Err("no extraction expected"),
         )
         .unwrap();
@@ -1032,5 +1051,352 @@ mod tests {
     fn is_a_standard_error_without_a_source() {
         let error: &dyn std::error::Error = &ChoreographyStoreError::UnsupportedVersion(2);
         assert!(error.source().is_none());
+    }
+
+    mod with_the_colleagues_server {
+        use core::time::Duration;
+
+        use super::*;
+        use crate::analysis_profile::test_support::{profile, rtmpose_s, yolox_tiny};
+        use crate::test_support::{FakeSharedAnalyses, extracted_cast, youtube};
+        use crate::{
+            AnalysisMisfit, AnalysisProfile, Cancellation, ExtractionTime, SharedAnalysis,
+        };
+
+        const NOW: ExtractionTime = ExtractionTime::from_unix_secs(1_800_000_000);
+
+        /// The shared analysis of [`extracted_cast`] for the group of kids.
+        fn shared() -> SharedAnalysis {
+            SharedAnalysis::of_extraction(profile(), &youtube(), extracted_cast()).unwrap()
+        }
+
+        /// A server holding [`shared`].
+        fn server_with_the_kids() -> FakeSharedAnalyses {
+            let analysis = shared();
+            FakeSharedAnalyses::holding(analysis.key(), analysis)
+        }
+
+        /// Runs the use case for `source` at 10 fps with the server `server`, the local copy
+        /// lasting `local_copy`, and an extraction that counts its calls and gives a cast of
+        /// someone at 0.9.
+        fn obtain_with(
+            store: &FakeStore,
+            server: &FakeSharedAnalyses,
+            source: &VideoSourceId,
+            local_copy: Duration,
+            reported: Option<&VideoTitle>,
+            extractions: &Cell<usize>,
+        ) -> Result<ObtainedCast, &'static str> {
+            let profile = profile();
+            let cancellation = Cancellation::new();
+            obtain_cast(
+                store,
+                source,
+                rate(10.0),
+                reported,
+                &stitching(),
+                Some(ColleaguesLookup::new(
+                    server,
+                    &profile,
+                    local_copy,
+                    NOW,
+                    &cancellation,
+                )),
+                |_| {
+                    extractions.set(extractions.get() + 1);
+                    Ok(cast(10.0, 0.9))
+                },
+            )
+        }
+
+        #[test]
+        fn uses_a_shared_analysis_that_fits_and_keeps_it_in_the_store() {
+            let store = FakeStore::default();
+            let server = server_with_the_kids();
+            let extractions = Cell::new(0);
+            let obtained = obtain_with(
+                &store,
+                &server,
+                &youtube(),
+                Duration::from_millis(1400),
+                Some(&title("Kids group dance (official)")),
+                &extractions,
+            )
+            .unwrap();
+            assert_eq!(obtained.origin(), AnalysisOrigin::Colleagues);
+            assert!(!obtained.from_store());
+            assert_eq!(obtained.extraction(), None, "nothing to share back");
+            assert_eq!(extractions.get(), 0, "the pose models are not needed");
+            let cast = obtained.cast();
+            assert_eq!(cast.candidates(), extracted_cast().candidates());
+            assert_eq!(cast.reference_dancer(), cast.proposed().id());
+            assert_eq!(cast.reference_mirroring(), ReferenceMirroring::Mirrored);
+            assert_eq!(
+                cast.video_title(),
+                Some(&title("Kids group dance (official)"))
+            );
+            assert_eq!(cast.extraction_time(), Some(NOW));
+            assert_eq!(store.entries.borrow().get(&youtube()), Some(cast));
+            assert_eq!(obtained.colleagues_problems(), &[]);
+            assert_eq!(obtained.store_problems(), &[]);
+            assert_eq!(server.finds.get(), 1);
+        }
+
+        #[test]
+        fn never_asks_the_server_when_the_store_has_the_cast() {
+            let store = FakeStore::default();
+            store.save(&youtube(), &cast(10.0, 0.3)).unwrap();
+            let server = server_with_the_kids();
+            let extractions = Cell::new(0);
+            let obtained = obtain_with(
+                &store,
+                &server,
+                &youtube(),
+                Duration::from_secs(1),
+                None,
+                &extractions,
+            )
+            .unwrap();
+            assert_eq!(obtained.origin(), AnalysisOrigin::Store);
+            assert_eq!(obtained.cast(), &cast(10.0, 0.3));
+            assert_eq!(server.finds.get(), 0);
+            assert_eq!(extractions.get(), 0);
+        }
+
+        #[test]
+        fn extracts_on_a_miss_and_offers_the_extraction_for_sharing() {
+            let store = FakeStore::default();
+            let server = FakeSharedAnalyses::default();
+            let extractions = Cell::new(0);
+            let obtained = obtain_with(
+                &store,
+                &server,
+                &youtube(),
+                Duration::from_secs(1),
+                None,
+                &extractions,
+            )
+            .unwrap();
+            assert_eq!(obtained.origin(), AnalysisOrigin::Extracted);
+            assert_eq!(extractions.get(), 1);
+            assert_eq!(server.finds.get(), 1);
+            assert_eq!(obtained.extraction(), Some(&cast(10.0, 0.9)));
+            assert_eq!(obtained.colleagues_problems(), &[], "a miss is no problem");
+            assert_eq!(
+                store.entries.borrow().get(&youtube()),
+                Some(&cast(10.0, 0.9))
+            );
+        }
+
+        #[test]
+        fn falls_back_to_extraction_when_the_server_fails() {
+            for failure in [
+                SharedAnalysesError::Unreachable("timeout".into()),
+                SharedAnalysesError::KeyRefused,
+                SharedAnalysesError::Refused("unsupportedFormat".into()),
+                SharedAnalysesError::Invalid("not gzip".into()),
+            ] {
+                let store = FakeStore::default();
+                let server = FakeSharedAnalyses::failing(failure.clone());
+                let extractions = Cell::new(0);
+                let obtained = obtain_with(
+                    &store,
+                    &server,
+                    &youtube(),
+                    Duration::from_secs(1),
+                    None,
+                    &extractions,
+                )
+                .unwrap();
+                assert_eq!(obtained.origin(), AnalysisOrigin::Extracted);
+                assert_eq!(extractions.get(), 1);
+                assert_eq!(obtained.colleagues_problems(), &[failure]);
+                assert_eq!(obtained.store_problems(), &[]);
+            }
+        }
+
+        #[test]
+        fn studies_the_video_locally_when_the_shared_analysis_is_of_another_length() {
+            let store = FakeStore::default();
+            let server = server_with_the_kids();
+            let extractions = Cell::new(0);
+            let local = Duration::from_secs(2) + Duration::from_millis(1);
+            let obtained =
+                obtain_with(&store, &server, &youtube(), local, None, &extractions).unwrap();
+            assert_eq!(obtained.origin(), AnalysisOrigin::Extracted);
+            assert_eq!(extractions.get(), 1);
+            let misfit = AnalysisMisfit::OtherLength {
+                shared: Duration::from_secs(1),
+                local,
+            };
+            assert_eq!(
+                obtained.colleagues_problems(),
+                &[SharedAnalysesError::Invalid(misfit.to_string())]
+            );
+        }
+
+        #[test]
+        fn studies_the_video_locally_when_the_shared_analysis_has_another_profile() {
+            let revised =
+                AnalysisProfile::new(2, 2, rate(10.0), rtmpose_s(), yolox_tiny()).unwrap();
+            let other =
+                SharedAnalysis::of_extraction(revised, &youtube(), extracted_cast()).unwrap();
+            let server = FakeSharedAnalyses::holding(profile().key_of(&youtube()).unwrap(), other);
+            let extractions = Cell::new(0);
+            let obtained = obtain_with(
+                &FakeStore::default(),
+                &server,
+                &youtube(),
+                Duration::from_secs(1),
+                None,
+                &extractions,
+            )
+            .unwrap();
+            assert_eq!(obtained.origin(), AnalysisOrigin::Extracted);
+            assert_eq!(
+                obtained.colleagues_problems(),
+                &[SharedAnalysesError::Invalid(
+                    AnalysisMisfit::OtherProfile.to_string()
+                )]
+            );
+        }
+
+        #[test]
+        fn never_asks_the_server_for_an_address_that_is_not_a_youtube_video() {
+            let server = server_with_the_kids();
+            let extractions = Cell::new(0);
+            let obtained = obtain_with(
+                &FakeStore::default(),
+                &server,
+                &source("https://school.example/videos/dance.mp4?token=secret"),
+                Duration::from_secs(1),
+                None,
+                &extractions,
+            )
+            .unwrap();
+            assert_eq!(obtained.origin(), AnalysisOrigin::Extracted);
+            assert_eq!(server.finds.get(), 0);
+            assert_eq!(obtained.colleagues_problems(), &[]);
+        }
+
+        #[test]
+        fn does_not_ask_with_a_profile_of_another_sampling_rate() {
+            let server = server_with_the_kids();
+            let profile = profile();
+            let cancellation = Cancellation::new();
+            let obtained = obtain_cast(
+                &FakeStore::default(),
+                &youtube(),
+                rate(5.0),
+                None,
+                &stitching(),
+                Some(ColleaguesLookup::new(
+                    &server,
+                    &profile,
+                    Duration::from_secs(1),
+                    NOW,
+                    &cancellation,
+                )),
+                |_| Ok::<_, ()>(cast(5.0, 0.9)),
+            )
+            .unwrap();
+            assert_eq!(obtained.origin(), AnalysisOrigin::Extracted);
+            assert_eq!(server.finds.get(), 0);
+            assert!(matches!(
+                obtained.colleagues_problems(),
+                [SharedAnalysesError::Invalid(_)]
+            ));
+        }
+
+        #[test]
+        fn returns_the_extraction_error_when_both_the_server_and_extraction_fail() {
+            let server = FakeSharedAnalyses::failing(SharedAnalysesError::KeyRefused);
+            let profile = profile();
+            let cancellation = Cancellation::new();
+            let store = FakeStore::default();
+            let result = obtain_cast(
+                &store,
+                &youtube(),
+                rate(10.0),
+                None,
+                &stitching(),
+                Some(ColleaguesLookup::new(
+                    &server,
+                    &profile,
+                    Duration::from_secs(1),
+                    NOW,
+                    &cancellation,
+                )),
+                |_| Err("cancelled"),
+            );
+            assert_eq!(result, Err("cancelled"));
+            assert_eq!(store.saves.get(), 0);
+        }
+
+        #[test]
+        fn still_uses_a_shared_analysis_that_cannot_be_saved() {
+            let store = FakeStore {
+                save_error: Some(ChoreographyStoreError::Unavailable("disk full".into())),
+                ..FakeStore::default()
+            };
+            let obtained = obtain_with(
+                &store,
+                &server_with_the_kids(),
+                &youtube(),
+                Duration::from_secs(1),
+                None,
+                &Cell::new(0),
+            )
+            .unwrap();
+            assert_eq!(obtained.origin(), AnalysisOrigin::Colleagues);
+            assert_eq!(
+                obtained.cast().video_title(),
+                Some(&title("Kids group dance")),
+                "the shared title without a reported one"
+            );
+            assert_eq!(
+                obtained.store_problems(),
+                &[ChoreographyStoreError::Unavailable("disk full".into())]
+            );
+        }
+
+        #[test]
+        fn a_reanalysis_never_asks_and_offers_the_extraction_without_the_teachers_choices() {
+            let server = server_with_the_kids();
+            let store = FakeStore::default();
+            let id = youtube();
+            let previous = two_people(3, 8)
+                .with_reference_mirroring(ReferenceMirroring::AsIs)
+                .with_last_danced(Some(LastDanced::from_unix_secs(1_799_000_000).unwrap()));
+            let mut fresh = two_people(0, 1).with_video_title(Some(title("Two dancers")));
+            fresh.choose_reference_dancer(TrackId::new(0)).unwrap();
+            let reanalysed =
+                reanalyse(&store, &id, &previous, Ok(fresh.clone()), &Cell::new(0)).unwrap();
+            assert_eq!(server.finds.get(), 0, "the server is never asked");
+            let obtained = reanalysed.obtained();
+            assert_eq!(obtained.origin(), AnalysisOrigin::Extracted);
+            assert_eq!(obtained.cast().reference_dancer(), TrackId::new(1));
+            assert_eq!(obtained.extraction(), Some(&fresh), "as extracted");
+            let shared = SharedAnalysis::of_extraction(
+                profile(),
+                &id,
+                obtained.extraction().unwrap().clone(),
+            );
+            assert!(shared.is_ok(), "{shared:?}");
+            assert!(
+                SharedAnalysis::of_extraction(profile(), &id, obtained.cast().clone()).is_err(),
+                "the cast with the teacher's choices is not shareable"
+            );
+        }
+
+        #[test]
+        fn a_stored_cast_offers_nothing_to_share() {
+            let store = FakeStore::default();
+            store.save(&youtube(), &cast(10.0, 0.3)).unwrap();
+            let obtained =
+                obtain(&store, &youtube(), 10.0, Ok(cast(10.0, 0.9)), &Cell::new(0)).unwrap();
+            assert_eq!(obtained.extraction(), None);
+            assert_eq!(obtained.colleagues_problems(), &[]);
+        }
     }
 }

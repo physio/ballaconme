@@ -333,6 +333,7 @@ name = "choreography"
 version = "0.2.0-alpha.1"
 dependencies = [
  "body",
+ "hmac-sha256",
 ]
 
 [[package]]
@@ -3277,6 +3278,7 @@ version = "0.2.0-alpha.1"
 dependencies = [
  "body",
  "choreography",
+ "flate2",
  "serde",
  "serde_json",
 ]

@@ -7,13 +7,15 @@
 //! teacher makes of candidates that are one person, the camera cuts and the clothing signatures
 //! that re-link the person tracks of one person across them, and the dancer line-up that gives
 //! each player their own dancer, and when each video was last danced, and the policy of the
-//! playback cache that keeps downloaded videos for a while.
+//! playback cache that keeps downloaded videos for a while, and the shared analyses that the
+//! colleagues' server keeps, with their analysis profiles and keys, and the community library.
 //! See `docs/domain.md`.
 //!
-//! This crate is pure. Downloading and decoding videos, estimating poses and
-//! storing choreographies are reached through ports implemented in
+//! This crate is pure. Downloading and decoding videos, estimating poses, storing
+//! choreographies and reaching the colleagues' server are reached through ports implemented in
 //! `crates/adapters`.
 
+mod analysis_profile;
 mod appearance;
 mod assignment;
 mod brief_candidates;
@@ -28,6 +30,7 @@ mod choice_carry_over;
 mod choreography;
 mod choreography_store;
 mod clothing;
+mod community_library;
 mod dance_detection;
 mod dance_move;
 mod dance_segment;
@@ -44,6 +47,8 @@ mod playback_cache;
 mod pose_distance;
 mod reference_mirroring;
 mod relinking;
+mod shared_analyses;
+mod shared_analysis;
 mod signature_pose;
 mod snapshot_plan;
 mod stage_position;
@@ -59,6 +64,10 @@ mod video_thumbnail;
 mod video_title;
 mod video_url;
 
+pub use analysis_profile::{
+    ANALYSIS_REVISION, AnalysisKey, AnalysisProfile, AnalysisProfileError, DigestError,
+    ModelIdentity, ModelIdentityError, NotShareable, ProfileId, Sha256Digest,
+};
 pub use appearance::AppearanceSampler;
 pub use brief_candidates::{
     BriefCandidates, ScreenTimeThreshold, ScreenTimeThresholdError, dance_time,
@@ -79,11 +88,16 @@ pub use cast_assembly::{CastAssembly, ObservedFrame, ObservedPerson};
 pub use choice_carry_over::{CarriedOver, CarryOverLimits, CarryOverLimitsError, ChoiceCarryOver};
 pub use choreography::{Choreography, ChoreographyError, PoseSample};
 pub use choreography_store::{
-    ChoreographyStore, ChoreographyStoreError, ObtainedCast, ReanalysedCast, StoredCasts,
-    obtain_cast, reanalyse_cast,
+    AnalysisOrigin, ChoreographyStore, ChoreographyStoreError, ObtainedCast, ReanalysedCast,
+    StoredCasts, obtain_cast, reanalyse_cast,
 };
 pub use clothing::{
     ClothingColour, ClothingColourError, ClothingSample, ClothingSignature, SignaturePart,
+};
+pub use community_library::{
+    CommunityEntry, CommunityEntryError, CommunityLibrary, CommunityPage, CommunityPageError,
+    CommunityQuery, CommunityQueryError, CommunitySearch, ShareDate, ShareDateError,
+    community_library, fold_for_search,
 };
 pub use dance_detection::{DanceDetectionError, DanceSegmentDetector, MotionEnergy};
 pub use dance_move::{Move, MoveLength, MoveLengthError};
@@ -105,6 +119,11 @@ pub use playback_cache::{
 };
 pub use reference_mirroring::ReferenceMirroring;
 pub use relinking::{RelinkLimits, RelinkLimitsError, TrackRelinking};
+pub use shared_analyses::{
+    ColleaguesLookup, ShareAnalysisError, Shared, SharedAnalyses, SharedAnalysesError,
+    share_analysis,
+};
+pub use shared_analysis::{AnalysisMisfit, SharedAnalysis, SharedAnalysisError, TeacherChoice};
 pub use signature_pose::{SIGNATURE_MAX_REACH, SIGNATURE_MIN_RELIABLE_KEYPOINTS, signature_pose};
 pub use snapshot_plan::{
     FrameSize, FrameSizeError, SNAPSHOT_ASPECT, SNAPSHOT_EDGE_MARGIN, SNAPSHOT_HIGHLIGHT_PAD,

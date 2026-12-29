@@ -1196,6 +1196,7 @@ mod tests {
             FrameRate::new(10.0).unwrap(),
             None,
             &stitching(),
+            None,
             |_| Ok::<_, ()>(cast()),
         )
         .unwrap();
@@ -1315,6 +1316,7 @@ mod tests {
             FrameRate::new(10.0).unwrap(),
             None,
             &stitching(),
+            None,
             |_| Ok::<_, ()>(as_is.clone()),
         )
         .unwrap();
