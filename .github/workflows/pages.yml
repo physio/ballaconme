@@ -1,0 +1,61 @@
+name: Landing page
+
+# Builds the landing page (site/, ADR 0032) and publishes it on GitHub Pages.
+# - On pull requests that change it: tests and builds only.
+# - On main, by hand, and whenever a release is published: publishes it too. The page names the
+#   latest installer, so every release needs a new build.
+
+on:
+  push:
+    branches: [main]
+    paths: [site/**, .github/workflows/pages.yml]
+  pull_request:
+    paths: [site/**, .github/workflows/pages.yml]
+  release:
+    types: [published]
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  build:
+    name: Test and build the landing page
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v5
+        with:
+          # A release runs on its tag: publish the page of main, not the one of the tag.
+          ref: ${{ github.event_name == 'release' && 'main' || '' }}
+      - uses: actions/setup-node@v7
+        with:
+          node-version: 24
+      - name: Test
+        run: node --test site/build.test.mjs
+      - name: Build
+        run: node site/build.mjs
+        env:
+          GITHUB_TOKEN: ${{ github.token }}
+      - uses: actions/upload-pages-artifact@v5
+        if: github.event_name != 'pull_request'
+        with:
+          path: site/dist
+
+  publish:
+    name: Publish on GitHub Pages
+    if: github.event_name != 'pull_request'
+    needs: build
+    runs-on: ubuntu-latest
+    permissions:
+      pages: write
+      id-token: write
+    environment:
+      # Its deployment rules must allow `main` and the `v*` tags (docs/releasing.md).
+      name: github-pages
+      url: ${{ steps.deployment.outputs.page_url }}
+    concurrency:
+      group: pages
+      cancel-in-progress: false
+    steps:
+      - uses: actions/deploy-pages@v5
+        id: deployment

@@ -52,7 +52,8 @@ When reporting a problem, never attach photos or videos of students.
 > **Alpha.** Ballaconme is in its first alpha, given to a few teachers for testing. Expect rough
 > edges, and please [tell us about them](#reporting-problems).
 
-Download the installer, `Ballaconme_<version>_x64-setup.exe`, from
+Download the latest version from the [Ballaconme page](https://physio.github.io/ballaconme/) (Italian), or the
+installer, `Ballaconme_<version>_x64-setup.exe`, from
 [GitHub Releases](https://github.com/physio/ballaconme/releases), and follow the
 [installation guide](docs/install.md). The installer is not code-signed yet, so Windows
 SmartScreen may warn about it: click **More info**, then **Run anyway**.
